@@ -1,6 +1,7 @@
 //! How many cards the engine can play, and what the others are waiting for.
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::Write;
 
 use forge_engine::Library;
 
@@ -29,5 +30,37 @@ pub fn print(library: &Library, verbose: bool) {
     println!("\n{} things to build. Cards waiting for only this, and for this among others:", reasons.len());
     for (reason, (alone, total)) in reasons.iter().take(if verbose { usize::MAX } else { 40 }) {
         println!("  {alone:>5} {total:>6}  {reason}");
+    }
+}
+
+pub fn names(library: &Library) {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    for entry in &library.cards.entries {
+        if let Ok(rules) = library.rules(entry)
+            && writeln!(out, "{}", rules.name).is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Cards missing anything that starts with `reason`, those missing the least first.
+pub fn waiting(library: &Library, reason: &str) {
+    let mut found = Vec::new();
+    for entry in &library.cards.entries {
+        if let Err(missing) = library.rules(entry) {
+            let reasons: BTreeSet<_> = missing.into_iter().collect();
+            if reasons.iter().any(|r| r.starts_with(reason)) {
+                let name = entry.card.face(0).map_or("?", |f| f.name.as_str());
+                found.push((reasons.len(), name, reasons.into_iter().collect::<Vec<_>>().join("; ")));
+            }
+        }
+    }
+    found.sort();
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    for (_, name, reasons) in found {
+        if writeln!(out, "{name}: {reasons}").is_err() {
+            return;
+        }
     }
 }

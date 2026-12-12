@@ -14,7 +14,7 @@ use std::{fs, io};
 use forge_cards::CoreType;
 use forge_engine::rules::{Amount, Cmp, CounterKind, Kw, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
-use forge_engine::{Agent, Choice, Decision, Game, Library, Question};
+use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
 type JavaId = u32;
 
@@ -718,10 +718,10 @@ impl Agent for Seat {
         }
     }
 
-    fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<(CardId, usize)>> {
+    fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<ManaSource>> {
         let mut f = self.0.borrow_mut();
         let end = f.find("stack", |_| true).unwrap_or(f.until);
-        let mut out: Vec<(CardId, usize)> = Vec::new();
+        let mut out: Vec<ManaSource> = Vec::new();
         let mut tapped = None;
         for i in f.at..end {
             if f.records[i].used {
@@ -734,7 +734,9 @@ impl Agent for Seat {
                     let Some(tap) = tapped.take() else { continue };
                     let kind = f.records[i].get(2).split(',').next().and_then(|k| k.parse().ok());
                     if let (Some(card), Some(kind)) = (f.ids.get(&f.records[tap].id(1)).copied(), kind) {
-                        out.push((card, kind));
+                        let gone = |r: &Record| r.kind() == "move" && r.id(1) == f.records[tap].id(1);
+                        let sacrificed = f.records[tap..i].iter().any(gone);
+                        out.push(ManaSource { card, kind, sacrificed });
                     }
                     f.records[tap].used = true;
                     f.records[i].used = true;
@@ -833,15 +835,36 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     Ok(Replayed { states: f.states, problem })
 }
 
-pub fn run(res: &Path, folder: &str, verbose: bool) -> io::Result<ExitCode> {
+/// The names of cards that were cast, activated or on the battlefield.
+fn used(text: &str) -> BTreeSet<&str> {
+    let (mut names, mut seen) = (HashMap::new(), BTreeSet::new());
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        match fields.next() {
+            Some("card") => {
+                let id = fields.next();
+                names.insert(id, fields.nth(1).unwrap_or_default());
+            }
+            Some("permanent") => seen.extend(fields.next()),
+            Some("stack" | "act") => seen.extend(fields.nth(1)),
+            _ => {}
+        }
+    }
+    seen.into_iter().filter_map(|id| names.get(&Some(id)).copied()).collect()
+}
+
+/// With `known`, a list of card names from before a change, also says how many new cards were used.
+pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let library = Library::load(res)?;
+    let mut exercised = BTreeSet::new();
     let mut files: Vec<_> = fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).collect();
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
     let (mut same, mut states, mut odd) = (0, 0, 0);
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     for file in &files {
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let result = replay(&library, &fs::read_to_string(file)?);
+        let text = fs::read_to_string(file)?;
+        let result = replay(&library, &text);
         let problem = match result {
             Ok(r) => {
                 states += r.states;
@@ -849,6 +872,9 @@ pub fn run(res: &Path, folder: &str, verbose: bool) -> io::Result<ExitCode> {
             }
             Err(e) => Some(e),
         };
+        if problem.is_none() {
+            exercised.extend(used(&text).into_iter().map(str::to_owned));
+        }
         match problem {
             None => same += 1,
             Some(p) if p.starts_with(AI_ODDITY) => odd += 1,
@@ -869,6 +895,17 @@ pub fn run(res: &Path, folder: &str, verbose: bool) -> io::Result<ExitCode> {
     println!("{same} of {} games match Java completely; {states} states compared equal", files.len());
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
+    }
+    if let Some(known) = known {
+        let known = fs::read_to_string(known)?;
+        let known: BTreeSet<&str> = known.lines().collect();
+        let playable = library.cards.entries.iter().filter_map(|e| library.rules(e).ok());
+        let new: Vec<_> = playable.map(|r| r.name).filter(|n| !known.contains(n.as_str())).collect();
+        let unused: Vec<_> = new.iter().filter(|n| !exercised.contains(*n)).collect();
+        println!("{} of {} new cards were used in the games that match", new.len() - unused.len(), new.len());
+        if verbose {
+            unused.iter().for_each(|n| println!("  never used: {n}"));
+        }
     }
     Ok(if same + odd == files.len() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

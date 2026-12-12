@@ -2,13 +2,43 @@
 
 use std::sync::Arc;
 
+use forge_cards::ApiType;
+
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, DiscardMode, Duration, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
-type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
+mod fight;
+
+pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
+
+/// An effect in a file of its own: its data, how it is read from a script and what it does.
+pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop>;
+
+    /// Whether this is bad for what it targets. Only a hint for players choosing targets.
+    fn is_harmful(&self) -> bool {
+        false
+    }
+}
+
+/// Reads an effect, or says `None` if it is not one of its own.
+type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
+
+/// One line per file. The order does not matter.
+const FAMILIES: &[Family] = &[fight::lower];
+
+pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
+    for family in FAMILIES {
+        if let Some(op) = family(l, api, r, aim)? {
+            return Ok(op);
+        }
+    }
+    Err(format!("effect {api}"))
+}
 
 impl Game {
     /// CR 608: resolves the top of the stack.
@@ -343,20 +373,7 @@ impl Game {
                     }
                 }
             }
-            Op::Fight { a, b } => {
-                let fighter = |g: &Self, d: &Defined| {
-                    let o = *g.defined_cards(d, ctx, steps).first()?;
-                    (g.on_battlefield(o) && g.card(o.id).rules.is(forge_cards::CoreType::Creature))
-                        .then(|| g.snap(o.id))
-                };
-                if let (Some(a), Some(b)) = (fighter(self, a), fighter(self, b)) {
-                    let hits = [
-                        (Arc::clone(&a), Target::Card(b.obj), a.now.power),
-                        (Arc::clone(&b), Target::Card(a.obj), b.now.power),
-                    ];
-                    self.deal_damage(&hits, false);
-                }
-            }
+            Op::Act(act) => act.run(self, io, ctx, steps)?,
             Op::CounterSpell => {
                 for o in self.defined_cards(&Defined::Targets, ctx, steps) {
                     if !self.card(o.id).rules.cant_be_countered {

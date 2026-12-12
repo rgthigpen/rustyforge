@@ -1,3 +1,4 @@
 /target/
 /parity-out/
 .DS_Store
+/.claude/

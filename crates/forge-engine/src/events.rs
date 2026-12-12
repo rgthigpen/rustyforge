@@ -108,6 +108,7 @@ impl Game {
         card.zone = to;
         card.timestamp = time;
         card.controller = owner;
+        card.rules = Arc::clone(&card.printed);
         card.now.power = card.rules.power;
         card.now.toughness = card.rules.toughness;
         card.now.kws = card.rules.kws;

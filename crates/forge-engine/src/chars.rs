@@ -38,6 +38,7 @@ impl Game {
         let ids = self.battlefield.clone();
         for &id in &ids {
             let c = self.card_mut(id);
+            c.rules = Arc::clone(&c.printed);
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();

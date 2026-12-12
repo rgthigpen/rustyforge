@@ -5,7 +5,7 @@ mod cast;
 mod chars;
 mod combat;
 pub mod decide;
-mod effects;
+pub mod effects;
 mod events;
 pub mod library;
 pub mod lower;
@@ -15,7 +15,7 @@ pub mod rules;
 pub mod state;
 mod turn;
 
-pub use decide::{Agent, Choice, Decision, Question};
+pub use decide::{Agent, Choice, Decision, ManaSource, Question};
 pub use library::Library;
 pub use state::{Game, PlayerId};
 pub use turn::{Outcome, Stop};

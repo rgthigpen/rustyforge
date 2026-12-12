@@ -3,7 +3,7 @@
 //! Every parameter has to be read by something here. One that is left over means the engine
 //! would ignore part of the card, so the card is rejected and the parameter named.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use forge_cards::ability::{Ability, AbilityKind, Replacement, SVar, StaticAbility};
@@ -26,7 +26,7 @@ use crate::rules::{
 
 /// Why a card cannot be used yet, as `kind detail`.
 pub type Missing = String;
-type Lowered<T> = Result<T, Missing>;
+pub(crate) type Lowered<T> = Result<T, Missing>;
 
 /// Finds the rules of a token script by name.
 pub type Tokens<'a> = &'a dyn Fn(&str) -> Lowered<Arc<CardRules>>;
@@ -74,25 +74,25 @@ fn is_cosmetic(key: &str) -> bool {
 }
 
 /// Parameters of one line, remembering which were read.
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     what: String,
     params: &'a Params,
     read: RefCell<Vec<&'a str>>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(what: impl Into<String>, params: &'a Params) -> Self {
+    pub(crate) fn new(what: impl Into<String>, params: &'a Params) -> Self {
         Self { what: what.into(), params, read: RefCell::default() }
     }
 
-    fn get(&self, key: &str) -> Option<&'a str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&'a str> {
         let (key, value) = self.params.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))?;
         self.read.borrow_mut().push(key);
         Some(value)
     }
 
     /// A yes or no. Anything else means something this does not know about.
-    fn flag(&self, key: &str) -> Lowered<bool> {
+    pub(crate) fn flag(&self, key: &str) -> Lowered<bool> {
         match self.get(key) {
             None => Ok(false),
             Some(v) if v.eq_ignore_ascii_case("True") => Ok(true),
@@ -101,15 +101,15 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn need(&self, key: &str) -> Lowered<&'a str> {
+    pub(crate) fn need(&self, key: &str) -> Lowered<&'a str> {
         self.get(key).ok_or_else(|| format!("param {} without {key}", self.what))
     }
 
-    fn bad(&self, key: &str, value: &str) -> Missing {
+    pub(crate) fn bad(&self, key: &str, value: &str) -> Missing {
         format!("value {} {key}$ {value}", self.what)
     }
 
-    fn finish(&self) -> Lowered<()> {
+    pub(crate) fn finish(&self) -> Lowered<()> {
         let read = self.read.borrow();
         match self.params.iter().find(|(k, _)| !read.contains(k) && !is_cosmetic(k)) {
             Some((key, _)) => Err(format!("param {} {key}", self.what)),
@@ -118,8 +118,39 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Whom or what an effect applies to. Forge reads the targets if there are any, and `Defined`
+/// otherwise. An effect with targets has to use one of these, or the card is rejected.
+pub(crate) struct Aim<'r, 'a> {
+    lower: Lower<'r>,
+    r: &'r Reader<'a>,
+    pub targets: bool,
+    used: Cell<bool>,
+}
+
+impl Aim<'_, '_> {
+    /// The targets, or `Defined$`, or else `default`.
+    pub fn who(&self, default: &str) -> Lowered<Defined> {
+        self.whose()?.map_or_else(|| self.lower.defined(default), Ok)
+    }
+
+    /// The targets or `Defined$`, if there are any.
+    pub fn whose(&self) -> Lowered<Option<Defined>> {
+        self.mark();
+        match (self.targets, self.r.get("Defined")) {
+            (true, None) => Ok(Some(Defined::Targets)),
+            (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
+            (false, d) => d.map(|d| self.lower.defined(d)).transpose(),
+        }
+    }
+
+    /// Says that the effect deals with its targets in its own way.
+    pub fn mark(&self) {
+        self.used.set(true);
+    }
+}
+
 #[derive(Clone, Copy)]
-struct Lower<'a> {
+pub(crate) struct Lower<'a> {
     face: &'a Face,
     types: &'a TypeLists,
     tokens: Tokens<'a>,
@@ -128,7 +159,7 @@ struct Lower<'a> {
 }
 
 impl<'a> Lower<'a> {
-    fn face(self) -> Result<CardRules, Vec<Missing>> {
+    pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
         let f = self.face;
         let mut missing = Vec::new();
         let mut rules = CardRules {
@@ -191,7 +222,7 @@ impl<'a> Lower<'a> {
     }
 
     /// CR 305.6: basic land types come with a mana ability.
-    fn basic_land_mana(self, rules: &mut CardRules) {
+    pub(crate) fn basic_land_mana(self, rules: &mut CardRules) {
         let lands = [
             ("Plains", Colors::WHITE),
             ("Island", Colors::BLUE),
@@ -212,7 +243,7 @@ impl<'a> Lower<'a> {
 
     /// A change to power or toughness. Whatever is calculated counts as at least zero, and only
     /// then gets its sign.
-    fn change(self, text: &str) -> Lowered<Amount> {
+    pub(crate) fn change(self, text: &str) -> Lowered<Amount> {
         let (minus, plain) = match text.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, text),
@@ -226,7 +257,7 @@ impl<'a> Lower<'a> {
         })
     }
 
-    fn amount(self, text: &str) -> Lowered<Amount> {
+    pub(crate) fn amount(self, text: &str) -> Lowered<Amount> {
         if let Some(rest) = text.strip_prefix('-') {
             return Ok(match self.amount(rest)? {
                 Amount::Fixed(n) => Amount::Fixed(-n),
@@ -252,7 +283,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn expr(self, e: &Expr) -> Lowered<Amount> {
+    pub(crate) fn expr(self, e: &Expr) -> Lowered<Amount> {
         let missing = || format!("count {}", e.head());
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
@@ -309,7 +340,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn math(self, op: &str) -> Lowered<MathOp> {
+    pub(crate) fn math(self, op: &str) -> Lowered<MathOp> {
         let (name, arg) = op.split_once('.').unwrap_or((op, ""));
         let arg = || self.amount(arg);
         Ok(match name {
@@ -328,7 +359,7 @@ impl<'a> Lower<'a> {
     }
 
     /// `GE3`, `EQX`, ...
-    fn compare(self, text: &str) -> Lowered<(Cmp, Amount)> {
+    pub(crate) fn compare(self, text: &str) -> Lowered<(Cmp, Amount)> {
         let bad = || format!("compare {text}");
         let cmp = match text.get(..2).ok_or_else(bad)? {
             "EQ" => Cmp::Eq,
@@ -342,7 +373,7 @@ impl<'a> Lower<'a> {
         Ok((cmp, self.amount(&text[2..])?))
     }
 
-    fn filter(self, text: &str) -> Lowered<Filter> {
+    pub(crate) fn filter(self, text: &str) -> Lowered<Filter> {
         let parsed = ScriptFilter::parse(text);
         if parsed.0.is_empty() {
             return Err("filter (empty)".to_owned());
@@ -350,7 +381,7 @@ impl<'a> Lower<'a> {
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
     }
 
-    fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
+    pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
             "Permanent" => Base::Permanent,
@@ -379,7 +410,7 @@ impl<'a> Lower<'a> {
         Ok(Alternative { negated: a.negated, base, props: props.collect::<Lowered<_>>()? })
     }
 
-    fn prop(self, name: &str) -> Lowered<(bool, Prop)> {
+    pub(crate) fn prop(self, name: &str) -> Lowered<(bool, Prop)> {
         let yes = |p| Ok((false, p));
         let no = |p| Ok((true, p));
         match name {
@@ -441,7 +472,7 @@ impl<'a> Lower<'a> {
         Err(format!("filter {}", name.split(' ').next().unwrap_or(name)))
     }
 
-    fn type_or_color(self, name: &str) -> Option<Prop> {
+    pub(crate) fn type_or_color(self, name: &str) -> Option<Prop> {
         if matches!(name, "White" | "Blue" | "Black" | "Red" | "Green") {
             return Colors::from_name(name).map(Prop::Color);
         }
@@ -454,12 +485,12 @@ impl<'a> Lower<'a> {
         self.types.contains(name).then(|| Prop::Sub(name.to_owned()))
     }
 
-    fn defined(self, text: &str) -> Lowered<Defined> {
+    pub(crate) fn defined(self, text: &str) -> Lowered<Defined> {
         self.defined_with(text, false)
     }
 
     /// `targets` says whether the effect has targets of its own.
-    fn defined_with(self, text: &str, targets: bool) -> Lowered<Defined> {
+    pub(crate) fn defined_with(self, text: &str, targets: bool) -> Lowered<Defined> {
         let controller = |d| Defined::ControllerOf(Box::new(d));
         let owner = |d| Defined::OwnerOf(Box::new(d));
         let now = |d| Defined::Now(Box::new(d));
@@ -508,7 +539,7 @@ impl<'a> Lower<'a> {
     // --- costs ---
 
     /// An `X` in a cost is chosen by the player unless the script says how to work it out.
-    fn check_x(self) -> Lowered<()> {
+    pub(crate) fn check_x(self) -> Lowered<()> {
         match self.face.svars.get("X") {
             None => Ok(()),
             Some(SVar::Expr(e)) if e.source == "Count" && e.body == "xPaid" && e.operators.is_empty() => Ok(()),
@@ -516,7 +547,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn cost(self, c: &ScriptCost) -> Lowered<Cost> {
+    pub(crate) fn cost(self, c: &ScriptCost) -> Lowered<Cost> {
         let mut out = Cost { mana: c.mana.clone().unwrap_or_default(), ..Cost::default() };
         if out.mana.symbols.contains(&ManaSymbol::X) {
             self.check_x()?;
@@ -560,19 +591,19 @@ impl<'a> Lower<'a> {
     // --- effects ---
 
     /// An ability line or SVar together with its sub-abilities.
-    fn effect(self, a: &Ability) -> Lowered<Arc<Effect>> {
+    pub(crate) fn effect(self, a: &Ability) -> Lowered<Arc<Effect>> {
         let r = Reader::new(a.api.name(), &a.params);
         self.effect_from(a, &r)
     }
 
-    fn sub(self, name: &str) -> Lowered<Arc<Effect>> {
+    pub(crate) fn sub(self, name: &str) -> Lowered<Arc<Effect>> {
         match self.face.svars.get(name) {
             Some(SVar::Ability(a)) if a.kind == AbilityKind::Sub => self.effect(a),
             _ => Err(format!("sub-ability {name}")),
         }
     }
 
-    fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
+    pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
         let target = match r.get("ValidTgts") {
             None => None,
@@ -621,29 +652,14 @@ impl<'a> Lower<'a> {
         Ok(effect)
     }
 
-    fn op(self, api: ApiType, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
-        // Forge reads the targets if there are any, and Defined otherwise
-        let aimed = std::cell::Cell::new(false);
-        let who = |default: &str| -> Lowered<Defined> {
-            aimed.set(true);
-            match (targets, r.get("Defined")) {
-                (true, None) => Ok(Defined::Targets),
-                (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", r.what)),
-                (false, d) => self.defined(d.unwrap_or(default)),
-            }
-        };
-        let whose = || -> Lowered<Option<Defined>> {
-            aimed.set(true);
-            match (targets, r.get("Defined")) {
-                (true, None) => Ok(Some(Defined::Targets)),
-                (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", r.what)),
-                (false, d) => d.map(|d| self.defined(d)).transpose(),
-            }
-        };
+    pub(crate) fn op(self, api: ApiType, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+        let aim = Aim { lower: self, r, targets, used: Cell::new(false) };
+        let who = |default: &str| aim.who(default);
+        let whose = || aim.whose();
         let amount = |key: &str, default: &str| self.amount(r.get(key).unwrap_or(default));
         let op = match api {
             ApiType::TargetOnly => {
-                aimed.set(true);
+                aim.mark();
                 Op::Nothing
             }
             ApiType::Cleanup => {
@@ -741,7 +757,7 @@ impl<'a> Lower<'a> {
                 }
             }
             ApiType::ChangeZone => {
-                aimed.set(true);
+                aim.mark();
                 self.change_zone(r, targets)?
             }
             ApiType::ChangeZoneAll => Op::MoveAll {
@@ -776,18 +792,11 @@ impl<'a> Lower<'a> {
                     rest_grave,
                 }
             }
-            ApiType::Fight => match (r.get("Defined"), targets) {
-                (Some(d), true) => {
-                    aimed.set(true);
-                    Op::Fight { a: self.defined(d)?, b: Defined::Targets }
-                }
-                _ => return Err("param Fight without Defined and target".to_owned()),
-            },
             ApiType::Counter => {
                 if !targets || r.get("TargetType").is_some_and(|t| t != "Spell") {
                     return Err("value Counter TargetType".to_owned());
                 }
-                aimed.set(true);
+                aim.mark();
                 Op::CounterSpell
             }
             ApiType::Charm => {
@@ -811,16 +820,16 @@ impl<'a> Lower<'a> {
                 }
                 Op::Mana(Produced { kinds, amount })
             }
-            _ => return Err(format!("effect {api}")),
+            _ => crate::effects::lower(self, api, r, &aim)?,
         };
         // targets that nothing looks at would make the card do something else
-        if targets && !aimed.get() {
+        if targets && !aim.used.get() {
             return Err(format!("param {} ValidTgts", r.what));
         }
         Ok(op)
     }
 
-    fn change_zone(self, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+    pub(crate) fn change_zone(self, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         let to = zone(r.need("Destination")?)?;
         let from = match r.need("Origin")? {
             "All" => vec![Zone::Library, Zone::Hand, Zone::Battlefield, Zone::Graveyard, Zone::Exile],
@@ -867,7 +876,7 @@ impl<'a> Lower<'a> {
     }
 
     /// `IsPresent`/`CheckSVar` style requirements, or their `Condition...` forms.
-    fn conditions(self, r: &Reader<'_>, prefix: &str) -> Lowered<Vec<Condition>> {
+    pub(crate) fn conditions(self, r: &Reader<'_>, prefix: &str) -> Lowered<Vec<Condition>> {
         let mut out = Vec::new();
         let names = match prefix {
             "" => ["IsPresent", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare"],
@@ -889,7 +898,7 @@ impl<'a> Lower<'a> {
 
     // --- abilities ---
 
-    fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
+    pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
         let effect = self.effect_from(a, &r)?;
@@ -949,7 +958,7 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    fn trigger(self, t: &forge_cards::ability::Trigger) -> Lowered<Trigger> {
+    pub(crate) fn trigger(self, t: &forge_cards::ability::Trigger) -> Lowered<Trigger> {
         use TriggerType as T;
         let cx = Self { trigger: Some(t.mode), ..self };
         let r = Reader::new(t.mode.name(), &t.params);
@@ -1020,7 +1029,7 @@ impl<'a> Lower<'a> {
         Ok(trigger)
     }
 
-    fn static_ability(self, s: &StaticAbility) -> Lowered<Static> {
+    pub(crate) fn static_ability(self, s: &StaticAbility) -> Lowered<Static> {
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let r = Reader::new(mode.name(), &s.params);
         r.get("Mode");
@@ -1089,7 +1098,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Only effects that change how the card itself enters.
-    fn replacement(self, rep: &Replacement, rules: &mut CardRules) -> Lowered<()> {
+    pub(crate) fn replacement(self, rep: &Replacement, rules: &mut CardRules) -> Lowered<()> {
         let r = Reader::new(rep.event.name(), &rep.params);
         r.get("Event");
         if r.get("ReplacementResult").is_some_and(|v| v != "Updated") {
@@ -1127,7 +1136,7 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    fn keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
+    pub(crate) fn keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
         let Some(keyword) = k.keyword else { return self.special_keyword(&k.raw, rules) };
         if k.details.is_empty()
             && let Some(flag) = evergreen(keyword.name())
@@ -1183,7 +1192,7 @@ impl<'a> Lower<'a> {
     }
 
     /// `K:` lines that are not keyword abilities.
-    fn special_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
+    pub(crate) fn special_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let mut fields = raw.split(':');
         match fields.next().unwrap_or_default() {
             "etbCounter" => {
@@ -1240,11 +1249,11 @@ impl Effect {
     }
 }
 
-fn simple(op: Op) -> Arc<Effect> {
+pub(crate) fn simple(op: Op) -> Arc<Effect> {
     Arc::new(Effect::new(op))
 }
 
-fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
+pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     Activated {
         cost,
         effect,
@@ -1259,15 +1268,15 @@ fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     }
 }
 
-fn alternative(base: Base) -> Alternative {
+pub(crate) fn alternative(base: Base) -> Alternative {
     Alternative { negated: false, base, props: Vec::new() }
 }
 
-fn mentions_self(f: &Filter) -> bool {
+pub(crate) fn mentions_self(f: &Filter) -> bool {
     f.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
 }
 
-fn player_prop(name: &str) -> Lowered<Prop> {
+pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
     match name {
         "You" => Ok(Prop::IsYou),
         "Opponent" | "Other" => Ok(Prop::IsOpponent),
@@ -1281,12 +1290,12 @@ fn list(text: &str) -> String {
     text.replace(';', ",")
 }
 
-fn evergreen(name: &str) -> Option<Kw> {
+pub(crate) fn evergreen(name: &str) -> Option<Kw> {
     Kw::ALL.iter().copied().find(|k| k.name().eq_ignore_ascii_case(name))
 }
 
 /// `Flying & First Strike`
-fn keywords(text: &str) -> Lowered<KwSet> {
+pub(crate) fn keywords(text: &str) -> Lowered<KwSet> {
     text.split(" & ").map(str::trim).filter(|k| !k.is_empty()).try_fold(KwSet::EMPTY, |set, name| {
         let flag = match name.strip_prefix("HIDDEN ").unwrap_or(name) {
             "Unblockable" => Some(Kw::Unblockable),
@@ -1300,7 +1309,7 @@ fn keywords(text: &str) -> Lowered<KwSet> {
     })
 }
 
-fn counter_kind(name: &str) -> Lowered<CounterKind> {
+pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
     Ok(match name {
         "P1P1" => CounterKind::P1P1,
         "M1M1" => CounterKind::M1M1,
@@ -1317,7 +1326,7 @@ fn counter_kind(name: &str) -> Lowered<CounterKind> {
     })
 }
 
-fn zone(name: &str) -> Lowered<Zone> {
+pub(crate) fn zone(name: &str) -> Lowered<Zone> {
     Ok(match name {
         "Library" => Zone::Library,
         "Hand" => Zone::Hand,
@@ -1328,7 +1337,7 @@ fn zone(name: &str) -> Lowered<Zone> {
     })
 }
 
-fn count_zone(body: &str) -> Option<(Zone, &str)> {
+pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {
     [
         ("Valid ", Zone::Battlefield),
         ("ValidGraveyard ", Zone::Graveyard),
@@ -1341,7 +1350,7 @@ fn count_zone(body: &str) -> Option<(Zone, &str)> {
 }
 
 /// `G`, `C`, `Any`, `Combo R G`, `Combo Any`
-fn mana_kinds(text: &str) -> Option<u8> {
+pub(crate) fn mana_kinds(text: &str) -> Option<u8> {
     let letter =
         |s: &str| Some(if s == "C" { COLORLESS_MANA } else { Colors::from_name(s).filter(|c| c.count() == 1)?.0 });
     match text.strip_prefix("Combo ") {

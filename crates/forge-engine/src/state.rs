@@ -38,6 +38,10 @@ pub struct Chars {
 
 #[derive(Clone, Debug)]
 pub struct Card {
+    /// What the card itself says, before anything changes it.
+    pub printed: Arc<CardRules>,
+    /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
+    /// starts over from `printed`, so a change has to be applied there.
     pub rules: Arc<CardRules>,
     pub owner: PlayerId,
     pub controller: PlayerId,
@@ -271,6 +275,7 @@ impl Game {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
         let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
         self.cards.push(Card {
+            printed: Arc::clone(&rules),
             rules,
             owner,
             controller: owner,

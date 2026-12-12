@@ -3,7 +3,7 @@
 use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
-use crate::decide::{Agent, Choice, Question};
+use crate::decide::{Agent, Choice, ManaSource, Question};
 use crate::rules::{Cost, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
@@ -98,7 +98,7 @@ impl Game {
         p: PlayerId,
         exclude: &[CardId],
         allow_sacrifice: bool,
-        only: Option<&[(CardId, usize)]>,
+        only: Option<&[ManaSource]>,
     ) -> Option<Plan> {
         let (generic, mut needs) = needs(mana, x);
         let pool = self.player(p).pool;
@@ -108,9 +108,12 @@ impl Game {
         let mut sources = self.mana_sources(p, exclude, allow_sacrifice);
         if let Some(only) = only {
             sources.retain_mut(|s| {
-                let Some((_, kind)) = only.iter().find(|(id, _)| *id == s.card) else { return false };
-                s.options.retain(|o| o.kinds & (1 << kind) != 0);
-                s.options.iter_mut().for_each(|o| o.kinds = 1 << kind);
+                let Some(wanted) = only.iter().find(|o| o.card == s.card) else { return false };
+                let abilities = &self.card(s.card).rules.activated;
+                s.options.retain(|o| {
+                    o.kinds & (1 << wanted.kind) != 0 && abilities[o.ability].cost.sacrifice_source == wanted.sacrificed
+                });
+                s.options.iter_mut().for_each(|o| o.kinds = 1 << wanted.kind);
                 !s.options.is_empty()
             });
         }

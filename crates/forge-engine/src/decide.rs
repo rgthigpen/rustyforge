@@ -140,9 +140,8 @@ pub trait Agent {
     /// Something this player controls went on top of the stack.
     fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
 
-    /// Permanents to tap for the mana this player is about to pay and which kind of mana each
-    /// makes (0 to 4 for WUBRG, 5 for colorless), or `None` to leave it to the engine.
-    fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<(CardId, usize)>> {
+    /// What to tap for the mana this player is about to pay, or `None` to leave it to the engine.
+    fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<ManaSource>> {
         None
     }
 
@@ -156,4 +155,14 @@ pub trait Agent {
     fn shuffled(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<CardId>> {
         None
     }
+}
+
+/// A permanent to tap for mana, and which of its abilities to use for that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManaSource {
+    pub card: CardId,
+    /// 0 to 4 for WUBRG, 5 for colorless.
+    pub kind: usize,
+    /// Whether the ability sacrifices the permanent.
+    pub sacrificed: bool,
 }

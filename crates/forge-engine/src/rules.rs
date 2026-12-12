@@ -9,6 +9,8 @@ use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
+use crate::effects::Act;
+
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
         /// Keywords that are only a yes or no.
@@ -467,10 +469,6 @@ pub enum Op {
         rest_random: bool,
         rest_grave: bool,
     },
-    Fight {
-        a: Defined,
-        b: Defined,
-    },
     CounterSpell,
     Charm {
         modes: Vec<(Arc<Effect>, String)>,
@@ -481,6 +479,15 @@ pub enum Op {
     AttachSource,
     Mana(Produced),
     ForgetRemembered,
+    /// An effect from one of the files in `effects/`.
+    Act(Arc<dyn Act>),
+}
+
+/// Only the same one; nothing needs to compare what is inside.
+impl PartialEq for dyn Act {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self, other)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -658,11 +665,11 @@ impl Effect {
             | Op::Destroy { .. }
             | Op::Sacrifice { .. }
             | Op::Tap { .. }
-            | Op::Fight { .. }
             | Op::CounterSpell => true,
             Op::Pump { power, toughness, kws, .. } => {
                 negative(power) || negative(toughness) || kws.has(Kw::CantBlock) || kws.has(Kw::CantAttack)
             }
+            Op::Act(act) => act.is_harmful(),
             Op::PutCounters { kind, .. } => *kind == CounterKind::M1M1,
             Op::Move { from, yours, .. } => from.contains(&Zone::Battlefield) && yours.is_none(),
             _ => false,

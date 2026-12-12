@@ -1,5 +1,6 @@
 //! Commands that play games.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
@@ -95,13 +96,26 @@ fn playable(library: &Library) -> (Deck, Deck) {
 }
 
 /// Writes the decks `tools/lockstep.sh` gives to Java, as `GAME-PLAYER.dck`.
-pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64) -> io::Result<ExitCode> {
+/// `known` is a file made by `playable --names` before some change. With it, half of each deck is cards
+/// that have become playable since.
+pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64, known: Option<&str>) -> io::Result<ExitCode> {
     let (pool, basics) = playable(&Library::load(res)?);
+    let focus: Deck = match known {
+        None => Vec::new(),
+        Some(file) => {
+            let names = std::fs::read_to_string(file)?;
+            let names: HashSet<&str> = names.lines().collect();
+            pool.iter().filter(|c| !names.contains(c.name.as_str())).cloned().collect()
+        }
+    };
+    if known.is_some() {
+        println!("{} cards are new", focus.len());
+    }
     std::fs::create_dir_all(dir)?;
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..2 {
-            let deck = random_deck(&pool, &basics, &mut rng);
+            let deck = random_deck(&pool, &focus, &basics, &mut rng);
             let lines: String = deck.iter().map(|c| format!("1 {}\n", c.name)).collect();
             std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), format!("[Main]\n{lines}"))?;
         }
@@ -170,7 +184,7 @@ fn one_stress_game(
 ) -> (i64, Result<Outcome, String>) {
     let run = || {
         let mut rng = JavaRandom::new(seed);
-        let decks = (0..2).map(|i| (format!("Player {}", i + 1), random_deck(pool, basics, &mut rng))).collect();
+        let decks = (0..2).map(|i| (format!("Player {}", i + 1), random_deck(pool, &[], basics, &mut rng))).collect();
         let mut game = Game::new(decks, seed, show);
         // random play reaches odd states, simple play reaches long games
         let mut agents: [Box<dyn Agent>; 2] = match seed.rem_euclid(3) {
@@ -192,20 +206,47 @@ fn one_stress_game(
     (seed, result)
 }
 
-/// Two colours, 24 lands and 36 spells that they can pay for.
-fn random_deck(pool: &[Arc<CardRules>], basics: &[Arc<CardRules>], rng: &mut JavaRandom) -> Deck {
-    let first = rng.below(5);
-    let second = (first + 1 + rng.below(4)) % 5;
-    let colors = Colors(1 << first | 1 << second);
-    let mut deck: Deck = (0..24).map(|i| Arc::clone(&basics[if i % 2 == 0 { first } else { second }])).collect();
-    while deck.len() < 60 {
-        let card = &pool[rng.below(pool.len())];
-        let castable = card.mana_cost.as_ref().is_some_and(|m| m.colors().0 & !colors.0 == 0);
-        if castable && !card.is(CoreType::Land) {
-            deck.push(Arc::clone(card));
+/// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
+/// With a `focus`, its cards decide the colours and half of the deck comes from them.
+fn random_deck(
+    pool: &[Arc<CardRules>],
+    focus: &[Arc<CardRules>],
+    basics: &[Arc<CardRules>],
+    rng: &mut JavaRandom,
+) -> Deck {
+    let wanted = if focus.is_empty() { Colors::NONE } else { identity(&focus[rng.below(focus.len())]) };
+    let mut colors: Vec<usize> = (0..5).filter(|c| wanted.0 & (1 << c) != 0).collect();
+    while colors.len() < 2 {
+        let c = rng.below(5);
+        if !colors.contains(&c) {
+            colors.push(c);
         }
     }
+    let allowed = Colors(colors.iter().fold(0, |all, c| all | 1 << c));
+    let fits = |c: &Arc<CardRules>| c.is(CoreType::Land) || c.mana_cost.is_some() && identity(c).0 & !allowed.0 == 0;
+    let focus: Deck = focus.iter().filter(|c| fits(c)).cloned().collect();
+    let (mut lands, mut spells) = (Deck::new(), Deck::new());
+    // few cards fit some colours, so stop looking at some point
+    for tries in 0..100_000 {
+        let from = if !focus.is_empty() && tries % 2 == 0 { &focus } else { pool };
+        let card = &from[rng.below(from.len())];
+        let (list, most) = if card.is(CoreType::Land) { (&mut lands, 4) } else { (&mut spells, 36) };
+        if list.len() < most && fits(card) && !basics.iter().any(|b| b.name == card.name) {
+            list.push(Arc::clone(card));
+        }
+        if spells.len() == 36 {
+            break;
+        }
+    }
+    let mut deck = spells;
+    let basic = 60 - deck.len() - lands.len();
+    deck.extend(lands);
+    deck.extend((0..basic).map(|i| Arc::clone(&basics[colors[i % colors.len()]])));
     deck
+}
+
+fn identity(card: &CardRules) -> Colors {
+    card.mana_cost.as_ref().map_or(Colors::NONE, |m| m.colors())
 }
 
 /// The other player, in a two-player game.

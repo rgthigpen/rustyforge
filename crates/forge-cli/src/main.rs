@@ -29,8 +29,12 @@ Usage: forge [--res DIR] COMMAND
   show NAME       print one card as the engine sees it
   coverage [-v]   count the building blocks cards need (-v lists them all)
   playable [-v]   count the cards the engine can play and what the others need
-  decks DIR N [SEED]        write random decks of playable cards for N games
-  lockstep DIR [-v]         replay games recorded from Java and compare every state
+  playable --names          list the cards the engine can play
+  playable --for REASON     list the cards that wait for something, and what else they need
+  decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
+                            half of each deck is then cards that were not on it
+  lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
+                            says how many of the cards that are not on that list were used
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
@@ -59,6 +63,14 @@ fn main() -> ExitCode {
             coverage::print(&db, verbose);
             ExitCode::SUCCESS
         }),
+        ["playable", "--names"] => Library::load(&res).map(|library| {
+            playable::names(&library);
+            ExitCode::SUCCESS
+        }),
+        ["playable", "--for", ref reason @ ..] if !reason.is_empty() => Library::load(&res).map(|library| {
+            playable::waiting(&library, &reason.join(" "));
+            ExitCode::SUCCESS
+        }),
         ["playable"] => Library::load(&res).map(|library| {
             playable::print(&library, verbose);
             ExitCode::SUCCESS
@@ -70,10 +82,10 @@ fn main() -> ExitCode {
         ["stress", ref rest @ ..] if rest.len() <= 2 => {
             games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), verbose)
         }
-        ["decks", dir, n, ref rest @ ..] if rest.len() <= 1 => {
-            games::write_decks(&res, dir, number(&[n], 0, None), number(rest, 0, Some(1)))
+        ["decks", dir, n, ref rest @ ..] if rest.len() <= 2 => {
+            games::write_decks(&res, dir, number(&[n], 0, None), number(rest, 0, Some(1)), rest.get(1).copied())
         }
-        ["lockstep", dir] => lockstep::run(&res, dir, verbose),
+        ["lockstep", dir, ref rest @ ..] if rest.len() <= 1 => lockstep::run(&res, dir, rest.first().copied(), verbose),
         ["dump"] => dump_all(&res),
         _ => {
             eprintln!("{USAGE}");

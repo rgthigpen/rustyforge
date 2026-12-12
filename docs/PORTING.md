@@ -1,0 +1,78 @@
+# Adding cards
+
+How to make more cards playable, alone or with several people working side by side.
+
+## Java decides
+
+Never work out from the rules of Magic, from card text or from memory what a card does. Read what
+Forge's Java does and do the same, including the order in which things happen and what is asked of
+whom. If Java looks wrong, copy it anyway and say so in your report.
+
+Where to look, under `forge-game/src/main/java/forge/game`:
+
+| For | Read |
+|---|---|
+| an effect (`DB$ Surveil`) | `ability/effects/SurveilEffect.java`; the map is in `ability/ApiType.java` |
+| parameters all effects share | `ability/SpellAbilityEffect.java`, `ability/AbilityUtils.java` |
+| `Count$...`, `Defined$ ...` | `ability/AbilityUtils.java`, `card/CardFactoryUtil.java`, `player/PlayerProperty.java` |
+| filters (`Creature.YouCtrl`) | `card/CardProperty.java`, `ForgeScript.java` |
+| triggers, replacements, statics | `trigger/`, `replacement/`, `staticability/` |
+| keywords | `keyword/`, `card/CardFactoryUtil.java` (most become ordinary triggers and abilities) |
+| costs and mana | `cost/`, `mana/`, `spellability/` |
+| moving cards, state-based actions | `GameAction.java` |
+| turns, combat | `phase/PhaseHandler.java`, `combat/` |
+
+## Nothing is ignored
+
+`lower.rs` refuses a card if any parameter was not read, or a value is not understood. Keep it that
+way. Only read a parameter once the engine does what it says. If some values work and others do not,
+return an error that names the value. A card that is refused is fine; one that is played wrong is not.
+Parameters only Forge's AI or its UI uses belong in `is_cosmetic`, after checking in Java that nothing
+else reads them.
+
+## Where code goes
+
+- A new effect gets its own file in `crates/forge-engine/src/effects/`, with its data, how it is read
+  and what it does. `fight.rs` is the model. Related effects share a file. Add one line to
+  `FAMILIES` in `effects/mod.rs`.
+- Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
+- Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
+- If a group of keywords or statics needs more than a few lines, give it a file too.
+- `Card::rules` is what a card is now; `Card::printed` is what it says. Anything that changes types,
+  colours or abilities has to be applied in `Game::refresh`, which starts over from `printed`.
+- Game state is plain cloneable data. Every decision of a player is a pick from a list.
+
+Others are changing the same files, so add to lists rather than reordering them, and leave code that
+you do not need to change alone.
+
+## The loop
+
+Set these once. `FORGE` is the checkout, which nobody may change.
+
+```
+export FORGE_RES=$FORGE/forge-gui/res
+target/release/forge playable --names > target/known.txt     # before you start
+```
+
+1. `forge playable -v` counts what is missing. `forge playable --for 'effect Surveil'` lists the cards
+   that wait for it and what else they need. Take what unlocks the most first.
+2. Read the Java, look at how real scripts use it (`grep` in `$FORGE_RES/cardsfolder`), then port it.
+3. Record new games in which half of each deck is your new cards, with a seed nobody used before:
+   `tools/lockstep.sh $FORGE $FORGE_JAR 300 SEED target/known.txt`
+   Only one recording runs at a time on a machine, so this can wait a while.
+4. Each difference is a bug here until the Java source shows otherwise. Find the reason in Java; do
+   not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
+   write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
+   breaking Forge's own rules, shown in the Java source. Never use it to hide a difference.
+5. The last lines say how many new cards were used in games that match. Cards that never came up are
+   untested. Record more games with new seeds until new games show nothing new, and say what is left.
+   Forge's AI never plays some cards; write a test in `crates/forge-engine/tests/rules.rs` for
+   mechanics it avoids, with the outcome taken from the Java code.
+
+## Done
+
+- Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.
+- `tools/check.sh RECORDINGS` passes, where `RECORDINGS` are games that matched before.
+- New games recorded after the merge show no difference you have not explained.
+- Commit with explicit paths, never `git add -A`, `git add .` or `git commit -a`. Look at
+  `git status --short` first.

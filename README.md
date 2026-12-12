@@ -48,13 +48,14 @@ Decks use Forge's `.dck` format.
 ```
 cargo test                                         # includes rules situations with known outcomes
 cargo run --profile checked -- stress 10000        # random decks, checking the state all the time
+tools/check.sh                                     # everything, before a change is done
 ```
 
 Two tools compare with Forge itself. Both need JDK 17 or later and any
 `forge-gui-desktop-*-jar-with-dependencies.jar`, which only supplies libraries. Neither touches the
 Forge checkout or a Forge profile.
 
-- `tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED]` lets Forge's AI play random decks of
+- `tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]` lets Forge's AI play random decks of
   playable cards and replays the games here. Life, zones, library order, permanents, the stack and
   combat have to be equal each time a player gets priority. Where they differ, this engine is wrong.
 - `tools/parity.sh FORGE_CHECKOUT FORGE_JAR` compares how both read every card script.
@@ -64,6 +65,8 @@ After updating the Forge checkout, refresh the list of effects, triggers and key
 ```
 tools/gen_enums.py ../forge > crates/forge-cards/src/generated.rs && cargo fmt
 ```
+
+[docs/PORTING.md](docs/PORTING.md) explains how to add cards.
 
 ## Layout
 
