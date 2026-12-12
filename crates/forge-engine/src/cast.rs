@@ -245,7 +245,7 @@ impl Game {
                 if !self.is_current(o) || self.card(o.id).zone != spec.zone {
                     return false;
                 }
-                let card = self.snap(o.id);
+                let card = self.sized_snap(o.id);
                 if card.zone == Zone::Stack && o == ctx.source.obj {
                     return false;
                 }

@@ -55,7 +55,7 @@ impl Game {
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for (old, new) in before.iter().zip(&moved) {
             // what left is judged by how it was, everything else by how it is
-            let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.snap(new.id) };
+            let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.sized_snap(new.id) };
             let cause = Cause {
                 card: Some(Arc::clone(&card)),
                 moved: Some(*new),
@@ -251,7 +251,7 @@ impl Game {
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
-        let card = self.snap(id);
+        let card = self.sized_snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(&Happened::Cast { card: &card, player }, &cause);
     }

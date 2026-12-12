@@ -413,11 +413,44 @@ impl Game {
 
     // --- references ---
 
+    /// Java keeps the same object when a card moves to the battlefield, so a target that was put
+    /// there is still the target.
+    fn follow(&self, t: Target) -> Target {
+        match t {
+            Target::Card(o) if !self.is_current(o) => {
+                let card = self.card(o.id);
+                let arrived = card.zone == Zone::Battlefield && card.last.as_ref().is_some_and(|l| l.obj == o);
+                Target::Card(if arrived { self.obj(o.id) } else { o })
+            }
+            t => t,
+        }
+    }
+
+    /// Power and toughness that a card works out for itself count wherever it is.
+    pub(crate) fn own_size(&self, snap: &Arc<Snap>) -> Option<(i32, i32)> {
+        let mut size = None;
+        for s in &snap.rules.statics {
+            if let Static::Continuous { affected: Affected::Source, modifiers: m, conditions } = &**s
+                && conditions.is_empty()
+                && (m.set_power.is_some() || m.set_toughness.is_some())
+            {
+                let ctx = self.ctx_of(Arc::clone(snap));
+                let eval = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| self.amount(a, &ctx, &[]));
+                size = Some((eval(&m.set_power, snap.now.power), eval(&m.set_toughness, snap.now.toughness)));
+            }
+        }
+        size
+    }
+
     pub(crate) fn defined(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
         let cause = ctx.cause.as_deref();
         let players = |list: Vec<PlayerId>| list.into_iter().map(Target::Player).collect();
-        let targeted = |steps: &[Step]| {
-            steps.iter().rev().find(|s| s.effect.target.is_some()).map_or_else(Vec::new, |s| s.targets.clone())
+        let targeted = |steps: &[Step]| -> Vec<Target> {
+            steps
+                .iter()
+                .rev()
+                .find(|s| s.effect.target.is_some())
+                .map_or_else(Vec::new, |s| s.targets.iter().map(|t| self.follow(*t)).collect())
         };
         let snap = |t: &Target| match t {
             Target::Card(o) => self.known(*o),
@@ -440,7 +473,7 @@ impl Game {
             Defined::Opponents => players(self.opponents(ctx.you)),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
-            Defined::AllTargets => ctx.targets.clone(),
+            Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };

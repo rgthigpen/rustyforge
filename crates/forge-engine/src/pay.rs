@@ -255,6 +255,9 @@ impl Game {
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
             self.discard(&cards);
         }
+        if cost.sacrifice_source {
+            self.sacrifice(&[id]);
+        }
         if let Some((n, _)) = &cost.sacrifice {
             let choices = choose(self.sacrificable(cost, p, ctx));
             if choices.len() < *n {
@@ -262,9 +265,6 @@ impl Game {
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
             self.sacrifice(&cards);
-        }
-        if cost.sacrifice_source {
-            self.sacrifice(&[id]);
         }
         if cost.exile_from_grave {
             self.move_cards(&[id], Zone::Exile);

@@ -396,6 +396,17 @@ impl Game {
         })
     }
 
+    /// Like [`Game::snap`], also working out the size of a card that sets its own, which counts in
+    /// every zone. Counting cards uses plain snapshots, or such cards would count each other forever.
+    pub(crate) fn sized_snap(&self, id: CardId) -> Arc<Snap> {
+        let snap = self.snap(id);
+        let size = if snap.zone == Zone::Battlefield { None } else { self.own_size(&snap) };
+        let Some((power, toughness)) = size else { return snap };
+        let mut sized = Snap::clone(&snap);
+        (sized.now.power, sized.now.toughness) = (power, toughness);
+        Arc::new(sized)
+    }
+
     /// The object now, or as it last was if it has moved since.
     pub fn known(&self, o: Obj) -> Option<Arc<Snap>> {
         if self.is_current(o) {
