@@ -1,0 +1,91 @@
+//! Loads every script in a folder.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, io, thread};
+
+use crate::compile::{Card, compile};
+use crate::script::{Diagnostic, RawCard, RawFace};
+use crate::types::TypeLists;
+
+/// A loaded script with everything that was wrong with it.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    /// Relative to the folder that was loaded.
+    pub path: PathBuf,
+    pub raw: RawCard,
+    pub card: Card,
+    pub problems: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CardDb {
+    /// Sorted by path.
+    pub entries: Vec<Entry>,
+    by_name: HashMap<String, usize>,
+}
+
+impl CardDb {
+    /// Loads `folder` (`cardsfolder` or `tokenscripts`) using the type lists in `res`.
+    pub fn load(res: &Path, folder: &str) -> io::Result<Self> {
+        let types = TypeLists::parse(&fs::read_to_string(res.join("lists/TypeLists.txt"))?);
+        let root = res.join(folder);
+        let mut paths = Vec::new();
+        collect(&root, &mut paths)?;
+        paths.sort();
+
+        let raws = parallel(&paths, |path| {
+            let text = fs::read_to_string(path)?;
+            Ok::<_, io::Error>(RawCard::parse(&text))
+        });
+        let raws = raws.into_iter().collect::<io::Result<Vec<_>>>()?;
+
+        let mut fronts: HashMap<&str, &RawFace> = HashMap::new();
+        for face in raws.iter().filter_map(|(raw, _)| raw.raw_face(0)) {
+            fronts.entry(&face.name).or_insert(face);
+        }
+        let compiled = parallel(&raws, |(raw, _)| compile(raw, &types, |name| fronts.get(name).map(|f| (*f).clone())));
+
+        let mut db = Self::default();
+        for ((path, (raw, mut problems)), (card, more)) in paths.iter().zip(raws).zip(compiled) {
+            problems.extend(more);
+            let index = db.entries.len();
+            let faces = card.faces.iter().map(|(_, f)| f.name.clone());
+            for name in std::iter::once(card.name()).chain(faces) {
+                db.by_name.entry(name.to_lowercase()).or_insert(index);
+            }
+            let path = path.strip_prefix(&root).unwrap_or(path).to_owned();
+            db.entries.push(Entry { path, raw, card, problems });
+        }
+        Ok(db)
+    }
+
+    /// Finds a card by full name or by the name of any face, ignoring case.
+    pub fn get(&self, name: &str) -> Option<&Entry> {
+        self.by_name.get(&name.to_lowercase()).map(|i| &self.entries[*i])
+    }
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect(&path, out)?;
+        } else if path.extension().is_some_and(|e| e == "txt") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Maps over `items` on every core, keeping their order.
+fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = thread::available_parallelism().map_or(1, Into::into);
+    let size = items.len().div_ceil(threads).max(1);
+    thread::scope(|scope| {
+        let f = &f;
+        let jobs: Vec<_> =
+            items.chunks(size).map(|c| scope.spawn(move || c.iter().map(f).collect::<Vec<_>>())).collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}

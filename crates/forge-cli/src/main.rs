@@ -1,0 +1,133 @@
+//! Command-line tools for the card scripts.
+
+mod coverage;
+mod dump;
+
+use std::collections::BTreeMap;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+use forge_cards::ability::SVar;
+use forge_cards::db::CardDb;
+use forge_cards::script::Code;
+
+const USAGE: &str = "\
+Usage: forge [--res DIR] COMMAND
+
+  check [-v]      load every card and token script and count problems (-v lists them)
+  show NAME       print one card as the engine sees it
+  coverage [-v]   count the building blocks cards need (-v lists them all)
+  dump            write every parsed value as text, for tools/parity.sh
+
+DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
+
+const FOLDERS: [&str; 2] = ["cardsfolder", "tokenscripts"];
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut res = std::env::var_os("FORGE_RES").map_or_else(|| PathBuf::from("../forge/forge-gui/res"), PathBuf::from);
+    if let Some(i) = args.iter().position(|a| a == "--res") {
+        if i + 1 >= args.len() {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+        res = PathBuf::from(args.remove(i + 1));
+        args.remove(i);
+    }
+    let verbose = args.iter().any(|a| a == "-v");
+    args.retain(|a| a != "-v");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+
+    let result = match args[..] {
+        ["check"] => check(&res, verbose),
+        ["show", ref name @ ..] if !name.is_empty() => show(&res, &name.join(" ")),
+        ["coverage"] => CardDb::load(&res, "cardsfolder").map(|db| {
+            coverage::print(&db, verbose);
+            ExitCode::SUCCESS
+        }),
+        ["dump"] => dump_all(&res),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    result.unwrap_or_else(|e| {
+        if e.kind() == io::ErrorKind::BrokenPipe {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("{}: {e}", res.display());
+        ExitCode::FAILURE
+    })
+}
+
+fn dump_all(res: &Path) -> io::Result<ExitCode> {
+    let mut out = BufWriter::new(io::stdout().lock());
+    for folder in FOLDERS {
+        dump::write(folder, &CardDb::load(res, folder)?, &mut out)?;
+    }
+    out.flush()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn check(res: &Path, verbose: bool) -> io::Result<ExitCode> {
+    let mut clean = true;
+    for folder in FOLDERS {
+        let start = Instant::now();
+        let db = CardDb::load(res, folder)?;
+        let elapsed = start.elapsed();
+        let bad = db.entries.iter().filter(|e| !e.problems.is_empty()).count();
+        println!(
+            "{folder}: {} scripts in {} ms, {} without problems, {bad} with",
+            db.entries.len(),
+            elapsed.as_millis(),
+            db.entries.len() - bad,
+        );
+        let mut codes: BTreeMap<Code, usize> = BTreeMap::new();
+        for entry in &db.entries {
+            for p in &entry.problems {
+                *codes.entry(p.code).or_default() += 1;
+                if verbose {
+                    println!("  {}:{}: {:?}: {}", entry.path.display(), p.line, p.code, p.detail);
+                }
+            }
+        }
+        for (code, n) in codes {
+            println!("  {n:>6} {code:?}");
+        }
+        clean &= bad == 0;
+    }
+    Ok(if clean { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn show(res: &Path, name: &str) -> io::Result<ExitCode> {
+    let db = CardDb::load(res, "cardsfolder")?;
+    let Some(entry) = db.get(name) else {
+        eprintln!("No card named {name:?}");
+        return Ok(ExitCode::FAILURE);
+    };
+    println!("{} ({}, {:?})", entry.card.name(), entry.path.display(), entry.card.layout);
+    for (_, f) in &entry.card.faces {
+        let cost = f.mana_cost.as_ref().map_or_else(String::new, ToString::to_string);
+        println!("\n{}  {cost}\n{}", f.name, f.types);
+        if let (Some(p), Some(t)) = (&f.power, &f.toughness) {
+            println!("{}/{}", p.text, t.text);
+        }
+        f.keywords.iter().for_each(|k| println!("  keyword {:?} {:?}", k.keyword, k.args));
+        f.abilities.iter().for_each(|a| println!("  ability {a:#?}"));
+        f.triggers.iter().for_each(|t| println!("  trigger {t:#?}"));
+        f.statics.iter().for_each(|s| println!("  static {s:#?}"));
+        f.replacements.iter().for_each(|r| println!("  replacement {r:#?}"));
+        for (name, svar) in f.svars.iter() {
+            match svar {
+                SVar::Number(_) | SVar::Expr(_) | SVar::Text(_) => println!("  svar {name} = {svar:?}"),
+                _ => println!("  svar {name} = {svar:#?}"),
+            }
+        }
+    }
+    for p in &entry.problems {
+        println!("problem on line {}: {:?}: {}", p.line, p.code, p.detail);
+    }
+    Ok(ExitCode::SUCCESS)
+}
