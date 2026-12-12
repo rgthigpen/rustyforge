@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/forge-cards", "crates/forge-cli"]
+members = ["crates/forge-cards", "crates/forge-engine", "crates/forge-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,3 +13,8 @@ unsafe_code = "forbid"
 
 [profile.release]
 debug = "line-tables-only"
+
+[profile.checked]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

@@ -1,28 +1,35 @@
 //! Type lines.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::{CoreType, Supertype};
 
-/// Subtype names, needed because some contain spaces.
+/// Every subtype name.
 #[derive(Clone, Debug, Default)]
 pub struct TypeLists {
+    all: HashSet<String>,
+    /// Those that contain a space, which need care when splitting a type line.
     multiword: Vec<String>,
 }
 
 impl TypeLists {
     /// Reads `res/lists/TypeLists.txt`.
     pub fn parse(text: &str) -> Self {
-        let mut multiword: Vec<String> = text
+        let all: HashSet<String> = text
             .lines()
             .map(crate::text::trim)
             .filter(|l| !l.is_empty() && !l.starts_with(['#', '[']))
             .map(|l| l.split(':').next().unwrap_or(l).to_owned())
-            .filter(|l| l.contains(' '))
             .collect();
+        let mut multiword: Vec<String> = all.iter().filter(|l| l.contains(' ')).cloned().collect();
         // longest first, so a name never hides a longer one that starts with it
         multiword.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        Self { multiword }
+        Self { all, multiword }
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.all.contains(name)
     }
 }
 

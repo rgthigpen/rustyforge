@@ -1,0 +1,508 @@
+//! Situations with a known correct outcome under the Comprehensive Rules.
+
+mod common;
+
+use common::{ME, Position, YOU, rules};
+use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::{Outcome, PlayerId};
+
+const LANDS: &[&str] = &["Mountain", "Mountain", "Forest", "Forest", "Plains", "Island", "Swamp", "Swamp"];
+
+fn with_lands() -> Position {
+    let mut p = Position::new();
+    p.field(ME, LANDS);
+    p.field(YOU, LANDS);
+    p
+}
+
+// --- the stack ---
+
+#[test]
+fn a_response_resolves_first() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Giant Growth"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Giant Growth", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_spell_without_legal_targets_does_nothing() {
+    let mut p = with_lands();
+    let (bear, murder) = (p.field(YOU, &["Grizzly Bears"])[0], p.hand(ME, &["Shock", "Murder"])[1]);
+    // Shock kills the target in response to Murder
+    p.moves(ME, &["cast Murder", "Grizzly Bears", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(murder)), (Zone::Graveyard, Zone::Graveyard));
+    assert!(p.log().contains("Murder has no legal target left"), "{}", p.log());
+}
+
+#[test]
+fn an_ability_outlives_its_source() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "cast Shock", "Prodigal Sorcerer"]);
+    p.run(1);
+    assert!(!p.board(ME).contains(&"Prodigal Sorcerer"));
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+}
+
+#[test]
+fn counterspell_stops_a_creature() {
+    let mut p = with_lands();
+    p.field(YOU, &["Island"]);
+    let bear = p.hand(ME, &["Grizzly Bears"])[0];
+    p.hand(YOU, &["Counterspell"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.moves(YOU, &["cast Counterspell", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Graveyard);
+}
+
+#[test]
+fn mana_leak_can_be_paid_for() {
+    for (answer, zone) in [("yes", Zone::Battlefield), ("no", Zone::Graveyard)] {
+        let mut p = with_lands();
+        let bear = p.hand(ME, &["Grizzly Bears"])[0];
+        p.hand(YOU, &["Mana Leak"]);
+        p.moves(ME, &["cast Grizzly Bears", answer]);
+        p.moves(YOU, &["cast Mana Leak", "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.zone(bear), zone, "{answer}\n{}", p.log());
+    }
+}
+
+// --- combat ---
+
+/// Fights one attacker against some blockers and returns what is left on each side.
+fn fight(attacker: &str, blockers: &[&str]) -> (Position, bool, usize) {
+    let mut p = Position::new();
+    let a = p.field(ME, &[attacker])[0];
+    let b = p.field(YOU, blockers);
+    p.moves(ME, &[&format!("attack {attacker}")]);
+    for name in blockers {
+        p.moves(YOU, &[&format!("{name} blocks {attacker}")]);
+    }
+    p.run(1);
+    let alive = b.iter().filter(|id| p.zone(**id) == Zone::Battlefield).count();
+    let attacker_lives = p.zone(a) == Zone::Battlefield;
+    (p, attacker_lives, alive)
+}
+
+#[test]
+fn equal_creatures_trade() {
+    let (p, attacker, blockers) = fight("Grizzly Bears", &["Grizzly Bears"]);
+    assert_eq!((attacker, blockers, p.life(YOU)), (false, 0, 20));
+}
+
+#[test]
+fn first_strike_kills_before_being_hit() {
+    let (_, attacker, blockers) = fight("Youthful Knight", &["Grizzly Bears"]);
+    assert_eq!((attacker, blockers), (true, 0));
+}
+
+#[test]
+fn double_strike_hits_twice() {
+    let mut p = Position::new();
+    p.field(ME, &["Fencing Ace"]);
+    p.moves(ME, &["attack Fencing Ace"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18);
+}
+
+#[test]
+fn deathtouch_kills_anything() {
+    let (_, attacker, blockers) = fight("Typhoid Rats", &["Craw Wurm"]);
+    assert_eq!((attacker, blockers), (false, 0));
+}
+
+#[test]
+fn trample_sends_the_rest_through() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Rancor"]);
+    p.moves(ME, &["cast Rancor", "Craw Wurm", "attack Craw Wurm"]);
+    p.moves(YOU, &["Grizzly Bears blocks Craw Wurm"]);
+    p.run(1);
+    // 6 power and 2 from Rancor, less 2 to kill the Bears
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}
+
+#[test]
+fn vigilance_does_not_tap() {
+    let mut p = Position::new();
+    let angel = p.field(ME, &["Serra Angel"])[0];
+    p.moves(ME, &["attack Serra Angel"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16);
+    assert!(!p.game.card(angel).tapped);
+}
+
+#[test]
+fn only_flying_and_reach_block_flying() {
+    let mut p = Position::new();
+    let flyer = p.field(ME, &["Air Elemental"])[0];
+    let (bear, spider) = (p.field(YOU, &["Grizzly Bears"])[0], p.field(YOU, &["Giant Spider"])[0]);
+    assert!(!p.game.can_block(bear, flyer));
+    assert!(p.game.can_block(spider, flyer));
+}
+
+#[test]
+fn menace_needs_two_blockers() {
+    let (p, attacker, blockers) = fight("Boggart Brute", &["Grizzly Bears"]);
+    assert_eq!((attacker, blockers, p.life(YOU)), (true, 1, 17), "a single block is not allowed");
+    let (p, attacker, _) = fight("Boggart Brute", &["Grizzly Bears", "Giant Spider"]);
+    assert_eq!((attacker, p.life(YOU)), (false, 20));
+}
+
+#[test]
+fn new_creatures_wait_a_turn_unless_hasty() {
+    let mut p = with_lands();
+    p.hand(ME, &["Raging Goblin", "Grizzly Bears"]);
+    p.moves(ME, &["cast Raging Goblin", "cast Grizzly Bears", "attack Raging Goblin"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 19);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 17);
+}
+
+// --- continuous effects and state-based actions ---
+
+#[test]
+fn an_anthem_saves_a_creature_and_damage_wears_off() {
+    let mut p = with_lands();
+    let (bear, _) = (p.field(ME, &["Grizzly Bears"])[0], p.field(ME, &["Glorious Anthem"]));
+    assert_eq!(p.game.card(bear).now.power, 3);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["main1", "cast Shock", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.zone(bear), Zone::Battlefield, "a 3/3 survives 2 damage");
+    assert_eq!(p.game.card(bear).damage, 0, "damage wears off");
+}
+
+#[test]
+fn lords_do_not_count_themselves() {
+    let mut p = Position::new();
+    let lord = p.field(ME, &["Elvish Archdruid"])[0];
+    let elf = p.field(ME, &["Llanowar Elves"])[0];
+    let other = p.field(YOU, &["Llanowar Elves"])[0];
+    let power = |id| p.game.card(id).now.power;
+    assert_eq!((power(lord), power(elf), power(other)), (2, 2, 1));
+}
+
+#[test]
+fn pump_ends_with_the_turn() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Giant Growth"]);
+    p.moves(ME, &["cast Giant Growth", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(bear).now.power), (15, 2));
+}
+
+#[test]
+fn an_aura_falls_off_and_rancor_returns() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let rancor = p.hand(ME, &["Rancor"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Rancor", "Grizzly Bears"]);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(rancor), Zone::Hand, "{}", p.log());
+}
+
+#[test]
+fn an_aura_whose_target_died_never_enters() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let rancor = p.hand(ME, &["Rancor"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Rancor", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    // it went from the stack to the graveyard, so it does not return
+    assert_eq!(p.zone(rancor), Zone::Graveyard);
+}
+
+#[test]
+fn equipment_stays_when_the_creature_dies() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Vulshok Morningstar"]);
+    p.hand(YOU, &["Murder"]);
+    p.field(YOU, &["Swamp"]);
+    p.moves(ME, &["use Vulshok Morningstar", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.moves(YOU, &["main2", "cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear)), (16, Zone::Graveyard));
+    assert!(p.board(ME).contains(&"Vulshok Morningstar"));
+}
+
+#[test]
+fn the_legend_rule_keeps_one() {
+    let mut p = with_lands();
+    p.field(ME, &["Isamaru, Hound of Konda"]);
+    p.field(YOU, &["Isamaru, Hound of Konda"]);
+    p.hand(ME, &["Isamaru, Hound of Konda"]);
+    p.moves(ME, &["cast Isamaru, Hound of Konda"]);
+    p.run(1);
+    let count = |who| p.board(who).iter().filter(|n| n.starts_with("Isamaru")).count();
+    assert_eq!((count(ME), count(YOU)), (1, 1));
+}
+
+#[test]
+fn hexproof_stops_only_opponents() {
+    let mut p = with_lands();
+    let scout = p.field(ME, &["Gladecover Scout"])[0];
+    p.hand(ME, &["Giant Growth"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Giant Growth", "Gladecover Scout", "attack Gladecover Scout"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(scout)), (16, Zone::Battlefield));
+    // Shock could not have been aimed at it
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 18);
+}
+
+// --- triggers ---
+
+#[test]
+fn simultaneous_deaths_see_each_other() {
+    let mut p = with_lands();
+    p.field(ME, &["Blood Artist", "Llanowar Elves"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(YOU, &["Pyroclasm"]);
+    p.moves(YOU, &["cast Pyroclasm"]);
+    p.moves(ME, &["you", "you", "you"]);
+    p.run(2);
+    // Blood Artist sees itself and both others die
+    assert_eq!((p.life(ME), p.life(YOU)), (23, 17), "{}", p.log());
+}
+
+#[test]
+fn thragtusk_enters_and_leaves() {
+    let mut p = with_lands();
+    p.hand(ME, &["Thragtusk"]);
+    p.hand(YOU, &["Murder"]);
+    p.field(YOU, &["Swamp"]);
+    p.moves(ME, &["cast Thragtusk"]);
+    p.moves(YOU, &["main2", "cast Murder", "Thragtusk"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 25);
+    assert!(p.board(ME).contains(&"Beast Token"), "{}", p.log());
+}
+
+#[test]
+fn a_flickered_creature_is_a_new_object() {
+    let mut p = with_lands();
+    let tusk = p.field(ME, &["Thragtusk"])[0];
+    p.hand(ME, &["Giant Growth", "Cloudshift"]);
+    p.moves(ME, &["cast Giant Growth", "Thragtusk", "cast Cloudshift", "Thragtusk"]);
+    p.run(1);
+    // Cloudshift resolves first; Giant Growth then has no target
+    assert_eq!((p.life(ME), p.game.card(tusk).now.power), (25, 5));
+    assert!(p.log().contains("Giant Growth has no legal target left"), "{}", p.log());
+    assert!(p.board(ME).contains(&"Beast Token"));
+}
+
+#[test]
+fn kicker_is_optional() {
+    for (kick, life) in [("yes", 15), ("no", 18)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        p.hand(ME, &["Goblin Bushwhacker"]);
+        p.moves(ME, &["cast Goblin Bushwhacker", kick, "attack Grizzly Bears"]);
+        if kick == "yes" {
+            p.moves(ME, &["attack Goblin Bushwhacker"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{kick}\n{}", p.log());
+    }
+}
+
+#[test]
+fn prowess_and_cast_triggers_resolve_before_the_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Monastery Swiftspear", "Young Pyromancer"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["attack Monastery Swiftspear", "cast Shock", "you"]);
+    p.run(1);
+    assert!(p.life(YOU) <= 17, "{}", p.log());
+    assert!(p.board(ME).contains(&"Elemental Token"));
+}
+
+#[test]
+fn life_gain_triggers_see_each_gain() {
+    let mut p = with_lands();
+    let mate = p.field(ME, &["Ajani's Pridemate"])[0];
+    p.hand(ME, &["Thragtusk"]);
+    p.moves(ME, &["cast Thragtusk"]);
+    p.run(1);
+    assert_eq!(p.game.card(mate).counters, [(CounterKind::P1P1, 1)]);
+}
+
+// --- costs, amounts and choices ---
+
+#[test]
+fn x_is_what_you_pay() {
+    let mut p = with_lands();
+    p.hand(ME, &["Blaze"]);
+    p.moves(ME, &["cast Blaze", "5", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 15);
+}
+
+#[test]
+fn divided_damage_is_split_as_chosen() {
+    let mut p = with_lands();
+    let (elf, bear) = (p.field(YOU, &["Llanowar Elves"])[0], p.field(YOU, &["Grizzly Bears"])[0]);
+    p.hand(ME, &["Arc Lightning"]);
+    p.moves(ME, &["cast Arc Lightning", "Llanowar Elves", "Grizzly Bears", "1"]);
+    p.run(1);
+    assert_eq!((p.zone(elf), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn payment_keeps_the_right_colors() {
+    // only the Island can pay for blue, and the two Forests for the Bears
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Rootbound Crag", "Island"]);
+    p.hand(ME, &["Grizzly Bears", "Shock", "Preordain"]);
+    p.moves(ME, &["cast Shock", "you", "cast Preordain", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn check_lands_look_at_other_lands() {
+    for (others, tapped) in [(&["Forest"][..], false), (&["Island"][..], true)] {
+        let mut p = Position::new();
+        p.field(ME, others);
+        let crag = p.hand(ME, &["Rootbound Crag"])[0];
+        p.moves(ME, &["play Rootbound Crag"]);
+        p.run(1);
+        assert_eq!(p.game.card(crag).tapped, tapped);
+    }
+}
+
+#[test]
+fn a_fight_uses_both_powers() {
+    let mut p = with_lands();
+    let (wurm, bear) = (p.field(ME, &["Craw Wurm"])[0], p.field(YOU, &["Grizzly Bears"])[0]);
+    p.hand(ME, &["Prey Upon"]);
+    p.moves(ME, &["cast Prey Upon", "Craw Wurm", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.zone(bear)), (Zone::Battlefield, Zone::Graveyard));
+    assert!(p.log().contains("Grizzly Bears deals 2 damage to Craw Wurm"));
+}
+
+#[test]
+fn modes_are_chosen_on_casting() {
+    let mut p = with_lands();
+    p.hand(ME, &["Boros Charm"]);
+    p.moves(ME, &["cast Boros Charm", "CARDNAME deals 4 damage to target player or planeswalker.", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn a_search_can_fail() {
+    let mut p = with_lands();
+    p.hand(ME, &["Wood Elves"]);
+    p.moves(ME, &["cast Wood Elves", "nothing"]);
+    p.run(1);
+    assert_eq!(p.board(ME).len(), LANDS.len() + 1, "found nothing by choice");
+
+    let mut p = with_lands();
+    p.hand(ME, &["Wood Elves"]);
+    p.moves(ME, &["cast Wood Elves", "Forest"]);
+    p.run(1);
+    assert_eq!(p.board(ME).len(), LANDS.len() + 2, "{}", p.log());
+}
+
+// --- the game itself ---
+
+#[test]
+fn drawing_from_an_empty_library_loses() {
+    let mut p = Position::new();
+    p.game.players[1].library.clear();
+    p.game.cards.iter_mut().filter(|c| c.owner == YOU).for_each(|c| c.zone = Zone::Nowhere);
+    assert_eq!(p.run(2), Outcome::Finished(Some(ME)));
+}
+
+#[test]
+fn losing_together_is_a_draw() {
+    let mut p = with_lands();
+    (p.game.players[0].life, p.game.players[1].life) = (0, 0);
+    assert_eq!(p.run(1), Outcome::Finished(None));
+}
+
+#[test]
+fn three_players_play_on_after_one_loses() {
+    use forge_engine::Game;
+    use forge_engine::agents::Simple;
+    let deck = || {
+        let mut d = vec![rules("Mountain"); 24];
+        d.extend(vec![rules("Raging Goblin"); 18]);
+        d.extend(vec![rules("Shock"); 18]);
+        d
+    };
+    let decks = ["a", "b", "c"].map(|n| (n.to_owned(), deck())).to_vec();
+    let mut game = Game::new(decks, 7, false);
+    let mut agents: Vec<Box<dyn forge_engine::Agent>> = (0..3).map(|_| Box::new(Simple::default()) as _).collect();
+    let outcome = game.play(&mut agents, 300).unwrap();
+    assert!(matches!(outcome, Outcome::Finished(Some(PlayerId(_)))), "{outcome:?}");
+    assert_eq!(game.players.iter().filter(|p| p.lost).count(), 2);
+}
+
+#[test]
+fn recorded_answers_replay_the_same_game() {
+    use forge_engine::agents::{Random, Recorder, Replay};
+    use forge_engine::{Agent, Game};
+    use std::{cell::RefCell, rc::Rc};
+    let deck = || {
+        let names = ["Mountain", "Forest", "Shock", "Grizzly Bears", "Arc Lightning", "Goblin Bushwhacker", "Rancor"];
+        names.iter().flat_map(|n| vec![rules(n); 8]).collect::<Vec<_>>()
+    };
+    let game = || Game::new(vec![("a".to_owned(), deck()), ("b".to_owned(), deck())], 3, true);
+
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let mut first = game();
+    let mut agents: Vec<Box<dyn Agent>> = (0..2)
+        .map(|i| Box::new(Recorder { inner: Box::new(Random::new(i)), answers: Rc::clone(&answers) }) as _)
+        .collect();
+    let outcome = first.play(&mut agents, 40).unwrap();
+    drop(agents);
+
+    let answers = Rc::new(RefCell::new(answers.take().into_iter()));
+    let mut second = game();
+    let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Replay(Rc::clone(&answers))) as _).collect();
+    assert_eq!(second.play(&mut agents, 40).unwrap(), outcome);
+    assert_eq!(first.log, second.log);
+}
+
+#[test]
+fn unsupported_cards_are_refused_with_a_reason() {
+    use forge_cards::{compile::compile, script::RawCard, types::TypeLists};
+    let missing = |line: &str| {
+        let script = format!("Name:Test\nManaCost:X R\nTypes:Sorcery\n{line}\nSVar:X:Count$xPaid\nOracle:\n");
+        let (raw, _) = RawCard::parse(&script);
+        let (card, _) = compile(&raw, &TypeLists::default(), |_| None);
+        forge_engine::lower::lower(&card, &TypeLists::default(), &|_| Err("no tokens".to_owned())).err()
+    };
+    assert_eq!(missing("A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X"), None);
+    // a parameter nobody reads must never be ignored
+    let odd = missing("A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | Backwards$ True");
+    assert_eq!(odd, Some(vec!["param DealDamage Backwards".to_owned()]));
+    assert_eq!(missing("A:SP$ RestartGame"), Some(vec!["effect RestartGame".to_owned()]));
+}

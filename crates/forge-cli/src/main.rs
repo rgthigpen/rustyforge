@@ -2,23 +2,32 @@
 
 mod coverage;
 mod dump;
+mod games;
+mod playable;
+mod terminal;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use forge_cards::ability::SVar;
 use forge_cards::db::CardDb;
 use forge_cards::script::Code;
+use forge_engine::Library;
 
 const USAGE: &str = "\
 Usage: forge [--res DIR] COMMAND
 
+  play DECK DECK [SEED]     play the first deck yourself against the second
+  sim DECK DECK [N] [SEED]  let two automatic players play N games (default 100)
+  stress [N] [SEED]         play N games with random decks of every playable card
+
   check [-v]      load every card and token script and count problems (-v lists them)
   show NAME       print one card as the engine sees it
   coverage [-v]   count the building blocks cards need (-v lists them all)
+  playable [-v]   count the cards the engine can play and what the others need
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
@@ -47,6 +56,17 @@ fn main() -> ExitCode {
             coverage::print(&db, verbose);
             ExitCode::SUCCESS
         }),
+        ["playable"] => Library::load(&res).map(|library| {
+            playable::print(&library, verbose);
+            ExitCode::SUCCESS
+        }),
+        ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),
+        ["sim", a, b, ref rest @ ..] if rest.len() <= 2 => {
+            games::simulate(&res, a, b, number(rest, 0, Some(100)), number(rest, 1, Some(1)))
+        }
+        ["stress", ref rest @ ..] if rest.len() <= 2 => {
+            games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), verbose)
+        }
         ["dump"] => dump_all(&res),
         _ => {
             eprintln!("{USAGE}");
@@ -60,6 +80,18 @@ fn main() -> ExitCode {
         eprintln!("{}: {e}", res.display());
         ExitCode::FAILURE
     })
+}
+
+/// A number given on the command line, or `default`, or else something new each time.
+fn number(args: &[&str], i: usize, default: Option<i64>) -> i64 {
+    let clock = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64);
+    match args.get(i) {
+        Some(text) => text.parse().unwrap_or_else(|_| {
+            eprintln!("{text:?} is not a number");
+            std::process::exit(2);
+        }),
+        None => default.unwrap_or_else(clock),
+    }
 }
 
 fn dump_all(res: &Path) -> io::Result<ExitCode> {

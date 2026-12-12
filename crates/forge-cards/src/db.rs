@@ -22,6 +22,7 @@ pub struct Entry {
 pub struct CardDb {
     /// Sorted by path.
     pub entries: Vec<Entry>,
+    pub types: TypeLists,
     by_name: HashMap<String, usize>,
 }
 
@@ -49,14 +50,19 @@ impl CardDb {
         let mut db = Self::default();
         for ((path, (raw, mut problems)), (card, more)) in paths.iter().zip(raws).zip(compiled) {
             problems.extend(more);
-            let index = db.entries.len();
-            let faces = card.faces.iter().map(|(_, f)| f.name.clone());
-            for name in std::iter::once(card.name()).chain(faces) {
-                db.by_name.entry(name.to_lowercase()).or_insert(index);
-            }
             let path = path.strip_prefix(&root).unwrap_or(path).to_owned();
             db.entries.push(Entry { path, raw, card, problems });
         }
+        // a card's own name counts before a face that another card happens to share
+        for (i, e) in db.entries.iter().enumerate() {
+            db.by_name.entry(e.card.name().to_lowercase()).or_insert(i);
+        }
+        for (i, e) in db.entries.iter().enumerate() {
+            for (_, face) in &e.card.faces {
+                db.by_name.entry(face.name.to_lowercase()).or_insert(i);
+            }
+        }
+        db.types = types;
         Ok(db)
     }
 

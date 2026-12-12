@@ -1,0 +1,307 @@
+Name:Swamp
+ManaCost:no cost
+Types:Basic Land Swamp
+
+Name:Elemental Token
+ManaCost:no cost
+Colors:red
+Types:Creature Elemental
+PT:1/1
+
+Name:Forest
+ManaCost:no cost
+Types:Basic Land Forest
+
+Name:Mountain
+ManaCost:no cost
+Types:Basic Land Mountain
+
+Name:Island
+ManaCost:no cost
+Types:Basic Land Island
+
+Name:Plains
+ManaCost:no cost
+Types:Basic Land Plains
+
+Name:Shock
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Giant Growth
+ManaCost:G
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +3 | NumDef$ +3 | SpellDescription$ Target creature gets +3/+3 until end of turn.
+
+Name:Grizzly Bears
+ManaCost:1 G
+Types:Creature Bear
+PT:2/2
+
+Name:Prodigal Sorcerer
+ManaCost:2 U
+Types:Creature Human Wizard Sorcerer
+PT:1/1
+A:AB$ DealDamage | Cost$ T | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+
+Name:Rancor
+ManaCost:G
+Types:Enchantment Aura
+K:Enchant:Creature
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 2 | AddKeyword$ Trample | Description$ Enchanted creature gets +2/+0 and has trample.
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigChangeZone | TriggerDescription$ When CARDNAME is put into a graveyard from the battlefield, return CARDNAME to its owner's hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | Defined$ TriggeredNewCardLKICopy
+
+Name:Thragtusk
+ManaCost:4 G
+Types:Creature Beast
+PT:5/3
+T:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Life | TriggerDescription$ When CARDNAME enters, you gain 5 life.
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ Token | TriggerDescription$ When CARDNAME leaves the battlefield, create a 3/3 green Beast creature token.
+SVar:Token:DB$ Token | TokenOwner$ You | TokenScript$ g_3_3_beast
+SVar:Life:DB$ GainLife | Defined$ You | LifeAmount$ 5
+
+Name:Pyroclasm
+ManaCost:1 R
+Types:Sorcery
+A:SP$ DamageAll | NumDmg$ 2 | ValidCards$ Creature | ValidDescription$ each creature. | SpellDescription$ CARDNAME deals 2 damage to each creature.
+
+Name:Glorious Anthem
+ManaCost:1 W W
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1 | AddToughness$ 1 | Description$ Creatures you control get +1/+1.
+
+Name:Goblin Bushwhacker
+ManaCost:R
+Types:Creature Goblin Warrior
+PT:1/1
+K:Kicker:R
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self+kicked | Execute$ TrigPumpAll | TriggerDescription$ When CARDNAME enters, if it was kicked, creatures you control get +1/+0 and gain haste until end of turn.
+SVar:TrigPumpAll:DB$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +1 | KW$ Haste
+
+Name:Llanowar Elves
+ManaCost:G
+Types:Creature Elf Druid
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ G | SpellDescription$ Add {G}.
+
+Name:Elvish Archdruid
+ManaCost:1 G G
+Types:Creature Elf Druid
+PT:2/2
+S:Mode$ Continuous | Affected$ Creature.Elf+Other+YouCtrl | AddPower$ 1 | AddToughness$ 1 | Description$ Other Elf creatures you control get +1/+1.
+A:AB$ Mana | Cost$ T | Produced$ G | Amount$ X | SpellDescription$ Add {G} for each Elf you control.
+SVar:X:Count$Valid Elf.YouCtrl
+
+Name:Blood Artist
+ManaCost:1 B
+Types:Creature Vampire
+PT:0/1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self,Creature.Other | TriggerZones$ Battlefield | Execute$ TrigLoseLife | TriggerDescription$ Whenever CARDNAME or another creature dies, target player loses 1 life and you gain 1 life.
+SVar:TrigLoseLife:DB$ LoseLife | ValidTgts$ Player | LifeAmount$ 1 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Fireball
+ManaCost:X R
+Types:Sorcery
+S:Mode$ RaiseCost | ValidCard$ Card.Self | Type$ Spell | Amount$ IncreaseCost | Relative$ True | EffectZone$ All | Description$ This spell costs {1} more to cast for each target beyond the first.
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | TargetMin$ 0 | TargetMax$ MaxTargets | DivideEvenly$ RoundedDown | SpellDescription$ CARDNAME deals X damage divided evenly, rounded down, among any number of targets.
+SVar:X:Count$xPaid
+SVar:MaxTargets:SVar$MaxPlayers/Plus.MaxPermanents
+SVar:MaxPlayers:PlayerCountPlayers$Amount
+SVar:MaxPermanents:Count$Valid Any
+SVar:IncreaseCost:TargetedObjects$Amount/Minus.1
+
+Name:Blaze
+ManaCost:X R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | SpellDescription$ CARDNAME deals X damage to any target.
+SVar:X:Count$xPaid
+
+Name:Rootbound Crag
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ LandTapped | ReplacementResult$ Updated | Description$ CARDNAME enters tapped unless you control a Mountain or a Forest.
+SVar:LandTapped:DB$ Tap | Defined$ Self | ETB$ True | ConditionPresent$ Mountain.YouCtrl,Forest.YouCtrl | ConditionCompare$ EQ0
+A:AB$ Mana | Cost$ T | Produced$ Combo R G | SpellDescription$ Add {R} or {G}.
+
+Name:Counterspell
+ManaCost:U U
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | SpellDescription$ Counter target spell.
+
+Name:Mana Leak
+ManaCost:1 U
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | TgtPrompt$ Select target spell | ValidTgts$ Card | UnlessCost$ 3 | SpellDescription$ Counter target spell unless its controller pays {3}.
+
+Name:Cloudshift
+ManaCost:W
+Types:Instant
+A:SP$ ChangeZone | ValidTgts$ Creature.YouCtrl | Origin$ Battlefield | Destination$ Exile | TgtPrompt$ Select target creature you control | RememberTargets$ True | SubAbility$ DBReturn | SpellDescription$ Exile target creature you control, then return that card to the battlefield under your control.
+SVar:DBReturn:DB$ ChangeZone | Defined$ Remembered | Origin$ All | Destination$ Battlefield | GainControl$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Krenko's Command
+ManaCost:1 R
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 2 | TokenScript$ r_1_1_goblin | TokenOwner$ You | SpellDescription$ Create two 1/1 red Goblin creature tokens.
+
+Name:Vulshok Morningstar
+ManaCost:2
+Types:Artifact Equipment
+K:Equip:2
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | Description$ Equipped creature gets +2/+2.
+
+Name:Raging Goblin
+ManaCost:R
+Types:Creature Goblin Berserker
+PT:1/1
+K:Haste
+
+Name:Typhoid Rats
+ManaCost:B
+Types:Creature Rat
+PT:1/1
+K:Deathtouch
+
+Name:Serra Angel
+ManaCost:3 W W
+Types:Creature Angel
+PT:4/4
+K:Flying
+K:Vigilance
+
+Name:Air Elemental
+ManaCost:3 U U
+Types:Creature Elemental
+PT:4/4
+K:Flying
+
+Name:Giant Spider
+ManaCost:3 G
+Types:Creature Spider
+PT:2/4
+K:Reach
+
+Name:Youthful Knight
+ManaCost:1 W
+Types:Creature Human Knight
+PT:2/1
+K:First Strike
+
+Name:Fencing Ace
+ManaCost:1 W
+Types:Creature Human Soldier
+PT:1/1
+K:Double Strike
+
+Name:Craw Wurm
+ManaCost:4 G G
+Types:Creature Wurm
+PT:6/4
+
+Name:Boggart Brute
+ManaCost:2 R
+Types:Creature Goblin Warrior
+PT:3/2
+K:Menace
+
+Name:Gladecover Scout
+ManaCost:G
+Types:Creature Elf Scout
+PT:1/1
+K:Hexproof
+
+Name:Young Pyromancer
+ManaCost:1 R
+Types:Creature Human Shaman
+PT:2/1
+T:Mode$ SpellCast | ValidCard$ Instant,Sorcery | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever you cast an instant or sorcery spell, create a 1/1 red Elemental creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ r_1_1_elemental | TokenOwner$ You
+
+Name:Monastery Swiftspear
+ManaCost:R
+Types:Creature Human Monk
+PT:1/2
+K:Haste
+K:Prowess
+
+Name:Wood Elves
+ManaCost:2 G
+Types:Creature Elf Scout
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, search your library for a Forest card, put that card onto the battlefield, then shuffle.
+SVar:TrigChange:DB$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Card.Forest | ChangeNum$ 1
+
+Name:Prey Upon
+ManaCost:G
+Types:Sorcery
+A:SP$ TargetOnly | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBFight | StackDescription$ None
+SVar:DBFight:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.YouDontCtrl | TgtPrompt$ Select target creature you don't control | SpellDescription$ Target creature you control fights target creature you don't control. (Each deals damage equal to its power to the other.)
+
+Name:Forked Bolt
+ManaCost:R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | TgtPrompt$ Select any target to distribute damage to | NumDmg$ 2 | TargetMin$ 1 | TargetMax$ 2 | DividedAsYouChoose$ 2 | SpellDescription$ CARDNAME deals 2 damage divided as you choose among one or two targets.
+
+Name:Isamaru, Hound of Konda
+ManaCost:W
+Types:Legendary Creature Dog
+PT:2/2
+
+Name:Murder
+ManaCost:1 B B
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature | SpellDescription$ Destroy target creature.
+
+Name:Ajani's Pridemate
+ManaCost:1 W
+Types:Creature Cat Soldier
+PT:2/2
+T:Mode$ LifeGained | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever you gain life, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Arc Lightning
+ManaCost:2 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | TgtPrompt$ Select any target to distribute damage to | NumDmg$ 3 | TargetMin$ 1 | TargetMax$ 3 | DividedAsYouChoose$ 3 | SpellDescription$ CARDNAME deals 3 damage divided as you choose among one, two, or three targets.
+
+Name:Mind Rot
+ManaCost:2 B
+Types:Sorcery
+A:SP$ Discard | ValidTgts$ Player | NumCards$ 2 | Mode$ TgtChoose | SpellDescription$ Target player discards two cards.
+
+Name:Preordain
+ManaCost:U
+Types:Sorcery
+A:SP$ Scry | ScryNum$ 2 | SubAbility$ DBDraw | SpellDescription$ Scry 2, then draw a card. (To scry 2, look at the top two cards of your library, then put any number of them on the bottom and the rest on top in any order.)
+SVar:DBDraw:DB$ Draw
+
+Name:Chandra's Outrage
+ManaCost:2 R R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 4 | SubAbility$ DBDealDamage | DamageMap$ True | SpellDescription$ CARDNAME deals 4 damage to target creature and 2 damage to that creature's controller.
+SVar:DBDealDamage:DB$ DealDamage | Defined$ TargetedController | NumDmg$ 2 | SubAbility$ DBDamageResolve
+SVar:DBDamageResolve:DB$ DamageResolve
+
+Name:Boros Charm
+ManaCost:R W
+Types:Instant
+A:SP$ Charm | Choices$ DealDmg,PumpAll,PumpDouble
+SVar:DealDmg:DB$ DealDamage | ValidTgts$ Player,Planeswalker | TgtPrompt$ Select target player or planeswalker | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to target player or planeswalker.
+SVar:PumpAll:DB$ PumpAll | ValidCards$ Permanent.YouCtrl | KW$ Indestructible | SpellDescription$ Permanents you control gain indestructible until end of turn.
+SVar:PumpDouble:DB$ Pump | ValidTgts$ Creature | KW$ Double Strike | SpellDescription$ Target creature gains double strike until end of turn.
+
+Name:Goblin Token
+ManaCost:no cost
+Colors:red
+Types:Creature Goblin
+PT:1/1
+
+Name:Beast Token
+ManaCost:no cost
+Colors:green
+Types:Creature Beast
+PT:3/3

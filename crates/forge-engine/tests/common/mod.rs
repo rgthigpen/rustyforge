@@ -1,0 +1,178 @@
+//! Sets up positions from card scripts and plays them from a list of moves.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use forge_cards::compile::compile;
+use forge_cards::script::RawCard;
+use forge_cards::types::TypeLists;
+use forge_engine::lower::lower;
+use forge_engine::rules::{CardRules, Zone};
+use forge_engine::state::CardId;
+use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
+
+const TYPES: &str =
+    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
+
+/// Every card the tests use, as Forge scripts them.
+const CARDS: &str = include_str!("cards.txt");
+
+pub const ME: PlayerId = PlayerId(0);
+pub const YOU: PlayerId = PlayerId(1);
+
+pub fn rules(name: &str) -> Arc<CardRules> {
+    let script = CARDS
+        .split("\n\n")
+        .find(|s| s.trim().lines().next() == Some(&format!("Name:{name}")))
+        .unwrap_or_else(|| panic!("no test card {name}"));
+    let types = TypeLists::parse(TYPES);
+    let (raw, problems) = RawCard::parse(script);
+    assert!(problems.is_empty(), "{name}: {problems:?}");
+    let (card, problems) = compile(&raw, &types, |_| None);
+    assert!(problems.is_empty(), "{name}: {problems:?}");
+    let token = |script: &str| {
+        Ok(rules(match script {
+            "r_1_1_goblin" => "Goblin Token",
+            "r_1_1_elemental" => "Elemental Token",
+            "g_3_3_beast" => "Beast Token",
+            other => panic!("no test token {other}"),
+        }))
+    };
+    Arc::new(lower(&card, &types, &token).unwrap_or_else(|m| panic!("{name}: {m:?}")))
+}
+
+/// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
+/// as possible. A move waits until it is offered. Anything else on the list answers the question
+/// that comes after a move; the engine does not ask when there is only one answer.
+struct Scripted(Rc<RefCell<VecDeque<String>>>);
+
+const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
+
+fn is_move(text: &str) -> bool {
+    let verbs = ["cast ", "use ", "play ", "attack "];
+    WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
+}
+
+fn describe(g: &Game, c: &Choice) -> String {
+    match c {
+        Choice::Pass => "pass".to_owned(),
+        Choice::PlayLand(id) => format!("play {}", g.name(*id)),
+        Choice::Cast(id) => format!("cast {}", g.name(*id)),
+        Choice::Activate(id, _) => format!("use {}", g.name(*id)),
+        Choice::Card(id) => g.name(*id).to_owned(),
+        Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
+        Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
+        Choice::Number(n) => n.to_string(),
+        Choice::Text(t) => t.clone(),
+        Choice::Yes => "yes".to_owned(),
+        Choice::No => "no".to_owned(),
+    }
+}
+
+impl Agent for Scripted {
+    fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
+        let mut moves = self.0.borrow_mut();
+        if matches!(d.question, Question::Priority | Question::Attack | Question::Block(_)) {
+            while moves.front().is_some_and(|m| !is_move(m)) {
+                moves.pop_front();
+            }
+        }
+        if d.question == Question::Priority {
+            // `main2`, `end`, ... wait for that phase; `respond` waits for something to respond to
+            if let Some(next) = moves.front() {
+                let phase = format!("{:?}", g.phase).to_lowercase();
+                if *next == phase || next == "respond" && !g.stack.is_empty() {
+                    moves.pop_front();
+                }
+            }
+        }
+        if moves.front().is_some_and(|m| m == "nothing") {
+            moves.pop_front();
+            return Vec::new();
+        }
+        let mut picked = Vec::new();
+        while picked.len() < d.max {
+            let Some(next) = moves.front() else { break };
+            let wanted = match d.question {
+                Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
+                _ => next,
+            };
+            let found = (0..d.choices.len()).find(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == wanted);
+            let Some(i) = found else { break };
+            moves.pop_front();
+            picked.push(i);
+        }
+        for i in 0..d.choices.len() {
+            if picked.len() < d.min && !picked.contains(&i) {
+                picked.push(i);
+            }
+        }
+        picked
+    }
+}
+
+pub struct Position {
+    pub game: Game,
+    moves: [Rc<RefCell<VecDeque<String>>>; 2],
+}
+
+impl Position {
+    /// Both players have ten lands' worth of library and nothing else. It is about to be my turn.
+    pub fn new() -> Self {
+        let filler = || vec![rules("Forest"); 10];
+        let game = Game::new(vec![("me".to_owned(), filler()), ("you".to_owned(), filler())], 1, true);
+        Self { game, moves: Default::default() }
+    }
+
+    pub fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {
+        names.iter().map(|n| self.game.place(rules(n), p, zone)).collect()
+    }
+
+    pub fn field(&mut self, p: PlayerId, names: &[&str]) -> Vec<CardId> {
+        self.put(p, Zone::Battlefield, names)
+    }
+
+    pub fn hand(&mut self, p: PlayerId, names: &[&str]) -> Vec<CardId> {
+        self.put(p, Zone::Hand, names)
+    }
+
+    pub fn moves(&mut self, p: PlayerId, moves: &[&str]) {
+        self.moves[usize::from(p.0)].borrow_mut().extend(moves.iter().map(|m| (*m).to_owned()));
+    }
+
+    /// Plays this many more turns. Every move must have been used by then.
+    pub fn run(&mut self, turns: u32) -> Outcome {
+        let mut agents: Vec<Box<dyn Agent>> =
+            self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m))) as Box<dyn Agent>).collect();
+        let until = self.game.turn + turns;
+        let outcome = self.game.resume(&mut agents, until).unwrap_or_else(|e| panic!("{e:?}\n{}", self.log()));
+        self.game.check().unwrap_or_else(|e| panic!("{e}\n{}", self.log()));
+        for m in &self.moves {
+            assert!(!m.borrow().iter().any(|m| is_move(m)), "never happened: {:?}\n{}", m.borrow(), self.log());
+        }
+        self.moves.iter().for_each(|m| m.borrow_mut().clear());
+        outcome
+    }
+
+    pub fn log(&self) -> String {
+        self.game.log.as_deref().unwrap_or_default().join("\n")
+    }
+
+    pub fn life(&self, p: PlayerId) -> i32 {
+        self.game.player(p).life
+    }
+
+    pub fn zone(&self, id: CardId) -> Zone {
+        self.game.card(id).zone
+    }
+
+    /// Names of the permanents a player controls, sorted.
+    pub fn board(&self, p: PlayerId) -> Vec<&str> {
+        let own = self.game.battlefield.iter().filter(|id| self.game.card(**id).controller == p);
+        let mut names: Vec<_> = own.map(|id| self.game.name(*id)).collect();
+        names.sort_unstable();
+        names
+    }
+}

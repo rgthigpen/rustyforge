@@ -1,0 +1,462 @@
+//! Everything there is to know about a game in progress.
+//!
+//! The whole state is plain data: cloning a [`Game`] gives an independent copy to search from.
+
+use std::sync::Arc;
+
+use forge_cards::types::TypeLine;
+
+use crate::rng::JavaRandom;
+use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CardId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PlayerId(pub u8);
+
+/// A card during one stay in a zone. CR 400.7: it becomes a new object when it moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Obj {
+    pub id: CardId,
+    pub stay: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Card(Obj),
+    Player(PlayerId),
+}
+
+/// What a permanent currently is, after continuous effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chars {
+    pub power: i32,
+    pub toughness: i32,
+    pub kws: KwSet,
+}
+
+#[derive(Clone, Debug)]
+pub struct Card {
+    pub rules: Arc<CardRules>,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub zone: Zone,
+    pub stay: u32,
+    pub token: bool,
+    pub now: Chars,
+    pub tapped: bool,
+    /// Under its controller's control since their turn began.
+    pub settled: bool,
+    pub damage: i32,
+    pub deathtouched: bool,
+    pub counters: Vec<(CounterKind, i32)>,
+    pub attached_to: Option<CardId>,
+    pub entered_turn: u32,
+    pub timestamp: u64,
+    pub x_paid: i32,
+    pub kicked: bool,
+    /// Uses this turn of abilities that have a limit.
+    pub uses: Vec<(AbilityRef, u32)>,
+    /// What it was just before it last moved.
+    pub last: Option<Arc<Snap>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbilityRef {
+    Activated(usize),
+    Trigger(usize),
+}
+
+/// A card as it was at one moment, for "last known information".
+#[derive(Clone, Debug)]
+pub struct Snap {
+    pub obj: Obj,
+    pub rules: Arc<CardRules>,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub zone: Zone,
+    pub token: bool,
+    pub now: Chars,
+    pub tapped: bool,
+    pub counters: Vec<(CounterKind, i32)>,
+    pub attached_to: Option<CardId>,
+    /// Enchanted by an Aura, equipped by an Equipment.
+    pub enchanted: bool,
+    pub equipped: bool,
+    pub attacking: bool,
+    pub blocking: bool,
+    pub entered_this_turn: bool,
+    pub x_paid: i32,
+    pub kicked: bool,
+}
+
+impl Snap {
+    pub fn types(&self) -> &TypeLine {
+        &self.rules.types
+    }
+
+    pub fn counters(&self, kind: &CounterKind) -> i32 {
+        self.counters.iter().find(|(k, _)| k == kind).map_or(0, |(_, n)| *n)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Player {
+    pub name: String,
+    pub life: i32,
+    /// Top card first, as in Forge.
+    pub library: Vec<CardId>,
+    pub hand: Vec<CardId>,
+    pub graveyard: Vec<CardId>,
+    pub exile: Vec<CardId>,
+    /// White, blue, black, red, green, colorless.
+    pub pool: [i32; 6],
+    pub lands_played: u32,
+    pub drew_from_empty: bool,
+    pub lost: bool,
+}
+
+/// What an ability remembers about the event that triggered it.
+#[derive(Clone, Debug, Default)]
+pub struct Cause {
+    pub card: Option<Arc<Snap>>,
+    /// The card after it moved, if the event was a move.
+    pub moved: Option<Obj>,
+    pub target: Option<Target>,
+    pub target_snap: Option<Arc<Snap>>,
+    pub player: Option<PlayerId>,
+    pub defender: Option<PlayerId>,
+    pub amount: i32,
+}
+
+/// Who and what an effect, filter or amount is evaluated for.
+#[derive(Clone, Debug)]
+pub struct Ctx {
+    pub source: Arc<Snap>,
+    pub you: PlayerId,
+    pub x: i32,
+    pub kicked: bool,
+    pub cause: Option<Arc<Cause>>,
+    pub remembered: Vec<Target>,
+}
+
+/// One effect of a spell or ability with the targets chosen for it.
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub effect: Arc<Effect>,
+    pub targets: Vec<Target>,
+    /// Shares of a divided effect, matching `targets`.
+    pub shares: Vec<i32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StackItem {
+    /// The card, if this is a spell.
+    pub spell: Option<CardId>,
+    pub ctx: Ctx,
+    pub steps: Vec<Step>,
+    /// Set for triggered abilities.
+    pub trigger: Option<Arc<Trigger>>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingTrigger {
+    pub trigger: Arc<Trigger>,
+    pub ctx: Ctx,
+}
+
+/// A change to particular permanents from a spell or ability that has resolved.
+#[derive(Clone, Debug)]
+pub struct Lasting {
+    pub affected: Vec<Obj>,
+    pub power: i32,
+    pub toughness: i32,
+    pub kws: KwSet,
+    pub until_end_of_turn: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Attack {
+    pub attacker: Obj,
+    pub defender: PlayerId,
+    pub blocked: bool,
+    /// In the order damage is assigned.
+    pub blockers: Vec<Obj>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Combat {
+    pub attacks: Vec<Attack>,
+    pub dealt_first_strike: Vec<Obj>,
+}
+
+/// How a game ended. `None` is a draw.
+pub type Winner = Option<PlayerId>;
+
+#[derive(Clone, Debug)]
+pub struct Game {
+    pub players: Vec<Player>,
+    pub cards: Vec<Card>,
+    /// In the order the permanents entered.
+    pub battlefield: Vec<CardId>,
+    pub stack: Vec<StackItem>,
+    pub turn: u32,
+    pub active: PlayerId,
+    pub phase: Phase,
+    pub combat: Option<Combat>,
+    pub lasting: Vec<Lasting>,
+    pub pending: Vec<PendingTrigger>,
+    pub creature_died: bool,
+    /// Spells and abilities that resolved this turn.
+    pub resolved: u32,
+    pub rng: JavaRandom,
+    pub timestamp: u64,
+    pub winner: Option<Winner>,
+    /// What happened, for people. Off in automatic games.
+    pub log: Option<Vec<String>>,
+}
+
+impl Game {
+    /// A game about to start. Each deck is a name and its cards.
+    pub fn new(decks: Vec<(String, Vec<Arc<CardRules>>)>, seed: i64, keep_log: bool) -> Self {
+        let mut game = Self {
+            players: Vec::new(),
+            cards: Vec::new(),
+            battlefield: Vec::new(),
+            stack: Vec::new(),
+            turn: 0,
+            active: PlayerId(0),
+            phase: Phase::Untap,
+            combat: None,
+            lasting: Vec::new(),
+            pending: Vec::new(),
+            creature_died: false,
+            resolved: 0,
+            rng: JavaRandom::new(seed),
+            timestamp: 0,
+            winner: None,
+            log: keep_log.then(Vec::new),
+        };
+        for (i, (name, deck)) in decks.into_iter().enumerate() {
+            let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
+            let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
+            game.players.push(Player { name, life: 20, library, ..Player::default() });
+        }
+        game
+    }
+
+    /// Adds a card without putting it on any zone's list.
+    pub fn create(&mut self, rules: Arc<CardRules>, owner: PlayerId, zone: Zone, token: bool) -> CardId {
+        let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
+        let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
+        self.cards.push(Card {
+            rules,
+            owner,
+            controller: owner,
+            zone,
+            stay: 0,
+            token,
+            now,
+            tapped: false,
+            settled: false,
+            damage: 0,
+            deathtouched: false,
+            counters: Vec::new(),
+            attached_to: None,
+            entered_turn: 0,
+            timestamp: 0,
+            x_paid: 0,
+            kicked: false,
+            uses: Vec::new(),
+            last: None,
+        });
+        id
+    }
+
+    /// Puts a card straight into a zone while setting up a position. Nothing triggers, and
+    /// permanents count as having been there since before this turn.
+    pub fn place(&mut self, rules: Arc<CardRules>, owner: PlayerId, zone: Zone) -> CardId {
+        let id = self.create(rules, owner, zone, false);
+        if let Some(list) = self.zone_list(owner, zone) {
+            list.push(id);
+        }
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.settled, card.timestamp) = (true, time);
+        self.refresh();
+        id
+    }
+
+    pub fn card(&self, id: CardId) -> &Card {
+        &self.cards[id.0 as usize]
+    }
+
+    pub fn card_mut(&mut self, id: CardId) -> &mut Card {
+        &mut self.cards[id.0 as usize]
+    }
+
+    pub fn player(&self, id: PlayerId) -> &Player {
+        &self.players[usize::from(id.0)]
+    }
+
+    pub fn player_mut(&mut self, id: PlayerId) -> &mut Player {
+        &mut self.players[usize::from(id.0)]
+    }
+
+    pub fn player_ids(&self) -> impl Iterator<Item = PlayerId> + use<> {
+        (0..self.players.len()).map(|i| PlayerId(i as u8))
+    }
+
+    /// Players still in the game, the active player first.
+    pub fn alive(&self) -> Vec<PlayerId> {
+        let n = self.players.len();
+        let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i) % n) as u8));
+        order.filter(|p| !self.player(*p).lost).collect()
+    }
+
+    pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {
+        self.alive().into_iter().filter(|p| *p != of).collect()
+    }
+
+    pub fn next_player(&self, after: PlayerId) -> PlayerId {
+        let n = self.players.len();
+        (1..=n)
+            .map(|i| PlayerId(((usize::from(after.0) + i) % n) as u8))
+            .find(|p| !self.player(*p).lost)
+            .unwrap_or(after)
+    }
+
+    pub fn obj(&self, id: CardId) -> Obj {
+        Obj { id, stay: self.card(id).stay }
+    }
+
+    /// Whether this object has not moved since it was referred to.
+    pub fn is_current(&self, o: Obj) -> bool {
+        self.card(o.id).stay == o.stay
+    }
+
+    pub fn on_battlefield(&self, o: Obj) -> bool {
+        self.is_current(o) && self.card(o.id).zone == Zone::Battlefield
+    }
+
+    pub fn snap(&self, id: CardId) -> Arc<Snap> {
+        let c = self.card(id);
+        let obj = self.obj(id);
+        let attached = |subtype: &str| {
+            c.zone == Zone::Battlefield
+                && self
+                    .battlefield
+                    .iter()
+                    .map(|b| self.card(*b))
+                    .any(|b| b.attached_to == Some(id) && b.rules.types.has_subtype(subtype))
+        };
+        let attacks = || self.combat.iter().flat_map(|c| &c.attacks);
+        Arc::new(Snap {
+            obj,
+            rules: Arc::clone(&c.rules),
+            owner: c.owner,
+            controller: c.controller,
+            zone: c.zone,
+            token: c.token,
+            now: c.now,
+            tapped: c.tapped,
+            counters: c.counters.clone(),
+            attached_to: c.attached_to,
+            enchanted: attached("Aura"),
+            equipped: attached("Equipment"),
+            attacking: attacks().any(|a| a.attacker == obj),
+            blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            entered_this_turn: c.zone == Zone::Battlefield && c.entered_turn == self.turn,
+            x_paid: c.x_paid,
+            kicked: c.kicked,
+        })
+    }
+
+    /// The object now, or as it last was if it has moved since.
+    pub fn known(&self, o: Obj) -> Option<Arc<Snap>> {
+        if self.is_current(o) {
+            return Some(self.snap(o.id));
+        }
+        self.card(o.id).last.clone().filter(|s| s.obj == o)
+    }
+
+    /// The zone list a card is kept in. The battlefield and stack are shared.
+    pub fn zone_list(&mut self, owner: PlayerId, zone: Zone) -> Option<&mut Vec<CardId>> {
+        Some(match zone {
+            Zone::Library => &mut self.player_mut(owner).library,
+            Zone::Hand => &mut self.player_mut(owner).hand,
+            Zone::Graveyard => &mut self.player_mut(owner).graveyard,
+            Zone::Exile => &mut self.player_mut(owner).exile,
+            Zone::Battlefield => &mut self.battlefield,
+            Zone::Stack | Zone::Nowhere => return None,
+        })
+    }
+
+    pub fn cards_in(&self, zone: Zone) -> Vec<CardId> {
+        let from = |list: fn(&Player) -> &Vec<CardId>| self.players.iter().flat_map(list).copied().collect();
+        match zone {
+            Zone::Library => from(|p| &p.library),
+            Zone::Hand => from(|p| &p.hand),
+            Zone::Graveyard => from(|p| &p.graveyard),
+            Zone::Exile => from(|p| &p.exile),
+            Zone::Battlefield => self.battlefield.clone(),
+            Zone::Stack => self.stack.iter().filter_map(|s| s.spell).collect(),
+            Zone::Nowhere => Vec::new(),
+        }
+    }
+
+    pub fn tick(&mut self) -> u64 {
+        self.timestamp += 1;
+        self.timestamp
+    }
+
+    pub fn say(&mut self, text: impl FnOnce(&Self) -> String) {
+        if self.log.is_some() {
+            let line = text(self);
+            self.log.iter_mut().for_each(|l| l.push(line.clone()));
+        }
+    }
+
+    pub fn name(&self, id: CardId) -> &str {
+        &self.card(id).rules.name
+    }
+
+    pub fn target_name(&self, t: Target) -> String {
+        match t {
+            Target::Card(o) => self.name(o.id).to_owned(),
+            Target::Player(p) => self.player(p).name.clone(),
+        }
+    }
+
+    /// Checks that the state makes sense. Tests run this constantly.
+    pub fn check(&self) -> Result<(), String> {
+        let mut seen = vec![0u32; self.cards.len()];
+        let zones = [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Battlefield, Zone::Stack];
+        for zone in zones {
+            for id in self.cards_in(zone) {
+                seen[id.0 as usize] += 1;
+                if self.card(id).zone != zone {
+                    return Err(format!("{} is listed in {zone:?} but says {:?}", self.name(id), self.card(id).zone));
+                }
+            }
+        }
+        for (i, c) in self.cards.iter().enumerate() {
+            let expected = u32::from(c.zone != Zone::Nowhere);
+            if seen[i] != expected {
+                return Err(format!("{} is in {} zones, not {expected}", c.rules.name, seen[i]));
+            }
+            if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
+                return Err(format!("{} has impossible counters or damage", c.rules.name));
+            }
+            if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
+                return Err(format!("{} is attached to something that left", c.rules.name));
+            }
+        }
+        if self.players.iter().any(|p| p.pool.iter().any(|n| *n < 0)) {
+            return Err("negative mana".to_owned());
+        }
+        Ok(())
+    }
+}

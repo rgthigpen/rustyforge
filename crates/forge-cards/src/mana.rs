@@ -149,6 +149,11 @@ impl ManaSymbol {
         Colors((self.0 & COLORS) as u8)
     }
 
+    /// The kinds of mana that pay for it one for one: bits 0 to 4 in WUBRG order, 5 for colorless.
+    pub const fn kinds(self) -> u8 {
+        (self.0 & (COLORS | COLORLESS)) as u8
+    }
+
     pub const fn mana_value(self) -> i32 {
         if self.0 & IS_X != 0 {
             0

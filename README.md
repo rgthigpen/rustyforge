@@ -3,7 +3,8 @@
 A Rust rewrite of [Forge](https://github.com/Card-Forge/forge), the open-source Magic: The Gathering
 rules engine. It reads Forge's card scripts as they are.
 
-**Nothing is playable yet.** So far it loads every card and token script into typed data.
+You can play two-player games in the terminal, against a simple automatic player. The engine can
+play about 10,000 of Forge's 34,482 cards so far.
 
 ## Scope
 
@@ -13,12 +14,16 @@ the deck editor, and every card mechanic, including Adventure cards such as Bone
 Out: the RPG mode that `forge-adventure.sh` starts (map, shops, bosses), Quest, Rogue Commander,
 Planar Conquest and the mobile apps.
 
+The goal is every card that can realistically be played. Only cards that need physical dexterity,
+such as Chaos Orb, may stay out. A card the engine does not fully understand is refused, with the
+reason, instead of being played wrong. `forge playable` lists what is left to build.
+
 ## Stages
 
 1. **Card scripts** (done): parse and check every script, and match Forge's own parser.
-2. **Rules engine**: turns, the stack, combat and the most used effects, playable as text.
+2. **Rules engine** (works, growing): turns, the stack, combat, triggers and the most used effects.
 3. **Comparison**: replay recorded Java games and compare the state after each step.
-4. **Breadth**: layers, replacement effects and the long tail of cards. Then AI, then the UI.
+4. **Breadth**: everything `forge playable` lists. Then a stronger AI, then the UI.
 
 ## Use
 
@@ -26,9 +31,19 @@ You need Rust and a Forge checkout. By default the checkout is expected next to 
 `../forge`; otherwise set `FORGE_RES` to its `forge-gui/res` folder.
 
 ```
-cargo run --release -- check -v              # problems in the scripts
-cargo run --release -- show Bonecrusher Giant
-cargo run --release -- coverage              # what the engine has to support, most used first
+cargo run --release -- play decks/red.dck decks/green.dck     # you play the first deck
+cargo run --release -- sim decks/red.dck decks/green.dck 1000 # automatic games
+cargo run --release -- playable                               # what works, and what is missing
+cargo run --release -- show Bonecrusher Giant                 # one card as it was parsed
+```
+
+Decks use Forge's `.dck` format.
+
+## Test
+
+```
+cargo test                                         # includes rules situations with known outcomes
+cargo run --profile checked -- stress 10000        # random decks, checking the state all the time
 ```
 
 `tools/parity.sh FORGE_CHECKOUT FORGE_JAR` runs Forge's parser and this one over every script and
@@ -44,6 +59,9 @@ tools/gen_enums.py ../forge > crates/forge-cards/src/generated.rs && cargo fmt
 
 - `crates/forge-cards`: the script loader. `script.rs` splits files into faces and lines,
   `compile.rs` turns the lines into typed abilities.
+- `crates/forge-engine`: the rules. `lower.rs` translates scripts into `rules.rs`, and refuses what
+  it does not know. `state.rs` is a whole game as plain data, so cloning it gives a copy to search.
+  Players answer every question by picking from a list (`decide.rs`).
 - `crates/forge-cli`: the `forge` command.
 
 ## License

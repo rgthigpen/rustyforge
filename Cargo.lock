@@ -11,4 +11,12 @@ name = "forge-cli"
 version = "0.1.0"
 dependencies = [
  "forge-cards",
+ "forge-engine",
+]
+
+[[package]]
+name = "forge-engine"
+version = "0.1.0"
+dependencies = [
+ "forge-cards",
 ]
