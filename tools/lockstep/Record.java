@@ -1,0 +1,456 @@
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
+
+import com.google.common.eventbus.Subscribe;
+import com.google.common.collect.Multiset;
+
+import forge.GuiDesktop;
+import forge.LobbyPlayer;
+import forge.StaticData;
+import forge.ai.LobbyPlayerAi;
+import forge.ai.PlayerControllerAi;
+import forge.deck.Deck;
+import forge.game.Game;
+import forge.game.GameEndReason;
+import forge.game.GameEntity;
+import forge.game.GameObject;
+import forge.game.GameRules;
+import forge.game.GameType;
+import forge.game.Match;
+import forge.game.ability.ApiType;
+import forge.game.card.Card;
+import forge.game.card.CardCollection;
+import forge.game.card.CardCollectionView;
+import forge.game.card.CounterType;
+import forge.game.combat.Combat;
+import forge.game.cost.Cost;
+import forge.game.event.GameEventCardChangeZone;
+import forge.game.event.GameEventCardTapped;
+import forge.game.event.EventValueChangeType;
+import forge.game.event.GameEventManaPool;
+import forge.game.event.GameEventPlayerPriority;
+import forge.game.event.GameEventShuffle;
+import forge.game.event.GameEventSpellAbilityCast;
+import forge.game.keyword.Keyword;
+import forge.game.phase.PhaseType;
+import forge.game.player.Player;
+import forge.game.player.PlayerActionConfirmMode;
+import forge.game.player.RegisteredPlayer;
+import forge.game.spellability.AbilitySub;
+import forge.game.spellability.SpellAbility;
+import forge.game.spellability.SpellAbilityStackInstance;
+import forge.game.trigger.WrappedAbility;
+import forge.game.zone.ZoneType;
+import forge.gui.GuiBase;
+import forge.item.PaperCard;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
+import forge.util.MyRandom;
+import forge.util.collect.FCollectionView;
+import org.apache.commons.lang3.tuple.ImmutablePair;
+
+/**
+ * Plays Forge's AI against itself and writes down everything needed to replay the games elsewhere:
+ * the whole state each time a player gets priority, and every choice in between.
+ *
+ * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS. Records every game i with i % PARTS == PART. It uses the decks DECKS/i-0.dck and DECKS/i-1.dck and
+ * is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a scratch folder.
+ *
+ * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
+ * The reader is crates/forge-cli/src/lockstep.rs.
+ */
+public final class Record {
+    private static final int MAX_TURNS = 40;
+    private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
+            Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
+            Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
+            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP);
+
+    public static void main(String[] args) throws Exception {
+        Path decks = Path.of(args[0]).toAbsolutePath();
+        Path out = Path.of(args[1]).toAbsolutePath();
+        int games = Integer.parseInt(args[2]);
+        long seed = Long.parseLong(args[3]);
+        int part = Integer.parseInt(args[4]);
+        int parts = Integer.parseInt(args[5]);
+        Files.createDirectories(out);
+
+        GuiBase.setInterface(new GuiDesktop());
+        FModel.initialize(null, preferences -> {
+            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
+            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
+            return null;
+        });
+
+        ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Game");
+            t.setDaemon(true);
+            return t;
+        });
+        int failed = 0;
+        for (int i = part; i < games; i += parts) {
+            Path file = out.resolve(i + ".txt");
+            final int n = i;
+            Recorder recorder = new Recorder();
+            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n));
+            String end = "done";
+            try {
+                job.get(60, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                failed++;
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                end = "failed " + cause;
+                job.cancel(true);
+                if (recorder.game != null) {
+                    recorder.game.setGameOver(GameEndReason.Draw);
+                }
+                pool.shutdownNow();
+                pool = Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "Game");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            recorder.line("end", end);
+            try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(file))) {
+                synchronized (recorder.lines) {
+                    recorder.lines.forEach(l -> w.print(l + "\n"));
+                }
+            }
+        }
+        System.out.println(failed + " games were cut short");
+        System.exit(0);
+    }
+
+    private static Deck deck(Path decks, int game, int player) {
+        Deck deck = new Deck("p" + player);
+        try {
+            boolean main = false;
+            for (String line : Files.readAllLines(decks.resolve(game + "-" + player + ".dck"))) {
+                if (line.startsWith("[")) {
+                    main = line.equalsIgnoreCase("[Main]");
+                } else if (main && !line.isBlank()) {
+                    int space = line.indexOf(' ');
+                    String name = line.substring(space + 1);
+                    PaperCard card = StaticData.instance().getCommonCards().getCard(name);
+                    // cards without a printing cannot be in a deck; the recording lists what was used
+                    if (card != null) {
+                        deck.getMain().add(card, Integer.parseInt(line.substring(0, space)));
+                    }
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return deck;
+    }
+
+    private static void play(Recorder recorder, List<Deck> decks, long seed) {
+        MyRandom.setRandom(new Random(seed));
+        GameRules rules = new GameRules(GameType.Constructed);
+        rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
+        List<RegisteredPlayer> players = new ArrayList<>();
+        for (int i = 0; i < decks.size(); i++) {
+            players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder)));
+        }
+        Match match = new Match(rules, players, "Lockstep");
+        Game game = match.createGame();
+        recorder.game = game;
+        game.setNoGUIUser();
+        game.subscribeToEvents(recorder);
+        match.startGame(game);
+        recorder.line("over", game.getOutcome().isDraw() ? "draw" : game.getOutcome().getWinningLobbyPlayer().getName());
+    }
+
+    private static final class RecordingPlayer extends LobbyPlayerAi {
+        private final Recorder recorder;
+
+        RecordingPlayer(String name, Recorder recorder) {
+            super(name, null);
+            this.recorder = recorder;
+        }
+
+        @Override
+        public Player createIngamePlayer(Game game, int id) {
+            Player p = new Player(getName(), game, id);
+            p.setFirstController(new RecordingController(game, p, this, recorder));
+            return p;
+        }
+    }
+
+    /** Receives events. Must be public for the event bus. */
+    public static final class Recorder {
+        final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
+        volatile Game game;
+        private boolean started;
+
+        void line(Object... fields) {
+            lines.add(Arrays.stream(fields).map(String::valueOf).collect(Collectors.joining("\t")));
+        }
+
+        static String who(Player p) {
+            return p == null ? "-" : p.getName();
+        }
+
+        static String ids(Iterable<? extends Card> cards) {
+            return StreamSupport.stream(cards.spliterator(), false).map(c -> String.valueOf(c.getId())).collect(Collectors.joining(","));
+        }
+
+        static String target(GameObject o) {
+            if (o instanceof Card c) {
+                return String.valueOf(c.getId());
+            } else if (o instanceof Player p) {
+                return who(p);
+            } else if (o instanceof SpellAbility sa) {
+                return String.valueOf(sa.getHostCard().getId());
+            }
+            return "?" + o;
+        }
+
+        /** Targets of each targeting part in order: {@code 12,p1;7}, with {@code *n} for shares. */
+        static String targets(SpellAbility sa) {
+            List<String> parts = new ArrayList<>();
+            for (SpellAbility s = sa; s != null; s = s.getSubAbility()) {
+                if (s.usesTargeting()) {
+                    final SpellAbility part = s;
+                    parts.add(s.getTargets().stream().map(t -> {
+                        Integer share = part.isDividedAsYouChoose() ? part.getDividedValue(t) : null;
+                        return target(t) + (share == null ? "" : "*" + share);
+                    }).collect(Collectors.joining(",")));
+                }
+            }
+            return parts.isEmpty() ? "-" : String.join(";", parts);
+        }
+
+        static String kind(SpellAbilityStackInstance si) {
+            return si.isSpell() ? "spell" : si.isTrigger() ? "trigger" : "ability";
+        }
+
+        @Subscribe
+        public void priority(GameEventPlayerPriority e) {
+            if (!started) {
+                started = true;
+                for (Player p : game.getPlayers()) {
+                    for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
+                        for (Card c : p.getCardsIn(z)) {
+                            line("card", c.getId(), who(p), c.getName());
+                        }
+                    }
+                }
+            }
+            if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
+                game.setGameOver(GameEndReason.Draw);
+            }
+            state();
+        }
+
+        void state() {
+            var ph = game.getPhaseHandler();
+            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()));
+            for (Player p : game.getRegisteredPlayers()) {
+                int[] pool = new int[6];
+                p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
+                line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
+                        ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
+                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)));
+            }
+            for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
+                Map<String, Integer> counters = new TreeMap<>();
+                for (Multiset.Entry<CounterType> k : c.getCounters().entrySet()) {
+                    counters.put(k.getElement().toString(), k.getCount());
+                }
+                GameEntity host = c.getEntityAttachedTo();
+                line("permanent", c.getId(), c.getName(), who(c.getController()), c.isToken() ? "token" : "card",
+                        c.isTapped() ? "tapped" : "untapped", c.isSick() ? "sick" : "ready", c.getDamage(),
+                        c.isCreature() ? c.getNetPower() + "/" + c.getNetToughness() : "-",
+                        counters.isEmpty() ? "-" : counters.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).collect(Collectors.joining(",")),
+                        host instanceof Card h ? h.getId() : "-",
+                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
+            }
+            for (SpellAbilityStackInstance si : game.getStack()) {
+                line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
+            }
+            Combat combat = ph.getCombat();
+            if (combat != null) {
+                for (Card a : combat.getAttackers()) {
+                    line("fight", a.getId(), target(combat.getDefenderByAttacker(a)), ids(combat.getBlockers(a)));
+                }
+            }
+        }
+
+        @Subscribe
+        public void stacked(GameEventSpellAbilityCast e) {
+            SpellAbilityStackInstance si = game.getStack().peek();
+            SpellAbility sa = si.getSpellAbility();
+            Integer x = sa.getXManaCostPaid();
+            line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa));
+        }
+
+        /** Every card and player in the event that triggered this. */
+        static String causes(SpellAbility sa) {
+            if (!sa.isTrigger()) {
+                return "-";
+            }
+            return sa.getTriggeringObjects().values().stream().filter(o -> o instanceof Card || o instanceof Player)
+                    .map(o -> target((GameObject) o)).distinct().collect(Collectors.joining(","));
+        }
+
+        static String text(SpellAbility sa) {
+            String text = sa.isTrigger() && sa.getTrigger() != null ? sa.getTrigger().getParamOrDefault("TriggerDescription", "")
+                    : sa.getParamOrDefault("SpellDescription", "");
+            return text.replace('\t', ' ').replace('\n', ' ');
+        }
+
+        @Subscribe
+        public void tapped(GameEventCardTapped e) {
+            if (e.tapped()) {
+                line("tap", e.card().getId());
+            }
+        }
+
+        @Subscribe
+        public void mana(GameEventManaPool e) {
+            if (e.mode() == EventValueChangeType.Added) {
+                line("mana", game.getPlayer(e.player().getId()).getName(), e.colors().stream()
+                        .map(c -> String.valueOf(forge.card.mana.ManaAtom.getIndexOfFirstManaType(forge.card.mana.ManaAtom.fromName(c.getName()))))
+                        .collect(Collectors.joining(",")));
+            }
+        }
+
+        @Subscribe
+        public void moved(GameEventCardChangeZone e) {
+            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType());
+        }
+
+        @Subscribe
+        public void shuffled(GameEventShuffle e) {
+            if (started) {
+                Player p = game.getPlayer(e.player().getId());
+                line("shuffle", who(p), ids(p.getCardsIn(ZoneType.Library)));
+            }
+        }
+    }
+
+    /** Forge's AI, writing down what it decides. */
+    private static final class RecordingController extends PlayerControllerAi {
+        private final Recorder out;
+
+        RecordingController(Game game, Player p, LobbyPlayer lp, Recorder out) {
+            super(game, p, lp);
+            this.out = out;
+        }
+
+        private boolean yes(String what, boolean answer) {
+            out.line("confirm", Recorder.who(player), what, answer ? "yes" : "no");
+            return answer;
+        }
+
+        @Override
+        public List<SpellAbility> chooseSpellAbilityToPlay() {
+            List<SpellAbility> chosen = super.chooseSpellAbilityToPlay();
+            if (chosen == null) {
+                out.line("pass", Recorder.who(player));
+            }
+            return chosen;
+        }
+
+        @Override
+        public boolean playChosenSpellAbility(SpellAbility sa) {
+            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : "use";
+            out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
+                    sa.getParamOrDefault("Cost", ""));
+            return super.playChosenSpellAbility(sa);
+        }
+
+        @Override
+        public void declareAttackers(Player attacker, Combat combat) {
+            super.declareAttackers(attacker, combat);
+            out.line("attack", Recorder.who(player), combat.getAttackers().stream()
+                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public void declareBlockers(Player defender, Combat combat) {
+            super.declareBlockers(defender, combat);
+            out.line("block", Recorder.who(player), combat.getAttackers().stream()
+                    .map(a -> a.getId() + "<" + combat.getBlockers(a).stream().map(b -> String.valueOf(b.getId())).collect(Collectors.joining("+")))
+                    .collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public Map<Card, Integer> assignCombatDamage(Card attacker, CardCollectionView blockers, CardCollectionView remaining, int damage,
+                GameEntity defender, boolean overrideOrder) {
+            Map<Card, Integer> map = super.assignCombatDamage(attacker, blockers, remaining, damage, defender, overrideOrder);
+            if (map != null) {
+                Map<String, Integer> named = new LinkedHashMap<>();
+                map.forEach((c, n) -> named.put(c == null ? "rest" : String.valueOf(c.getId()), n));
+                out.line("damage", attacker.getId(), named.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(",")));
+            }
+            return map;
+        }
+
+        @Override
+        public void orderAndPlaySimultaneousSa(List<SpellAbility> pending) {
+            for (SpellAbility sa : pending) {
+                out.line("pending", Recorder.who(player), sa.getHostCard().getId(), Recorder.text(sa));
+            }
+            super.orderAndPlaySimultaneousSa(pending);
+        }
+
+        @Override
+        public boolean confirmTrigger(WrappedAbility sa) {
+            return yes("trigger " + sa.getHostCard().getId(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public boolean confirmAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, List<String> options, Card card, Map<String, Object> params) {
+            return yes("action " + sa.getHostCard().getId(), super.confirmAction(sa, mode, message, options, card, params));
+        }
+
+        @Override
+        public boolean payCostToPreventEffect(Cost cost, SpellAbility sa, boolean alreadyPaid, FCollectionView<Player> allPayers) {
+            return yes("unless " + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
+        }
+
+        @Override
+        public ImmutablePair<CardCollection, CardCollection> arrangeForScry(CardCollection topN) {
+            ImmutablePair<CardCollection, CardCollection> r = super.arrangeForScry(topN);
+            out.line("scry", Recorder.who(player), r.left == null ? "" : Recorder.ids(r.left), r.right == null ? "" : Recorder.ids(r.right));
+            return r;
+        }
+
+        @Override
+        public List<AbilitySub> chooseModeForAbility(SpellAbility sa, List<AbilitySub> possible, int min, int num, boolean allowRepeat) {
+            List<AbilitySub> chosen = super.chooseModeForAbility(sa, possible, min, num, allowRepeat);
+            if (chosen != null) {
+                out.line("modes", sa.getHostCard().getId(), chosen.stream()
+                        .map(s -> s.getParamOrDefault("SpellDescription", "").replace('\t', ' ')).collect(Collectors.joining("\t")));
+            }
+            return chosen;
+        }
+
+        @Override
+        public byte chooseColor(String message, SpellAbility sa, forge.card.ColorSet colors) {
+            byte c = super.chooseColor(message, sa, colors);
+            out.line("color", Recorder.who(player), c);
+            return c;
+        }
+    }
+}

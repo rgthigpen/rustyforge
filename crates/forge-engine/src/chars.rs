@@ -24,7 +24,8 @@ impl Game {
             kicked: source.kicked,
             source,
             cause: None,
-            remembered: Vec::new(),
+            life_lost: 0,
+            targets: Vec::new(),
         }
     }
 
@@ -72,9 +73,8 @@ impl Game {
             if let Static::Continuous { affected, modifiers: m, conditions } = &**s
                 && (m.set_power.is_some() || m.set_toughness.is_some())
             {
-                let ctx = self.ctx(*id);
-                let (p, t) = self.pair(&m.set_power, &m.set_toughness, &ctx);
                 for target in self.affected(*id, affected, conditions) {
+                    let (p, t) = self.pair(&m.set_power, &m.set_toughness, *id, target);
                     let now = &mut self.card_mut(target).now;
                     now.power = p.unwrap_or(now.power);
                     now.toughness = t.unwrap_or(now.toughness);
@@ -104,9 +104,8 @@ impl Game {
             if let Static::Continuous { affected, modifiers: m, conditions } = &**s
                 && (m.power.is_some() || m.toughness.is_some())
             {
-                let ctx = self.ctx(*id);
-                let (p, t) = self.pair(&m.power, &m.toughness, &ctx);
                 for target in self.affected(*id, affected, conditions) {
+                    let (p, t) = self.pair(&m.power, &m.toughness, *id, target);
                     let now = &mut self.card_mut(target).now;
                     now.power += p.unwrap_or(0);
                     now.toughness += t.unwrap_or(0);
@@ -115,8 +114,18 @@ impl Game {
         }
     }
 
-    fn pair(&self, p: &Option<Amount>, t: &Option<Amount>, ctx: &Ctx) -> (Option<i32>, Option<i32>) {
-        (p.as_ref().map(|a| self.amount(a, ctx, &[])), t.as_ref().map(|a| self.amount(a, ctx, &[])))
+    fn pair(
+        &self,
+        p: &Option<Amount>,
+        t: &Option<Amount>,
+        source: CardId,
+        target: CardId,
+    ) -> (Option<i32>, Option<i32>) {
+        let eval = |a: &Amount| {
+            let per_target = matches!(a, Amount::Count(c) if matches!(**c, Count::ForAffected(_)));
+            self.amount(a, &self.ctx(if per_target { target } else { source }), &[])
+        };
+        (p.as_ref().map(eval), t.as_ref().map(eval))
     }
 
     fn affected(&self, source: CardId, affected: &Affected, conditions: &[Condition]) -> Vec<CardId> {
@@ -126,6 +135,13 @@ impl Game {
         }
         match affected {
             Affected::Source => vec![source],
+            Affected::SourceIf(f) => {
+                if self.matches(f, &self.snap(source), &ctx) {
+                    vec![source]
+                } else {
+                    Vec::new()
+                }
+            }
             Affected::AttachedTo(f) => {
                 let to = self.card(source).attached_to.filter(|to| self.card(*to).zone == Zone::Battlefield);
                 to.filter(|to| self.matches(f, &self.snap(*to), &ctx)).into_iter().collect()
@@ -136,6 +152,21 @@ impl Game {
         }
     }
 
+    /// Statics that forbid or require something are asked each time, not applied like abilities.
+    pub(crate) fn is_under(&self, id: CardId, rule: Kw) -> bool {
+        let statics = || {
+            self.battlefield.iter().flat_map(|s| self.card(*s).rules.statics.iter().map(move |static_| (*s, static_)))
+        };
+        self.has(id, rule)
+            || statics().any(|(source, s)| match &**s {
+                Static::Rule { rule: r, affected, conditions } if *r == rule => {
+                    let ctx = self.ctx(source);
+                    self.matches(affected, &self.snap(id), &ctx) && self.all_hold(conditions, &ctx)
+                }
+                _ => false,
+            })
+    }
+
     /// Whether a static on the battlefield stops `blocker` from blocking `attacker`.
     pub(crate) fn block_forbidden(&self, attacker: &Snap, blocker: &Snap) -> bool {
         self.battlefield.iter().any(|id| {
@@ -144,7 +175,7 @@ impl Game {
                     let ctx = self.ctx(*id);
                     self.matches(a, attacker, &ctx) && self.matches(b, blocker, &ctx) && self.all_hold(conditions, &ctx)
                 }
-                Static::Continuous { .. } => false,
+                _ => false,
             })
         })
     }
@@ -187,7 +218,7 @@ impl Game {
             Prop::YouOwn => card.owner == ctx.you,
             Prop::YouDontOwn => card.owner != ctx.you,
             Prop::IsYou | Prop::IsOpponent => false,
-            Prop::Remembered => ctx.remembered.contains(&Target::Card(card.obj)),
+            Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
             Prop::Sub(t) => types.has_subtype(t),
@@ -231,13 +262,44 @@ impl Game {
                 let holds = match prop {
                     Prop::IsYou => p == ctx.you,
                     Prop::IsOpponent => p != ctx.you,
-                    Prop::Remembered => ctx.remembered.contains(&Target::Player(p)),
+                    Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     _ => false,
                 };
                 holds != *negated
             });
             (base && props) != a.negated
         })
+    }
+
+    /// Matching cards, only those of certain players if `whose` is given.
+    pub(crate) fn find_of(
+        &self,
+        zone: Zone,
+        whose: &Option<Defined>,
+        f: &Filter,
+        ctx: &Ctx,
+        steps: &[Step],
+    ) -> Vec<CardId> {
+        let mut found = self.find(zone, f, ctx);
+        if let Some(whose) = whose {
+            let players = self.defined_players(whose, ctx, steps);
+            found.retain(|id| players.contains(&self.card(*id).controller));
+        }
+        found
+    }
+
+    /// Like [`Game::find_of`], but everyone's cards if `whose` turns out to be no player at all.
+    /// Destroying and damaging work like that; a spell can target a creature to compare with.
+    pub(crate) fn find_of_any(
+        &self,
+        zone: Zone,
+        whose: &Option<Defined>,
+        f: &Filter,
+        ctx: &Ctx,
+        steps: &[Step],
+    ) -> Vec<CardId> {
+        let nobody = whose.as_ref().is_some_and(|w| self.defined_players(w, ctx, steps).is_empty());
+        self.find_of(zone, if nobody { &None } else { whose }, f, ctx, steps)
     }
 
     pub(crate) fn find(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<CardId> {
@@ -270,6 +332,7 @@ impl Game {
                     MathOp::HalfUp => n.div_euclid(2) + n.rem_euclid(2),
                     MathOp::HalfDown => n.div_euclid(2),
                     MathOp::Max(b) => n.min(eval(b)),
+                    MathOp::NotNegative => n.max(0),
                     MathOp::Negate => n.saturating_neg(),
                 }
             }),
@@ -278,7 +341,8 @@ impl Game {
 
     fn count(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
-        let target = || match self.defined(&Defined::Targets, ctx, steps).first() {
+        let nearest = || self.defined(&Defined::Targets, ctx, steps).first().copied();
+        let target = || match nearest().or_else(|| ctx.targets.first().copied()).as_ref() {
             Some(Target::Card(o)) => self.known(*o),
             _ => None,
         };
@@ -294,6 +358,7 @@ impl Game {
             Count::SourcePower => source().now.power,
             Count::SourceToughness => source().now.toughness,
             Count::SourceCounters(kind) => source().counters(kind),
+            Count::AllSourceCounters => source().counters.iter().map(|(_, n)| n).sum(),
             Count::TargetPower => target().map_or(0, |t| t.now.power),
             Count::TargetToughness => target().map_or(0, |t| t.now.toughness),
             Count::TargetManaValue => target().map_or(0, |t| mana_value(&t)),
@@ -303,11 +368,47 @@ impl Game {
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
-            Count::Remembered => len(&ctx.remembered),
+            Count::Remembered => len(&self.memory(ctx)),
+            Count::LifeLostThisWay => ctx.life_lost,
+            Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
         }
+    }
+
+    // --- memory ---
+
+    /// What the source remembers. It is kept on the card itself, or on its last known copy.
+    pub(crate) fn memory(&self, ctx: &Ctx) -> Vec<Target> {
+        let source = ctx.source.obj;
+        if self.is_current(source) { self.card(source.id).remembered.clone() } else { ctx.source.remembered.clone() }
+    }
+
+    /// A card stays remembered wherever it goes.
+    fn remembers(&self, ctx: &Ctx, t: Target) -> bool {
+        self.memory(ctx).into_iter().any(|r| match (r, t) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        })
+    }
+
+    pub(crate) fn remember(&mut self, ctx: &mut Ctx, new: impl IntoIterator<Item = Target>) {
+        for t in new {
+            if !self.remembers(ctx, t) {
+                let source = ctx.source.obj;
+                if self.is_current(source) {
+                    self.card_mut(source.id).remembered.push(t);
+                } else {
+                    Arc::make_mut(&mut ctx.source).remembered.push(t);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {
+        self.card_mut(ctx.source.obj.id).remembered.clear();
+        Arc::make_mut(&mut ctx.source).remembered.clear();
     }
 
     // --- references ---
@@ -326,6 +427,7 @@ impl Game {
             let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
             source.attached_to
         };
+        let d_kind = d;
         match d {
             Defined::Source => {
                 let o = ctx.source.obj;
@@ -338,50 +440,45 @@ impl Game {
             Defined::Opponents => players(self.opponents(ctx.you)),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
-            Defined::EarlierTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
-            Defined::TargetController => targeted(steps)
-                .iter()
-                .map(|t| match t {
-                    Target::Player(p) => Some(*p),
-                    Target::Card(_) => snap(t).map(|s| s.controller),
-                })
-                .filter_map(|p| p.map(Target::Player))
-                .collect(),
-            Defined::TargetOwner => {
-                targeted(steps).iter().filter_map(|t| snap(t).map(|s| Target::Player(s.owner))).collect()
-            }
-            Defined::Remembered => ctx.remembered.clone(),
-            Defined::RememberedController => {
-                ctx.remembered.iter().filter_map(|t| snap(t).map(|s| Target::Player(s.controller))).collect()
+            Defined::AllTargets => ctx.targets.clone(),
+            Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
+            Defined::Remembered => {
+                let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
+                self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
-            Defined::AttachedToController => {
-                host().map(|id| Target::Player(self.card(id).controller)).into_iter().collect()
-            }
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
             }
-            Defined::TriggerCardController => {
-                cause.and_then(|c| c.card.as_ref()).map(|s| Target::Player(s.controller)).into_iter().collect()
-            }
-            Defined::TriggerCardOwner => {
-                cause.and_then(|c| c.card.as_ref()).map(|s| Target::Player(s.owner)).into_iter().collect()
-            }
             Defined::TriggerTarget => cause.and_then(|c| c.target).into_iter().collect(),
-            Defined::TriggerTargetController => {
-                let player = cause.and_then(|c| match c.target {
-                    Some(Target::Player(p)) => Some(p),
-                    _ => c.target_snap.as_ref().map(|s| s.controller),
-                });
-                player.map(Target::Player).into_iter().collect()
+            Defined::Now(d) => {
+                let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
+                self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
+            Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
+                let cards: Vec<_> = match &**d {
+                    // these are judged as they were when it happened
+                    Defined::TriggerCard => cause.and_then(|c| c.card.clone()).into_iter().collect(),
+                    Defined::TriggerTarget => cause.and_then(|c| c.target_snap.clone()).into_iter().collect(),
+                    d => self.defined(d, ctx, steps).iter().filter_map(snap).collect(),
+                };
+                let controller = matches!(d_kind, Defined::ControllerOf(_));
+                let players = cards.iter().map(|c| Target::Player(if controller { c.controller } else { c.owner }));
+                players.collect()
+            }
         }
     }
 
+    /// Each player once, even if several things refer to them.
     pub(crate) fn defined_players(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<PlayerId> {
+        unique(self.defined_players_each_time(d, ctx, steps))
+    }
+
+    /// Players as often as they are referred to. Drawing and gaining life count that.
+    pub(crate) fn defined_players_each_time(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<PlayerId> {
         let players = self.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
             Target::Player(p) if !self.player(p).lost => Some(p),
             _ => None,
@@ -395,7 +492,7 @@ impl Game {
             Target::Card(o) if self.is_current(o) => Some(o),
             _ => None,
         });
-        cards.collect()
+        unique(cards.collect())
     }
 
     pub fn has(&self, id: CardId, k: Kw) -> bool {
@@ -413,4 +510,14 @@ pub(crate) fn mana_value(card: &Snap) -> i32 {
 
 fn len<T>(list: &[T]) -> i32 {
     i32::try_from(list.len()).unwrap_or(i32::MAX)
+}
+
+fn unique<T: PartialEq>(list: Vec<T>) -> Vec<T> {
+    let mut out = Vec::with_capacity(list.len());
+    list.into_iter().for_each(|t| {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    });
+    out
 }

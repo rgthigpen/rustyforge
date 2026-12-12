@@ -225,6 +225,8 @@ impl Agent for Simple {
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom => Vec::new(),
+            // the first amount offered is the usual one
+            Question::CombatDamage(..) => vec![0],
             _ => (0..d.min.max(1).min(most)).collect(),
         }
     }

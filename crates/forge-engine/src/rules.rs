@@ -217,6 +217,7 @@ pub enum Count {
     SourcePower,
     SourceToughness,
     SourceCounters(CounterKind),
+    AllSourceCounters,
     TargetPower,
     TargetToughness,
     TargetManaValue,
@@ -224,6 +225,9 @@ pub enum Count {
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
     Remembered,
+    LifeLostThisWay,
+    /// In a static: the amount with the affected card in place of the source.
+    ForAffected(Amount),
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
@@ -241,6 +245,7 @@ pub enum MathOp {
     HalfUp,
     HalfDown,
     Max(Amount),
+    NotNegative,
     Negate,
 }
 
@@ -253,23 +258,23 @@ pub enum Defined {
     Players,
     /// The nearest targets: this effect's, or else those of an effect before it.
     Targets,
-    /// Targets of an effect before this one.
-    EarlierTargets,
-    TargetController,
-    TargetOwner,
+    /// Everything the whole spell or ability targets.
+    AllTargets,
+    /// Targets of the nearest effect before this one that has any.
+    ParentTargets,
     Remembered,
-    RememberedController,
     /// What the source is attached to.
     AttachedTo,
-    AttachedToController,
     TriggerCard,
-    TriggerCardController,
-    TriggerCardOwner,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
-    TriggerTargetController,
     TriggerPlayer,
     DefendingPlayer,
+    /// These cards wherever they are now, even if they have moved since.
+    Now(Box<Defined>),
+    /// Controllers of these cards.
+    ControllerOf(Box<Defined>),
+    OwnerOf(Box<Defined>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -336,14 +341,16 @@ pub const ANY_COLOR: u8 = 31;
 pub enum Op {
     /// Only there to choose targets or to group other effects.
     Nothing,
+    // `whose` limits an effect to the permanents or cards of these players
     Damage {
         to: Defined,
         amount: Amount,
         divided: bool,
     },
     DamageAll {
+        whose: Option<Defined>,
         cards: Option<Filter>,
-        players: Option<Filter>,
+        players: Option<Defined>,
         amount: Amount,
     },
     Draw {
@@ -379,6 +386,7 @@ pub enum Op {
         duration: Duration,
     },
     PumpAll {
+        whose: Option<Defined>,
         filter: Filter,
         power: Amount,
         toughness: Amount,
@@ -390,6 +398,7 @@ pub enum Op {
         amount: Amount,
     },
     PutCountersAll {
+        whose: Option<Defined>,
         filter: Filter,
         kind: CounterKind,
         amount: Amount,
@@ -398,6 +407,7 @@ pub enum Op {
         what: Defined,
     },
     DestroyAll {
+        whose: Option<Defined>,
         filter: Filter,
     },
     Sacrifice {
@@ -413,6 +423,7 @@ pub enum Op {
         what: Defined,
     },
     TapAll {
+        whose: Option<Defined>,
         filter: Filter,
         untap: bool,
     },
@@ -428,7 +439,7 @@ pub enum Op {
         to: Zone,
         bottom: bool,
         tapped: bool,
-        yours: bool,
+        yours: Option<Defined>,
         remember: bool,
     },
     /// Look through one of your own zones and move some matching cards.
@@ -441,6 +452,7 @@ pub enum Op {
         mandatory: bool,
     },
     MoveAll {
+        whose: Option<Defined>,
         filter: Filter,
         from: Zone,
         to: Zone,
@@ -452,6 +464,7 @@ pub enum Op {
         filter: Option<Filter>,
         optional: bool,
         rest_bottom: bool,
+        rest_random: bool,
         rest_grave: bool,
     },
     Fight {
@@ -492,6 +505,8 @@ pub struct Activated {
     pub your_turn: bool,
     pub per_turn: Option<u32>,
     pub conditions: Vec<Condition>,
+    /// The cost as the script has it.
+    pub cost_text: String,
     pub text: String,
 }
 
@@ -505,7 +520,7 @@ pub enum Event {
     SpellCast { card: Option<Filter>, player: Option<Filter> },
     Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
     LifeGained { player: Option<Filter> },
-    Drawn { player: Option<Filter> },
+    Drawn { card: Option<Filter>, player: Option<Filter> },
     Sacrificed { card: Option<Filter>, player: Option<Filter> },
     Tapped { card: Filter },
     Discarded { card: Option<Filter>, player: Option<Filter> },
@@ -526,6 +541,8 @@ pub struct Trigger {
 pub enum Affected {
     Filter(Filter),
     Source,
+    /// The source while it matches.
+    SourceIf(Filter),
     /// The permanent the source is attached to, if the filter matches it.
     AttachedTo(Filter),
 }
@@ -541,8 +558,22 @@ pub struct Modifiers {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
-    Continuous { affected: Affected, modifiers: Modifiers, conditions: Vec<Condition> },
-    CantBlockBy { attacker: Filter, blocker: Filter, conditions: Vec<Condition> },
+    /// Something creatures must or can't do.
+    Rule {
+        rule: Kw,
+        affected: Filter,
+        conditions: Vec<Condition>,
+    },
+    Continuous {
+        affected: Affected,
+        modifiers: Modifiers,
+        conditions: Vec<Condition>,
+    },
+    CantBlockBy {
+        attacker: Filter,
+        blocker: Filter,
+        conditions: Vec<Condition>,
+    },
 }
 
 /// Something that happens to a permanent as it enters.
@@ -587,6 +618,23 @@ impl CardRules {
     }
 }
 
+impl Event {
+    /// Whether an ability that triggers on this still does when its source has left too.
+    pub fn looks_back(&self) -> bool {
+        match self {
+            Self::Sacrificed { .. } => true,
+            Self::ZoneChange { from, to, .. } => {
+                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
+                has(from, Zone::Battlefield)
+                    || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])
+                    || has(to, Zone::Library)
+                    || has(to, Zone::Hand)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Effect {
     /// This effect and everything chained after it.
     pub fn chain(&self) -> impl Iterator<Item = &Self> {
@@ -616,7 +664,7 @@ impl Effect {
                 negative(power) || negative(toughness) || kws.has(Kw::CantBlock) || kws.has(Kw::CantAttack)
             }
             Op::PutCounters { kind, .. } => *kind == CounterKind::M1M1,
-            Op::Move { from, yours, .. } => from.contains(&Zone::Battlefield) && !yours,
+            Op::Move { from, yours, .. } => from.contains(&Zone::Battlefield) && yours.is_none(),
             _ => false,
         }
     }

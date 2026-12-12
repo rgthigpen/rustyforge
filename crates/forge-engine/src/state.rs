@@ -56,6 +56,8 @@ pub struct Card {
     pub timestamp: u64,
     pub x_paid: i32,
     pub kicked: bool,
+    /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
+    pub remembered: Vec<Target>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
@@ -89,6 +91,8 @@ pub struct Snap {
     pub entered_this_turn: bool,
     pub x_paid: i32,
     pub kicked: bool,
+    pub remembered: Vec<Target>,
+    pub uses: Vec<(AbilityRef, u32)>,
 }
 
 impl Snap {
@@ -138,7 +142,10 @@ pub struct Ctx {
     pub x: i32,
     pub kicked: bool,
     pub cause: Option<Arc<Cause>>,
-    pub remembered: Vec<Target>,
+    /// Life lost because of the last such effect of this spell or ability.
+    pub life_lost: i32,
+    /// Everything the spell or ability targets, once that is settled.
+    pub targets: Vec<Target>,
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -165,6 +172,15 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
+}
+
+impl PendingTrigger {
+    pub(crate) fn as_choice(&self) -> crate::Choice {
+        let cause = self.ctx.cause.as_deref();
+        let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
+        let about = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
+    }
 }
 
 /// A change to particular permanents from a spell or ability that has resolved.
@@ -208,6 +224,8 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    /// What left the battlefield during the current effect. Some of its abilities still trigger.
+    pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
@@ -232,6 +250,7 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            departed: Vec::new(),
             creature_died: false,
             resolved: 0,
             rng: JavaRandom::new(seed),
@@ -269,6 +288,7 @@ impl Game {
             timestamp: 0,
             x_paid: 0,
             kicked: false,
+            remembered: Vec::new(),
             uses: Vec::new(),
             last: None,
         });
@@ -368,9 +388,11 @@ impl Game {
             equipped: attached("Equipment"),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
-            entered_this_turn: c.zone == Zone::Battlefield && c.entered_turn == self.turn,
+            entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,
+            remembered: c.remembered.clone(),
+            uses: c.uses.clone(),
         })
     }
 

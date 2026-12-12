@@ -66,7 +66,7 @@ impl Game {
             loop {
                 let hand = self.player(p).hand.clone();
                 self.move_cards(&hand, Zone::Library);
-                self.shuffle(p);
+                self.shuffle(io, p);
                 let top: Vec<_> = self.player(p).library.iter().take(HAND_SIZE).copied().collect();
                 self.move_cards(&top, Zone::Hand);
                 if mulligans == HAND_SIZE || !self.ask_yes(io, p, Question::Mulligan, None)? {
@@ -89,7 +89,7 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.player_mut(p).lands_played = 0;
+        self.players.iter_mut().for_each(|p| p.lands_played = 0);
         self.creature_died = false;
         self.resolved = 0;
         for card in &mut self.cards {
@@ -105,12 +105,12 @@ impl Game {
         }
 
         self.step(io, Phase::Upkeep)?;
-        self.phase = Phase::Draw;
-        // CR 103.8: only in a two-player game does the first player skip their first draw
-        if (self.turn > 1 || self.players.len() > 2) && self.winner.is_none() {
+        // the whole first draw step of a two-player game is skipped
+        if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
+            self.phase = Phase::Draw;
             self.draw(p, 1);
+            self.step(io, Phase::Draw)?;
         }
-        self.step(io, Phase::Draw)?;
         self.step(io, Phase::Main1)?;
         self.fight(io)?;
         self.step(io, Phase::Main2)?;
@@ -135,18 +135,21 @@ impl Game {
         }
         self.phase = Phase::DeclareAttackers;
         self.declare_attackers(io)?;
-        if self.combat.as_ref().is_some_and(|c| !c.attacks.is_empty()) {
-            self.priority(io)?;
+        self.priority(io)?;
+        // with nothing attacking, the block and damage steps are skipped
+        let attacked = self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| self.on_battlefield(a.attacker)));
+        if attacked {
             if self.winner.is_none() {
                 self.phase = Phase::DeclareBlockers;
                 self.declare_blockers(io)?;
                 self.priority(io)?;
             }
             for first_strike in [true, false] {
-                if self.winner.is_none() && (!first_strike || self.has_first_strikers()) {
+                if self.winner.is_none() {
                     self.phase = Phase::CombatDamage;
-                    self.combat_damage(first_strike);
-                    self.priority(io)?;
+                    if self.combat_damage(io, first_strike)? {
+                        self.priority(io)?;
+                    }
                 }
             }
         }
@@ -198,7 +201,11 @@ impl Game {
                 player = self.next_player(player);
                 continue;
             }
-            let mut choices = self.actions(player);
+            let seat = usize::from(player.0);
+            let mut choices = self.actions(player, io[seat].offer_mana());
+            if io[seat].has_priority(self, player, &choices) {
+                passes = 0;
+            }
             choices.retain(|c| !failed.contains(c));
             let choice = if choices.len() == 1 {
                 Choice::Pass
@@ -235,6 +242,7 @@ impl Game {
             let done = match choice {
                 Choice::Cast(id) => self.cast(io, player, id)?,
                 Choice::Activate(id, i) => self.activate(io, player, id, i)?,
+                Choice::MakeMana(id, i) => self.make_mana(io, player, id, i)?,
                 _ => false,
             };
             if done {
@@ -250,6 +258,7 @@ impl Game {
     fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         loop {
+            self.departed.clear();
             self.refresh();
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
@@ -308,7 +317,8 @@ impl Game {
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }
-        let gone: Vec<_> = dying.into_iter().chain(destroyed).chain(fallen).collect();
+        let mut gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
+        gone.extend(self.in_graveyard_order(io, &destroyed));
         if !gone.is_empty() {
             self.move_cards(&gone, Zone::Graveyard);
             changed = true;

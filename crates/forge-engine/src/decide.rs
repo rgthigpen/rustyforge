@@ -3,7 +3,7 @@
 //! Every choice in the game is a pick from a list, answered with indices into it. That keeps
 //! players, automatic players, recordings and replays all the same shape.
 
-use crate::state::{CardId, Game, PlayerId};
+use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {
@@ -18,6 +18,8 @@ pub enum Question {
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
     Target {
         what: String,
+        /// How many parts of the spell or ability already have targets.
+        part: usize,
         harmful: bool,
     },
     /// How much of a divided effect this target gets.
@@ -25,8 +27,9 @@ pub enum Question {
     Attack,
     /// Which attacker this creature blocks.
     Block(CardId),
-    /// The order in which this attacker's blockers are dealt damage.
-    OrderBlockers(CardId),
+    /// How much combat damage the first card deals to the second, or else to the defender. Asked
+    /// once for each creature an attacker has to choose between.
+    CombatDamage(CardId, CardId),
     OrderTriggers,
     /// Whether to use a "may" ability.
     May(String),
@@ -38,6 +41,10 @@ pub enum Question {
     ScryBottom,
     /// The order of the cards kept on top, the first on top.
     ScryTop,
+    /// What an Aura that was not cast enters attached to.
+    AttachTo,
+    /// The order in which cards are put into a library or graveyard.
+    Arrange,
     ManaColor,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
@@ -49,11 +56,21 @@ pub enum Choice {
     PlayLand(CardId),
     Cast(CardId),
     Activate(CardId, usize),
+    /// Use a mana ability now, for mana that stays in the pool.
+    MakeMana(CardId, usize),
     Card(CardId),
     Player(PlayerId),
     Attack(CardId, PlayerId),
     Number(i32),
     Text(String),
+    Mode(String),
+    /// A triggered ability waiting to go on the stack.
+    Trigger {
+        source: CardId,
+        /// What the event was about.
+        about: Vec<Target>,
+        text: String,
+    },
     Yes,
     No,
 }
@@ -91,4 +108,52 @@ pub trait Agent {
     /// Returns indices into `decision.choices`. An answer that is not allowed ends the game
     /// with an error, so people should be asked again before this returns.
     fn decide(&mut self, game: &Game, decision: &Decision) -> Vec<usize>;
+
+    /// This player has priority. Called before any question about it, even if there is none.
+    /// True if every other player has to pass again before anything resolves.
+    fn has_priority(&mut self, _game: &Game, _player: PlayerId, _choices: &[Choice]) -> bool {
+        false
+    }
+
+    /// Whether to be offered mana abilities as something to do with priority.
+    fn offer_mana(&self) -> bool {
+        false
+    }
+
+    /// Whether this triggered ability is left out instead of going on the stack. The rules never
+    /// allow it; it exists to follow recordings of players that do it anyway.
+    fn leaves_out(&mut self, _game: &Game, _source: CardId, _text: &str) -> bool {
+        false
+    }
+
+    /// The order in which several of this player's cards reach the graveyard together, or `None` to
+    /// keep the order they are in. Few games care, so nobody is asked.
+    fn graveyard_order(&mut self, _game: &Game, _player: PlayerId, _cards: &[CardId]) -> Option<Vec<CardId>> {
+        None
+    }
+
+    /// The mana left in the pool after paying, if the player wants to spend particular mana.
+    fn mana_left(&mut self, _game: &Game, _player: PlayerId) -> Option<[i32; 6]> {
+        None
+    }
+
+    /// Something this player controls went on top of the stack.
+    fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
+
+    /// Permanents to tap for the mana this player is about to pay and which kind of mana each
+    /// makes (0 to 4 for WUBRG, 5 for colorless), or `None` to leave it to the engine.
+    fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<(CardId, usize)>> {
+        None
+    }
+
+    /// `n` of these cards of this player in a random order, or `None` to leave it to the engine.
+    fn random_cards(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
+        None
+    }
+
+    /// The order of this player's library after shuffling, top card first, or `None` for a
+    /// random one.
+    fn shuffled(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<CardId>> {
+        None
+    }
 }

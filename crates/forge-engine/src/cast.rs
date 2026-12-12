@@ -20,8 +20,8 @@ impl Game {
         self.active == p && matches!(self.phase, Phase::Main1 | Phase::Main2) && self.stack.is_empty()
     }
 
-    /// Everything `p` can do with priority, passing first.
-    pub(crate) fn actions(&self, p: PlayerId) -> Vec<Choice> {
+    /// Everything `p` can do with priority, passing first. Mana abilities only if `offer_mana`.
+    pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
         for &id in &player.hand {
@@ -44,9 +44,10 @@ impl Game {
         for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
             for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
-                    // mana abilities are used while paying
-                    if a.zone == zone && !matches!(a.effect.op, Op::Mana(_)) && self.can_activate(p, id, i, a) {
-                        out.push(Choice::Activate(id, i));
+                    let mana = matches!(a.effect.op, Op::Mana(_));
+                    // these are normally used while paying
+                    if a.zone == zone && (!mana || offer_mana) && self.can_activate(p, id, i, a) {
+                        out.push(if mana { Choice::MakeMana(id, i) } else { Choice::Activate(id, i) });
                     }
                 }
             }
@@ -61,8 +62,23 @@ impl Game {
             return false;
         }
         let ctx = self.ctx(id);
-        rules.spell.as_ref().is_none_or(|e| self.has_targets(e, &ctx))
-            && self.can_pay(&self.spell_cost(id, false), 0, p, &ctx)
+        // paying the kicker can change how many targets are needed, and X which
+        [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
+            let cost = self.spell_cost(id, kicked);
+            self.can_start(p, &cost, rules.spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
+        })
+    }
+
+    /// Whether some X allows both paying the cost and choosing targets.
+    fn can_start(&self, p: PlayerId, cost: &Cost, effect: Option<&Effect>, ctx: &Ctx) -> bool {
+        let targets = |ctx: &Ctx| effect.is_none_or(|e| self.has_targets(e, ctx));
+        if !cost.mana.symbols.contains(&ManaSymbol::X) {
+            return self.can_pay(cost, 0, p, ctx) && targets(ctx);
+        }
+        // discarding a card with mana value X, for example, need not work for every smaller X
+        let with = |x| Ctx { x, ..ctx.clone() };
+        let mana = |x: &i32| self.plan(&cost.mana, *x, p, &[], true).is_some();
+        (0..).take_while(mana).any(|x| self.can_pay(cost, x, p, &with(x)) && targets(&with(x)))
     }
 
     fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
@@ -74,7 +90,7 @@ impl Game {
             return false;
         }
         let ctx = self.ctx(id);
-        self.all_hold(&a.conditions, &ctx) && self.can_pay(&a.cost, 0, p, &ctx) && self.has_targets(&a.effect, &ctx)
+        self.all_hold(&a.conditions, &ctx) && self.can_start(p, &a.cost, Some(&a.effect), &ctx)
     }
 
     pub(crate) fn uses(&self, id: CardId, ability: AbilityRef) -> u32 {
@@ -138,6 +154,7 @@ impl Game {
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
+        io[usize::from(p.0)].stacked(self, p);
         self.cast_event(id, p);
         Ok(true)
     }
@@ -158,6 +175,19 @@ impl Game {
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
+        io[usize::from(p.0)].stacked(self, p);
+        Ok(true)
+    }
+
+    /// Mana abilities do not use the stack.
+    pub(crate) fn make_mana(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
+        let ability = Arc::clone(&self.card(id).rules.activated[index]);
+        let mut ctx = self.ctx(id);
+        ctx.you = p;
+        if !self.pay(io, &ability.cost, 0, p, &ctx)? {
+            return Ok(false);
+        }
+        self.run(io, &ability.effect.op, &mut ctx, &[])?;
         Ok(true)
     }
 
@@ -165,10 +195,12 @@ impl Game {
         if !cost.mana.symbols.contains(&ManaSymbol::X) {
             return Ok(ctx.x);
         }
-        let most = (1..).take_while(|x| self.can_pay(cost, *x, p, ctx)).last().unwrap_or(0);
-        let choices = (0..=most).map(Choice::Number).collect();
+        let mana = |x: &i32| self.plan(&cost.mana, *x, p, &[], true).is_some();
+        let possible = |x: &i32| self.can_pay(cost, *x, p, &Ctx { x: *x, ..ctx.clone() });
+        let amounts: Vec<_> = (0..).take_while(mana).filter(possible).collect();
+        let choices = amounts.iter().copied().map(Choice::Number).collect();
         let picked = self.ask(io, p, Question::X, Some(ctx.source.obj.id), choices, 1, 1)?;
-        Ok(picked.first().map_or(0, |i| *i as i32))
+        Ok(picked.first().map_or(0, |i| amounts[*i]))
     }
 
     fn aimed(&self, steps: &[Step]) -> String {
@@ -259,7 +291,7 @@ impl Game {
                 if open.len() < *min {
                     return Ok(false);
                 }
-                let choices = open.iter().map(|(_, text)| Choice::Text(text.clone())).collect();
+                let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
                 let mut picked = self.ask(io, p, Question::Mode, source, choices, *min, (*max).min(open.len()))?;
                 // modes happen in printed order
@@ -303,7 +335,8 @@ impl Game {
             Target::Player(p) => Choice::Player(*p),
         });
         let source = Some(ctx.source.obj.id);
-        let question = Question::Target { what: describe(&spec.filter), harmful: effect.is_harmful() };
+        let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
+        let question = Question::Target { what: describe(&spec.filter), part, harmful: effect.is_harmful() };
         let picked = self.ask(io, p, question, source, choices.collect(), min, max)?;
         let targets: Vec<_> = picked.into_iter().map(|i| legal[i]).collect();
 

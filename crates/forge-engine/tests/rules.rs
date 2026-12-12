@@ -1,4 +1,5 @@
-//! Situations with a known correct outcome under the Comprehensive Rules.
+//! Small situations that must keep working. What is right is whatever Forge does: that is checked
+//! by `tools/lockstep.sh`, and if one of these ever disagrees with it, this file is wrong.
 
 mod common;
 

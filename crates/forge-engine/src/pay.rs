@@ -27,6 +27,8 @@ struct MadeBy {
 pub(crate) struct Plan {
     uses: Vec<(CardId, usize, usize)>,
     pool: [i32; 6],
+    /// The pool just before paying.
+    made: [i32; 6],
 }
 
 enum Need {
@@ -85,21 +87,33 @@ impl Game {
         exclude: &[CardId],
         allow_sacrifice: bool,
     ) -> Option<Plan> {
-        let (mut generic, mut needs) = (mana.generic.max(0), Vec::new());
-        for s in &mana.symbols {
-            if *s == ManaSymbol::X {
-                generic += x;
-            } else if s.mana_value() == 2 {
-                needs.push(Need::KindOrTwo(s.kinds()));
-            } else {
-                needs.push(Need::Kind(s.kinds()));
-            }
-        }
+        self.plan_with(mana, x, p, exclude, allow_sacrifice, None)
+    }
+
+    /// Like [`Game::plan`], but using exactly the permanents in `only` if that is given.
+    fn plan_with(
+        &self,
+        mana: &ManaCost,
+        x: i32,
+        p: PlayerId,
+        exclude: &[CardId],
+        allow_sacrifice: bool,
+        only: Option<&[(CardId, usize)]>,
+    ) -> Option<Plan> {
+        let (generic, mut needs) = needs(mana, x);
         let pool = self.player(p).pool;
-        if generic == 0 && needs.is_empty() {
-            return Some(Plan { uses: Vec::new(), pool });
+        if generic == 0 && needs.is_empty() && only.is_none_or(<[_]>::is_empty) {
+            return Some(Plan { uses: Vec::new(), pool, made: pool });
         }
-        let sources = self.mana_sources(p, exclude, allow_sacrifice);
+        let mut sources = self.mana_sources(p, exclude, allow_sacrifice);
+        if let Some(only) = only {
+            sources.retain_mut(|s| {
+                let Some((_, kind)) = only.iter().find(|(id, _)| *id == s.card) else { return false };
+                s.options.retain(|o| o.kinds & (1 << kind) != 0);
+                s.options.iter_mut().for_each(|o| o.kinds = 1 << kind);
+                !s.options.is_empty()
+            });
+        }
         let most = |s: &Source| s.options.iter().map(|o| o.amount).max().unwrap_or(0);
         let available = pool.iter().sum::<i32>() + sources.iter().map(most).sum::<i32>();
         if available < generic + i32::try_from(needs.len()).unwrap_or(i32::MAX) {
@@ -111,9 +125,21 @@ impl Game {
             Need::KindOrTwo(k) => 10 + k.count_ones(),
         });
         let mut search = Search { sources: &sources, used: vec![false; sources.len()], picks: Vec::new() };
-        let pool = search.solve(&needs, generic, pool)?;
+        let mut pool = search.solve(&needs, generic, pool)?;
+        if only.is_some() {
+            for (i, source) in sources.iter().enumerate().filter(|(i, _)| !search.used[*i]) {
+                let option = source.options[0];
+                let kind = option.kinds.trailing_zeros() as usize;
+                pool[kind] += option.amount;
+                search.picks.push((i, option, kind));
+            }
+        }
         let uses = search.picks.iter().map(|(s, o, kind)| (sources[*s].card, o.ability, *kind)).collect();
-        Some(Plan { uses, pool })
+        let mut made = self.player(p).pool;
+        for (_, option, kind) in &search.picks {
+            made[*kind] += option.amount;
+        }
+        Some(Plan { uses, pool, made })
     }
 
     /// Permanents that cannot make mana for a cost because the cost uses them itself.
@@ -149,7 +175,19 @@ impl Game {
         {
             return false;
         }
-        self.plan(&cost.mana, x, p, &Self::excluded(cost, id), cost.sacrifice.is_none()).is_some()
+        self.plan_cost(cost, x, p, ctx).is_some()
+    }
+
+    /// Mana for a whole cost. Something sacrificed for mana cannot also be the sacrifice.
+    fn plan_cost(&self, cost: &Cost, x: i32, p: PlayerId, ctx: &Ctx) -> Option<Plan> {
+        let excluded = Self::excluded(cost, ctx.source.obj.id);
+        let Some((n, _)) = &cost.sacrifice else { return self.plan(&cost.mana, x, p, &excluded, true) };
+        self.plan(&cost.mana, x, p, &excluded, false).or_else(|| {
+            let plan = self.plan(&cost.mana, x, p, &excluded, true)?;
+            let mut left = self.sacrificable(cost, p, ctx);
+            left.retain(|id| plan.uses.iter().all(|(card, ..)| card != id));
+            (left.len() >= *n).then_some(plan)
+        })
     }
 
     fn sacrificable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
@@ -177,35 +215,34 @@ impl Game {
         if !self.can_pay(cost, x, p, ctx) {
             return Ok(false);
         }
+        // in the order Forge pays: tapping, mana, life, counters, discarding, sacrificing
         let id = ctx.source.obj.id;
         let choose = |list: Vec<CardId>| list.into_iter().map(Choice::Card).collect::<Vec<_>>();
-        let to_sacrifice = match &cost.sacrifice {
-            Some((n, _)) => {
-                let choices = choose(self.sacrificable(cost, p, ctx));
-                self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?
-            }
-            None => Vec::new(),
+        let chosen = io[usize::from(p.0)].mana_sources(self, p);
+        let excluded = Self::excluded(cost, id);
+        let plan = match &chosen {
+            Some(only) => self.plan_with(&cost.mana, x, p, &excluded, true, Some(only)),
+            None => self.plan_cost(cost, x, p, ctx),
         };
-        let to_discard = match &cost.discard {
-            Some((n, _)) => {
-                let choices = choose(self.discardable(cost, p, ctx));
-                self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?
-            }
-            None => Vec::new(),
-        };
-        let Some(plan) = self.plan(&cost.mana, x, p, &Self::excluded(cost, id), cost.sacrifice.is_none()) else {
-            return Ok(false);
-        };
+        let Some(plan) = plan else { return Ok(false) };
+        if cost.tap {
+            self.tap(id);
+        }
         for (card, ability, _) in plan.uses {
             self.tap(card);
             if self.card(card).rules.activated[ability].cost.sacrifice_source {
                 self.sacrifice(&[card]);
             }
         }
-        self.player_mut(p).pool = plan.pool;
-        if cost.tap {
-            self.tap(id);
+        let mut left = plan.pool;
+        if let Some(wanted) = io[usize::from(p.0)].mana_left(self, p) {
+            let made = plan.made;
+            let spent: [i32; 6] = std::array::from_fn(|k| made[k] - wanted[k]);
+            if spent.iter().all(|n| *n >= 0) && spend_exactly(&cost.mana, x, spent) {
+                left = wanted;
+            }
         }
+        self.player_mut(p).pool = left;
         if let Some(life) = &cost.life {
             let n = self.amount(life, ctx, &[]);
             self.lose_life(p, n);
@@ -213,11 +250,22 @@ impl Game {
         if let Some((kind, n)) = &cost.remove_counters {
             self.add_counters(id, kind, -n);
         }
+        if let Some((n, _)) = &cost.discard {
+            let choices = choose(self.discardable(cost, p, ctx));
+            let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
+            self.discard(&cards);
+        }
+        if let Some((n, _)) = &cost.sacrifice {
+            let choices = choose(self.sacrificable(cost, p, ctx));
+            if choices.len() < *n {
+                return Ok(false);
+            }
+            let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
+            self.sacrifice(&cards);
+        }
         if cost.sacrifice_source {
             self.sacrifice(&[id]);
         }
-        self.sacrifice(&to_sacrifice);
-        self.discard(&to_discard);
         if cost.exile_from_grave {
             self.move_cards(&[id], Zone::Exile);
         }
@@ -237,6 +285,38 @@ impl Game {
             _ => None,
         }
     }
+}
+
+/// Generic mana and everything else a cost needs.
+fn needs(mana: &ManaCost, x: i32) -> (i32, Vec<Need>) {
+    let (mut generic, mut needs) = (mana.generic.max(0), Vec::new());
+    for s in &mana.symbols {
+        if *s == ManaSymbol::X {
+            generic += x;
+        } else if s.mana_value() == 2 {
+            needs.push(Need::KindOrTwo(s.kinds()));
+        } else {
+            needs.push(Need::Kind(s.kinds()));
+        }
+    }
+    (generic, needs)
+}
+
+fn spends_all(needs: &[Need], generic: i32, pool: [i32; 6]) -> bool {
+    let Some((need, rest)) = needs.split_first() else { return pool.iter().sum::<i32>() == generic };
+    let (Need::Kind(kinds) | Need::KindOrTwo(kinds)) = need;
+    let one = (0..6).filter(|k| kinds & (1 << k) != 0 && pool[*k] > 0).any(|k| {
+        let mut pool = pool;
+        pool[k] -= 1;
+        spends_all(rest, generic, pool)
+    });
+    one || matches!(need, Need::KindOrTwo(_)) && spends_all(rest, generic + 2, pool)
+}
+
+/// Whether exactly this mana pays for the cost.
+fn spend_exactly(mana: &ManaCost, x: i32, pool: [i32; 6]) -> bool {
+    let (generic, needs) = needs(mana, x);
+    spends_all(&needs, generic, pool)
 }
 
 impl Search<'_> {

@@ -3,6 +3,7 @@
 mod coverage;
 mod dump;
 mod games;
+mod lockstep;
 mod playable;
 mod terminal;
 
@@ -28,6 +29,8 @@ Usage: forge [--res DIR] COMMAND
   show NAME       print one card as the engine sees it
   coverage [-v]   count the building blocks cards need (-v lists them all)
   playable [-v]   count the cards the engine can play and what the others need
+  decks DIR N [SEED]        write random decks of playable cards for N games
+  lockstep DIR [-v]         replay games recorded from Java and compare every state
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
@@ -67,6 +70,10 @@ fn main() -> ExitCode {
         ["stress", ref rest @ ..] if rest.len() <= 2 => {
             games::stress(&res, number(rest, 0, Some(1000)), number(rest, 1, Some(1)), verbose)
         }
+        ["decks", dir, n, ref rest @ ..] if rest.len() <= 1 => {
+            games::write_decks(&res, dir, number(&[n], 0, None), number(rest, 0, Some(1)))
+        }
+        ["lockstep", dir] => lockstep::run(&res, dir, verbose),
         ["dump"] => dump_all(&res),
         _ => {
             eprintln!("{USAGE}");

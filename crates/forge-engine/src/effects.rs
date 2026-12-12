@@ -14,17 +14,7 @@ impl Game {
     /// CR 608: resolves the top of the stack.
     pub(crate) fn resolve_top(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut item) = self.stack.pop() else { return Ok(()) };
-        if let Some(t) = &item.trigger {
-            if !self.all_hold(&t.conditions, &item.ctx) {
-                return Ok(());
-            }
-            if t.optional
-                && !self.ask_yes(io, item.ctx.you, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))?
-            {
-                return Ok(());
-            }
-        }
-
+        self.departed.clear();
         // CR 608.2b: without a single legal target left, nothing happens
         let chosen: usize = item.steps.iter().map(|s| s.targets.len()).sum();
         for i in 0..item.steps.len() {
@@ -46,6 +36,17 @@ impl Game {
             return Ok(());
         }
 
+        if let Some(t) = &item.trigger {
+            if !self.all_hold(&t.conditions, &item.ctx) {
+                return Ok(());
+            }
+            if t.optional
+                && !self.ask_yes(io, item.ctx.you, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))?
+            {
+                return Ok(());
+            }
+        }
+
         if let Some(id) = item.spell
             && self.card(id).rules.is_permanent()
         {
@@ -55,6 +56,7 @@ impl Game {
             return Ok(());
         }
 
+        item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
         self.run_steps(io, &mut item)?;
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
@@ -66,6 +68,7 @@ impl Game {
 
     fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
         for i in 0..item.steps.len() {
+            self.departed.clear();
             let steps = &item.steps[..=i];
             let effect = Arc::clone(&steps[i].effect);
             if !self.all_hold_in(&effect.conditions, &item.ctx, steps) {
@@ -84,25 +87,23 @@ impl Game {
                     continue;
                 }
             }
-            // a moved card is remembered as what it became
-            let targets: Vec<_> = steps[i].targets.iter().map(|t| (*t, self.target_card(*t))).collect();
-            self.run(io, &effect.op, &mut item.ctx, steps)?;
             if effect.remember_targets {
-                let now = targets.into_iter().map(|(t, card)| card.map_or(t, |id| Target::Card(self.obj(id))));
-                item.ctx.remembered.extend(now);
+                let targets = steps[i].targets.clone();
+                self.remember(&mut item.ctx, targets);
             }
+            self.run(io, &effect.op, &mut item.ctx, steps)?;
             self.refresh();
         }
         Ok(())
     }
 
-    fn run(&mut self, io: Io<'_, '_>, op: &Op, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    pub(crate) fn run(&mut self, io: Io<'_, '_>, op: &Op, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = Some(ctx.source.obj.id);
         let amount = |g: &Self, a: &Amount| g.amount(a, ctx, steps).max(0);
         let count = |g: &Self, a: &Amount| usize::try_from(g.amount(a, ctx, steps)).unwrap_or(0);
         match op {
             Op::Nothing | Op::Charm { .. } => {}
-            Op::ForgetRemembered => ctx.remembered.clear(),
+            Op::ForgetRemembered => self.forget_all(ctx),
             Op::Damage { to, amount: n, divided } => {
                 let dealer = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
                 let hits: Vec<_> = if *divided {
@@ -114,24 +115,23 @@ impl Game {
                 };
                 self.deal_damage(&hits, false);
             }
-            Op::DamageAll { cards, players, amount: n } => {
+            Op::DamageAll { whose, cards, players, amount: n } => {
                 let n = amount(self, n);
                 let dealer = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
                 let mut targets = Vec::new();
                 if let Some(f) = cards {
-                    targets.extend(self.find(Zone::Battlefield, f, ctx).iter().map(|id| Target::Card(self.obj(*id))));
+                    let found = self.find_of_any(Zone::Battlefield, whose, f, ctx, steps);
+                    targets.extend(found.iter().map(|id| Target::Card(self.obj(*id))));
                 }
-                if let Some(f) = players {
-                    targets.extend(
-                        self.alive().into_iter().filter(|p| self.player_matches(f, *p, ctx)).map(Target::Player),
-                    );
+                if let Some(players) = players {
+                    targets.extend(self.defined_players(players, ctx, steps).into_iter().map(Target::Player));
                 }
                 let hits: Vec<_> = targets.into_iter().map(|t| (Arc::clone(&dealer), t, n)).collect();
                 self.deal_damage(&hits, false);
             }
             Op::Draw { who, amount: n } => {
                 let n = amount(self, n);
-                for p in self.defined_players(who, ctx, steps) {
+                for p in self.defined_players_each_time(who, ctx, steps) {
                     self.draw(p, n);
                 }
             }
@@ -151,6 +151,10 @@ impl Game {
                         DiscardMode::WholeHand => hand,
                         DiscardMode::Random => {
                             let mut hand = hand;
+                            if let Some(given) = io[usize::from(p.0)].random_cards(self, p, &hand, n) {
+                                self.discard(&given);
+                                continue;
+                            }
                             self.rng.shuffle(&mut hand);
                             hand.truncate(n);
                             hand
@@ -171,23 +175,29 @@ impl Game {
             }
             Op::GainLife { who, amount: n } => {
                 let n = amount(self, n);
+                let each = self.defined_players_each_time(who, ctx, steps);
                 for p in self.defined_players(who, ctx, steps) {
-                    self.gain_life(p, n);
+                    // one gain, however often they are referred to
+                    let times = each.iter().filter(|q| **q == p).count();
+                    self.gain_life(p, n * times as i32);
                 }
             }
             Op::LoseLife { who, amount: n } => {
                 let n = amount(self, n);
-                for p in self.defined_players(who, ctx, steps) {
-                    self.lose_life(p, n);
+                let players = self.defined_players(who, ctx, steps);
+                for p in &players {
+                    self.lose_life(*p, n);
                 }
+                ctx.life_lost = n * players.len() as i32;
             }
             Op::Pump { what, power, toughness, kws, duration } => {
                 let affected = self.defined_cards(what, ctx, steps);
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
                 self.change(affected, p, t, *kws, *duration);
             }
-            Op::PumpAll { filter, power, toughness, kws } => {
-                let affected = self.find(Zone::Battlefield, filter, ctx).iter().map(|id| self.obj(*id)).collect();
+            Op::PumpAll { whose, filter, power, toughness, kws } => {
+                let affected =
+                    self.find_of(Zone::Battlefield, whose, filter, ctx, steps).iter().map(|id| self.obj(*id)).collect();
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
                 self.change(affected, p, t, *kws, Duration::EndOfTurn);
             }
@@ -197,18 +207,20 @@ impl Game {
                     self.add_counters(o, kind, n);
                 }
             }
-            Op::PutCountersAll { filter, kind, amount: n } => {
+            Op::PutCountersAll { whose, filter, kind, amount: n } => {
                 let n = amount(self, n);
-                for id in self.find(Zone::Battlefield, filter, ctx) {
+                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
                     self.add_counters(id, kind, n);
                 }
             }
             Op::Destroy { what } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
+                let cards = self.in_graveyard_order(io, &cards);
                 self.destroy(&cards);
             }
-            Op::DestroyAll { filter } => {
-                let cards = self.find(Zone::Battlefield, filter, ctx);
+            Op::DestroyAll { whose, filter } => {
+                let cards = self.find_of_any(Zone::Battlefield, whose, filter, ctx, steps);
+                let cards = self.in_graveyard_order(io, &cards);
                 self.destroy(&cards);
             }
             Op::SacrificeSource => {
@@ -219,15 +231,16 @@ impl Game {
             }
             Op::Sacrifice { who, filter, amount: n } => {
                 let n = count(self, n);
-                let mut all = Vec::new();
+                // nobody can sacrifice what arrived because of an earlier player's sacrifice
+                let before = self.find(Zone::Battlefield, filter, ctx);
                 for p in self.defined_players(who, ctx, steps) {
-                    let mut own = self.find(Zone::Battlefield, filter, ctx);
-                    own.retain(|id| self.card(*id).controller == p);
+                    let own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
-                    all.extend(self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?);
+                    let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?;
+                    let chosen = self.in_graveyard_order(io, &chosen);
+                    self.sacrifice(&chosen);
                 }
-                self.sacrifice(&all);
             }
             Op::Tap { what } => {
                 for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
@@ -239,8 +252,8 @@ impl Game {
                     self.card_mut(id).tapped = false;
                 }
             }
-            Op::TapAll { filter, untap } => {
-                for id in self.find(Zone::Battlefield, filter, ctx) {
+            Op::TapAll { whose, filter, untap } => {
+                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
                     if *untap {
                         self.card_mut(id).tapped = false;
                     } else {
@@ -259,32 +272,37 @@ impl Game {
             Op::Move { what, from, to, bottom, tapped, yours, remember } => {
                 let cards = self.defined_cards(what, ctx, steps);
                 let ids: Vec<_> = cards.iter().map(|o| o.id).filter(|id| from.contains(&self.card(*id).zone)).collect();
-                let how =
-                    Arrival { controller: yours.then_some(ctx.you), tapped: *tapped, bottom: *bottom, attach_to: None };
+                let how = Arrival {
+                    controller: yours.as_ref().and_then(|d| self.defined_players(d, ctx, steps).first().copied()),
+                    tapped: *tapped,
+                    bottom: *bottom,
+                    attach_to: None,
+                };
                 for id in &ids {
                     self.say(|g| format!("{} goes to {to:?}", g.name(*id)));
                 }
-                let moved = self.move_cards_with(&ids, *to, how);
+                let ids = if *to == Zone::Library { self.in_owners_order(io, &ids, source)? } else { ids };
+                let moved = self.arrive(io, &ids, *to, how)?;
                 if *remember {
-                    ctx.remembered.extend(moved.into_iter().map(Target::Card));
+                    self.remember(ctx, moved.into_iter().map(Target::Card));
                 }
             }
-            Op::MoveAll { filter, from, to } => {
-                let cards = self.find(*from, filter, ctx);
-                self.move_cards(&cards, *to);
+            Op::MoveAll { whose, filter, from, to } => {
+                let cards = self.find_of(*from, whose, filter, ctx, steps);
+                self.arrive(io, &cards, *to, Arrival::default())?;
             }
             Op::Search { from, filter, amount: n, to, tapped, mandatory } => {
                 let (you, n) = (ctx.you, count(self, n));
-                self.search(io, ctx, (*from, *to), filter, n, *mandatory)?.iter().for_each(|id| {
-                    self.say(|g| format!("{} puts {} into {to:?}", g.player(you).name, g.name(*id)));
+                for id in self.search(io, ctx, (*from, *to), filter, n, *mandatory)? {
+                    self.say(|g| format!("{} puts {} into {to:?}", g.player(you).name, g.name(id)));
                     let how = Arrival { tapped: *tapped, controller: Some(you), ..Arrival::default() };
-                    self.move_cards_with(&[*id], *to, how);
-                });
+                    self.arrive(io, &[id], *to, how)?;
+                }
                 if *from == Zone::Library {
-                    self.shuffle(you);
+                    self.shuffle(io, you);
                 }
             }
-            Op::Dig { who, look, take, filter, optional, rest_bottom, rest_grave } => {
+            Op::Dig { who, look, take, filter, optional, rest_bottom, rest_random, rest_grave } => {
                 let look = count(self, look);
                 let take = take.as_ref().map(|n| count(self, n));
                 for p in self.defined_players(who, ctx, steps) {
@@ -293,20 +311,35 @@ impl Game {
                     let mut taken: Vec<_> = top.iter().copied().filter(|id| open(self, id)).collect();
                     if let Some(n) = take {
                         let n = n.min(taken.len());
-                        // a filter lets you decline, since nobody else sees the cards
-                        let min = if *optional || filter.is_some() { 0 } else { n };
+                        let min = if *optional { 0 } else { n };
                         let choices = taken.into_iter().map(Choice::Card).collect();
                         let question = Question::Find("cards to put into hand".to_owned());
                         taken = self.ask_cards(io, ctx.you, question, source, choices, min, n)?;
                     }
                     self.move_cards(&taken, Zone::Hand);
-                    let rest: Vec<_> = top.into_iter().filter(|id| !taken.contains(id)).collect();
+                    let mut rest: Vec<_> = top.into_iter().filter(|id| !taken.contains(id)).collect();
+                    if *rest_random {
+                        let given = io[usize::from(p.0)].random_cards(self, p, &rest, rest.len());
+                        rest = given.unwrap_or_else(|| {
+                            self.rng.shuffle(&mut rest);
+                            rest
+                        });
+                    } else if rest.len() > 1 {
+                        let choices = rest.iter().copied().map(Choice::Card).collect();
+                        rest =
+                            self.ask_cards(io, ctx.you, Question::Arrange, source, choices, rest.len(), rest.len())?;
+                    }
                     if *rest_grave {
                         self.move_cards(&rest, Zone::Graveyard);
-                    } else if *rest_bottom {
+                    } else {
                         let library = &mut self.player_mut(p).library;
                         library.retain(|id| !rest.contains(id));
-                        library.extend(rest);
+                        if *rest_bottom {
+                            library.extend(rest);
+                        } else {
+                            // each goes on top of the one before
+                            rest.into_iter().for_each(|id| library.insert(0, id));
+                        }
                     }
                 }
             }
@@ -358,6 +391,57 @@ impl Game {
         Ok(())
     }
 
+    /// Moves cards. An Aura that enters without being cast is attached to something its controller
+    /// chooses. Without anything to choose it still enters, and then does not stay.
+    fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
+        if to != Zone::Battlefield || ids.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
+            return Ok(self.move_cards_with(ids, to, how));
+        }
+        let mut moved = Vec::new();
+        let before = self.battlefield.clone();
+        for &id in ids {
+            let Some(enchant) = self.card(id).rules.enchant.clone() else {
+                moved.extend(self.move_cards_with(&[id], to, how));
+                continue;
+            };
+            let you = how.controller.unwrap_or(self.card(id).owner);
+            let mut ctx = self.ctx(id);
+            ctx.you = you;
+            let hosts = before.iter().copied().filter(|h| self.matches(&enchant, &self.snap(*h), &ctx));
+            let choices: Vec<_> = hosts.map(Choice::Card).collect();
+            let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?.first().copied();
+            moved.extend(self.move_cards_with(&[id], to, Arrival { attach_to: host, ..how }));
+        }
+        Ok(moved)
+    }
+
+    /// Cards about to go to the graveyard together: the active player's first, each player's in the
+    /// order they like.
+    pub(crate) fn in_graveyard_order(&self, io: Io<'_, '_>, ids: &[CardId]) -> Vec<CardId> {
+        let mut out = Vec::new();
+        for p in self.alive() {
+            let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
+            let order = if own.len() > 1 { io[usize::from(p.0)].graveyard_order(self, p, &own) } else { None };
+            out.extend(order.unwrap_or(own));
+        }
+        out
+    }
+
+    /// Players put their own cards into a library in the order they like.
+    fn in_owners_order(&self, io: Io<'_, '_>, ids: &[CardId], source: Option<CardId>) -> Result<Vec<CardId>, Stop> {
+        let mut out = Vec::new();
+        for p in self.alive() {
+            let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
+            if own.len() > 1 {
+                let choices = own.iter().copied().map(Choice::Card).collect();
+                out.extend(self.ask_cards(io, p, Question::Arrange, source, choices, own.len(), own.len())?);
+            } else {
+                out.extend(own);
+            }
+        }
+        Ok(out)
+    }
+
     fn on_battlefield_only(&self, cards: Vec<Obj>) -> Vec<CardId> {
         cards.into_iter().filter(|o| self.on_battlefield(*o)).map(|o| o.id).collect()
     }
@@ -385,7 +469,15 @@ impl Game {
         self.ask_cards(io, ctx.you, question, Some(ctx.source.obj.id), choices, min, n)
     }
 
-    pub(crate) fn shuffle(&mut self, p: PlayerId) {
+    pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        if let Some(order) = io[usize::from(p.0)].shuffled(self, p) {
+            let mut same = [order.clone(), self.player(p).library.clone()];
+            same.iter_mut().for_each(|l| l.sort_unstable());
+            if same[0] == same[1] {
+                self.player_mut(p).library = order;
+                return;
+            }
+        }
         let mut library = std::mem::take(&mut self.player_mut(p).library);
         self.rng.shuffle(&mut library);
         self.player_mut(p).library = library;

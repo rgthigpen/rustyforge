@@ -18,12 +18,16 @@ The goal is every card that can realistically be played. Only cards that need ph
 such as Chaos Orb, may stay out. A card the engine does not fully understand is refused, with the
 reason, instead of being played wrong. `forge playable` lists what is left to build.
 
+Forge decides how every card and rule works. This project does not interpret the rules of Magic; it
+has to do what the Java code does, and `tools/lockstep.sh` checks that it does.
+
 ## Stages
 
 1. **Card scripts** (done): parse and check every script, and match Forge's own parser.
 2. **Rules engine** (works, growing): turns, the stack, combat, triggers and the most used effects.
-3. **Comparison**: replay recorded Java games and compare the state after each step.
-4. **Breadth**: everything `forge playable` lists. Then a stronger AI, then the UI.
+3. **Comparison** (works): Forge's AI plays games, which are replayed here comparing every state.
+4. **Breadth**: everything `forge playable` lists, each batch checked by the comparison. Then a
+   stronger AI, then the UI.
 
 ## Use
 
@@ -46,8 +50,14 @@ cargo test                                         # includes rules situations w
 cargo run --profile checked -- stress 10000        # random decks, checking the state all the time
 ```
 
-`tools/parity.sh FORGE_CHECKOUT FORGE_JAR` runs Forge's parser and this one over every script and
-compares the results. It needs JDK 17 or later.
+Two tools compare with Forge itself. Both need JDK 17 or later and any
+`forge-gui-desktop-*-jar-with-dependencies.jar`, which only supplies libraries. Neither touches the
+Forge checkout or a Forge profile.
+
+- `tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED]` lets Forge's AI play random decks of
+  playable cards and replays the games here. Life, zones, library order, permanents, the stack and
+  combat have to be equal each time a player gets priority. Where they differ, this engine is wrong.
+- `tools/parity.sh FORGE_CHECKOUT FORGE_JAR` compares how both read every card script.
 
 After updating the Forge checkout, refresh the list of effects, triggers and keywords:
 

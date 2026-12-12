@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::decide::{Agent, Choice, Question};
+use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
 use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
@@ -25,7 +25,7 @@ enum Happened<'a> {
     Cast { card: &'a Snap, player: PlayerId },
     Damage { source: &'a Snap, target: Target, snap: Option<&'a Snap>, combat: bool },
     LifeGained { player: PlayerId },
-    Drawn { player: PlayerId },
+    Drawn { card: &'a Snap, player: PlayerId },
     Sacrificed { card: &'a Snap, player: PlayerId },
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
@@ -41,12 +41,12 @@ impl Game {
         if ids.is_empty() {
             return Vec::new();
         }
-        // CR 603.10: abilities that watch things leave look at the battlefield from before
-        let leaving = ids.iter().any(|id| self.card(*id).zone == Zone::Battlefield);
-        let watchers: Vec<_> =
-            if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
         let before: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
 
+        let leaving = before.iter().any(|s| s.zone == Zone::Battlefield);
+        let field: Vec<_> =
+            if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
+        self.departed.extend(before.iter().filter(|s| s.zone == Zone::Battlefield).cloned());
         for (id, old) in ids.iter().zip(&before) {
             self.move_one(*id, old, to, how);
         }
@@ -63,14 +63,9 @@ impl Game {
                 ..Cause::default()
             };
             let event = Happened::Moved { from: old.zone, to, card: &card };
-            if old.zone == Zone::Battlefield {
-                if to == Zone::Graveyard && card.types().is(forge_cards::CoreType::Creature) {
-                    self.creature_died = true;
-                }
-                self.notice(&event, &cause, &watchers);
-            } else {
-                self.notice(&event, &cause, &self.current_watchers());
-            }
+            let creature = card.types().is(forge_cards::CoreType::Creature);
+            self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
+            self.happen_after(&event, &cause, &field);
         }
         moved
     }
@@ -120,12 +115,13 @@ impl Game {
         card.attached_to = None;
         card.counters.clear();
         card.uses.clear();
+        card.remembered.clear();
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
         }
+        card.entered_turn = turn;
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
-            card.entered_turn = turn;
             card.tapped = tapped;
             card.attached_to = how.attach_to;
         }
@@ -150,31 +146,54 @@ impl Game {
         counters.retain(|(_, n)| *n > 0);
     }
 
-    fn current_watchers(&self) -> Vec<Arc<Snap>> {
-        self.battlefield
-            .iter()
-            .filter(|id| !self.card(**id).rules.triggers.is_empty())
-            .map(|id| self.snap(*id))
-            .collect()
+    /// Counts a use of an ability that has a limit per turn. False if it was used up, which is
+    /// also remembered for what has left.
+    fn use_trigger(&mut self, source: Obj, ability: AbilityRef, limit: u32) -> bool {
+        let uses = if self.on_battlefield(source) {
+            &mut self.card_mut(source.id).uses
+        } else if let Some(gone) = self.departed.iter_mut().find(|s| s.obj == source) {
+            &mut Arc::make_mut(gone).uses
+        } else {
+            return false;
+        };
+        match uses.iter_mut().find(|(a, _)| *a == ability) {
+            Some((_, n)) if *n >= limit => return false,
+            Some((_, n)) => *n += 1,
+            None => uses.push((ability, 1)),
+        }
+        true
+    }
+
+    /// Everything whose abilities might trigger now, what has left included.
+    fn watchers(&self) -> Vec<Arc<Snap>> {
+        let here = self.battlefield.iter().filter(|id| !self.card(**id).rules.triggers.is_empty());
+        here.map(|id| self.snap(*id)).chain(self.departed.iter().cloned()).collect()
     }
 
     /// Puts every ability that triggers on this event in line for the stack.
-    fn notice(&mut self, happened: &Happened<'_>, cause: &Cause, watchers: &[Arc<Snap>]) {
-        for source in watchers {
-            for (i, trigger) in source.rules.triggers.iter().enumerate() {
+    fn happen(&mut self, happened: &Happened<'_>, cause: &Cause) {
+        self.happen_after(happened, cause, &[]);
+    }
+
+    /// `before` is the battlefield as abilities that look back in time see it.
+    fn happen_after(&mut self, happened: &Happened<'_>, cause: &Cause, before: &[Arc<Snap>]) {
+        for now in &self.watchers() {
+            let left = !self.on_battlefield(now.obj);
+            let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
+            for (i, trigger) in now.rules.triggers.iter().enumerate() {
+                let source = if trigger.event.looks_back() { then } else { now };
                 let mut ctx = self.ctx_of(Arc::clone(source));
-                if !self.event_matches(&trigger.event, happened, &ctx) {
+                if left && !trigger.event.looks_back() || !self.event_matches(&trigger.event, happened, &ctx) {
                     continue;
                 }
                 ctx.cause = Some(Arc::new(cause.clone()));
                 if !self.all_hold(&trigger.conditions, &ctx) {
                     continue;
                 }
-                if let Some(limit) = trigger.per_turn {
-                    if self.uses(source.obj.id, AbilityRef::Trigger(i)) >= limit {
-                        continue;
-                    }
-                    self.count_use(source.obj.id, AbilityRef::Trigger(i));
+                if let Some(limit) = trigger.per_turn
+                    && !self.use_trigger(now.obj, AbilityRef::Trigger(i), limit)
+                {
+                    continue;
                 }
                 self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
             }
@@ -213,9 +232,9 @@ impl Game {
                         (Target::Card(_), None) => false,
                     })
             }
-            (Event::LifeGained { player: f }, Happened::LifeGained { player: p })
-            | (Event::Drawn { player: f }, Happened::Drawn { player: p }) => player(f, *p),
-            (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
+            (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
+            (Event::Drawn { card: f, player: by }, Happened::Drawn { card: c, player: p })
+            | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
@@ -225,11 +244,6 @@ impl Game {
     }
 
     // --- events other than moves ---
-
-    fn happen(&mut self, happened: &Happened<'_>, cause: &Cause) {
-        let watchers = self.current_watchers();
-        self.notice(happened, cause, &watchers);
-    }
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
@@ -329,19 +343,22 @@ impl Game {
             });
             dealt.push((source, *target, snap, *n));
         }
-        for (source, target, snap, n) in dealt {
-            if source.now.kws.has(Kw::Lifelink) {
-                self.gain_life(source.controller, n);
-            }
+        for (i, (source, target, snap, n)) in dealt.iter().enumerate() {
             let cause = Cause {
                 card: Some(Arc::clone(source)),
-                target: Some(target),
+                target: Some(*target),
                 target_snap: snap.clone(),
                 player: Some(source.controller),
-                amount: n,
+                amount: *n,
                 ..Cause::default()
             };
-            self.happen(&Happened::Damage { source, target, snap: snap.as_deref(), combat }, &cause);
+            self.happen(&Happened::Damage { source, target: *target, snap: snap.as_deref(), combat }, &cause);
+            // lifelink is one gain for everything a source dealt
+            let same = |d: &(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)| d.0.obj == source.obj;
+            if source.now.kws.has(Kw::Lifelink) && !dealt[i + 1..].iter().any(same) {
+                let total = dealt.iter().filter(|d| same(d)).map(|d| d.3).sum();
+                self.gain_life(source.controller, total);
+            }
         }
     }
 
@@ -353,20 +370,21 @@ impl Game {
             };
             self.move_cards(&[id], Zone::Hand);
             self.say(|g| format!("{} draws a card", g.player(p).name));
-            self.happen(&Happened::Drawn { player: p }, &Cause { player: Some(p), ..Cause::default() });
+            let card = self.snap(id);
+            let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
+            self.happen(&Happened::Drawn { card: &card, player: p }, &cause);
         }
     }
 
     pub(crate) fn sacrifice(&mut self, ids: &[CardId]) {
         let snaps: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
-        let watchers = self.current_watchers();
         for s in &snaps {
             self.say(|g| format!("{} sacrifices {}", g.player(s.controller).name, s.rules.name));
         }
         self.move_cards(ids, Zone::Graveyard);
         for s in &snaps {
             let cause = Cause { card: Some(Arc::clone(s)), player: Some(s.controller), ..Cause::default() };
-            self.notice(&Happened::Sacrificed { card: s, player: s.controller }, &cause, &watchers);
+            self.happen(&Happened::Sacrificed { card: s, player: s.controller }, &cause);
         }
     }
 
@@ -400,9 +418,9 @@ impl Game {
         for p in self.alive() {
             let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
             pending = rest;
+            mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
-                let choices =
-                    mine.iter().map(|t| Choice::Text(format!("{}: {}", t.ctx.source.rules.name, t.trigger.text)));
+                let choices = mine.iter().map(|t| t.as_choice());
                 let order =
                     self.ask(io, p, Question::OrderTriggers, None, choices.collect(), mine.len(), mine.len())?;
                 mine = order.into_iter().map(|i| mine[i].clone()).collect();
@@ -412,6 +430,7 @@ impl Game {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();
                     self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
+                    io[usize::from(p.0)].stacked(self, p);
                 }
             }
         }

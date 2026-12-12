@@ -87,6 +87,28 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
     Ok(ExitCode::SUCCESS)
 }
 
+/// Every card the engine can play, and the basic lands.
+fn playable(library: &Library) -> (Deck, Deck) {
+    let pool = library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(Arc::new).collect();
+    let basics = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+    (pool, basics.iter().filter_map(|b| library.find(b).ok()).collect())
+}
+
+/// Writes the decks `tools/lockstep.sh` gives to Java, as `GAME-PLAYER.dck`.
+pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64) -> io::Result<ExitCode> {
+    let (pool, basics) = playable(&Library::load(res)?);
+    std::fs::create_dir_all(dir)?;
+    for game in 0..games {
+        let mut rng = JavaRandom::new(seed + game);
+        for player in 0..2 {
+            let deck = random_deck(&pool, &basics, &mut rng);
+            let lines: String = deck.iter().map(|c| format!("1 {}\n", c.name)).collect();
+            std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), format!("[Main]\n{lines}"))?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Plays random decks against each other, checking the state all the time.
 pub fn stress(res: &Path, n: i64, seed: i64, verbose: bool) -> io::Result<ExitCode> {
     let library = Library::load(res)?;

@@ -113,7 +113,7 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Pass => "Pass".to_owned(),
         Choice::PlayLand(id) => format!("Play {}", game.name(*id)),
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
-        Choice::Activate(id, i) => {
+        Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
         }
@@ -124,7 +124,8 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Player(p) => game.player(*p).name.clone(),
         Choice::Attack(id, _) => format!("Attack with {}", permanent(game, *id)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(text) => text.clone(),
+        Choice::Text(text) | Choice::Mode(text) => text.clone(),
+        Choice::Trigger { source, text, .. } => format!("{}: {text}", game.name(*source)),
         Choice::Yes => "Yes".to_owned(),
         Choice::No => "No".to_owned(),
     }
@@ -146,7 +147,9 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Share(name) => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
         Question::Block(id) => format!("{} blocks:", permanent(game, *id)),
-        Question::OrderBlockers(id) => format!("Order in which {} damages its blockers:", game.name(*id)),
+        Question::CombatDamage(a, b) => {
+            format!("How much damage does {} deal to {}?", game.name(*a), game.name(*b))
+        }
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
@@ -155,6 +158,8 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Find(text) => format!("Choose {text}:"),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
         Question::ScryTop => "Order on top of your library, the first on top:".to_owned(),
+        Question::AttachTo => "Attach to:".to_owned(),
+        Question::Arrange => "Put these away in which order?".to_owned(),
         Question::ManaColor => "Which mana?".to_owned(),
         Question::KeepLegend => "Keep which one?".to_owned(),
     };
