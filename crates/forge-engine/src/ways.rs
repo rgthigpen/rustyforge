@@ -694,6 +694,10 @@ impl Game {
                 self.move_cards(&[id], Zone::Exile);
                 let card = self.card_mut(id);
                 (card.foretold, card.plotted) = (kind == Special::Foretell, kind == Special::Plot);
+                if kind == Special::Foretell {
+                    // nothing that counts cards in exile knows what it is
+                    self.show_face(id, Face::FaceDown);
+                }
             }
         }
         Ok(true)

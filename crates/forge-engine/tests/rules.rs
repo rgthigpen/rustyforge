@@ -4,6 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU, rules};
+use forge_cards::CoreType;
 use forge_engine::rules::{CounterKind, Face, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Outcome, PlayerId};
@@ -1084,6 +1085,7 @@ fn a_foretold_card_waits_a_turn() {
     p.moves(ME, &["special Foretell Doomskar"]);
     p.run(2);
     assert_eq!(p.zone(card), Zone::Exile, "{}", p.log());
+    assert!(!p.game.card(card).rules.is(CoreType::Sorcery), "it is face down, so nothing can count it as a sorcery");
     p.moves(ME, &["cast Doomskar with Foretold"]);
     p.run(1);
     assert_eq!((p.zone(card), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());

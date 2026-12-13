@@ -1,0 +1,122 @@
+# What Forge's AI does wrong
+
+A list for when the AI is rewritten in Rust. It has every case found so far where Forge's AI (the
+Java one, in `forge-ai`) breaks the rules of its own game, gives up halfway, or plays badly. The
+Rust AI must not copy these.
+
+They were found by replaying games that Forge's AI played against itself. Where the AI does one of
+these things the replay stops with `Forge's AI broke the rules: ...` (`AI_ODDITY` in
+`crates/forge-cli/src/lockstep.rs`), because no legal game goes on from there.
+
+This is about the AI's decisions only. What Java's *rules* do is the specification, even where it
+looks odd (see [PORTING.md](PORTING.md)).
+
+**Read in Java** means that the Java code was read and does what is described. **Traced** means that
+whoever found it followed it in recorded games, and names the method, but it was not checked a
+second time.
+
+## How often
+
+Of 9,376 recorded games, 241 end with one of these. That is the least there can be: a replay stops at
+the first mistake, recordings that could not be explained were left out, and section 7 is not counted.
+
+| Games | What | Section |
+|---|---|---|
+| 187 | Pays part of a cost and gives up | 2 |
+| 25 | Chooses nothing although it has to | 5 |
+| 21 | Uses an ability of a doomed blocker that is not allowed | 3 |
+| 3 | Chooses a target for another X than it pays | 4 |
+| 3 | Sacrifices something twice | 1 |
+| 1 | Enlists a creature that it tapped for mana | 1 |
+| 1 | Leaves out a creature that has to block | 6 |
+
+The other lines in sections 1 to 6 were found by work that is not in these recordings yet.
+
+## 1. It spends the same thing twice
+
+`CostPayment.payComputerCosts` asks the AI how it wants to pay *every* part of a cost, and only then
+pays them. Nothing checks in between whether what was chosen is still there. `AiCostDecision` keeps
+some lists against this (`sacrificed`, `discarded`), but mana is not part of them.
+
+| What happens | Java | Status |
+|---|---|---|
+| Sacrifices a permanent for mana, and the same one again for the cost: a Treasure for Shrapnel Blast | `AiCostDecision.visit(CostSacrifice)` | Read in Java |
+| Taps a creature for mana to pay what attacking costs, then taps it again to enlist it | `CostEnlist.doPayment` does not mind that it is tapped | Read in Java |
+| Pays two parts of one cost with the same cards, for example exiling the same ones twice. The second time nothing moves | `payComputerCosts`, in "unless" costs | Traced |
+| Taps something for mana after it was sacrificed for other mana | mana payment | Traced |
+
+**In Rust:** choose and pay one part at a time, or take what is already chosen out of every later
+choice, mana included.
+
+## 2. It starts what it cannot pay for
+
+| What happens | Java | Status |
+|---|---|---|
+| Taps its lands or makes mana, finds that the rest of the cost cannot be paid, and takes it all back | `ComputerUtil.handlePlayingSpellAbility`, "AI failed to play" and `abandonCast` | Read in Java |
+| When it takes back a payment, it also gets back mana that an earlier use of the same ability had spent | `abandonCast`, `CostPayment.refundPayment` | Traced |
+| Discards fewer cards than a cost asks for, if it has fewer | `AiController.chooseCardsToDiscard` returns whatever there is | Read in Java |
+| Removes fewer counters than a cost asks for: only those it does not mind losing | `AiCostDecision.visit(CostRemoveAnyCounter)` | Traced |
+| Pays less for X than the card allows (`XMin`) | | Traced |
+
+**In Rust:** whether a cost can be paid is a question for the engine (`Game::can_pay`), before
+anything is tapped.
+
+## 3. It does not ask whether it may
+
+| What happens | Java | Status |
+|---|---|---|
+| With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn, or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
+
+**In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
+and worth keeping.
+
+## 4. Its targets do not fit what it then does
+
+| What happens | Java | Status |
+|---|---|---|
+| Chooses a target "with power X" or "with mana value X" for one X and pays another | X and targets are chosen separately | Traced |
+| Chooses X again for a triggered ability that has its X already | | Traced |
+| Targets something protected from spells with a certain mana value before X counts towards that | | Traced |
+| Chooses one target for several modes that each need a different one | the check is `SpellAbility.canTarget` | Traced |
+| Keeps the target that a mode had the last time the ability was used | `CharmEffect` copies the mode but not its targets; seen with `CountersMultiplyAi` | Traced |
+| Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
+
+**In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
+it afterwards.
+
+## 5. It answers nothing when it has to choose
+
+| What happens | Java | Status |
+|---|---|---|
+| Equip resolves, but its target was tapped in response. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was | `AttachAi.isUsefulAttachAction`, called from `AttachEffect` | Read in Java |
+| Told to return, find or choose a permanent or card, it does nothing because it likes none of them: Aviary Mechanic, Ambrosia Whiteheart | the AI returns `null` from a choice that is not optional | Read in recordings |
+
+**In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
+bad choice has to be made.
+
+## 6. Combat
+
+| What happens | Java | Status |
+|---|---|---|
+| Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker | `AiBlockController.makeRequiredBlocks`, `removeIllegalBlocks` | Read in Java |
+| Assigns less than lethal damage to a blocker and the rest past it, when something makes its damage larger. Lethal damage does not depend on that | `ComputerUtilCombat.getEnoughDamageToKill` counts the increase | Read in Java |
+
+## 7. Legal, but bad play
+
+| What happens | Java | Status |
+|---|---|---|
+| Never chooses new targets, so cards that change targets do nothing for it | `PlayerControllerAi.chooseNewTargetsFor` always returns `null` | Read in Java |
+| Casts a spell for free that has no target. The spell is cancelled, but counts as played, and the card is lost: Chaos Wand | `ComputerUtil.playStack` returns true whatever `MagicStack.add` did | Read in Java |
+| When two replacement effects could apply, mostly takes the first. An Adventure or Omen that another effect let it cast is therefore exiled for good | `AiController.chooseSingleReplacementEffect` | Traced |
+| Leaves most of the 2,423 cards whose scripts say `AI:RemoveDeck:All` out of the decks it builds, because it cannot play them well | `CardAiHints` | Counted |
+
+## 8. Not explained yet
+
+- It casts Megaton's Fate at an artifact that went to the graveyard the turn before, and the spell does
+  nothing. Perhaps `PlayerControllerAi.chooseModeForAbility` uses a list of modes and targets from an
+  earlier turn, which would belong to section 4. Seeds 7130000, game 354.
+
+## Adding to this list
+
+Whoever adds an `AI_ODDITY` to the replayer adds a line here in the same commit: what the AI does, with
+a card where it was seen, the Java method, and whether the Java was read or only the recording.
