@@ -13,18 +13,18 @@ use forge_engine::rules::{CardRules, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
+const TYPES: &str = "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nSkeleton\nHuman\nCleric\nTroll\nWarrior\nShaman\nAngel\nSpirit\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: &str = include_str!("cards.txt");
+const CARDS: [&str; 2] = [include_str!("cards.txt"), include_str!("lasting.txt")];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
 
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
-        .split("\n\n")
+        .iter()
+        .flat_map(|list| list.split("\n\n"))
         .find(|s| s.trim().lines().next() == Some(&format!("Name:{name}")))
         .unwrap_or_else(|| panic!("no test card {name}"));
     let types = TypeLists::parse(TYPES);
