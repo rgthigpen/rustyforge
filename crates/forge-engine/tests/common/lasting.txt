@@ -503,3 +503,31 @@ ManaCost:1 G
 Types:Creature Bear
 PT:2/2
 K:Wither
+
+Name:Metamorphic Alteration
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+K:ETBReplacement:Other:ChooseCreature
+SVar:ChooseCreature:DB$ ChooseCard | Defined$ You | Mandatory$ True | Choices$ Creature.Other | SpellDescription$ As CARDNAME enters, choose a creature.
+T:Mode$ Attached | ValidSource$ Card.Self | Static$ True | Execute$ DBClone | TriggerDescription$ Enchanted creature is a copy of the chosen creature.
+SVar:DBClone:DB$ Clone | Defined$ ChosenCard | CloneTarget$ Enchanted | Duration$ UntilUnattached
+
+Name:Tomik, Orzhov Lawmage
+ManaCost:1 W
+Types:Legendary Creature Human Advisor
+PT:2/1
+K:Flying
+S:Mode$ Continuous | Affected$ Planeswalker.YouCtrl | AddStaticAbility$ PWTomik | Description$ Planeswalkers you control have "No more than one creature can attack this planeswalker each combat."
+SVar:PWTomik:Mode$ AttackRestrict | MaxAttackers$ 1 | ValidDefender$ Card.Self | Description$ No more than one creature can attack this planeswalker each combat.
+A:AB$ Pump | Cost$ T | ValidTgts$ Creature.counters_GE1_P1P1 | ValidTgtsDesc$ creature with a +1/+1 counter on it | KW$ Flying | SpellDescription$ Target creature with a +1/+1 counter on it gains flying until end of turn.
+
+Name:King of the Oathbreakers
+ManaCost:2 W B
+Types:Legendary Creature Spirit Noble
+PT:3/3
+K:Flying
+T:Mode$ BecomesTarget | ValidTarget$ Card.Self,Spirit.YouCtrl+Other+inZoneBattlefield | ValidSource$ Spell | TriggerZones$ Battlefield | Execute$ TrigPhaseOut | TriggerDescription$ Whenever CARDNAME or another Spirit you control becomes the target of a spell, it phases out. (Treat it and anything attached to it as though they don't exist until your next turn.)
+SVar:TrigPhaseOut:DB$ Phases | Defined$ TriggeredTargetLKICopy
+T:Mode$ PhaseIn | ValidCard$ Card.Self,Spirit.YouCtrl+Other | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever CARDNAME or another Spirit you control phases in, create a tapped 1/1 white Spirit creature token with flying.
+SVar:TrigToken:DB$ Token | TokenScript$ r_1_1_goblin | TokenOwner$ You | TokenTapped$ True

@@ -815,3 +815,52 @@ fn doubling_season_leaves_combat_damage_alone() {
     let counters: Vec<_> = p.game.card(wurm).counters.iter().map(|(_, n)| *n).collect();
     assert_eq!(counters, [2], "{}", p.log());
 }
+
+#[test]
+fn a_metamorphic_alteration_lasts_as_long_as_it_is_attached() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Metamorphic Alteration"]);
+    p.moves(ME, &["cast Metamorphic Alteration", "Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.game.name(bears), p.game.card(bears).now.power), ("Craw Wurm", 6), "{}", p.log());
+}
+
+#[test]
+fn only_one_creature_attacks_a_planeswalker_of_tomik() {
+    for (tomik, left) in [(&["Tomik, Orzhov Lawmage"][..], 1), (&[][..], 2)] {
+        let mut p = with_lands();
+        let jace = p.field(YOU, &["Jace Beleren"])[0];
+        p.game.card_mut(jace).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
+        p.field(YOU, tomik);
+        p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
+        let mut agents = [attacker(jace), attacker(jace)].map(|a| Box::new(a) as Box<dyn forge_engine::Agent>);
+        p.game.resume(&mut agents, p.game.turn + 1).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.log().matches("Grizzly Bears attacks Jace Beleren").count(), left, "{}", p.log());
+    }
+}
+
+/// Attacks this planeswalker with everything, and does nothing else.
+fn attacker(whom: forge_engine::state::CardId) -> impl forge_engine::Agent {
+    struct Attacker(forge_engine::state::CardId);
+    impl forge_engine::Agent for Attacker {
+        fn decide(&mut self, _: &forge_engine::Game, d: &forge_engine::Decision) -> Vec<usize> {
+            let at = |c: &forge_engine::Choice| matches!(c, forge_engine::Choice::Attack(_, forge_engine::state::Target::Card(o)) if o.id == self.0);
+            let all: Vec<_> = (0..d.choices.len()).filter(|i| at(&d.choices[*i])).collect();
+            if all.is_empty() { (0..d.min).collect() } else { all }
+        }
+    }
+    Attacker(whom)
+}
+
+#[test]
+fn a_king_of_the_oathbreakers_notices_what_phases_in() {
+    let mut p = with_lands();
+    let king = p.field(ME, &["King of the Oathbreakers"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "King of the Oathbreakers"]);
+    p.run(3);
+    assert_eq!((p.zone(king), p.game.card(king).damage), (Zone::Battlefield, 0), "{}", p.log());
+    assert!(p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}
