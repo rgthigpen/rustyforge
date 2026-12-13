@@ -265,14 +265,17 @@ impl Landing {
             }
             entering.push(*id);
         }
+        if self.attacking && to == Zone::Battlefield {
+            for id in &entering {
+                let rules = Arc::clone(&g.card(*id).rules);
+                let controller = control.unwrap_or(g.card(*id).owner);
+                let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
+                how.attacks.extend(whom.map(|t| (*id, t)));
+            }
+        }
         let after = g.arrive(io, &entering, to, how)?;
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
-        if self.attacking && to == Zone::Battlefield {
-            for (_, _, o) in &moved {
-                g.joins_attack(io, ctx, *o)?;
-            }
-        }
         Ok(moved)
     }
 
@@ -886,12 +889,6 @@ impl Act for MoveAll {
 }
 
 impl Game {
-    /// A creature that enters attacking joins an attack that is already going on. You choose whom
-    /// it attacks.
-    pub(super) fn joins_attack(&mut self, io: Io<'_, '_>, ctx: &Ctx, o: Obj) -> Result<(), Stop> {
-        if self.on_battlefield(o) { self.join_attack(io, o.id, None, ctx) } else { Ok(()) }
-    }
-
     fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
         ids.iter().copied().filter(|id| self.matches(filter, &self.snap(*id), ctx)).collect()
     }

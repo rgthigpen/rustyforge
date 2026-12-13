@@ -158,33 +158,60 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 impl Game {
     /// Puts new tokens onto the battlefield.
     pub(crate) fn make_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32, how: Arrival) -> Vec<CardId> {
+        self.make_attacking_tokens(token, owner, n, how, &[])
+    }
+
+    /// The same, where each of them can have somebody to attack.
+    fn make_attacking_tokens(
+        &mut self,
+        token: &Arc<CardRules>,
+        owner: PlayerId,
+        n: i32,
+        mut how: Arrival,
+        whom: &[Target],
+    ) -> Vec<CardId> {
         let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), owner, Zone::Nowhere, true)).collect();
         self.say(|g| format!("{} creates {n} {}", g.player(owner).name, token.name));
+        how.attacks = made.iter().copied().zip(whom.iter().copied()).collect();
         self.move_cards_with(&made, Zone::Battlefield, how);
         made
     }
 
-    /// A creature joins the attack without having been declared. Java: `addToCombat`.
-    pub(crate) fn join_attack(
-        &mut self,
+    /// Whom something attacks that is about to enter attacking under a player's control, if it can.
+    /// Java: `addToCombat`.
+    pub(crate) fn attack_on_arrival(
+        &self,
         io: Io<'_, '_>,
-        id: CardId,
-        whom: Option<Vec<Target>>,
         ctx: &Ctx,
-    ) -> Result<(), Stop> {
-        let c = self.card(id);
-        if self.combat.is_none() || !c.rules.is(CoreType::Creature) || c.controller != self.active {
-            return Ok(());
+        rules: &CardRules,
+        controller: PlayerId,
+        whom: Option<Vec<Target>>,
+    ) -> Result<Option<Target>, Stop> {
+        if self.combat.is_none() || !rules.is(CoreType::Creature) || controller != self.active {
+            return Ok(None);
         }
         let whom = whom.unwrap_or_else(|| self.defenders(self.active));
-        let chosen = self.choose_objects(io, ctx.you, ctx.source.obj.id, &whom, (1, 1))?;
-        let attacker = self.obj(id);
-        if let (Some(defender), Some(combat)) = (chosen.first().copied(), &mut self.combat) {
-            combat.attacks.retain(|a| a.attacker != attacker);
-            let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
-            combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
+        Ok(self.choose_objects(io, ctx.you, ctx.source.obj.id, &whom, (1, 1))?.first().copied())
+    }
+
+    /// Creatures that have just entered join the attack without having been declared.
+    pub(crate) fn enter_attacking(&mut self, attacks: &[(CardId, Target)]) {
+        for (id, defender) in attacks {
+            let attacker = self.obj(*id);
+            if self.card(*id).zone != Zone::Battlefield {
+                continue;
+            }
+            if let Some(combat) = &mut self.combat {
+                let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+                combat.attacks.push(Attack {
+                    attacker,
+                    defender: *defender,
+                    band,
+                    blocked: false,
+                    blockers: Vec::new(),
+                });
+            }
         }
-        Ok(())
     }
 }
 
@@ -213,29 +240,27 @@ impl Act for Make {
                     }
                     how.attach_to = legal.map(|h| h.id);
                 }
-                let made = match &self.counters {
-                    Some((kind, n_each)) => {
-                        let n_each = g.amount(n_each, ctx, steps);
-                        let with = crate::rules::Enters::Counters(kind.clone(), Amount::Fixed(n_each), Vec::new());
-                        Arc::make_mut(&mut token).enters.push(with);
-                        g.make_tokens(&token, p, n, how)
+                let mut whom = Vec::new();
+                if let Some(attacked) = &self.attacking {
+                    for _ in 0..n {
+                        let these = match attacked {
+                            Attacked::Anyone => None,
+                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
+                        };
+                        whom.extend(g.attack_on_arrival(io, ctx, &token, p, these)?);
                     }
-                    None => g.make_tokens(&token, p, n, how),
-                };
+                }
+                if let Some((kind, n_each)) = &self.counters {
+                    let n_each = g.amount(n_each, ctx, steps);
+                    let with = crate::rules::Enters::Counters(kind.clone(), Amount::Fixed(n_each), Vec::new());
+                    Arc::make_mut(&mut token).enters.push(with);
+                }
+                let made = g.make_attacking_tokens(&token, p, n, how, &whom);
                 if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {
                     let made = made.iter().map(|id| g.obj(*id)).collect();
                     g.alter(made, vec![What::Abilities(Arc::clone(gain))], until);
                 }
                 all.extend(made.iter().map(|id| g.obj(*id)));
-                if let Some(whom) = &self.attacking {
-                    for id in &made {
-                        let whom = match whom {
-                            Attacked::Anyone => None,
-                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
-                        };
-                        g.join_attack(io, *id, whom, ctx)?;
-                    }
-                }
                 if self.remember_source {
                     let source = Target::Card(ctx.source.obj);
                     made.iter().for_each(|id| g.card_mut(*id).remembered.push(source));

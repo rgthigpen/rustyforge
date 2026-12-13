@@ -683,8 +683,14 @@ public final class Record {
         public List<AbilitySub> chooseModeForAbility(SpellAbility sa, List<AbilitySub> possible, int min, int num, boolean allowRepeat) {
             List<AbilitySub> chosen = super.chooseModeForAbility(sa, possible, min, num, allowRepeat);
             if (chosen != null) {
-                out.line("modes", sa.getHostCard().getId(), chosen.stream()
-                        .map(s -> s.getParamOrDefault("SpellDescription", "").replace('\t', ' ')).collect(Collectors.joining("\t")));
+                // a mode without a description goes by the name that its ability has in the script
+                List<AbilitySub> all = sa.getAdditionalAbilityList("Choices");
+                String[] names = sa.getParamOrDefault("Choices", "").split(",");
+                out.line("modes", sa.getHostCard().getId(), chosen.stream().map(s -> {
+                    int i = all == null ? -1 : all.indexOf(s);
+                    String name = i >= 0 && i < names.length ? names[i].trim() : "";
+                    return s.getParamOrDefault("SpellDescription", name).replace('\t', ' ');
+                }).collect(Collectors.joining("\t")));
             }
             return chosen;
         }

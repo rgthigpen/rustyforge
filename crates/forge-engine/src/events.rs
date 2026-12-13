@@ -26,6 +26,8 @@ pub(crate) struct Arrival {
     pub position: i32,
     pub counters: Vec<(CounterKind, i32)>,
     pub how: Option<Moved>,
+    /// Whom each of these attacks from the moment it enters.
+    pub attacks: Vec<(CardId, Target)>,
     pub exiled_with: Option<Obj>,
 }
 
@@ -90,6 +92,7 @@ impl Game {
                 self.state_triggers();
             }
         }
+        self.enter_attacking(&how.attacks);
         self.refresh();
         if to == Zone::Battlefield {
             self.note_worlds(ids);
@@ -247,6 +250,12 @@ impl Game {
         // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
         let ceases = self.card(id).token && !matches!(to, Zone::Battlefield | Zone::Stack);
         self.ghosts.extend(before);
+        if from_stack && to == Zone::Battlefield {
+            // Java: the same `Card` goes on, so changes to the spell are changes to the permanent
+            let new = self.obj(id);
+            let affected = self.lasting.iter_mut().flat_map(|l| &mut l.affected);
+            affected.filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
         if let Some(list) = self.zone_list(owner, to).filter(|_| !ceases) {
             match usize::try_from(how.position) {
                 Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
@@ -475,6 +484,27 @@ impl Game {
             .with(Key::Activator, [Thing::Player(item.ctx.you)])
             .with(Key::Card, [Thing::Card(card)]);
         self.happen_watched(TriggerType::AbilityCast, &cause);
+    }
+
+    /// CR 400.7f: an ability of an Aura that triggers when what it enchants leaves finds what the Aura
+    /// became in the graveyard. Java: `MagicStack.adjustAuraHost`.
+    fn adjust_aura(&self, t: &mut PendingTrigger) {
+        let source = &t.ctx.source;
+        let o = source.obj;
+        let leaves = match &t.trigger.event {
+            Event::ZoneChange { from: Some(from), card, .. } => {
+                from[..] == [Zone::Battlefield]
+                    && card.0.iter().any(|a| a.props.first() == Some(&(false, crate::rules::Prop::HasSourceAttached)))
+            }
+            _ => false,
+        };
+        if leaves
+            && source.types().has_subtype("Aura")
+            && !self.is_current(o)
+            && self.card(o.id).zone == Zone::Graveyard
+        {
+            t.ctx.source = self.snap(o.id);
+        }
     }
 
     /// Whatever is on top of the stack was just cast or copied.
@@ -1012,7 +1042,8 @@ impl Game {
                     self.ask(io, p, Question::OrderTriggers, None, choices.collect(), mine.len(), mine.len())?;
                 mine = order.into_iter().map(|i| mine[i].clone()).collect();
             }
-            for t in mine {
+            for mut t in mine {
+                self.adjust_aura(&mut t);
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();

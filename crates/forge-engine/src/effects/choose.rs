@@ -102,7 +102,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             };
             let from = r.get("ChoiceZone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
             let each = match r.get("ChooseEach") {
-                Some("Party") => ["Cleric", "Rogue", "Warrior", "Wizard"].map(str::to_owned).to_vec(),
+                // in the order of the hash set that Java keeps them in
+                Some("Party") => ["Warrior", "Rogue", "Wizard", "Cleric"].map(str::to_owned).to_vec(),
                 Some(list) => list.split(" & ").map(str::to_owned).collect(),
                 None if r.flag("EachBasicType")? => {
                     // the order Java's hash set has them in

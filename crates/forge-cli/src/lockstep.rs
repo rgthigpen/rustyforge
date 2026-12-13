@@ -42,6 +42,8 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+/// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
+const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
 /// Lines that make up one state.
 const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
@@ -158,9 +160,27 @@ impl Follower {
             self.at = end;
             self.until =
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
+        } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
+            self.fail(UNDERASSIGNED.to_owned());
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Whether a trampler dealt damage to the player since the last state although its only blocker
+    /// got less than lethal damage. Nobody is asked when all of it has to go to the blocker.
+    fn assigned_too_little(&self, until: usize) -> bool {
+        let last = |id: &str, field: usize| {
+            let mut states = self.records[..self.at].iter().rev().filter(|r| r.kind() == "permanent");
+            states.find(|r| r.get(1) == id).map(|r| r.get(field).to_owned()).unwrap_or_default()
+        };
+        self.records[self.at..until].iter().filter(|r| r.kind() == "damage").any(|r| {
+            let shares: Vec<_> = r.get(2).split(',').filter_map(|s| s.split_once('=')).collect();
+            let ([("rest", _), (blocker, n)] | [(blocker, n), ("rest", _)]) = shares[..] else { return false };
+            let toughness = last(blocker, 8).split_once('/').and_then(|(_, t)| t.parse::<i32>().ok());
+            let lethal = toughness.unwrap_or(0) - last(blocker, 7).parse().unwrap_or(0);
+            n.parse().is_ok_and(|n: i32| n < lethal) && !last(r.get(1), 11).contains("Deathtouch")
+        })
     }
 
     /// Pairs new tokens, which have no common id, by name and order.
@@ -317,7 +337,16 @@ impl Follower {
         }
         let java: Vec<_> = targets.split([',', ';']).filter_map(|t| self.target(t)).collect();
         let here: Vec<_> = s.steps.iter().flat_map(|s| &s.targets).map(|t| plain(*t)).collect();
-        if java != here {
+        let unique = |s: &&forge_engine::state::Step| s.effect.target.as_ref().is_some_and(|t| t.unique);
+        let apart = s.steps.iter().filter(unique).count();
+        if java != here
+            && apart > 1
+            && java.len() == apart
+            && java.iter().any(|t| java.iter().filter(|u| *u == t).count() > 1)
+        {
+            // `SpellAbility.canTarget` does not allow what an earlier mode targets
+            out.push(format!("{AI_ODDITY}it chose one target for modes that need different ones"));
+        } else if java != here {
             out.push(format!("targets of {name}: Java {targets}, here {here:?}"));
         }
     }
@@ -468,7 +497,11 @@ impl Follower {
                 let i = self.find("damage", |r| r.id(1) == a)?;
                 let shares = self.records[i].get(2).split(',').filter_map(|s| s.split_once('='));
                 let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok());
-                number(share.unwrap_or(0))
+                let share = share.unwrap_or(0);
+                if number(share).is_none() && share > 0 && g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) {
+                    self.fail(UNDERASSIGNED.to_owned());
+                }
+                number(share)
             }
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
@@ -794,7 +827,7 @@ impl Follower {
             let paid = (i + 1..self.until).any(|i| matches!(self.records[i].kind(), "tap" | "move"));
             if paid
                 && first == Some(i)
-                && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack")
+                && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack" && r.get(1) != "trigger")
                 && self.records[i].get(5) != "mana"
             {
                 self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
@@ -1194,6 +1227,12 @@ fn skip_inner_picks(records: &mut [Record]) {
             records[start..i].iter_mut().for_each(|r| r.used = true);
         }
     }
+}
+
+/// Whether it has an ability that destroys a creature because it was dealt damage.
+fn destroys_the_damaged(g: &Game, id: CardId) -> bool {
+    let rules = &g.card(id).rules;
+    rules.triggers.iter().any(|t| t.text.contains("dealt damage, destroy it"))
 }
 
 fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
