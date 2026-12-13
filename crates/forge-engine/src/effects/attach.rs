@@ -35,26 +35,7 @@ enum Where {
     Choose(Zone, Filter, bool),
 }
 
-/// Java: `UnattachEffect`.
-#[derive(Debug)]
-struct Unattach(Defined);
-
-impl Act for Unattach {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for o in g.defined_cards(&self.0, ctx, steps) {
-            if g.on_battlefield(o) {
-                g.unattach(o.id);
-            }
-        }
-        g.refresh();
-        Ok(())
-    }
-}
-
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    if api == ApiType::Unattach {
-        return Ok(Some(Op::Act(Arc::new(Unattach(aim.who("Self")?)))));
-    }
     if api != ApiType::Attach {
         return Ok(None);
     }
@@ -132,7 +113,8 @@ impl Act for Attach {
                 ctx.attempt.as_deref()
             && let Target::Card(entering) = *affected
         {
-            let open = g.find(*from, f, ctx).into_iter().filter(|h| g.can_attach_for(ctx.you, entering.id, *h, false));
+            let open =
+                g.find(*from, f, ctx).into_iter().filter(|h| g.can_attach_for(ctx.you, entering.id, None, *h, false));
             let open: Vec<_> = open.map(|id| Target::Card(g.obj(id))).collect();
             let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
             if let Some(Attempt { what: replace::What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut()

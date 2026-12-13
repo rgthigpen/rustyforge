@@ -61,7 +61,7 @@ impl Game {
         self.tap_power_for(card, a, bill.ctx, bill.payer)
     }
 
-    /// The same for an ability that was paid for already.
+    /// The same for an ability that was paid for already, with the power that the creature has by now.
     pub(crate) fn tap_power_paid(&self, card: &Snap, ctx: &Ctx) -> i32 {
         // Java: `TappedCards` are the cards themselves, not as they were when they were tapped
         let now = self.known(card.obj);

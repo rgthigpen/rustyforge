@@ -410,8 +410,15 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
         ("Forest", Colors::GREEN),
     ]
     .map(|(name, color)| {
-        let made = Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
-        let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+        let made = Produced {
+            kinds: Kinds::One(color.0),
+            amount: Amount::Fixed(1),
+            each: None,
+            who: Defined::You,
+            spec: None,
+        };
+        let symbol = ["W", "U", "B", "R", "G"][color.0.trailing_zeros() as usize];
+        let ability = activated(Cost::tap(), simple(Op::Mana(made)), format!("Add {{{symbol}}}."));
         (name, Arc::new(Activated { is_mana: true, ..ability }))
     })
 });

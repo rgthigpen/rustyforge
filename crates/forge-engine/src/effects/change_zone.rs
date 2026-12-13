@@ -393,7 +393,8 @@ impl Landing {
             Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
         };
         let you = control.unwrap_or(g.card(id).owner);
-        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, *h, false));
+        let face = self.transformed.then_some(Face::Backside);
+        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, face, *h, false));
         hosts
     }
 

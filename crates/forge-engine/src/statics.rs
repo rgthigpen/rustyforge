@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
-use forge_cards::mana::ManaCost;
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
@@ -186,7 +185,7 @@ pub enum Rule {
         card: Option<Filter>,
         player: Option<Filter>,
         extra: Extra,
-        cost: Cost,
+        cost: Box<Cost>,
     },
     /// Only mana from such cards can be spent to cast the card itself, or only from others.
     ManaFrom {
@@ -476,10 +475,13 @@ impl Lower<'_> {
                     if r.get("ValidSA") != Some("Spell") {
                         return Err("static OptionalCost for other cards".to_owned());
                     }
-                    let mut cost = self.extra(r.need("Cost")?)?;
-                    let pip = ManaCost::parse(r.need("ReduceColor")?).map_err(|e| r.bad("ReduceColor", &e))?;
-                    cost.less.push((Amount::Fixed(1), Some(pip)));
-                    vec![Rule::OffersExtra { card: filter("ValidCard")?, player: filter("Activator")?, extra, cost }]
+                    let cost = self.extra(r.need("Cost")?)?;
+                    vec![Rule::OffersExtra {
+                        card: filter("ValidCard")?,
+                        player: filter("Activator")?,
+                        extra,
+                        cost: Box::new(cost),
+                    }]
                 }
                 M::ManaRestriction => vec![Rule::ManaFrom {
                     source: self.filter(r.need("ValidSource")?)?,
@@ -783,8 +785,20 @@ impl Game {
         event: &Happened,
         before: &[Arc<Snap>],
     ) -> Option<usize> {
+        let (silent, more) = self.trigger_counts(trigger, source, event, before);
+        (!silent).then_some(more)
+    }
+
+    /// Whether it does not trigger, and how many more times it does if that is not so.
+    pub(crate) fn trigger_counts(
+        &self,
+        trigger: &Trigger,
+        source: &Arc<Snap>,
+        event: &Happened,
+        before: &[Arc<Snap>],
+    ) -> (bool, usize) {
         if !self.knows(|r| matches!(r, Rule::TriggersAgain(_) | Rule::NoTriggers(_))) {
-            return Some(0);
+            return (false, 0);
         }
         let concerns = |about: &AboutTriggers, ctx: &Ctx| {
             let mode = trigger.event.mode();
@@ -792,7 +806,7 @@ impl Game {
             self.fits(&about.card, source, ctx)
                 && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
                 && match event {
-                    Happened::Moved { from, to, card } => {
+                    Happened::Moved { from, to, card, .. } => {
                         cause(card)
                             && about.from.as_ref().is_none_or(|z| z.contains(from))
                             && about.to.as_ref().is_none_or(|z| z.contains(to))
@@ -835,7 +849,7 @@ impl Game {
                 look(&self.snap(CardId(i as u32)));
             }
         }
-        (!silent).then_some(more)
+        (silent, more)
     }
 
     // --- spells and abilities ---
