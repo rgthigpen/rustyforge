@@ -9,8 +9,9 @@ use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
 use forge_cards::{CoreType, Keyword};
 
-use super::{Lower, Lowered, Reader, counter_kind};
-use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Enters, Extra, More, Spent, Tag};
+use super::{Lower, Lowered, Reader, counter_kind, simple};
+use crate::replace::Replacement;
+use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Extra, More, Op, Spent, Tag};
 
 impl Lower<'_> {
     /// Reads a line as if the card had it, with these SVars besides its own.
@@ -32,7 +33,7 @@ impl Lower<'_> {
                 rules.activated.push(Arc::new(ability));
             }
             SVar::Trigger(t) => rules.triggers.push(Arc::new(own.trigger(&t)?)),
-            SVar::Static(s) => rules.statics.push(Arc::new(own.static_ability(&s)?)),
+            SVar::Static(s) => rules.statics.extend(own.static_ability(&s)?.into_iter().map(Arc::new)),
             other => return Err(format!("keyword line {other:?}")),
         }
         Ok(())
@@ -56,7 +57,14 @@ impl Lower<'_> {
             K::Sunburst => {
                 let kind = if rules.is(CoreType::Creature) { CounterKind::P1P1 } else { counter_kind("CHARGE")? };
                 let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
-                rules.enters.push(Enters::Counters(kind, colors, Vec::new()));
+                let put = simple(Op::Act(crate::effects::enters_with(kind, colors)));
+                let itself = self.filter("Card.Self")?;
+                rules.replacements.push(Arc::new(Replacement::entering(
+                    itself,
+                    put,
+                    Vec::new(),
+                    "Sunburst".to_owned(),
+                )));
             }
             K::LevelUp => {
                 let text = format!("AB$ PutCounter | Cost$ {} | SorcerySpeed$ True | CounterType$ LEVEL", field());

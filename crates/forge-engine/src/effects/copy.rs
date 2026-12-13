@@ -301,16 +301,15 @@ impl Act for CopyTokens {
                 })
                 .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
                 .collect();
-            let mut made = Vec::new();
-            for s in of {
-                let (rules, face) = copied(g, &s, true);
-                let rules = Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps)));
-                g.say(|g| format!("{} creates {n} copies of {}", g.player(p).name, rules.name));
-                for _ in 0..n {
-                    let id = g.create(Arc::clone(&rules), p, Zone::Nowhere, true);
-                    g.show_face(id, face);
-                    made.push(id);
-                }
+            let copies = of.iter().map(|s| {
+                let (rules, face) = copied(g, s, true);
+                (Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps))), face)
+            });
+            let copies: Vec<_> = copies.collect();
+            let made = g.make_tokens(io, p, copies.iter().map(|(rules, _)| (Arc::clone(rules), p, n)).collect())?;
+            for id in &made {
+                let face = copies.iter().find(|(rules, _)| Arc::ptr_eq(rules, &g.card(*id).whole)).map(|(_, f)| *f);
+                face.map(|face| g.show_face(*id, face));
             }
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;

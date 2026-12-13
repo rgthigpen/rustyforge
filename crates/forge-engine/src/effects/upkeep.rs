@@ -32,7 +32,7 @@ impl Act for Keep {
         if self.cumulative {
             let age = CounterKind::Named("AGE".into());
             if here(g) {
-                g.add_counters(o.id, &age, 1);
+                g.add_counters(io, ctx.you, o.id, &age, 1)?;
             }
             cost = times(&cost, g.known(o).map_or(0, |s| s.counters(&age)));
         }
@@ -44,7 +44,7 @@ impl Act for Keep {
             && g.ask_yes(io, you, text(), Some(o.id))?
             && g.pay(io, &cost, &bill, None)?.is_some();
         if !paid && here(g) && g.card(o.id).controller == you {
-            g.sacrifice(&[o.id]);
+            g.sacrifice(io, &[o.id])?;
         }
         Ok(())
     }

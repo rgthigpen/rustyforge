@@ -50,19 +50,15 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Flashback => way(Alt::Flashback, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Escape => way(Alt::Escape, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Evoke => {
-            rules.triggers.push(Arc::new(Trigger {
-                event: Event::ZoneChange {
+            rules.triggers.push(Arc::new(Trigger::new(
+                Event::ZoneChange {
                     from: None,
                     to: Some(vec![Zone::Battlefield]),
                     card: l.filter_with("Card.Self", Prop::CastFor(Alt::Evoke))?,
                 },
-                effect: simple(Op::SacrificeSource),
-                optional: false,
-                conditions: Vec::new(),
-                at_once: false,
-                per_turn: None,
-                text: "Evoke".to_owned(),
-            }));
+                simple(Op::SacrificeSource),
+                "Evoke".to_owned(),
+            )));
             way(Alt::Evoke, cost()?, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Disturb => {
@@ -161,19 +157,15 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
         Keyword::Warp => way(Alt::Warp, cost()?, Pays::Only, Zone::Hand),
         Keyword::Blitz => {
-            rules.triggers.push(Arc::new(Trigger {
-                event: Event::ZoneChange {
+            rules.triggers.push(Arc::new(Trigger::new(
+                Event::ZoneChange {
                     from: Some(vec![Zone::Battlefield]),
                     to: Some(vec![Zone::Graveyard]),
                     card: l.filter_with("Card.Self", Prop::CastFor(Alt::Blitz))?,
                 },
-                effect: simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) }),
-                optional: false,
-                conditions: Vec::new(),
-                at_once: false,
-                per_turn: None,
-                text: "When this creature dies, draw a card.".to_owned(),
-            }));
+                simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) }),
+                "When this creature dies, draw a card.".to_owned(),
+            )));
             way(Alt::Blitz, cost()?, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Unearth => {
@@ -653,7 +645,7 @@ impl Game {
                 let rules = &self.card(id).rules;
                 rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p)
             }
-            Special::TurnUp | Special::Unmanifest => true,
+            Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
@@ -681,18 +673,18 @@ impl Game {
         }
         match kind {
             Special::Unmanifest => {
-                self.turn_up(id, false);
+                self.turn_up(io, id, false)?;
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
-                self.turn_up(id, counter);
+                self.turn_up(io, id, counter)?;
             }
             Special::Suspend => {
                 let counters = self.card(id).whole.suspend.clone().map_or(0, |(n, _)| self.amount(&n, &ctx, &[]));
                 self.say(|g| format!("{} suspends {}", g.player(p).name, g.name(id)));
-                self.suspend(id, counters);
+                self.suspend(io, id, counters)?;
             }
             Special::Foretell | Special::Plot => {
                 // nobody else sees what was foretold
@@ -700,7 +692,7 @@ impl Game {
                     let name = if kind == Special::Plot { g.name(id) } else { "a card" };
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
-                self.move_cards(&[id], Zone::Exile);
+                self.move_cards(io, &[id], Zone::Exile)?;
                 let card = self.card_mut(id);
                 (card.foretold, card.plotted) = (kind == Special::Foretell, kind == Special::Plot);
                 if kind == Special::Foretell {

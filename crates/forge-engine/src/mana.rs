@@ -13,7 +13,7 @@ use crate::rules::{
     Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Phase, Produced, Static,
     What, Zone,
 };
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
+use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
 
 /// Kinds of mana, and a seventh that only pays for generic costs: tapped or exiled helpers.
@@ -434,10 +434,11 @@ impl Game {
         {
             return false;
         }
-        if self.activation_forbidden(p, id, a) {
+        if self.activation_forbidden(p, id, a) || self.cant_activate(p, id, a.is_mana) {
             return false;
         }
-        a.conditions.is_empty() || self.all_hold(&a.conditions, &Ctx { you: p, ..self.ctx(id) })
+        a.conditions.is_empty()
+            || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
     }
 
     /// Java: `StaticAbilityCantBeCast.cantBeActivatedAbility`.
@@ -569,7 +570,7 @@ impl Game {
         let mut out = Vec::new();
         let card = self.snap(tapped);
         for &id in &self.battlefield {
-            for t in self.card(id).rules.triggers.iter().filter(|t| t.at_once) {
+            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate) {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {

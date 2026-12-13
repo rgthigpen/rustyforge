@@ -66,7 +66,7 @@ impl Act for SetState {
                 Mode::Transform => g.transform(o.id, false),
                 Mode::Flip => g.show_face(o.id, Face::Flipped),
                 // an instant or sorcery can only be shown, and stays as it is
-                Mode::Up => g.card(o.id).whole.is_permanent() && g.turn_up(o.id, false),
+                Mode::Up => g.card(o.id).whole.is_permanent() && g.turn_up(io, o.id, false)?,
                 Mode::Down => g.turn_down(o.id),
             };
             if changed && self.remember {

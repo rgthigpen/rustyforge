@@ -8,7 +8,8 @@ use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
@@ -62,9 +63,9 @@ impl Act for Extort {
         }
         let opponents = g.opponents(you);
         for p in &opponents {
-            g.lose_life(*p, 1);
+            g.lose_life(io, *p, 1)?;
         }
-        g.gain_life(you, opponents.len() as i32);
+        g.gain_life(io, you, opponents.len() as i32)?;
         Ok(())
     }
 }
@@ -97,9 +98,9 @@ pub(crate) fn equipped(l: Lower<'_>, token: &str) -> Lowered<Arc<dyn Act>> {
 }
 
 impl Act for Equipped {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let id = g.create(Arc::clone(&self.token), ctx.you, Zone::Nowhere, true);
-        g.move_cards_with(&[id], Zone::Battlefield, Arrival::default());
+        g.move_cards_with(io, &[id], Zone::Battlefield, &Arrival::default())?;
         if g.on_battlefield(ctx.source.obj) && g.can_attach(ctx.source.obj.id, id, false) {
             let time = g.tick();
             let card = g.card_mut(ctx.source.obj.id);
@@ -118,13 +119,13 @@ pub(crate) fn graft() -> Arc<dyn Act> {
 }
 
 impl Act for Graft {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let Some(to) = ctx.cause.as_ref().and_then(|c| c.moved) else { return Ok(()) };
         let from = ctx.source.obj;
         let has = g.on_battlefield(from) && g.count_on(Target::Card(from), &CounterKind::P1P1) > 0;
         if has && g.on_battlefield(to) {
-            g.add_counters(from.id, &CounterKind::P1P1, -1);
-            g.add_counters(to.id, &CounterKind::P1P1, 1);
+            g.put_counters(from.id, &CounterKind::P1P1, -1);
+            g.add_counters(io, g.card(to.id).controller, to.id, &CounterKind::P1P1, 1)?;
         }
         Ok(())
     }
@@ -157,17 +158,18 @@ pub(crate) fn doom() -> Arc<dyn Act> {
 
 impl Act for Doom {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        let trigger = Trigger {
-            event: Event::Phase { phase: Phase::EndCombat, player: Filter(Vec::new()) },
-            effect: simple(Op::Act(Arc::new(Doomed))),
-            at_once: false,
-            optional: false,
-            conditions: Vec::new(),
-            per_turn: None,
-            text: "At end of combat, the controller of the creature that blocked CARDNAME sacrifices that creature."
+        let trigger = Trigger::new(
+            Event::Phase { phases: vec![Phase::EndCombat], player: Filter(Vec::new()), second_main: false },
+            simple(Op::Act(Arc::new(Doomed))),
+            "At end of combat, the controller of the creature that blocked CARDNAME sacrifices that creature."
                 .replace("CARDNAME", &ctx.source.rules.name),
-        };
-        g.at_end_of_combat.push(PendingTrigger { trigger: Arc::new(trigger), ctx: ctx.clone(), ask_first: false });
+        );
+        g.at_end_of_combat.push(PendingTrigger {
+            trigger: Arc::new(trigger),
+            ctx: ctx.clone(),
+            ability: None,
+            ask_first: false,
+        });
         Ok(())
     }
 }
@@ -176,10 +178,10 @@ impl Act for Doom {
 struct Doomed;
 
 impl Act for Doomed {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let blocker = ctx.cause.as_ref().and_then(|c| c.card.as_ref()).map(|c| c.obj);
         if let Some(o) = blocker.filter(|o| g.on_battlefield(*o)) {
-            g.sacrifice(&[o.id]);
+            g.sacrifice(io, &[o.id])?;
         }
         Ok(())
     }
@@ -218,9 +220,9 @@ impl Act for Irradiate {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let p = ctx.you;
         let n = usize::try_from(g.count_on(Target::Player(p), &rad())).unwrap_or(0);
-        let milled = g.mill(io, p, n);
+        let milled = g.mill(io, p, n)?;
         let spells = milled.iter().filter(|c| !c.rules.is(CoreType::Land)).count() as i32;
-        g.lose_life(p, spells);
+        g.lose_life(io, p, spells)?;
         g.remove_player_counters(p, &rad(), spells);
         Ok(())
     }
@@ -228,16 +230,17 @@ impl Act for Irradiate {
 
 impl Game {
     /// Puts cards from the top of a library into the graveyard. Returns them as they are there.
-    fn mill(&mut self, io: Io<'_, '_>, p: PlayerId, n: usize) -> Vec<Arc<crate::state::Snap>> {
+    fn mill(&mut self, io: Io<'_, '_>, p: PlayerId, n: usize) -> Result<Vec<Arc<crate::state::Snap>>, Stop> {
         let top: Vec<_> = self.player(p).library.iter().take(n).copied().collect();
         let top = self.in_graveyard_order(io, &top);
         self.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
         let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
-        let milled: Vec<_> = self.move_cards_with(&top, Zone::Graveyard, how).iter().map(|o| self.snap(o.id)).collect();
+        let milled: Vec<_> =
+            self.move_cards_with(io, &top, Zone::Graveyard, &how)?.iter().map(|o| self.snap(o.id)).collect();
         if !milled.is_empty() {
-            self.deed_event(Deed::MillAll, p, &milled, milled.len() as i32);
+            self.deed_event(Deed::MillAll, p, milled.clone(), milled.len() as i32);
         }
-        milled
+        Ok(milled)
     }
 }
 
@@ -261,7 +264,7 @@ impl Act for LevelUp {
             g.alter(vec![o], vec![What::Abilities(Arc::clone(&self.gain))], Vec::new());
             g.refresh();
             let card = g.snap(o.id);
-            g.deed_event(Deed::GainLevel(self.to), card.controller, &[Arc::clone(&card)], 0);
+            g.deed_event(Deed::GainLevel(self.to), card.controller, vec![Arc::clone(&card)], 0);
         }
         Ok(())
     }
@@ -353,8 +356,8 @@ impl Act for Become {
                 for p in g.defined_players(who, ctx, steps) {
                     let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
                     let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
-                    if !g.discard(&card).is_empty() {
-                        g.draw(p, 1);
+                    if !g.discard_by(io, &card, Some(ctx.you))?.is_empty() {
+                        g.draw(io, p, 1)?;
                     }
                 }
             }
@@ -377,7 +380,7 @@ impl Act for Become {
                 let bearer: Vec<_> = bearer.into_iter().map(|id| g.snap(id)).collect();
                 let name = bearer.first().map_or("nobody", |b| b.rules.name.as_str());
                 g.say(|g| format!("the Ring tempts {} and chooses {name}", g.player(you).name));
-                g.deed_event(Deed::Tempt, you, &bearer, 0);
+                g.deed_event(Deed::Tempt, you, bearer.clone(), 0);
             }
         }
         Ok(())
@@ -409,7 +412,7 @@ impl Game {
         let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, 0, most)?;
         let chosen = self.in_graveyard_order(io, &chosen);
         let before = chosen.iter().map(|id| self.snap(*id)).collect();
-        self.sacrifice(&chosen);
+        self.sacrifice(io, &chosen)?;
         Ok(before)
     }
 
@@ -430,17 +433,7 @@ impl Game {
             let mut counters = |n: i32| how.own_counters.push((id, CounterKind::P1P1, n));
             for e in &rules.enters {
                 match e {
-                    Enters::Tapped(_) | Enters::Counters(..) | Enters::Prepared => {}
-                    Enters::TappedUnless(cost) => {
-                        let bill = Bill { ctx: &ctx, payer: you, of: Of::Effect, steps: Some(&[]) };
-                        let question = Question::PayUnless(format!("{} enters tapped", rules.name));
-                        if self.can_pay(cost, &bill)
-                            && self.ask_yes(io, you, question, Some(id))?
-                            && self.pay(io, cost, &bill, None)?.is_some()
-                        {
-                            how.paid_for.push(id);
-                        }
-                    }
+                    Enters::Prepared => {}
                     Enters::Day => {
                         if self.night.is_none() {
                             self.set_night(false);

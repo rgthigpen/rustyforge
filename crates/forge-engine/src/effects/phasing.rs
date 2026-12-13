@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
@@ -73,6 +74,8 @@ impl Game {
         let card = self.card_mut(id);
         card.zone = Zone::PhasedOut;
         let by = card.controller;
+        let o = self.obj(id);
+        self.end(|u| *u == Until::PhasesOut(o));
         self.phased.push(PhasedOut { card: id, by, direct, after });
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
         for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {

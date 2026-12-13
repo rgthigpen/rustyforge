@@ -3,17 +3,17 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
-use forge_cards::ability::{Ability, SVar};
+use forge_cards::ability::{Ability, SVar, StaticAbility};
 use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
-use super::{Lower, Lowered, Reader, activated, counter_kind, list, milestone, reached, zone};
+use super::{Lower, Lowered, Reader, activated, counter_kind, list, zone};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Extra, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter,
-    SaProp, Spent, Tag, Times, Valid, What, Zone,
+    SaProp, Spent, Static, Tag, Times, Valid, What, Zone,
 };
 
 impl Lower<'_> {
@@ -124,8 +124,24 @@ impl Lower<'_> {
             "Kicked 2" => paid(Extra::SecondKicker),
             "Bargain" => paid(Extra::Bargain),
             "OptionalCost" => paid(Extra::Generic),
-            _ => reached(milestone(name).ok_or_else(|| format!("condition {name}"))?),
+            _ => return self.plain_condition(name),
         })
+    }
+
+    /// `Mode$ CantBeActivated` of permanents, with everything `ValidSA$` can say.
+    pub(crate) fn no_activation(self, s: &StaticAbility, conditions: &[Condition]) -> Lowered<Static> {
+        let r = Reader::new("CantBeActivated", &s.params);
+        r.get("Mode");
+        self.static_conditions(&r)?;
+        let out = Static::NoActivation {
+            card: r.get("ValidCard").map(|f| self.filter(f)).transpose()?,
+            sa: r.get("ValidSA").map_or(Ok(Vec::new()), |v| v.split(',').map(|f| self.sa_filter(f)).collect())?,
+            activator: r.get("Activator").map(|f| self.filter(f)).transpose()?,
+            zone: r.get("AffectedZone").map(zone).transpose()?,
+            conditions: conditions.to_vec(),
+        };
+        r.finish()?;
+        Ok(out)
     }
 
     /// Keywords that are no more than a yes or no.

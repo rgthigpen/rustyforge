@@ -4,17 +4,22 @@
 
 use std::sync::Arc;
 
+use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
-use crate::at_end::Waiting;
+use crate::damage::Hit;
 use crate::designations::Standing;
+use crate::events::Batch;
+use crate::lasting::Until;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::mechanics::Marks;
+use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
 use crate::rules::{
     Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, Way, Zone,
 };
+use crate::triggers::{Delayed, ExtraTurn, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -33,6 +38,15 @@ pub struct Obj {
 pub enum Target {
     Card(Obj),
     Player(PlayerId),
+}
+
+/// What was chosen for a card to refer to later.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chosen {
+    pub colors: Colors,
+    pub kind: Option<String>,
+    pub player: Option<PlayerId>,
+    pub cards: Vec<Obj>,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -137,6 +151,7 @@ pub struct Card {
     pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
+    pub chosen: Chosen,
     /// Cards its abilities have set aside to refer to later, apart from what it remembers.
     pub imprinted: Vec<Target>,
     /// What exiled it, for abilities about the cards exiled with something.
@@ -151,6 +166,25 @@ pub struct Card {
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
     pub marks: Marks,
+    /// Set for an effect in the command zone: the card it came from.
+    pub effect_of: Option<Arc<Snap>>,
+    /// What ends such an effect.
+    pub until: Vec<Until>,
+    /// What was resolving when such an effect was made.
+    pub made_during: Option<u64>,
+    pub chosen_number: Option<i32>,
+    /// How much damage it can still take care of.
+    pub shield: Option<i32>,
+    /// An effect is over for cards that no longer have one of these counters.
+    pub needs_counter: Option<CounterKind>,
+    /// How much it prevented the last time. Java keeps that in the SVar `PreventedDamage`.
+    pub prevented: i32,
+}
+
+impl Card {
+    pub fn counters(&self, kind: &CounterKind) -> i32 {
+        self.counters.iter().find(|(k, _)| k == kind).map_or(0, |(_, n)| *n)
+    }
 }
 
 /// A special way of reaching a graveyard, which some cards ask about.
@@ -201,6 +235,8 @@ pub struct Snap {
     pub controller: PlayerId,
     pub zone: Zone,
     pub token: bool,
+    /// An effect in the command zone and no card.
+    pub effect: bool,
     pub now: Chars,
     pub tapped: bool,
     pub counters: Vec<(CounterKind, i32)>,
@@ -222,6 +258,7 @@ pub struct Snap {
     pub prepared: bool,
     pub foretold: bool,
     pub remembered: Vec<Target>,
+    pub chosen: Chosen,
     pub imprinted: Vec<Target>,
     pub exiled_with: Option<Obj>,
     pub came_from: Option<Zone>,
@@ -231,6 +268,47 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// A token that could be made.
+    pub(crate) fn imagined(rules: &Arc<CardRules>, controller: PlayerId) -> Self {
+        Self {
+            obj: Obj { id: CardId(u32::MAX), stay: 0 },
+            rules: Arc::clone(rules),
+            owner: controller,
+            controller,
+            zone: Zone::Nowhere,
+            token: true,
+            effect: false,
+            now: Chars::of(rules),
+            tapped: false,
+            counters: Vec::new(),
+            attached_to: None,
+            base: Arc::clone(rules),
+            attachments: Some((false, false)),
+            attached: Vec::new(),
+            attacking: false,
+            blocking: false,
+            entered_this_turn: false,
+            x_paid: 0,
+            extras: Extras::default(),
+            new_since_upkeep: false,
+            spent: Arc::default(),
+            original: Arc::clone(rules),
+            unblocked: false,
+            cast: None,
+            transformed: 0,
+            prepared: false,
+            foretold: false,
+            marks: Marks::default(),
+            remembered: Vec::new(),
+            chosen: Chosen::default(),
+            imprinted: Vec::new(),
+            exiled_with: None,
+            came_from: None,
+            how: None,
+            uses: Vec::new(),
+        }
+    }
+
     pub fn types(&self) -> &TypeLine {
         &self.rules.types
     }
@@ -284,6 +362,8 @@ pub struct Player {
     pub surveilled: i32,
     pub discarded: i32,
     pub drew_from_empty: bool,
+    /// Damage dealt to this player this turn.
+    pub damage_taken: i32,
     pub lost: bool,
     /// Keywords that the player has.
     pub kws: KwSet,
@@ -317,15 +397,26 @@ pub struct Cause {
     pub amount: i32,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
-    /// The cards that something was set up for earlier.
-    pub remembered: Vec<Obj>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
     pub item: Option<u64>,
+    /// What was resolving, as in [`Game::resolving`].
+    pub by: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AbilityKind {
+    /// Rules text outside any spell or ability.
+    #[default]
+    None,
+    Spell,
+    Activated,
+    Triggered,
 }
 
 /// Who and what an effect, filter or amount is evaluated for.
 #[derive(Clone, Debug)]
 pub struct Ctx {
+    pub kind: AbilityKind,
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
@@ -345,6 +436,15 @@ pub struct Ctx {
     pub tapped_for_mana: bool,
     /// What was attached to the source before a mana ability was paid for.
     pub attached: Vec<CardId>,
+    /// Damage that will be dealt at the same time by a later effect.
+    pub gathered: Option<Vec<Hit>>,
+    /// What a delayed trigger was told to remember.
+    pub recalled: Vec<Target>,
+    pub recalled_amount: i32,
+    /// While a replacement effect is applied: the event it changes.
+    pub attempt: Option<Box<Attempt>>,
+    /// Whether it counts cards as they were before the event that it changes.
+    pub before_event: bool,
     /// The ability itself, which a copy of something else can keep.
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
@@ -397,6 +497,8 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
+    /// Which ability of its source it is.
+    pub ability: Option<AbilityRef>,
     /// Only goes on the stack if its controller wants that.
     pub ask_first: bool,
 }
@@ -492,13 +594,40 @@ pub struct Game {
     /// Who cast each spell this turn, and whose turn the last one was.
     pub casts: Vec<PlayerId>,
     pub last_active: Option<PlayerId>,
-    /// What is going to trigger at the end of a turn or combat.
+    /// What happened and has not been looked at for triggers yet, or whose triggers were found but
+    /// are not waiting for the stack yet.
     pub waiting: Vec<Waiting>,
+    pub delayed: Vec<Delayed>,
+    /// While something resolves or is paid for, triggers have to wait.
+    pub frozen: bool,
+    /// Uses this turn of triggers whose source is gone.
+    pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
+    /// What cards that have left remember and have imprinted since. All their abilities share it.
+    pub gone_memory: Vec<(Obj, Vec<Target>, Vec<Target>)>,
+    /// The cards that are moving at the same time right now.
+    pub open_batch: Option<Batch>,
+    /// Whose turns come next, the last one first. The first one is the normal turn after those.
+    pub extra_turns: Vec<ExtraTurn>,
+    /// Which phase comes next after a phase, if not the usual one. The last ones count first.
+    pub extra_phases: Vec<(Phase, Phase)>,
+    /// Only the cleanup step is left of this turn.
+    pub turn_over: bool,
+    /// The damage that is about to be dealt can't be prevented.
+    pub no_prevention: bool,
+    /// A number for the spell or ability that is resolving, if any.
+    pub resolving: Option<u64>,
+    /// Replacement effects that are being applied. Each gets one chance at an event.
+    pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
     /// What happens at the beginning of the next end step.
     pub later: Vec<crate::effects::play::Later>,
+    /// Main phases of this turn that have begun.
+    pub mains: u32,
+    /// Spells cast this turn, as they were on the stack.
+    pub cast_this_turn: Vec<Arc<Snap>>,
+    /// Cards that changed zones this turn.
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
@@ -537,8 +666,21 @@ impl Game {
             casts: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
+            delayed: Vec::new(),
+            frozen: false,
+            gone_uses: Vec::new(),
+            gone_memory: Vec::new(),
+            open_batch: None,
+            extra_turns: Vec::new(),
+            turn_over: false,
+            no_prevention: false,
+            extra_phases: Vec::new(),
+            resolving: None,
+            applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            mains: 0,
+            cast_this_turn: Vec::new(),
             later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
@@ -610,6 +752,7 @@ impl Game {
             prepared_by: None,
             transformed: 0,
             remembered: Vec::new(),
+            chosen: Chosen::default(),
             imprinted: Vec::new(),
             exiled_with: None,
             came_from: None,
@@ -617,6 +760,13 @@ impl Game {
             uses: Vec::new(),
             uses_ever: Vec::new(),
             last: None,
+            effect_of: None,
+            until: Vec::new(),
+            made_during: None,
+            chosen_number: None,
+            shield: None,
+            needs_counter: None,
+            prevented: 0,
             marks: Marks::default(),
         });
         id
@@ -723,6 +873,7 @@ impl Game {
             controller: c.controller,
             zone: c.zone,
             token: c.token,
+            effect: c.effect_of.is_some(),
             now: c.now,
             tapped: c.tapped,
             counters: c.counters.clone(),
@@ -743,6 +894,7 @@ impl Game {
             prepared: c.prepared.is_some(),
             foretold: c.foretold || c.cast.is_some_and(|cast| cast.alt == Some(Alt::Foretold)),
             remembered: c.remembered.clone(),
+            chosen: c.chosen.clone(),
             imprinted: c.imprinted.clone(),
             exiled_with: c.exiled_with,
             came_from: c.came_from,
