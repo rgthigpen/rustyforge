@@ -257,6 +257,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
         } else if let Some(odd) = self.paid_too_much(g, start, &differences) {
             self.fail(format!("{AI_ODDITY}{odd}"));
+        } else if self.milled_for_other_x(start, &differences) {
+            self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -286,6 +288,21 @@ impl Follower {
         let records = &self.records[from..to];
         let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
         records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+    }
+
+    /// `MillAi.doTriggerNoCost` sets the X of any trigger that mills X cards to what could still be paid, also if
+    /// it is the X that was paid for the spell.
+    fn milled_for_other_x(&self, until: usize, differences: &[String]) -> bool {
+        let resolved = |id: JavaId| {
+            let mut now = self.records[self.at..until].iter();
+            now.any(|r| r.kind() == "paying" && r.id(2) == id)
+        };
+        let mills = |r: &&Record| {
+            let text = r.get(7);
+            r.kind() == "stack" && r.get(1) == "trigger" && text.contains("mill") && text.contains(" X cards")
+        };
+        differences.first().is_some_and(|d| d.contains(" library: Java "))
+            && self.records[..until].iter().rev().take(2000).find(mills).is_some_and(|r| resolved(r.id(2)))
     }
 
     /// The AI looks at every way to cast a card, and these do not leave each other alone. All copies of a
@@ -1081,7 +1098,13 @@ impl Follower {
                 }
             },
             Question::CounterKind => {
-                let i = self.counters(false, |_, r| Some(r.id(1)) == source)?;
+                let i = self.counters(false, |_, r| Some(r.id(1)) == source).or_else(|| {
+                    // which permanent it is has been found out from the same line
+                    (self.at..self.until).rfind(|i| {
+                        let r = &self.records[*i];
+                        r.kind() == "counters" && Some(r.id(1)) == source && r.get(4) != r.get(3)
+                    })
+                })?;
                 let kind = self.records[i].get(2).to_owned();
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text(kind.clone()))?])
             }

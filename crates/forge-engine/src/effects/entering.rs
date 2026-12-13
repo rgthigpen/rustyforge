@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, Reader, counter_kind};
@@ -15,6 +15,8 @@ use crate::turn::Stop;
 enum Enters {
     Tapped(bool),
     Counters(CounterKind, Amount),
+    /// +1/+1 counters on a creature, charge counters on anything else. Other cards can give sunburst.
+    Sunburst(Amount),
 }
 
 /// Java: `TapEffect`, `UntapEffect` and `CountersPutEffect` with `ETB$ True`.
@@ -38,17 +40,24 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
 impl Act for Enters {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = match self {
-            Self::Counters(_, n) => g.amount(n, ctx, steps),
+            Self::Counters(_, n) | Self::Sunburst(n) => g.amount(n, ctx, steps),
             Self::Tapped(_) => 0,
         };
+        let creature = ctx.source.types().is(CoreType::Creature);
         let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() else { return Ok(()) };
-        match self {
-            Self::Tapped(tapped) => how.tapped = *tapped,
-            Self::Counters(kind, _) if n > 0 => match how.counters.iter_mut().find(|(k, _)| k == kind) {
-                Some((_, have)) => *have += n,
-                None => how.counters.push((kind.clone(), n)),
-            },
-            Self::Counters(..) => {}
+        let kind = match self {
+            Self::Tapped(tapped) => {
+                how.tapped = *tapped;
+                return Ok(());
+            }
+            Self::Counters(kind, _) => kind.clone(),
+            Self::Sunburst(_) if creature => CounterKind::P1P1,
+            Self::Sunburst(_) => CounterKind::Named("CHARGE".into()),
+        };
+        match how.counters.iter_mut().find(|(k, _)| *k == kind) {
+            _ if n <= 0 => {}
+            Some((_, have)) => *have += n,
+            None => how.counters.push((kind, n)),
         }
         Ok(())
     }
@@ -57,6 +66,10 @@ impl Act for Enters {
 /// The same for cards that say so without a script for it.
 pub(crate) fn enters_tapped() -> Arc<dyn Act> {
     Arc::new(Enters::Tapped(true))
+}
+
+pub(crate) fn sunburst(n: Amount) -> Arc<dyn Act> {
+    Arc::new(Enters::Sunburst(n))
 }
 
 pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {

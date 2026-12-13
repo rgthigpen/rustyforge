@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
+use forge_cards::Keyword;
 use forge_cards::ability::{AbilityKind, SVar, StaticAbility};
 use forge_cards::compile::{Face, line};
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
-use forge_cards::{CoreType, Keyword};
 
-use super::{Lower, Lowered, Reader, counter_kind, simple};
+use super::{Lower, Lowered, Reader, simple};
 use crate::replace::Replacement;
-use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Extra, More, Op, Spent, Tag};
+use crate::rules::{Amount, CardRules, Cost, Count, Extra, More, Op, Spent, Tag};
 
 impl Lower<'_> {
     /// Reads a line as if the card had it, with these SVars besides its own.
@@ -55,9 +55,8 @@ impl Lower<'_> {
             K::Delve => rules.pays_with.delve = true,
             K::Assist => rules.pays_with.assist = true,
             K::Sunburst => {
-                let kind = if rules.is(CoreType::Creature) { CounterKind::P1P1 } else { counter_kind("CHARGE")? };
                 let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
-                let put = simple(Op::Act(crate::effects::enters_with(kind, colors)));
+                let put = simple(Op::Act(crate::effects::sunburst(colors)));
                 let itself = self.filter("Card.Self")?;
                 rules.replacements.push(Arc::new(Replacement::entering(
                     itself,
