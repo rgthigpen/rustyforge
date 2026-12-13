@@ -63,11 +63,12 @@ impl Game {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
                 Zone::Command => &player.command,
+                Zone::Exile => &player.exile,
                 _ => &player.graveyard,
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
             for &id in own(zone) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;

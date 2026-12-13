@@ -232,3 +232,29 @@ fn a_heisted_card_can_be_played_with_any_mana() {
     // what let it be played is over
     assert!(p.game.player(ME).command.is_empty(), "{}", p.log());
 }
+
+#[test]
+fn a_warped_spell_counts_for_void() {
+    for (cast, left) in [("cast Axavar, Fate Thief with Warp", 0), ("cast Axavar, Fate Thief", 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp", "Swamp", "Mountain", "Mountain"]);
+        p.hand(ME, &["Axavar, Fate Thief", "Hill Giant"]);
+        p.put(YOU, Zone::Library, &["Grizzly Bears"]);
+        p.moves(ME, &[cast]);
+        p.run(1);
+        // it discards the other card in the end step
+        let giants = p.game.player(ME).hand.iter().filter(|id| p.game.name(**id) == "Hill Giant").count();
+        assert_eq!(giants, left, "{}", p.log());
+    }
+}
+
+#[test]
+fn one_returns_from_exile() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest"]);
+    let immortal = p.put(ME, Zone::Exile, &["Mister Immortal"])[0];
+    p.moves(ME, &["use Mister Immortal"]);
+    p.run(1);
+    assert_eq!(p.zone(immortal), Zone::Battlefield, "{}", p.log());
+    assert!(p.game.card(immortal).tapped, "{}", p.log());
+}

@@ -1269,6 +1269,10 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
             return None;
         }
+        if self.joins_permits(g, d, i, card) {
+            self.fail(format!("{AI_ODDITY}it cast a spell with one permission and paid what another one asks"));
+            return None;
+        }
         let picked = picked.or_else(any);
         let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         // `StaticAbilityCantBeCast` needs `Card.getCastFrom`, which is only known once the spell is on the
@@ -1294,6 +1298,29 @@ impl Follower {
             }
         }
         answer
+    }
+
+    /// Whether Forge's AI cast a card that is face down in exile because of one permission, for the price
+    /// that only another one has. `Card.getAllPossibleAbilities` lists every way to cast such a card, and
+    /// `ComputerUtilAbility.getOriginalAndAltCostAbilities` then adds the permissions to each of them again.
+    fn joins_permits(&self, g: &Game, d: &Decision, act: usize, card: CardId) -> bool {
+        let r = &self.records[act];
+        let hidden = g.card(card).zone == Zone::Exile && g.card(card).face.is_down();
+        // the permission that Java names says nothing about the price
+        let (true, "cast", Ok(named), "-") = (hidden, r.get(2), r.get(9).parse::<JavaId>(), r.get(10)) else {
+            return false;
+        };
+        let Some(paid) = self.records[act..self.until].iter().find(|l| l.kind() == "paying" && l.id(2) == r.id(3))
+        else {
+            return false;
+        };
+        d.choices.iter().any(|c| {
+            let Choice::CastAs(id, way) = c else { return false };
+            let Some(Permit::Static(host, _)) = way.permit.filter(|_| *id == card) else { return false };
+            let price = g.may_play(way.permit).and_then(|m| m.cost.as_ref().map(|c| c.mana.to_string()));
+            let usual = g.as_face(card, way.face).rules.mana_cost.as_ref().map(ToString::to_string);
+            !self.is(named, host) && usual != price && price.as_deref() == Some(paid.get(3))
+        })
     }
 
     /// How Java paid the mana for this: everything between its `paying` and `paid` lines. Payments for
@@ -2414,7 +2441,9 @@ impl Agent for Seat {
         let goes_on = |r: &Record| !r.used && r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
         // a card can have several; the text says which one is meant if Java has the same text
         let named = f.records[f.at..f.until].iter().any(|r| waits(r) && same_text(g, card, text, r.get(3)));
-        let this = |java: &str| !named || same_text(g, card, text, java);
+        // what else the card says is not meant by a text that Java words differently
+        let others = |java: &str| g.card(card).rules.triggers.iter().any(|t| same_text(g, card, &t.text, java));
+        let this = |java: &str| if named { same_text(g, card, text, java) } else { !others(java) };
         let window = || f.records[f.at..f.until].iter();
         let waiting = window().filter(|r| waits(r) && this(r.get(3))).count();
         if waiting > window().filter(|r| goes_on(r) && this(r.get(7))).count() {

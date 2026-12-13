@@ -2058,9 +2058,13 @@ impl<'a> Lower<'a> {
             "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
             "StartingPlayer" => (Count::Measured(Measured::First), Cmp::Ge, 1),
             "Void" => {
-                // spells cast for their warp cost count as well, and there are none
-                let left = amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
-                (Count::Measured(Measured::Cards(left, amounts::Measure::Amount)), Cmp::Ge, 1)
+                // Java: `Game.isVoid`. Something that is no land left, or a spell was cast for its warp cost
+                let any =
+                    |group| Amount::Count(Box::new(Count::Measured(Measured::Cards(group, amounts::Measure::Amount))));
+                let left = any(amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?));
+                let warped = any(amounts::Group::Cast(self.filter("Card.CastSa Spell.Warp")?));
+                let one = Amount::Fixed(1);
+                (Count::Compare { a: left, cmp: Cmp::Ge, b: one.clone(), yes: one, no: warped }, Cmp::Ge, 1)
             }
             "PlayerTurn" => (Count::YourTurn, Cmp::Eq, 1),
             "NotPlayerTurn" => (Count::YourTurn, Cmp::Eq, 0),
