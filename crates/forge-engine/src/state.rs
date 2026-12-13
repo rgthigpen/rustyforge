@@ -288,6 +288,14 @@ impl PendingTrigger {
     }
 }
 
+/// Something that triggers once this permanent dies or is exiled.
+#[derive(Clone, Debug)]
+pub struct LeaveWatch {
+    pub card: Obj,
+    pub trigger: Arc<Trigger>,
+    pub ctx: Ctx,
+}
+
 /// A permanent that is treated as though it does not exist.
 #[derive(Clone, Debug)]
 pub struct PhasedOut {
@@ -350,6 +358,7 @@ pub struct Game {
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
+    pub leave_watches: Vec<LeaveWatch>,
     pub monarch: Option<PlayerId>,
     /// `None` while it is neither day nor night.
     pub night: Option<bool>,
@@ -391,6 +400,7 @@ impl Game {
             lasting: Vec::new(),
             pending: Vec::new(),
             at_end_of_combat: Vec::new(),
+            leave_watches: Vec::new(),
             monarch: None,
             night: None,
             casts: Vec::new(),

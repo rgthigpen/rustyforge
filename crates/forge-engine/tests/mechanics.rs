@@ -551,3 +551,65 @@ fn speed_grows_only_once_even_if_life_is_lost_twice() {
     p.run(1);
     assert_eq!((p.life(YOU), p.game.player(ME).standing.speed), (16, 2));
 }
+
+#[test]
+fn protection_from_a_chosen_color_stops_a_spell() {
+    for (color, left) in [("red", Zone::Battlefield), ("blue", Zone::Graveyard)] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain"]);
+        p.field(YOU, &["Plains"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Shock"]);
+        p.hand(YOU, &["Stave Off"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+        p.moves(YOU, &["respond", "cast Stave Off", color]);
+        p.run(1);
+        assert_eq!(p.zone(bears), left, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_earthbent_land_comes_back() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 4]);
+    let island = p.field(ME, &["Island"])[0];
+    p.field(YOU, &["Mountain"; 2]);
+    p.hand(ME, &["Earthbending Lesson"]);
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Earthbending Lesson", "Island", "attack Island"]);
+    p.run(1);
+    let card = p.game.card(island);
+    assert_eq!((card.now.power, card.rules.is(forge_cards::CoreType::Land), p.life(YOU)), (4, true, 16));
+    p.moves(YOU, &["cast Shock", "Island", "cast Shock", "Island"]);
+    p.run(1);
+    // it is a plain land again, and tapped
+    let card = p.game.card(island);
+    assert_eq!((card.zone, card.tapped), (Zone::Battlefield, true), "{}", p.log());
+    assert!(!card.rules.is(forge_cards::CoreType::Creature));
+}
+
+#[test]
+fn control_is_exchanged_for_good() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 5]);
+    let elf = p.field(ME, &["Glistener Elf"])[0];
+    let wurm = p.field(YOU, &["Gorger Wurm"])[0];
+    p.hand(ME, &["Switcheroo"]);
+    p.moves(ME, &["cast Switcheroo", "Glistener Elf", "Gorger Wurm"]);
+    p.run(2);
+    assert_eq!([elf, wurm].map(|id| p.game.card(id).controller), [YOU, ME]);
+}
+
+#[test]
+fn backup_shares_its_ability_with_another_creature() {
+    for (target, shared) in [("Grizzly Bears", true), ("Consuming Aetherborn", false)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp"; 4]);
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        let vampire = p.hand(ME, &["Consuming Aetherborn"])[0];
+        p.moves(ME, &["cast Consuming Aetherborn", target, "attack Grizzly Bears"]);
+        p.run(1);
+        assert_eq!((p1p1(&p, bears), p1p1(&p, vampire)), if shared { (1, 0) } else { (0, 1) });
+        assert_eq!(p.life(ME), if shared { 23 } else { 20 }, "{}", p.log());
+    }
+}

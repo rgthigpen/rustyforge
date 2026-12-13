@@ -5,9 +5,11 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::ManaSymbol;
 
-use crate::chars::{mana_value, same_creature_type};
+use crate::chars::{mana_value, same_creature_type, shares};
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, Prop, TargetLimit, TargetSpec, Whose, Zone};
+use crate::rules::{
+    Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, Prop, Shared, TargetLimit, TargetSpec, Whose, Zone,
+};
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Root, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -332,6 +334,15 @@ impl Game {
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
             TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::SameCardType => others.iter().all(|c| shares(Shared::CardType, c, &card)),
+            TargetLimit::TypeOf(d, kinds) => self.defined_cards(d, ctx, steps).iter().all(|o| {
+                let other = self.snap(o.id);
+                if kinds.is_empty() {
+                    shares(Shared::CardType, &other, &card)
+                } else {
+                    kinds.iter().any(|t| card.types().is(*t) && other.types().is(*t))
+                }
+            }),
             TargetLimit::SameCreatureType => others.iter().all(|c| same_creature_type(c, &card)),
             TargetLimit::TotalManaValue(n) => {
                 others.iter().map(|c| mana_value(c)).sum::<i32>() + mana_value(&card) <= self.amount(n, ctx, steps)

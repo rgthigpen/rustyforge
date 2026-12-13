@@ -17,6 +17,7 @@ mod cards;
 mod change_zone;
 mod copy;
 mod dig;
+mod earthbend;
 mod fight;
 mod gain_control;
 mod lessen;
@@ -24,6 +25,7 @@ mod make_card;
 pub(crate) mod named;
 mod phasing;
 mod poison;
+mod protect;
 mod pump;
 mod retarget;
 mod reveal;
@@ -60,6 +62,8 @@ const FAMILIES: &[Family] = &[
     phasing::lower,
     lessen::lower,
     retarget::lower,
+    protect::lower,
+    earthbend::lower,
 ];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {

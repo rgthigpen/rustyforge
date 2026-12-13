@@ -376,3 +376,26 @@ Name:Phyrexian Golem Token
 ManaCost:no cost
 Types:Artifact Creature Phyrexian Golem
 PT:3/3
+
+Name:Stave Off
+ManaCost:W
+Types:Instant
+A:SP$ Protection | ValidTgts$ Creature | Gains$ Choice | Choices$ AnyColor | SpellDescription$ Target creature gains protection from the color of your choice until end of turn.
+
+Name:Earthbending Lesson
+ManaCost:3 G
+Types:Sorcery Lesson
+A:SP$ Earthbend | Num$ 4 | SpellDescription$ Earthbend 4. (Target land you control becomes a 0/0 creature with haste that's still a land. Put four +1/+1 counters on it. When it dies or is exiled, return it to the battlefield tapped.)
+
+Name:Switcheroo
+ManaCost:4 U
+Types:Sorcery
+A:SP$ ExchangeControl | ValidTgts$ Creature | TargetMin$ 2 | TargetMax$ 2 | SpellDescription$ Exchange control of two target creatures.
+
+Name:Consuming Aetherborn
+ManaCost:3 B
+Types:Creature Aetherborn Vampire
+PT:2/2
+K:Backup:1:BackupAbility
+SVar:BackupAbility:DB$ Pump | KW$ Lifelink
+K:Lifelink

@@ -100,6 +100,9 @@ impl Game {
                 self.moves.push(MoveNote { before: Arc::clone(old), after, from: old.zone, to });
             }
             self.happen_after(&event, &cause, &field);
+            if old.zone == Zone::Battlefield {
+                self.watch_leaving(old.obj, *new, to);
+            }
             if to != Zone::Battlefield {
                 self.notice_itself(new.id, old.zone, to);
             }

@@ -575,6 +575,9 @@ pub enum TargetLimit {
     DifferentManaValue,
     DifferentNames,
     SameCreatureType,
+    SameCardType,
+    /// Has a card type in common with these, maybe only one of some.
+    TypeOf(Defined, Vec<CoreType>),
     /// Also matches this.
     Kind(Filter),
 }

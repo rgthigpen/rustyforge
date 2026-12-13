@@ -634,6 +634,13 @@ public final class Record {
         }
 
         @Override
+        public String chooseProtectionType(SpellAbility sa, List<String> choices) {
+            String chosen = super.chooseProtectionType(sa, choices);
+            out.line("protection", Recorder.who(player), chosen);
+            return chosen;
+        }
+
+        @Override
         public byte chooseColor(String message, SpellAbility sa, forge.card.ColorSet colors) {
             byte c = super.chooseColor(message, sa, colors);
             out.line("color", Recorder.who(player), c);

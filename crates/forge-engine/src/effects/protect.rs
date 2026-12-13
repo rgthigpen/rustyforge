@@ -1,0 +1,78 @@
+//! Protection for a while, often from something chosen then.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::pump::On;
+use super::{Act, Io};
+use crate::decide::{Choice, Question};
+use crate::layers::What;
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{AbilityChange, Duration, Op, Zone};
+use crate::state::{Ctx, Game, Step};
+use crate::turn::Stop;
+
+/// Java: `ProtectEffect` and `ProtectAllEffect`.
+#[derive(Debug)]
+struct Protect {
+    on: On,
+    gain: Vec<(String, Arc<AbilityChange>)>,
+    /// Only one of them.
+    choice: bool,
+    /// The controller of the first creature chooses.
+    theirs: bool,
+    duration: Duration,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let on = match api {
+        ApiType::Protection => On::These(aim.targets_first("Self")?),
+        ApiType::ProtectionAll => On::All(None, l.filter(r.need("ValidCards")?)?),
+        _ => return Ok(None),
+    };
+    let gains = r.need("Gains")?;
+    let choice = gains == "Choice";
+    let list = if choice { r.need("Choices")? } else { gains };
+    let names = list.split(',').flat_map(|name| match name {
+        "AnyColor" => vec!["white", "blue", "black", "red", "green"],
+        name => vec![name],
+    });
+    let each = |name: &str| {
+        // Java only asks whether it is a card type for single cards
+        let card_type = api == ApiType::Protection && forge_cards::CoreType::from_script(name).is_some();
+        let keyword = if card_type { format!("Protection:{name}") } else { format!("Protection from {name}") };
+        let gain = l.granted(&keyword)?.gain;
+        Ok((name.to_owned(), Arc::new(AbilityChange { gain, ..AbilityChange::default() })))
+    };
+    Ok(Some(Op::Act(Arc::new(Protect {
+        on,
+        gain: names.map(each).collect::<Lowered<_>>()?,
+        choice,
+        theirs: match r.get("Choser") {
+            None => false,
+            Some("Controller") if api == ApiType::Protection => true,
+            Some(c) => return Err(r.bad("Choser", c)),
+        },
+        duration: l.duration(r)?,
+    }))))
+}
+
+impl Act for Protect {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut cards = self.on.cards(&[Zone::Battlefield], g, ctx, steps);
+        let mut gain: Vec<_> = self.gain.iter().map(|(_, g)| Arc::clone(g)).collect();
+        if self.choice {
+            let first = cards.first().filter(|_| self.theirs);
+            let chooser = first.map_or(ctx.you, |o| g.card(o.id).controller);
+            let choices = self.gain.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
+            let picked = g.ask(io, chooser, Question::Protection, Some(ctx.source.obj.id), choices, 1, 1)?;
+            gain = picked.into_iter().map(|i| gain[i].clone()).collect();
+        }
+        cards.retain(|o| g.on_battlefield(*o));
+        if let Some(until) = g.until(self.duration, ctx) {
+            g.alter(cards, gain.into_iter().map(What::Abilities).collect(), until);
+        }
+        Ok(())
+    }
+}

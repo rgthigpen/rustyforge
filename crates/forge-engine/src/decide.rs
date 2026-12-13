@@ -15,6 +15,8 @@ pub enum Question {
     Mode,
     X,
     Kick,
+    /// What to get protection from.
+    Protection,
     /// Cards to splice onto a spell.
     Splice,
     /// Whether to pay for this creature's attack or block.

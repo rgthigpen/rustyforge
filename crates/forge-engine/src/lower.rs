@@ -1132,7 +1132,9 @@ impl<'a> Lower<'a> {
     }
 
     fn target_spec(self, api: ApiType, r: &Reader<'_>) -> Lowered<Option<TargetSpec>> {
-        let Some(filter) = r.get("ValidTgts") else { return Ok(None) };
+        // Java: `EarthbendEffect.buildSpellAbility`
+        let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
+        let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
         let filter = self.filter(filter)?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
@@ -1156,10 +1158,17 @@ impl<'a> Lower<'a> {
             ("TargetsWithDifferentCMC", TargetLimit::DifferentManaValue),
             ("TargetsWithDifferentNames", TargetLimit::DifferentNames),
             ("TargetsWithSameCreatureType", TargetLimit::SameCreatureType),
+            ("TargetsWithSameCardType", TargetLimit::SameCardType),
         ] {
             if r.flag(key)? {
                 limits.push(limit);
             }
+        }
+        if let Some(d) = r.get("TargetsWithSharedCardType") {
+            let d = if d == "ParentTarget" { Defined::Targets } else { self.defined(d)? };
+            let kinds = r.get("TargetsWithSharedTypes").into_iter().flat_map(|t| t.split(','));
+            let kinds = kinds.map(|t| CoreType::from_script(t).ok_or_else(|| r.bad("TargetsWithSharedTypes", t)));
+            limits.push(TargetLimit::TypeOf(d, kinds.collect::<Lowered<_>>()?));
         }
         if let Some(n) = r.get("MaxTotalTargetCMC") {
             limits.push(TargetLimit::TotalManaValue(self.amount(n)?));

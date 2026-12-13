@@ -99,6 +99,20 @@ impl Lower<'_> {
                 rules.triggers.push(Arc::new(self.scripted(ENTERS, &exile)?));
                 self.scripted("Mode$ ChangesZone | Origin$ Battlefield | ValidCard$ Card.Self", back)?
             }
+            Keyword::Backup => {
+                let name = fields.next().unwrap_or_default();
+                let Some(SVar::Ability(a)) = self.face.svars.get(name) else {
+                    return Err(format!("sub-ability {name}"));
+                };
+                let same: Vec<_> = a.params.iter().map(|(k, v)| format!("{k}$ {v}")).collect();
+                let effect = format!(
+                    "DB$ PutCounter | ValidTgts$ Creature | CounterNum$ {} | CounterType$ P1P1 | SubAbility$ KwShare\n\
+                     SVar:KwShare:{} | Defined$ Targeted | ConditionDefined$ Targeted | ConditionPresent$ Card.Other",
+                    number()?,
+                    same.join(" | ")
+                );
+                self.scripted(ENTERS, &effect)?
+            }
             Keyword::Extort => self.overridden(
                 "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
                 simple(Op::Act(named::extort())),
@@ -135,8 +149,15 @@ impl Lower<'_> {
     fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
         let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:{effect}"));
         let (card, _) = compile(&raw, self.types, |_| None);
-        let face: &Face = card.face(0).ok_or("trigger line")?;
-        let read = Lower { face, trigger: None::<TriggerType>, ..self };
+        let mut face: Face = card.face(0).cloned().ok_or("trigger line")?;
+        // what the line refers to can be on the card
+        for (name, value) in self.face.svars.iter() {
+            if face.svars.get(name).is_none() {
+                face.svars.insert(name, value.clone());
+            }
+        }
+        face.name.clone_from(&self.face.name);
+        let read = Lower { face: &face, trigger: None::<TriggerType>, ..self };
         read.trigger(face.triggers.first().ok_or("trigger line")?)
     }
 
