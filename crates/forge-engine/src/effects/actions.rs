@@ -117,7 +117,7 @@ impl Act for Recruit {
             g.moves_event();
             g.collect_triggers(false);
             let choices: Vec<_> = g.player(p).hand.iter().copied().map(Choice::Card).collect();
-            if choices.is_empty() {
+            if choices.is_empty() || g.cant_discard(p, ctx.you) {
                 continue;
             }
             let gone = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), choices, 1, 1)?;
@@ -152,7 +152,7 @@ impl Act for Connive {
                 g.moves_event();
                 g.collect_triggers(false);
                 let hand = g.player(p).hand.clone();
-                if !hand.is_empty() {
+                if !hand.is_empty() && !g.cant_discard(p, ctx.you) {
                     let n = usize::try_from(n).unwrap_or(0).min(hand.len());
                     let choices = hand.into_iter().map(Choice::Card).collect();
                     let gone = g.ask_cards(io, p, Question::Discard, Some(source), choices, n, n)?;

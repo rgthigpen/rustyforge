@@ -133,6 +133,16 @@ pub enum Rule {
         /// Only because of a spell or ability of one of these players that is resolving.
         by: Option<Filter>,
     },
+    /// Players can foretell cards in the turns of others too.
+    ForetellAnyTurn {
+        player: Option<Filter>,
+        card: Option<Filter>,
+    },
+    /// These players don't discard because of a spell or ability of one of those that is resolving.
+    CantDiscard {
+        player: Option<Filter>,
+        by: Option<Filter>,
+    },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -248,6 +258,8 @@ pub struct AboutTriggers {
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
     pub cause: Option<Filter>,
+    /// What becomes a target or is dealt damage.
+    pub target: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
     /// Where the card with the ability is.
@@ -385,11 +397,15 @@ impl Lower<'_> {
                     let about = AboutTriggers {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
+                        target: filter("ValidTarget")?,
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
                         zones: zones("ValidZone")?.unwrap_or_else(|| vec![Zone::Battlefield]),
                     };
+                    if *mode != M::Panharmonicon && about.target.is_some() {
+                        return Err("param DisableTriggers ValidTarget".to_owned());
+                    }
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
                 M::UntapOtherPlayer => {
@@ -404,6 +420,13 @@ impl Lower<'_> {
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
+                M::CantDiscard => {
+                    let by = match (r.get("ValidCause"), r.get("ForCost")) {
+                        (Some("SpellAbility.OppCtrl"), Some("False")) => Some(self.filter("Opponent")?),
+                        _ => return Err("param CantDiscard ValidCause".to_owned()),
+                    };
+                    vec![Rule::CantDiscard { player: filter("ValidPlayer")?, by }]
+                }
                 M::CantSacrifice => {
                     let by = match (r.get("ValidCause"), r.get("ForCost")) {
                         (None, None) => None,
@@ -413,6 +436,9 @@ impl Lower<'_> {
                     vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
                 }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
+                M::ForetellAnyTurn => {
+                    vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
+                }
                 M::CantPutCounter => {
                     let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
                     // Java does not look at that here
@@ -857,6 +883,15 @@ impl Game {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
     }
 
+    /// Java: `StaticAbilityForetell.canForetellAnyTurn`.
+    pub(crate) fn can_foretell_any_turn(&self, p: PlayerId, id: CardId) -> bool {
+        let of = |f: &Option<Filter>, ctx: &Ctx| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
+        self.any_law(None, |rule, ctx| {
+            let Rule::ForetellAnyTurn { player, card } = rule else { return false };
+            of(player, ctx) && self.fits(card, &self.snap(id), ctx)
+        })
+    }
+
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
             return false;
@@ -870,6 +905,18 @@ impl Game {
             }
             _ => false,
         })
+    }
+
+    /// Java: `Player.canDiscardBy` for an effect of `by`.
+    pub(crate) fn cant_discard(&self, p: PlayerId, by: PlayerId) -> bool {
+        self.knows(|r| matches!(r, Rule::CantDiscard { .. }))
+            && self.any_law(None, |rule, ctx| match rule {
+                Rule::CantDiscard { player, by: whose } => {
+                    whose.as_ref().is_none_or(|f| self.player_matches(f, by, ctx))
+                        && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
+                }
+                _ => false,
+            })
     }
 
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
@@ -1040,6 +1087,19 @@ impl Game {
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
                     Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Damage { target, snap, .. } => {
+                        about.target.as_ref().is_none_or(|f| match (target, snap) {
+                            (Target::Player(p), _) => self.player_matches(f, *p, own),
+                            (_, Some(card)) => self.matches(f, card, own),
+                            _ => false,
+                        })
+                    }
+                    Happened::Watched(
+                        TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce | TriggerType::DamageDoneOnce,
+                    ) => about.target.as_ref().is_none_or(|f| {
+                        let mut targets = cause.under(Key::Target).chain(cause.under(Key::Targets));
+                        targets.any(|t| self.thing_matches(f, t, own))
+                    }),
                     _ => true,
                 };
             if again {

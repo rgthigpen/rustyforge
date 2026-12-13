@@ -174,6 +174,10 @@ enum SpellProp {
     PowerUp,
     Modular,
     Craft,
+    /// At least so many counters were removed to pay for it, or however many the script says.
+    CountersPaid(Cmp, i32),
+    /// Not the one that is resolving.
+    Other,
     /// Activated by a keyword such as equip.
     Tag(Tag),
     NumTargets(Cmp, i32),
@@ -352,7 +356,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         | T::DiscardedAll
         | T::MilledOnce => "Amount",
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost | T::PayLife => "LifeAmount",
+        T::LifeLost | T::PayLife | T::AbilityCast => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
@@ -792,6 +796,14 @@ impl Lower<'_> {
                     "PowerUp" => SpellProp::PowerUp,
                     "Modular" => SpellProp::Modular,
                     "Craft" => SpellProp::Craft,
+                    "otherAbility" => SpellProp::Other,
+                    "YouDontOwn" => SpellProp::Source(self.filter("Card.YouDontOwn")?),
+                    _ if name.starts_with("CountersRemovedToPay") => {
+                        match self.compare(&name["CountersRemovedToPay".len()..])? {
+                            (cmp, Amount::Fixed(n)) => SpellProp::CountersPaid(cmp, n),
+                            _ => return Err(format!("spell filter {name}")),
+                        }
+                    }
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
                     _ if name.starts_with("IsTargeting ") => {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
@@ -900,9 +912,11 @@ impl Cause {
         self.objects.iter().filter(move |(k, _)| *k == key).flat_map(|(_, list)| list).map(|(t, _)| t)
     }
 
-    /// Everything that is not in a list, to tell similar triggers apart.
+    /// Everything that is not in a list, or the only thing in it, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
-        let singles = self.objects.iter().filter(|(k, _)| !k.is_list()).flat_map(|(_, list)| list);
+        // Java does not name the other attackers
+        let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k != Key::OtherAttackers;
+        let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),
             Thing::Player(p) => Some(Target::Player(*p)),
@@ -973,7 +987,7 @@ impl Game {
         }
     }
 
-    fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
+    pub(crate) fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
         match t {
             Thing::Card(s) => self.matches(f, s, ctx),
             Thing::Player(p) => self.player_matches(f, *p, ctx),
@@ -1044,6 +1058,11 @@ impl Game {
                     SpellProp::Modular => s.item.trigger.as_ref().is_some_and(|t| t.text.starts_with("Modular")),
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Craft => s.item.text == "Craft",
+                    SpellProp::CountersPaid(cmp, n) => cmp.test(s.item.ctx.counters_paid, *n),
+                    SpellProp::Other => {
+                        let now = self.resolving_item.as_ref().map(|i| i.ctx.item);
+                        s.item.spell.is_some() || s.item.ctx.item == 0 || now != Some(s.item.ctx.item)
+                    }
                     SpellProp::Tag(tag) => s.item.tag == *tag,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),

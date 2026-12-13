@@ -213,6 +213,10 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         l.delayed_trigger(r)?
     } else {
         let inside = Lower { reflexive: true, ..l.recalling() };
+        // nothing looks at that without `IsPresent$`
+        if r.peek("IsPresent").is_none() {
+            r.get("PresentZone");
+        }
         let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
             optional: match r.get("OptionalDecider") {

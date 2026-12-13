@@ -49,6 +49,7 @@ impl Game {
             votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
+            life_paid: 0,
             if_chosen: None,
             before_event: false,
             root: None,
@@ -389,6 +390,12 @@ impl Game {
                         let found = self.find(*zone, what, ctx).into_iter().filter(|id| self.is_in_zone_of(*id, p));
                         cmp.test(found.count() as i32, self.amount(n, ctx, &[]))
                     }
+                    Prop::Fact(Fact::MostCardsInHand) => {
+                        // Java: `withMostCardsInHand` is the first of those, and nobody if no hand has any
+                        let hand = |q: PlayerId| self.player(q).hand.len();
+                        let most = self.alive().into_iter().map(hand).max().filter(|n| *n > 0);
+                        self.alive().into_iter().find(|q| Some(hand(*q)) == most) == Some(p)
+                    }
                     Prop::Fact(Fact::MostLife) => {
                         self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
                     }
@@ -639,6 +646,16 @@ impl Game {
                 i32::from(spent.zip(host).is_some_and(more))
             }
             Count::CombatsOver => self.combats_over,
+            Count::SpellsLastTurn { by_one: false } => self.last_casts.len() as i32,
+            Count::SpellsLastTurn { by_one: true } => {
+                let by = |p: PlayerId| self.last_casts.iter().filter(|q| **q == p).count() as i32;
+                self.alive().into_iter().map(by).max().unwrap_or(0)
+            }
+            Count::Leaders { hand } => {
+                let has = |p: PlayerId| if *hand { self.player(p).hand.len() as i32 } else { self.player(p).life };
+                let all: Vec<_> = self.alive().into_iter().map(has).collect();
+                all.iter().filter(|n| Some(*n) == all.iter().max()).count() as i32
+            }
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
                 _ => 0,

@@ -1,7 +1,7 @@
 //! Sets up positions from card scripts and plays them from a list of moves.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,12 +15,12 @@ use forge_engine::state::{Attack, CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
-    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\nOmen\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nPowerstone\nIncubator\nCommunicator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nOx\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\nOx\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 17] = [
+const CARDS: [&str; 18] = [
     include_str!("last.txt"),
     include_str!("cards.txt"),
     include_str!("battles.txt"),
@@ -35,6 +35,7 @@ const CARDS: [&str; 17] = [
     include_str!("mechanics.txt"),
     include_str!("outside.txt"),
     include_str!("batch2.txt"),
+    include_str!("share.txt"),
     include_str!("seldom.txt"),
     include_str!("tail.txt"),
     include_str!("pieces.txt"),
@@ -58,6 +59,11 @@ pub fn rules(name: &str) -> Arc<CardRules> {
     assert!(problems.is_empty(), "{name}: {problems:?}");
     let token = |script: &str| {
         if let Some(name) = script.strip_prefix(forge_engine::lower::CARD) {
+            // most cards have no rebalanced version
+            let there = |line: &str| line.strip_prefix("Name:") == Some(name);
+            if name.starts_with("A-") && !CARDS.iter().flat_map(|c| c.lines()).any(there) {
+                return Err(format!("token {script}"));
+            }
             return Ok(rules(name));
         }
         Ok(rules(match script {
@@ -89,6 +95,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
             "tomb_of_annihilation" => "Tomb of Annihilation",
+            "g_4_4_beast_trample" => "Beast Token",
             "w_1_1_cat" | "w_1_1_cat_soldier_vigilance" => "Cat Token",
             "g_x_x_fungus_dinosaur" => "Fungus Dinosaur Token",
             "c_a_treasure_sac" => "Treasure Token",
@@ -107,7 +114,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
 /// as possible. A move waits until it is offered. Anything else on the list answers the question
 /// that comes after a move; the engine does not ask when there is only one answer.
-struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>);
+/// Everything that each player could do at some time.
+pub type Offered = Rc<RefCell<BTreeSet<(PlayerId, String)>>>;
+
+struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>, Offered);
 
 /// Who was told what about an attack or blocks that are not allowed.
 pub type Told = Rc<RefCell<Vec<(PlayerId, String)>>>;
@@ -158,7 +168,8 @@ fn describe(g: &Game, c: &Choice) -> String {
 
 impl Agent for Scripted {
     /// Also there if passing is all that can be done, when nobody asks for a decision.
-    fn has_priority(&mut self, g: &Game, _: PlayerId, _: &[Choice]) -> bool {
+    fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
+        self.4.borrow_mut().extend(choices.iter().map(|c| (p, describe(g, c))));
         if let Some(combat) = &g.combat {
             let blocked = |a: &Attack| if a.blocked { " blocked" } else { "" };
             let by = |a: &Attack| a.blockers.iter().map(|b| g.name(b.id)).collect::<Vec<_>>().join(", ");
@@ -239,6 +250,7 @@ pub struct Position {
     moves: Vec<Rc<RefCell<VecDeque<String>>>>,
     /// Who was fighting each time that changed and somebody had priority.
     pub fights: Rc<RefCell<Vec<String>>>,
+    pub offered: Offered,
 }
 
 impl Position {
@@ -255,6 +267,7 @@ impl Position {
             told: None,
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),
+            offered: Rc::default(),
         }
     }
 
@@ -281,8 +294,13 @@ impl Position {
             .iter()
             .zip(0..)
             .map(|(m, p)| {
-                Box::new(Scripted(PlayerId(p), Rc::clone(m), self.told.clone(), Rc::clone(&self.fights)))
-                    as Box<dyn Agent>
+                Box::new(Scripted(
+                    PlayerId(p),
+                    Rc::clone(m),
+                    self.told.clone(),
+                    Rc::clone(&self.fights),
+                    Rc::clone(&self.offered),
+                )) as Box<dyn Agent>
             })
             .collect();
         let until = self.game.turn + turns;

@@ -33,6 +33,7 @@ pub(crate) struct Receipt {
     pub mana: Vec<Mana>,
     /// How many counters were removed.
     pub counters: i32,
+    pub life: i32,
 }
 
 /// The two ways permanents are used for costs. Something can be tapped and then sacrificed, but
@@ -181,6 +182,16 @@ impl Game {
             | Pay::Reveal(_, What::Source)
             | Pay::Exile { what: What::Source | What::This(_), .. }
             | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
+            // Java: `CostDiscard.canPay` and `CostSacrifice.canPay`
+            Pay::Sacrifice(What::Named(_, false)) | Pay::Discard(What::Named(_, false)) => {
+                let mut names: Vec<_> = self.payable_with(part, bill).into_iter().map(|id| self.name(id)).collect();
+                names.sort_unstable();
+                names.dedup();
+                names.len() >= count
+            }
+            Pay::Sacrifice(What::Named(_, true)) | Pay::Discard(What::Named(_, true)) => {
+                !self.with_twins(self.payable_with(part, bill)).is_empty()
+            }
             _ => self.payable_with(part, bill).len() >= count,
         }
     }
@@ -251,7 +262,7 @@ impl Game {
             }
             Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
-            Pay::Sacrifice(What::Cards(f))
+            Pay::Sacrifice(What::Cards(f) | What::Named(f, _))
             | Pay::SacrificeAll(f)
             | Pay::Return(What::Cards(f))
             | Pay::Exert(What::Cards(f)) => fit(&mut field(), f),
@@ -267,7 +278,7 @@ impl Game {
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
                     }
-                    What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
+                    What::Cards(f) | What::Named(f, _) => fit(&mut hand.filter(|id| *id != source), f),
                 }
             }
             Pay::Reveal(from, what) => match what {
@@ -622,6 +633,7 @@ impl Game {
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         ctx.spent = Arc::new(receipt.mana);
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
@@ -670,6 +682,7 @@ impl Game {
             Pay::Life => {
                 if n > 0 && self.does(io, Target::Player(p), Doing::PayLife, n)?.is_some() {
                     self.lose_life(io, p, n)?;
+                    receipt.life = n;
                     let paid = Cause { player: Some(p), amount: n, ..Cause::default() };
                     self.happen_watched(TriggerType::PayLife, paid.with(Key::Player, [Thing::Player(p)]));
                 }
@@ -744,7 +757,9 @@ impl Game {
             }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);
-                if !matches!(what, What::Source | What::This(_)) {
+                if let What::Named(_, same) = what {
+                    cards = self.pick_names(io, bill, Question::Sacrifice, cards, n, *same)?;
+                } else if !matches!(what, What::Source | What::This(_)) {
                     cards = self.pick(io, bill, Question::Sacrifice, cards, n, None)?;
                 }
                 note(self, Paid::Sacrificed, &cards);
@@ -812,6 +827,9 @@ impl Game {
                         }
                     }
                     What::Cards(_) => cards = self.pick(io, bill, Question::Discard, cards, n, None)?,
+                    What::Named(_, same) => {
+                        cards = self.pick_names(io, bill, Question::Discard, cards, n, *same)?;
+                    }
                 }
                 note(self, Paid::Discarded, &cards);
                 self.discard(io, &cards)?;
@@ -970,6 +988,32 @@ impl Game {
                     picked.push(id);
                 }
             }
+        }
+        Ok(picked)
+    }
+
+    /// Those of which there is another one with the same name.
+    fn with_twins(&self, cards: Vec<CardId>) -> Vec<CardId> {
+        let twin = |id: &CardId| cards.iter().any(|o| o != id && self.name(*o) == self.name(*id));
+        cards.iter().copied().filter(twin).collect()
+    }
+
+    /// One after another, each with the same name as the first one or with a name that none of them has.
+    fn pick_names(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        question: Question,
+        cards: Vec<CardId>,
+        n: i32,
+        same: bool,
+    ) -> Result<Vec<CardId>, Stop> {
+        let mut open = if same { self.with_twins(cards) } else { cards };
+        let mut picked: Vec<CardId> = Vec::new();
+        for _ in 0..n {
+            let Some(&id) = self.pick(io, bill, question.clone(), open.clone(), 1, None)?.first() else { break };
+            picked.push(id);
+            open.retain(|o| *o != id && (self.name(*o) == self.name(id)) == same);
         }
         Ok(picked)
     }

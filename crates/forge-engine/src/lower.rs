@@ -311,6 +311,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) x_names: &'a [&'a str],
     /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
     pub(crate) own_x: bool,
+    /// The trigger whose effect made the delayed trigger that is being translated.
+    pub(crate) spawner: Option<TriggerType>,
 }
 
 impl<'a> Lower<'a> {
@@ -328,6 +330,7 @@ impl<'a> Lower<'a> {
             giving: 0,
             x_names: &[],
             own_x: false,
+            spawner: None,
         }
     }
 
@@ -654,6 +657,9 @@ impl<'a> Lower<'a> {
         let missing = || format!("count {}", e.head());
         if e.scope.as_deref() == Some("Spawner") && self.reflexive {
             return self.expr(&Expr { scope: None, ..e.clone() });
+        }
+        if let Some(amount) = self.scoped(e)? {
+            return Ok(amount);
         }
         // about the mana for the spell that the source was, whatever ability asks
         if e.scope.as_deref() == Some("CastSA")
@@ -1618,6 +1624,7 @@ impl<'a> Lower<'a> {
                 Prop::Fact(Fact::HitBy { by, cmp, n })
             }
             "withMostLife" => Prop::Fact(Fact::MostLife),
+            "withMostCardsInHand" => Prop::Fact(Fact::MostCardsInHand),
             _ if name.starts_with("OpponentOf ") => {
                 Prop::Fact(Fact::OpponentOf(self.defined(&name["OpponentOf ".len()..])?))
             }
@@ -1765,6 +1772,7 @@ impl<'a> Lower<'a> {
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
+            "RememberedFirst" => Defined::First(Box::new(Defined::Remembered)),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -2045,6 +2053,8 @@ impl<'a> Lower<'a> {
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
+        // Java: `CharmEffect.makeChoices` starts by taking away whatever follows, so only the modes are left
+        let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
         let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
@@ -2292,6 +2302,8 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberCounteredSA",
+                    "ConditionWouldDestroy",
                     "DestroyPermanent",
                     "DestinationChoice",
                 ]
@@ -2374,18 +2386,8 @@ impl<'a> Lower<'a> {
             let compare = if not.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
             let (cmp, to) = self.compare(compare)?;
             let about = r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
-            if prefix.is_empty()
-                && let Some(whose) = r.get("PresentPlayer")
-            {
-                let prop = match whose {
-                    "Any" => None,
-                    "You" => Some(self.whose("You")?),
-                    "Opponent" => Some(self.whose("Opponent")?),
-                    who => return Err(r.bad("PresentPlayer", who)),
-                };
-                for a in &mut filter.0 {
-                    a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
-                }
+            if prefix.is_empty() {
+                filter = self.controlled(r, "PresentPlayer", filter)?;
             }
             let group = match about {
                 Some(d) => {
@@ -2407,6 +2409,20 @@ impl<'a> Lower<'a> {
             out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
         }
         self.more_conditions(r, prefix, names, out)
+    }
+
+    /// Only those of the player that is named there, if one is.
+    fn controlled(self, r: &Reader<'_>, key: &str, mut filter: Filter) -> Lowered<Filter> {
+        let prop = match r.get(key) {
+            None | Some("Any") => None,
+            Some("You") => Some(self.whose("You")?),
+            Some("Opponent") => Some(self.whose("Opponent")?),
+            Some(who) => return Err(r.bad(key, who)),
+        };
+        for a in &mut filter.0 {
+            a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
+        }
+        Ok(filter)
     }
 
     fn more_conditions(
@@ -2447,8 +2463,23 @@ impl<'a> Lower<'a> {
             if let Some(text) = r.get("IsPresent2") {
                 let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
                 let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
-                let value = Amount::Count(Box::new(Count::Cards(from, self.filter(text)?)));
-                out.push(Condition { value, cmp, to });
+                let filter = self.controlled(r, "PresentPlayer2", self.filter(text)?)?;
+                out.push(Condition { value: Amount::Count(Box::new(Count::Cards(from, filter))), cmp, to });
+            }
+            // Java: `CardTraitBase.meetsCommonRequirements` and `Trigger.requirementsCheck`
+            let conditions = [
+                ("WerewolfTransformCondition", Count::SpellsLastTurn { by_one: false }, Cmp::Eq, 0),
+                ("WerewolfUntransformCondition", Count::SpellsLastTurn { by_one: true }, Cmp::Ge, 2),
+                ("APlayerHasMoreLifeThanEachOther", Count::Leaders { hand: false }, Cmp::Eq, 1),
+                ("APlayerHasMostCardsInHand", Count::Leaders { hand: true }, Cmp::Eq, 1),
+                // `PhaseHandler` counts an upkeep step before anything triggers in it, and asks for none. So this
+                // never happens
+                ("FirstUpkeep", Count::Leaders { hand: false }, Cmp::Lt, 0),
+            ];
+            for (name, count, cmp, n) in conditions {
+                if r.get(name).is_some() {
+                    out.push(Condition { value: Amount::Count(Box::new(count)), cmp, to: Amount::Fixed(n) });
+                }
             }
             if let Some(value) = r.get("FatefulHour") {
                 let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Le } else { Cmp::Gt };
@@ -2757,7 +2788,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn delayed_trigger(self, r: &Reader<'_>) -> Lowered<Trigger> {
         let mode = r.need("Mode")?;
         let mode = TriggerType::from_script(mode).ok_or_else(|| format!("trigger {mode}"))?;
-        self.recalling().trigger_from(mode, r)
+        Self { spawner: self.trigger, ..self.recalling() }.trigger_from(mode, r)
     }
 
     fn trigger_from(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Trigger> {
@@ -2808,7 +2839,8 @@ impl<'a> Lower<'a> {
             },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
-                phases: phases(r.need("Phase")?)?,
+                // the first upkeep is never asked for, see `FirstUpkeep` in `more_conditions`
+                phases: phases(if r.peek("FirstUpkeep").is_some() { "Upkeep" } else { r.need("Phase")? })?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
                 second_main: match r.get("PhaseCount") {
                     None => false,
@@ -3041,7 +3073,14 @@ impl<'a> Lower<'a> {
                 }
                 Some(key) => return Err(r.bad("ResolvingCheck", key)),
             },
-            lasts: r.get("BoonAmount").map(|n| n.parse().map_err(|_| r.bad("BoonAmount", n))).transpose()?,
+            lasts: match (r.get("BoonAmount"), cx.face.svars.get(r.need("Execute")?)) {
+                (Some(n), _) => Some(n.parse().map_err(|_| r.bad("BoonAmount", n))?),
+                // it only wants to know how often that was
+                (None, Some(SVar::Ability(a))) if a.params.iter().any(|(_, v)| v == "Count$ActivatedThisGame") => {
+                    Some(u32::MAX)
+                }
+                _ => None,
+            },
             per_game: match r.get("GameActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -3424,7 +3463,7 @@ impl<'a> Lower<'a> {
                         continue;
                     }
                     // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
-                    let effect = Self { trigger: Some(TriggerType::CounterAdded), ..self }.sub(name)?;
+                    let (effect, cost) = Self { trigger: Some(TriggerType::CounterAdded), ..self }.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
@@ -3437,6 +3476,9 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            // as for any trigger with a cost
+                            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+                            cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };
                         rules.triggers.push(Arc::new(trigger));
@@ -3803,6 +3845,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
+        "Shield" => CounterKind::Named("SHIELD".into()),
         // these change the rules for whatever has them, or go on players
         "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));

@@ -561,9 +561,12 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         Some("Player") => Permitted::Anyone,
         Some("CardOwner") => Permitted::Owner,
         Some("ActivePlayer" | "Player.Active") => Permitted::Active,
+        Some("Exiler") => Permitted::Exiler,
         Some(p) => return Err(r.bad("MayPlayPlayer", p)),
     };
-    let look = looker(r)?;
+    // whoever may play it may look at it
+    let mine = r.peek("MayLookAt") == Some("True") && who == Permitted::Exiler;
+    let look = looker(r)?.map(|to| if mine { Viewer::Exiler } else { to });
     r.get("MayPlayText");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
@@ -789,14 +792,16 @@ impl Game {
                 let ctx = self.ctx(source);
                 let sees = match to {
                     Viewer::You => controller == p,
-                    Viewer::Everyone => true,
+                    Viewer::Everyone | Viewer::Exiler => true,
                     Viewer::ControllerOfSource => {
                         let from = self.card(source).effect_of.as_ref().map_or(source, |s| s.obj.id);
                         self.card(from).controller == p
                     }
                 };
                 if sees && self.all_hold(conditions, &ctx) {
-                    out.extend(zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx)));
+                    let found = zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx));
+                    let mine = |id: &CardId| to != Viewer::Exiler || self.card(*id).exiled_by == Some(p);
+                    out.extend(found.filter(mine));
                 }
             }
         }
@@ -848,6 +853,7 @@ impl Game {
                     Permitted::Anyone => true,
                     Permitted::Owner => card.owner == p,
                     Permitted::Active => self.active == p,
+                    Permitted::Exiler => self.card(card.obj.id).exiled_by == Some(p),
                 };
                 if !whom {
                     continue;
@@ -986,7 +992,7 @@ impl Game {
                 now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
-            Special::Foretell => self.active == p,
+            Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };

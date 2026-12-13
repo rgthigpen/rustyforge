@@ -290,6 +290,14 @@ impl Discard {
         source: Option<CardId>,
     ) -> Result<Option<Vec<CardId>>, Stop> {
         let mut hand = g.player(p).hand.clone();
+        // an empty hand can still be discarded, and a hand is shown anyway, which nobody has to decide
+        if g.cant_discard(p, ctx.you) && !(matches!(self.mode, Mode::Hand) && hand.is_empty()) {
+            if let Some(shown) = &self.reveal {
+                let n = size(g, shown, ctx, steps).min(hand.len());
+                g.ask_cards(io, p, Question::Reveal, source, choices(&hand), n, n)?;
+            }
+            return Ok(None);
+        }
         let n = self.amount.as_ref().map_or(1, |n| size(g, n, ctx, steps).min(hand.len()));
         let may = |text: &str| Question::May(text.to_owned());
         let matching = |g: &Game, ids: &[CardId]| {
@@ -414,7 +422,8 @@ impl Act for LookAtTop {
             return Ok(());
         }
         let mut players = Vec::new();
-        for p in g.defined_players(&self.who, ctx, steps) {
+        // Java: `SpellAbilityEffect.getPlayers`
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             if !self.optional || g.ask_yes(io, p, Question::May(name.to_owned()), source)? {
                 players.push(p);
             }

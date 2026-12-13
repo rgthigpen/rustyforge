@@ -9,7 +9,7 @@ use forge_cards::CoreType;
 use crate::chars::mana_value;
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Face, Filter, KwSet, Zone};
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,11 @@ pub enum Fact {
     Monstrous,
     Renowned,
     EnchantedByAny(Filter),
+    /// Both doors of this Room are open.
+    FullyUnlocked,
+    /// Such counters can be put on it.
+    Accepts(CounterKind),
+    ExiledByYou,
     BlockedThisTurn,
     SameController(Defined),
     /// The creature card that went to its owner's graveyard last.
@@ -57,8 +62,8 @@ pub enum Fact {
     /// It could be attached to the source.
     FitsSource,
     AttackingYou,
-    /// Or a planeswalker that the player controls. With `true` also if the attacker has left since.
-    AttackingYouOrPlaneswalker(bool),
+    /// Or a planeswalker that the player controls.
+    AttackingYouOrPlaneswalker,
     /// Nothing that the source remembers has a greater mana value.
     GreatestRemembered,
     Blocked,
@@ -102,6 +107,7 @@ pub enum Fact {
         cmp: Cmp,
         n: Amount,
     },
+    MostCardsInHand,
     /// About players: how much more or less they have than another one.
     Compared {
         what: Owned,
@@ -187,6 +193,15 @@ impl Lower<'_> {
             _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
             _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
+            "FullyUnlocked" => Fact::FullyUnlocked,
+            "ExiledByYou" => Fact::ExiledByYou,
+            _ if name.starts_with("canReceiveCounters ") => {
+                Fact::Accepts(crate::lower::counter_kind(name["canReceiveCounters ".len()..].trim())?)
+            }
+            // Java looks for such cards on the battlefield and whether one of them is attached
+            _ if name.starts_with("AttachedByValid ") => {
+                Fact::EnchantedByAny(self.filter(&name["AttachedByValid ".len()..])?)
+            }
             "IsGoaded" => Fact::Goaded,
             "blockedThisTurn" => Fact::BlockedThisTurn,
             "TopGraveyardCreature" => Fact::TopCreature,
@@ -198,8 +213,9 @@ impl Lower<'_> {
             "attackedLastTurn" => Fact::AttackedLastTurn,
             "CanEnchantSource" => Fact::FitsSource,
             "attackingYou" => Fact::AttackingYou,
-            "attackingYouOrYourPW" => Fact::AttackingYouOrPlaneswalker(false),
-            "attackingYouOrYourPWLKI" => Fact::AttackingYouOrPlaneswalker(true),
+            // Java keeps what has left by its number and its time, and what it has become has another time
+            // (`Game.getChangeZoneLKIInfo`). So the second does not find more than the first.
+            "attackingYouOrYourPW" | "attackingYouOrYourPWLKI" => Fact::AttackingYouOrPlaneswalker,
             "greatestRememberedCMC" => Fact::GreatestRemembered,
             "attackingBattle" => Fact::AttackingBattle,
             "attackedBattleThisTurn" => Fact::AttackedBattle,
@@ -316,6 +332,7 @@ impl Game {
             | Fact::Criminal
             | Fact::MostLife
             | Fact::Holds { .. }
+            | Fact::MostCardsInHand
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
@@ -397,6 +414,11 @@ impl Game {
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
             }
+            Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,
+            Fact::Accepts(kind) => self.can_have_counters(Target::Card(card.obj), kind),
+            Fact::ExiledByYou => {
+                self.is_current(card.obj) && self.card(card.obj.id).exiled_by == Some(ctx.source.controller)
+            }
             Fact::Monstrous => card.monstrous,
             Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
@@ -417,12 +439,9 @@ impl Game {
             Fact::AttackedBattle => self.attacked_this_turn.iter().any(|(s, whom)| s.obj == card.obj && battle(*whom)),
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
             // Java: `Game.getChangeZoneLKIInfo` keeps what has left until the stack is empty
-            Fact::AttackingYouOrPlaneswalker(past) => {
+            Fact::AttackingYouOrPlaneswalker => {
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                let mut own = attacks.filter(|a| {
-                    a.attacker == card.obj && card.attacking
-                        || *past && a.attacker.id == card.obj.id && !self.is_current(a.attacker)
-                });
+                let mut own = attacks.filter(|a| a.attacker == card.obj && card.attacking);
                 own.any(|a| match a.defender {
                     Target::Player(p) => p == ctx.you,
                     Target::Card(o) => {
