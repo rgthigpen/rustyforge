@@ -2368,6 +2368,9 @@ impl CardRules {
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
         if face.is_down() {
+            if let Some(own) = self.faces.iter().find(|f| f.face == face) {
+                return Some(own);
+            }
             return Some(if face == Face::Cloaked { &crate::faces::CLOAKED } else { &crate::faces::FACE_DOWN });
         }
         if face == Face::EmptyRoom {

@@ -2462,3 +2462,34 @@ fn equipment_can_be_taken_off_as_a_cost() {
     p.run(1);
     assert_eq!((p.life(YOU), p.game.card(hammer).attached_to), (18, None), "{}", p.log());
 }
+
+#[test]
+fn an_effect_can_say_what_a_card_is_when_it_is_face_down() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["Island", "Island", "Island"]);
+    p.hand(ME, &["Cyber Conversion"]);
+    p.moves(ME, &["cast Cyber Conversion", "Craw Wurm"]);
+    p.run(1);
+    let card = p.game.card(wurm);
+    assert!(card.rules.is(CoreType::Artifact) && card.rules.types.has_subtype("Cyberman"), "{}", p.log());
+    assert_eq!((card.now.power, card.now.toughness), (2, 2), "{}", p.log());
+
+    let mut p = with_lands();
+    p.field(ME, &["Yedora, Grave Gardener"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears", "yes"]);
+    p.run(1);
+    let card = p.game.card(bear);
+    let forest = card.rules.types.has_subtype("Forest") && !card.rules.is(CoreType::Creature);
+    assert!(card.zone == Zone::Battlefield && forest && card.rules.activated.len() == 1, "{}", p.log());
+    // face up again it is the usual card
+    p.hand(ME, &["Boomerang"]);
+    p.field(ME, &["Island", "Island"]);
+    let name = p.game.name(bear).to_owned();
+    p.moves(ME, &["cast Boomerang", &name, "cast Grizzly Bears"]);
+    p.run(2);
+    assert_eq!((p.zone(bear), p.game.card(bear).now.power), (Zone::Battlefield, 2), "{}", p.log());
+    assert!(p.game.card(bear).whole.faces.is_empty());
+}
