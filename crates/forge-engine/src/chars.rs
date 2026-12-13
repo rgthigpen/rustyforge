@@ -1077,6 +1077,9 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::AllTargetedPlayers => {
+                ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
+            }
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);

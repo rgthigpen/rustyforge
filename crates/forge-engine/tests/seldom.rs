@@ -3892,7 +3892,7 @@ fn an_akiri_takes_equipment_off_to_protect() {
     let kor = p.field(ME, &["Akiri, Fearless Voyager", "Bonesplitter"])[0];
     p.hand(YOU, &["Murder"]);
     p.moves(ME, &["use Bonesplitter", "main2"]);
-    p.moves(YOU, &["main2", "cast Murder"]);
+    p.moves(YOU, &["main2", "cast Murder", "Grizzly Bears"]);
     p.moves(ME, &["respond", "use Akiri, Fearless Voyager", "respond", "Akiri, Fearless Voyager", "Bonesplitter"]);
     p.run(1);
     assert_eq!((p.zone(kor), p.game.card(kor).tapped), (Zone::Battlefield, true), "{}", p.log());
@@ -4658,4 +4658,30 @@ fn a_vexyr_makes_a_golem_for_seeking() {
     p.moves(ME, &["cast Lukamina, Moon Druid"]);
     p.run(1);
     assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_shieldmage_advocates_effect_ends_with_what_it_protects() {
+    let mut p = with_lands();
+    p.field(ME, &["Shieldmage Advocate"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.put(YOU, Zone::Graveyard, &["Shock"]);
+    p.hand(ME, &["Murder"]);
+    let moves = ["use Shieldmage Advocate", "Grizzly Bears", "main2", "cast Murder", "Grizzly Bears"];
+    p.moves(ME, &moves);
+    p.run(1);
+    // it ends at once, and not only with the turn
+    let effect =
+        p.game.cards.iter().find(|c| c.rules.name.ends_with("'s Effect") || c.whole.name.ends_with("'s Effect"));
+    assert!(effect.is_some_and(|c| c.remembered.is_empty()), "{:?} {}", effect.map(|c| &c.remembered), p.log());
+}
+
+#[test]
+fn a_person_need_not_pay_for_what_an_omen_machine_casts() {
+    let mut p = with_lands();
+    p.field(ME, &["Omen Machine", "Thorn of Amethyst"]);
+    let id = p.put(YOU, Zone::Library, &["Shock"])[0];
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.run(2);
+    assert_eq!((p.zone(id), p.life(ME)), (Zone::Exile, 20), "{}", p.log());
 }

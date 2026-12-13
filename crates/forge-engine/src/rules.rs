@@ -903,6 +903,8 @@ pub enum Defined {
     Targets,
     /// Everything the whole spell or ability targets.
     AllTargets,
+    /// The players among all of them.
+    AllTargetedPlayers,
     /// The nearest targets that are players, or those that are cards.
     TargetedPlayers,
     TargetedCards,

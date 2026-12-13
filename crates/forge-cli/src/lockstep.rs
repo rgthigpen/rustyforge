@@ -844,10 +844,14 @@ impl Follower {
                         let (name, n) = o.split_once('=').unwrap_or((o, "1"));
                         (name == extra.name()).then(|| n.parse().ok())?
                     }),
-                    None => {
-                        let i = self.find("stack", |r| Some(r.id(2)) == source)?;
-                        (self.records[i].get(5) == "kicked").then_some(1)
-                    }
+                    None => match self.find("stack", |r| Some(r.id(2)) == source) {
+                        Some(i) => (self.records[i].get(5) == "kicked").then_some(1),
+                        // it went back, and nothing tells what would have been paid
+                        None => {
+                            self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack")?;
+                            None
+                        }
+                    },
                 };
                 let n = n.unwrap_or(0);
                 if extra.repeats() { number(n) } else { yes_no(n > 0) }
@@ -1174,6 +1178,8 @@ impl Follower {
                     let here = g.way_alt(*id, *way).map_or_else(|| "-".to_owned(), |a| format!("{a:?}"));
                     // Java marks a spell cast for its madness cost, which is not a choice here
                     let same = here == *alt || way.alt.is_none() && alt == "Madness" || here == "Fuse" && alt == "-";
+                    let one_of = || !g.as_face(*id, g.face_cast(*id, *way)).rules.one_of.is_empty();
+                    let same = same || here == "-" && alt == "OtherCost" && one_of();
                     *face == format!("{:?}", java_face(g.face_cast(*id, *way))) && same
                 });
                 Some(picked.into_iter().collect())
