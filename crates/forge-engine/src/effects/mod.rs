@@ -29,6 +29,7 @@ mod effect;
 mod entering;
 mod fight;
 mod gain_control;
+pub(crate) mod haunt;
 mod lessen;
 mod make_card;
 mod manifest;

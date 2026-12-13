@@ -957,3 +957,47 @@ ManaCost:no cost
 Types:Creature Human
 Colors:white,blue
 PT:2/2
+
+Name:Wretched Gryff
+ManaCost:7
+Types:Creature Eldrazi Hippogriff
+PT:3/4
+K:Flying
+K:Emerge:5 U
+T:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When you cast this spell, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Unending Whisper
+ManaCost:U
+Types:Sorcery
+A:SP$ Draw | SpellDescription$ Draw a card.
+K:Harmonize:5 U
+
+Name:Belfry Spirit
+ManaCost:3 W W
+Types:Creature Spirit
+PT:1/1
+K:Flying
+K:Haunt:TrigToken
+SVar:TrigToken:DB$ Token | TokenScript$ b_1_1_bat_flying | TokenOwner$ You | TokenAmount$ 2 | SpellDescription$ Create two 1/1 black Bat creature tokens with flying.
+
+Name:Resize
+ManaCost:1 G
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +3 | NumDef$ +3 | SpellDescription$ Target creature gets +3/+3 until end of turn.
+K:Recover:1 G
+
+Name:Chromatic Orrery
+ManaCost:7
+Types:Legendary Artifact
+S:Mode$ ManaConvert | ValidPlayer$ You | ManaConversion$ AnyType->AnyColor | Description$ You may spend mana as though it were mana of any color.
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ 5 | SpellDescription$ Add {C}{C}{C}{C}{C}.
+A:AB$ Draw | Cost$ 5 T | NumCards$ X | SpellDescription$ Draw a card for each color among permanents you control.
+SVar:X:Count$Valid Permanent.YouCtrl$Colors
+
+Name:Bat Token
+ManaCost:no cost
+Types:Creature Beast
+Colors:black
+PT:1/1
+K:Flying

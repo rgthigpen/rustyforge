@@ -8,13 +8,13 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::cost::{Bill, Of};
-use crate::decide::{Agent, Choice, Question};
+use crate::decide::{Agent, Choice, Paying, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::mana::ManaUse;
 use crate::rules::{
-    ALL_MODES, Activated, Affected, Alt, AltCast, Base, CardRules, Cost, Duration, Effect, Extras, Face, Filter, Kw,
-    Op, Pays, Permit, Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose, Zone,
+    ALL_MODES, Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extras, Face,
+    Filter, Kw, Op, Pay, Pays, Permit, Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
@@ -293,7 +293,14 @@ impl Game {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
                 let ctx = Ctx { extras, ..ctx.clone() };
-                costs.iter().any(|cost| self.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx))
+                let with_help = way.alt.and_then(|i| listed.rules.ways[i].with_help.as_ref());
+                costs.iter().any(|cost| match with_help {
+                    Some(f) => self
+                        .helped(p, f, alt, cost, &ctx)
+                        .iter()
+                        .any(|(_, cost)| self.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx)),
+                    None => self.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx),
+                })
             })
         })
     }
@@ -387,6 +394,37 @@ impl Game {
         Ok(())
     }
 
+    /// What a spell costs with each card that can make it cost less, or without one. Java:
+    /// `CostAdjustment.adjustCostByEmerge` and the end of `GameActionUtil.addExtraKeywordCost`.
+    fn helped(
+        &self,
+        p: PlayerId,
+        with: &Filter,
+        alt: Option<Alt>,
+        cost: &Cost,
+        ctx: &Ctx,
+    ) -> Vec<(Option<CardId>, Cost)> {
+        let emerges = alt == Some(Alt::Emerge);
+        let mut cards = self.battlefield.clone();
+        cards.retain(|id| {
+            let c = self.card(*id);
+            let able = if emerges { !self.cant_sacrifice(*id) } else { !c.tapped && c.now.power >= 0 };
+            c.controller == p && able && self.matches(with, &self.snap(*id), ctx)
+        });
+        let with = cards.into_iter().map(|id| {
+            let (n, pay) = if emerges {
+                (mana_value(&self.snap(id)), Pay::SacrificeThis(id))
+            } else {
+                (self.card(id).now.power, Pay::TapThis(id))
+            };
+            let mut cost = cost.clone().with(pay, 1);
+            cost.less.push((Amount::Fixed(n), None));
+            (Some(id), cost)
+        });
+        let without = (!emerges).then(|| (None, cost.clone()));
+        with.chain(without).collect()
+    }
+
     /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
     fn choose_splices(
         &self,
@@ -470,6 +508,16 @@ impl Game {
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
         };
+        if let Some(f) = way.alt.and_then(|i| listed.ways[i].with_help.as_ref()) {
+            let able = self.helped(p, f, alt, &cost, &ctx).into_iter();
+            let able: Vec<_> = able.filter(|(_, cost)| self.can_start(p, cost, Of::Spell, None, &ctx)).collect();
+            let needed = able.iter().all(|(id, _)| id.is_some());
+            let choices: Vec<_> = able.iter().filter_map(|(id, _)| *id).map(Choice::Card).collect();
+            let question = if alt == Some(Alt::Emerge) { Question::Sacrifice } else { Question::Pay(Paying::Tap) };
+            let picked = self.ask_cards(io, p, question, Some(id), choices, usize::from(needed), 1)?.first().copied();
+            let Some((_, less)) = able.into_iter().find(|(id, _)| *id == picked) else { return Ok(false) };
+            cost = less;
+        }
         let mut gift = None;
         if rules.gift.is_some() {
             let others = self.opponents(p);
@@ -961,6 +1009,7 @@ fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
     if let Some(raise) = terms.and_then(|t| t.raise.as_ref()) {
         cost.add(raise, true);
     }
+    cost.spend_as = terms.and_then(|t| t.spend_as);
     cost
 }
 

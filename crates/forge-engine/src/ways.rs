@@ -14,8 +14,8 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, Static, TargetSpec,
-    Trigger, What, Zone,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
+    TargetSpec, Trigger, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::turn::Stop;
@@ -47,8 +47,16 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
         _ => Err(format!("keyword {keyword} with parameters")),
     };
-    let way =
-        |alt, cost, pays, from| AltCast { alt, cost, pays, from, face: None, instead: None, conditions: Vec::new() };
+    let way = |alt, cost, pays, from| AltCast {
+        alt,
+        cost,
+        pays,
+        from,
+        face: None,
+        instead: None,
+        with_help: None,
+        conditions: Vec::new(),
+    };
     let way = match keyword {
         Keyword::Flashback => {
             let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
@@ -193,6 +201,17 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         // it only does something for a card that starts outside of the game, and nothing can here
         Keyword::Companion => return Ok(true),
+        Keyword::Emerge => {
+            let (c, what) = k.details.split_once(':').unwrap_or((&k.details, "Creature"));
+            let cost = l.cost(&ScriptCost::parse(c).map_err(|_| "keyword Emerge".to_owned())?)?;
+            let what = l.filter(&format!("{what}.YouCtrl"))?;
+            AltCast { with_help: Some(what), ..way(Alt::Emerge, cost, Pays::Only, Zone::Hand) }
+        }
+        Keyword::Harmonize => {
+            let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
+            let creature = l.filter("Creature.YouCtrl")?;
+            AltCast { with_help: Some(creature), ..way(Alt::Harmonize, cost()?, pays, Zone::Graveyard) }
+        }
         Keyword::Freerunning => way(Alt::Freerunning, cost()?, Pays::Only, Zone::Hand),
         Keyword::Prowl => way(Alt::Prowl, cost()?, Pays::Only, Zone::Hand),
         Keyword::Impending => {
@@ -308,6 +327,7 @@ pub(crate) fn plotted() -> AltCast {
         from: Zone::Exile,
         face: None,
         instead: None,
+        with_help: None,
         conditions: Vec::new(),
     }
 }
@@ -334,7 +354,16 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
     r.get("StackDescription");
     r.finish()?;
-    Ok(AltCast { alt: Alt::AltCost, cost, pays: Pays::WithExtras, from, face: None, instead: None, conditions })
+    Ok(AltCast {
+        alt: Alt::AltCost,
+        cost,
+        pays: Pays::WithExtras,
+        from,
+        face: None,
+        instead: None,
+        with_help: None,
+        conditions,
+    })
 }
 
 /// Whether a static ability offers another cost only for the card it is on.
@@ -365,6 +394,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         cost: Some(cost),
         raise: None,
         flash: false,
+        spend_as: None,
         spell: None,
         exile: false,
         look: None,
@@ -415,6 +445,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
         cost: None,
         raise: None,
         flash: true,
+        spend_as: None,
         spell: None,
         exile: false,
         look: None,
@@ -467,6 +498,14 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         cost: cost("MayPlayAltManaCost")?,
         raise: cost("RaiseCost")?,
         flash: r.flag("MayPlayWithFlash")?,
+        // Java: `CardPlayOption.applyManaConvert`
+        spend_as: if r.flag("MayPlayIgnoreType")? {
+            SpendAs::read("AnyType->AnyType")
+        } else if r.flag("MayPlayIgnoreColor")? {
+            SpendAs::read("AnyType->AnyColor")
+        } else {
+            None
+        },
         spell: r.get("ValidAfterStack").map(|f| l.filter(f)).transpose()?,
         exile,
         look,
@@ -526,6 +565,7 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
         pays: Pays::Only,
         from: Zone::Hand,
         face: None,
+        with_help: None,
         instead: Some(spell),
         conditions: [&left.cast_only[..], &right.cast_only].concat(),
     })
@@ -609,6 +649,7 @@ impl AltCast {
                     | Alt::Bestow
                     | Alt::Blitz
                     | Alt::Dash
+                    | Alt::Emerge
                     | Alt::Evoke
                     | Alt::FaceDown
                     | Alt::Freerunning
@@ -675,7 +716,7 @@ impl Game {
             None => Price::Usual,
         };
         let by = if let Some(Permit::Static(id, _)) = permit { Some((id, p)) } else { None };
-        Some(Terms { price, alt: None, exile: m.exile, by, raise: m.raise })
+        Some(Terms { price, alt: None, exile: m.exile, by, raise: m.raise, spend_as: m.spend_as })
     }
 
     /// Every static ability that lets `p` play this card, looking like this, from where it is.

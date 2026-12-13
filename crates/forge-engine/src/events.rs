@@ -546,6 +546,7 @@ impl Game {
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.seen_by.clear();
+        card.haunting = None;
         (card.must_attack, card.changed_sides) = (None, false);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {

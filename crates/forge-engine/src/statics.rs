@@ -9,7 +9,7 @@ use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, CounterKind, Defined, Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
+    Activated, Amount, Condition, CounterKind, Defined, Filter, Kw, SaFilter, SpendAs, Static, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
@@ -147,6 +147,13 @@ pub enum Rule {
         card: Option<Filter>,
         abilities: Vec<SaFilter>,
         value: TapPower,
+    },
+    /// Mana can be spent as though it were other mana.
+    SpendAs {
+        player: Option<Filter>,
+        card: Option<Filter>,
+        abilities: Vec<SaFilter>,
+        how: SpendAs,
     },
     CantPreventDamage {
         source: Option<Filter>,
@@ -364,6 +371,18 @@ impl Lower<'_> {
                     value: match r.need("Value")? {
                         "Toughness" => TapPower::Toughness,
                         n => TapPower::More(self.amount(n)?),
+                    },
+                }],
+                M::ManaConvert => vec![Rule::SpendAs {
+                    player: filter("ValidPlayer")?,
+                    card: filter("ValidCard")?,
+                    abilities: match r.get("ValidSA") {
+                        None => Vec::new(),
+                        Some(list) => list.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?,
+                    },
+                    how: {
+                        let how = r.need("ManaConversion")?;
+                        SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how))?
                     },
                 }],
                 M::CantRegenerate => vec![Rule::CantRegenerate(filter("ValidCard")?)],

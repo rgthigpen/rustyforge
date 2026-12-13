@@ -216,6 +216,8 @@ pub enum Prop {
     /// The same card as the source, even if it has moved since.
     SelfCard,
     Other,
+    /// The source haunts it.
+    Haunted,
     /// In exile with suspend and a time counter.
     Suspended,
     /// Owned by the owner of the source.
@@ -977,6 +979,71 @@ pub enum SaProp {
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
 
+/// Kinds of mana that can be spent as though they were others. Java: `ManaConversionMatrix`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpendAs {
+    /// What each kind counts as, itself included.
+    also: [u8; 6],
+    /// The only thing that it can count as.
+    only: [u8; 6],
+}
+
+impl Default for SpendAs {
+    fn default() -> Self {
+        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6] }
+    }
+}
+
+impl SpendAs {
+    /// Java: `AbilityUtils.applyManaColorConversion`.
+    pub fn read(text: &str) -> Option<Self> {
+        let mut out = Self::default();
+        for pair in text.split(' ') {
+            let (from, to, more) = match pair.split_once("->") {
+                Some((from, to)) => (from, to, true),
+                None => pair.split_once("<-").map(|(from, to)| (from, to, false))?,
+            };
+            let (from, to) = (mana_named(from)?, mana_named(to)?);
+            for kind in (0..6).filter(|kind| from & (1 << kind) != 0) {
+                if more {
+                    out.also[kind] |= to;
+                } else {
+                    out.only[kind] &= to;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Both at once. Java: `applyCardMatrix`.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            also: std::array::from_fn(|kind| self.also[kind] | other.also[kind]),
+            only: std::array::from_fn(|kind| self.only[kind] & other.only[kind]),
+        }
+    }
+
+    /// The kinds that can pay for a symbol that asks for one of these.
+    pub fn paying(&self, wanted: u8) -> u8 {
+        (0..6).filter(|kind| self.also[*kind] & self.only[*kind] & wanted != 0).fold(0, |set, kind| set | 1 << kind)
+    }
+}
+
+/// Java: `ManaAtom.fromConversion`.
+fn mana_named(text: &str) -> Option<u8> {
+    Some(match text {
+        "AnyColor" => ANY_COLOR,
+        "AnyType" => ANY_COLOR | COLORLESS_MANA,
+        "White" => 1,
+        "Blue" => 2,
+        "Black" => 4,
+        "Red" => 8,
+        "Green" => 16,
+        "C" | "Colorless" => COLORLESS_MANA,
+        _ => (ANY_COLOR | COLORLESS_MANA) ^ mana_named(text.strip_prefix("non")?)?,
+    })
+}
+
 /// As the least number of modes of a [`Op::Charm`]: every mode that is possible.
 pub const ALL_MODES: usize = usize::MAX;
 
@@ -1105,6 +1172,8 @@ pub struct Cost {
     pub x_min: i32,
     /// How much of the generic mana can be paid by tapping artifacts and creatures instead.
     pub waterbend: Option<Amount>,
+    /// What mana can be spent for it as though it were other mana.
+    pub spend_as: Option<SpendAs>,
     /// The mana cost of the card too, which can be a different one for every card that gets this.
     pub own_mana: bool,
     /// What the spell or ability itself takes off: generic mana, or this mana that many times.
@@ -1174,6 +1243,9 @@ pub enum Pay {
     Sacrifice(What),
     /// Everything that matches.
     SacrificeAll(Filter),
+    /// Sacrifice or tap this one, which was chosen before anything was paid.
+    SacrificeThis(CardId),
+    TapThis(CardId),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1214,7 +1286,12 @@ impl Pay {
         match self {
             Self::Tap => -1,
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
-            Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) | Self::Forage | Self::Exert(_) => 5,
+            Self::TapOthers { .. }
+            | Self::TapThis(_)
+            | Self::GainLife(..)
+            | Self::Reveal(..)
+            | Self::Forage
+            | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
@@ -1222,6 +1299,7 @@ impl Pay {
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
             | Self::SacrificeAll(_)
+            | Self::SacrificeThis(_)
             | Self::Exile { .. }
             | Self::ExiledToGraveyard(_)
             | Self::Evidence => 15,
@@ -1294,6 +1372,10 @@ impl Cost {
         self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
         self.x_min = self.x_min.max(other.x_min);
         self.own_mana |= other.own_mana;
+        self.spend_as = match (self.spend_as, other.spend_as) {
+            (Some(a), Some(b)) => Some(a.and(b)),
+            (a, b) => a.or(b),
+        };
         if other.waterbend.is_some() {
             self.waterbend.clone_from(&other.waterbend);
         }
@@ -1766,12 +1848,14 @@ pub enum Alt {
     Buyback,
     Dash,
     Disturb,
+    Emerge,
     Entwine,
     Escape,
     Evoke,
     Flashback,
     Foretold,
     Freerunning,
+    Harmonize,
     Impending,
     JumpStart,
     Madness,
@@ -1839,6 +1923,8 @@ pub struct AltCast {
     pub face: Option<Face>,
     /// What it does instead when cast like this.
     pub instead: Option<Arc<Effect>>,
+    /// One of these has to be sacrificed, or can be tapped, to pay less.
+    pub with_help: Option<Filter>,
     pub conditions: Vec<Condition>,
 }
 
@@ -1888,6 +1974,8 @@ pub struct MayPlay {
     /// Paid in addition.
     pub raise: Option<Cost>,
     pub flash: bool,
+    /// What mana can be spent as though it were other mana.
+    pub spend_as: Option<SpendAs>,
     /// What the spell has to be.
     pub spell: Option<Filter>,
     pub exile: bool,

@@ -1548,3 +1548,76 @@ fn effects_of_a_mutated_creature_with_the_same_name_are_mixed_up() {
     p.run(1);
     assert_eq!((count(&p, "Cat Token"), count(&p, "Detective Token")), (4, 0), "{}", p.log());
 }
+
+// --- paying with help ---
+
+#[test]
+fn emerge_costs_less_by_what_is_sacrificed() {
+    let mut p = with_lands();
+    // {5}{U} with eight lands, so only the Craw Wurm leaves enough for a Shock
+    let wurm = p.field(ME, &["Craw Wurm", "Goblin Token"])[0];
+    let gryff = p.hand(ME, &["Wretched Gryff", "Shock"])[0];
+    p.moves(ME, &["cast Wretched Gryff with Emerge", "Craw Wurm", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(gryff), p.zone(wurm)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 2, "{}", p.log());
+}
+
+#[test]
+fn harmonize_taps_a_creature_to_pay() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let whisper = p.put(ME, Zone::Graveyard, &["Unending Whisper"])[0];
+    p.moves(ME, &["cast Unending Whisper with Harmonize", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.game.card(wurm).tapped && p.zone(whisper) == Zone::Exile, "{}", p.log());
+    // six power is more than the five generic mana
+    let lands = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(lands, 2, "{}", p.log());
+}
+
+#[test]
+fn a_creature_haunts_another_one_from_exile() {
+    let mut p = with_lands();
+    let spirit = p.field(ME, &["Belfry Spirit"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "Belfry Spirit", "Grizzly Bears", "main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(spirit), p.zone(bear)), (Zone::Exile, Zone::Graveyard), "{}", p.log());
+    // it was not cast, so only the creature that it haunted made Bats
+    let bats = p.board(ME).into_iter().filter(|n| *n == "Bat Token").count();
+    assert_eq!(bats, 2, "{}", p.log());
+}
+
+#[test]
+fn recover_pays_or_exiles() {
+    for (answer, zone) in [("yes", Zone::Hand), ("no", Zone::Exile)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        let resize = p.put(ME, Zone::Graveyard, &["Resize"])[0];
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears", answer]);
+        p.run(1);
+        assert_eq!(p.zone(resize), zone, "{}", p.log());
+    }
+}
+
+#[test]
+fn mana_can_be_spent_as_though_it_had_another_color() {
+    for (orrery, cast) in [(true, true), (false, false)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest"]);
+        if orrery {
+            p.field(ME, &["Chromatic Orrery"]);
+            p.hand(ME, &["Shock"]);
+            p.moves(ME, &["cast Shock", "you"]);
+        } else {
+            p.hand(ME, &["Shock"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU) == 18, cast, "{}", p.log());
+    }
+}

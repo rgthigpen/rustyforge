@@ -142,6 +142,8 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// The creature that it haunts from exile.
+    pub haunting: Option<Obj>,
     /// Who may look at it while it is face down in exile.
     pub seen_by: Vec<PlayerId>,
     /// Put onto the battlefield face down by an effect.
@@ -762,6 +764,7 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            haunting: None,
             seen_by: Vec::new(),
             manifested: false,
             merged: Vec::new(),

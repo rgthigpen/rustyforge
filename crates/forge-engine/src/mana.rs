@@ -685,7 +685,7 @@ fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bo
         .symbols
         .iter()
         .filter(|s| !s.is_phyrexian() && s.mana_value() == 1 && !s.is_snow())
-        .map(|s| s.kinds())
+        .map(|s| owed.spend_as.paying(s.kinds()))
         .collect();
     let fewest = owed.generic + owed.symbols.iter().filter(|s| !s.is_phyrexian()).count() as i32;
     if total < fewest {
@@ -749,7 +749,7 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
             (_, 2) => Or::TwoGeneric,
             _ => Or::Nothing,
         };
-        let kinds = if s.is_snow() { 63 } else { s.kinds() };
+        let kinds = if s.is_snow() { 63 } else { owed.spend_as.paying(s.kinds()) };
         needs.push(Need { stage, kinds, snow: s.is_snow(), or });
     }
 }

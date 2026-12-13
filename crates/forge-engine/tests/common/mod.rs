@@ -47,6 +47,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             return Ok(rules(name));
         }
         Ok(rules(match script {
+            "b_1_1_bat_flying" => "Bat Token",
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
             "r_1_1_goblin" => "Goblin Token",

@@ -16,7 +16,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
-    Phase, Trigger, Way, Zone,
+    Phase, SpendAs, Trigger, Way, Zone,
 };
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -42,6 +42,8 @@ pub(crate) struct Terms {
     pub by: Option<(CardId, PlayerId)>,
     /// Paid in addition.
     pub raise: Option<Cost>,
+    /// What mana can be spent as though it were other mana.
+    pub spend_as: Option<SpendAs>,
 }
 
 #[derive(Clone, Debug)]
@@ -93,6 +95,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         (true, Some(_)) => return Err("param Play PlayCost".to_owned()),
     };
+    let spend_as = match r.get("ManaConversion") {
+        None => None,
+        Some(how) => Some(SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how))?),
+    };
     let exile = match r.get("ReplaceGraveyard") {
         None => false,
         Some("Exile") => true,
@@ -111,7 +117,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             n => Some(l.amount(n.unwrap_or("1"))?),
         },
         optional: r.flag("Optional")?,
-        terms: Terms { price, alt: None, exile, by: None, raise: None },
+        terms: Terms { price, alt: None, exile, by: None, raise: None, spend_as },
         exiled: r.get("ReplaceGraveyardValid").map(|f| l.filter(f)).transpose()?,
         total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
         repeats: r.flag("AllowRepeats")?,
@@ -294,7 +300,7 @@ impl Act for Miracle {
         let o = ctx.source.obj;
         if g.is_current(o) {
             let price = Price::Instead(Box::new(self.0.clone()));
-            let play = Play::one(Terms { price, alt: None, exile: false, by: None, raise: None });
+            let play = Play::one(Terms { price, alt: None, exile: false, by: None, raise: None, spend_as: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -317,6 +323,7 @@ impl Act for Madness {
             exile: false,
             by: None,
             raise: None,
+            spend_as: None,
         });
         if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
             g.move_cards(io, &[o.id], Zone::Graveyard)?;
@@ -347,8 +354,14 @@ impl Act for PlaySuspended {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            let play =
-                Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, by: None, raise: None });
+            let play = Play::one(Terms {
+                price: Price::Free,
+                alt: Some(Alt::Suspended),
+                exile: false,
+                by: None,
+                raise: None,
+                spend_as: None,
+            });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -358,7 +371,7 @@ impl Act for PlaySuspended {
 impl Play {
     /// The player may cast one particular card for free, if it is one of these spells.
     pub(super) fn free(spell: Filter) -> Self {
-        let terms = Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None };
+        let terms = Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None, spend_as: None };
         Self { spell: Some(spell), ..Self::one(terms) }
     }
 
@@ -527,7 +540,8 @@ struct Rebound(Obj);
 impl Act for Rebound {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         if g.is_current(self.0) {
-            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None });
+            let play =
+                Play::one(Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None, spend_as: None });
             play.play(g, io, ctx, ctx.you, vec![self.0.id], Some(1))?;
         }
         Ok(())

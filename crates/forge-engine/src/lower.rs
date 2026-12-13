@@ -956,6 +956,7 @@ impl<'a> Lower<'a> {
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
             "sharesOwnerWith" => return yes(Prop::SharesOwner),
             "suspended" => return yes(Prop::Suspended),
+            "HauntedBy" => return yes(Prop::Haunted),
             "CastSa Spell.MayPlaySource" => return yes(Prop::CastThanksToSource),
             "CastSa Spell.Mayhem" => return yes(Prop::CastFor(Alt::Mayhem)),
             "CastSa Spell.Warp" => return yes(Prop::CastFor(Alt::Warp)),

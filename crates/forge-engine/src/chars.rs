@@ -81,6 +81,7 @@ impl Game {
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
             Prop::StrictlyOther => card.obj != ctx.source.obj,
+            Prop::Haunted => self.card(ctx.source.obj.id).haunting == Some(card.obj),
             Prop::Suspended => {
                 let time = CounterKind::Named("TIME".into());
                 card.zone == Zone::Exile && card.rules.has_suspend && card.counters(&time) > 0

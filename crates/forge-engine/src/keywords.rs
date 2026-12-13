@@ -107,6 +107,9 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              | TriggerZones$ Battlefield",
             "DB$ Pump | Defined$ TriggeredBlockerLKICopy | NumAtt$ -1 | NumDef$ -1",
         ),
+        K::Prismatic => "S:Mode$ ManaConvert | EffectZone$ Stack | ValidPlayer$ You | ValidCard$ Card.Self \
+                         | ValidSA$ Spell | ManaConversion$ AnyType->AnyColor"
+            .to_owned(),
         K::Impending => format!(
             "K:etbCounter:TIME:{n}:PresentDefined$ Self | IsPresent$ Card.impended\n\
              T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield \
@@ -285,7 +288,8 @@ mod tests {
             let (card, problems) = compile(&raw, &TypeLists::default(), |_| None);
             assert!(problems.is_empty(), "{k}: {problems:?}");
             let face = card.face(0).unwrap();
-            assert!(!face.triggers.is_empty() || !face.abilities.is_empty() || !face.replacements.is_empty(), "{k}");
+            let nothing = face.triggers.is_empty() && face.abilities.is_empty() && face.replacements.is_empty();
+            assert!(!nothing || !face.statics.is_empty(), "{k}");
         }
     }
 }
