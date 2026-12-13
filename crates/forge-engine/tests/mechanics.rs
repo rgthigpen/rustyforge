@@ -613,3 +613,15 @@ fn backup_shares_its_ability_with_another_creature() {
         assert_eq!(p.life(ME), if shared { 23 } else { 20 }, "{}", p.log());
     }
 }
+
+#[test]
+fn x_is_asked_for_if_only_life_is_paid_with_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 3]);
+    let wurm = p.field(YOU, &["Gorger Wurm"])[0];
+    let elf = p.field(YOU, &["Glistener Elf"])[0];
+    p.hand(ME, &["Toxic Deluge"]);
+    p.moves(ME, &["cast Toxic Deluge", "2"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(elf), p.zone(wurm)), (18, Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+}

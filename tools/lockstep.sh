@@ -1,7 +1,10 @@
 #!/bin/sh
-# Records games played by Forge's own AI and replays them here, comparing every state.
+# Records games played by Forge and replays them here, comparing every state.
 #
-# Usage: tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]
+# Usage: [PLAYERS=ai|random|mixed] tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]
+#
+# PLAYERS says who plays: Forge's AI on both sides unless told otherwise, two players that do anything
+# the rules allow (RandomPlayer.java), or one of each.
 #
 # KNOWN is a list from an earlier `forge playable --names`; half of each deck is then cards that have
 # become playable since. FORGE_JAR only supplies libraries; Forge itself is compiled from the checkout
@@ -31,7 +34,7 @@ if [ ! -e "$classes/compiled" ] || [ -n "$(find "$forge"/forge-*/src/main/java -
         { cat "$out/javac.log" >&2; exit 1; }
     touch "$classes/compiled"
 fi
-"${jdk}javac" -nowarn -proc:none -d "$out/recorder" -cp "$classes:$jar" tools/lockstep/Record.java
+"${jdk}javac" -nowarn -proc:none -d "$out/recorder" -cp "$classes:$jar" tools/lockstep/Record.java tools/lockstep/RandomPlayer.java
 
 cargo build --release --quiet
 rm -rf "$out/decks" "$out/games"
@@ -44,7 +47,7 @@ while [ "$part" -lt "$parts" ]; do
     (cd "$forge/forge-gui-desktop" &&
         "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" \
             -cp "$out/recorder:$classes:$jar" \
-            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts") > "$out/record-$part.log" 2>&1 &
+            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts" "${PLAYERS:-ai}") > "$out/record-$part.log" 2>&1 &
     part=$((part + 1))
 done
 wait

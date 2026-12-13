@@ -366,7 +366,16 @@ impl Follower {
         match &d.question {
             Question::Priority => self.act(g, d),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
-            Question::NewTarget(_) => Some(Vec::new()),
+            Question::NewTarget { chosen, .. } => {
+                let Some(i) = self.find("retarget", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
+                let targets = self.records[i].get(3).to_owned();
+                let Some(target) = targets.split(',').nth(*chosen).and_then(|t| self.target(t)) else {
+                    self.records[i].used = true;
+                    return Some(Vec::new());
+                };
+                self.records[i].used = targets.split(',').count() == chosen + 1;
+                Some(vec![d.choices.iter().position(|c| is_choice(c, target))?])
+            }
             Question::Splice => {
                 let Some(r) = self.next("splice", |r| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source)
                 else {
@@ -974,8 +983,23 @@ impl Agent for Seat {
         false
     }
 
-    fn graveyard_order(&mut self, _: &Game, _: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
-        let f = self.0.borrow();
+    fn graveyard_order(&mut self, _: &Game, p: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
+        let mut f = self.0.borrow_mut();
+        // what cannot be destroyed, for example, may be part of what they put in order
+        let asked = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
+            let all = list(r.get(3)).filter_map(|id| f.ids.get(&id).copied());
+            let order: Vec<_> = all.filter(|id| cards.contains(id)).collect();
+            (order.len() == cards.len()).then_some(order)
+        };
+        let i = (f.at..f.until).find(|i| {
+            let r = &f.records[*i];
+            let there = r.kind() == "order" && r.get(2) == "Graveyard" && player(r.get(1)) == Some(p);
+            !r.used && there && asked(&f, r).is_some()
+        });
+        if let Some(i) = i {
+            f.records[i].used = true;
+            return asked(&f, &f.records[i]);
+        }
         let moved = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "Battlefield");
         let mut order: Vec<CardId> = Vec::new();
         for id in moved.filter_map(|r| f.ids.get(&r.id(1)).copied()) {
@@ -1208,13 +1232,23 @@ fn used(text: &str) -> BTreeSet<&str> {
     seen.into_iter().filter_map(|id| names.get(&Some(id)).copied()).collect()
 }
 
-/// With `known`, a list of card names from before a change, also says how many new cards were used.
-pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
-    let mut exercised = BTreeSet::new();
-    let mut files: Vec<_> = fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).collect();
+/// A recorded game that was replayed here.
+struct Compared {
+    name: String,
+    /// States that were equal.
+    states: usize,
+    problem: Option<String>,
+    /// What was cast, activated or on the battlefield, if all of the game matches.
+    cards: Vec<String>,
+}
+
+/// Replays every game in these folders.
+fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
+    let mut files = Vec::new();
+    for folder in folders {
+        files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())));
+    }
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
-    let (mut same, mut states, mut odd) = (0, 0, 0);
-    let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     // a library translates cards when they are first needed, so every thread has its own
     let threads = std::thread::available_parallelism().map_or(1, Into::into).min(files.len().div_ceil(50)).max(1);
     let next = AtomicUsize::new(0);
@@ -1229,23 +1263,56 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 Ok(r) => (r.states, r.problem),
                 Err(e) => (0, Some(e)),
             };
-            let cards: Vec<_> = match problem {
+            let cards = match problem {
                 None => used(&text).into_iter().map(str::to_owned).collect(),
                 Some(_) => Vec::new(),
             };
-            done.push((at, states, problem, cards));
+            let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            done.push((at, Compared { name, states, problem, cards }));
         }
         Ok(done)
     };
-    let mut games = std::thread::scope(|scope| {
+    let mut games: Vec<_> = std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         let done = jobs.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
         done.collect::<io::Result<Vec<_>>>()
     })?
-    .concat();
-    games.sort_by_key(|(at, ..)| *at);
-    for (at, compared, problem, cards) in games {
-        let name = files[at].file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    .into_iter()
+    .flatten()
+    .collect();
+    games.sort_by_key(|(at, _)| *at);
+    Ok(games.into_iter().map(|(_, g)| g).collect())
+}
+
+/// Which cards were used in a recorded game that matches completely, out of all that can be played.
+/// `--used` and `--unused` print their names instead of how many there are. The first is a list that
+/// `tools/lockstep.sh` takes to prefer the others.
+pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result<ExitCode> {
+    let games = replay_all(res, folders)?;
+    let seen: BTreeSet<&str> = games.iter().flat_map(|g| &g.cards).map(String::as_str).collect();
+    let library = Library::load(res)?;
+    let playable = library.cards.entries.iter().filter_map(|e| library.rules(e).ok());
+    let (used, unused): (Vec<_>, Vec<_>) = playable.map(|r| r.name).partition(|n| seen.contains(n.as_str()));
+    match what {
+        Some("--used") => used.iter().for_each(|n| println!("{n}")),
+        Some(_) => unused.iter().for_each(|n| println!("{n}")),
+        None => {
+            let matching = games.iter().filter(|g| g.problem.is_none()).count();
+            println!("{matching} of {} games match Java completely", games.len());
+            println!("{} of {} playable cards were used in them", used.len(), used.len() + unused.len());
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// With `known`, a list of card names from before a change, also says how many new cards were used.
+pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
+    let mut exercised = BTreeSet::new();
+    let (mut same, mut states, mut odd) = (0, 0, 0);
+    let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let games = replay_all(res, &[folder])?;
+    let all = games.len();
+    for Compared { name, states: compared, problem, cards } in games {
         states += compared;
         exercised.extend(cards);
         match problem {
@@ -1265,7 +1332,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     for (n, example) in kinds.iter().take(if verbose { usize::MAX } else { 25 }) {
         println!("{n} like {example}\n");
     }
-    println!("{same} of {} games match Java completely; {states} states compared equal", files.len());
+    println!("{same} of {} games match Java completely; {states} states compared equal", all);
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }
@@ -1281,5 +1348,5 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             unused.iter().for_each(|n| println!("  never used: {n}"));
         }
     }
-    Ok(if same + odd == files.len() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if same + odd == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

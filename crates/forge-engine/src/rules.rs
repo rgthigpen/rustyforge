@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::mana::{Colors, ManaCost};
+use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
@@ -293,6 +293,12 @@ pub enum Amount {
     Count(Box<Count>),
     /// A value changed by arithmetic, applied left to right.
     Math(Box<Amount>, Vec<MathOp>),
+}
+
+impl Amount {
+    pub(crate) fn is_x_paid(&self) -> bool {
+        matches!(self, Self::Count(c) if **c == Count::XPaid)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -752,6 +758,13 @@ pub struct Cost {
     pub discard: Option<(usize, Filter)>,
     pub remove_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
+}
+
+impl Cost {
+    /// Whether the player has to choose X to pay this. Not if the script works it out.
+    pub(crate) fn asks_for_x(&self) -> bool {
+        self.mana.symbols.contains(&ManaSymbol::X) || self.life.as_ref().is_some_and(Amount::is_x_paid)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

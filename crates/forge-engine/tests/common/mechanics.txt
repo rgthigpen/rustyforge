@@ -399,3 +399,9 @@ PT:2/2
 K:Backup:1:BackupAbility
 SVar:BackupAbility:DB$ Pump | KW$ Lifelink
 K:Lifelink
+
+Name:Toxic Deluge
+ManaCost:2 B
+Types:Sorcery
+A:SP$ PumpAll | Cost$ 2 B PayLife<X> | ValidCards$ Creature | NumAtt$ -X | NumDef$ -X | SpellDescription$ All creatures get -X/-X until end of turn.
+SVar:X:Count$xPaid

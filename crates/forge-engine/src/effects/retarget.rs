@@ -65,26 +65,30 @@ impl Act for ChangeTargets {
                         targets = vec![new];
                     }
                 } else {
-                    for i in 0..targets.len() {
-                        let others: Vec<_> =
-                            targets.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, t)| *t).collect();
+                    // all of them are chosen again, or none
+                    let mut new: Vec<Target> = Vec::new();
+                    while new.len() < targets.len() {
                         let mut open = g.legal_targets(&spec, &item.ctx, &item.steps[..part]);
                         open.retain(|t| {
                             let allowed = self.only.as_ref().is_none_or(|f| match t {
                                 Target::Player(p) => g.player_matches(f, *p, ctx),
                                 Target::Card(o) => g.matches(f, &g.snap(o.id), ctx),
                             });
-                            allowed && !targets.contains(t) && legal(g, *t, &others)
+                            allowed && !new.contains(t) && legal(g, *t, &new)
                         });
                         let choices = open.iter().map(|t| match t {
                             Target::Card(o) => Choice::Card(o.id),
                             Target::Player(p) => Choice::Player(*p),
                         });
-                        let question = Question::NewTarget(g.target_name(targets[i]));
-                        let picked = g.ask(io, ctx.you, question, source, choices.collect(), 0, 1)?;
-                        if let Some(i_new) = picked.first() {
-                            targets[i] = open[*i_new];
-                        }
+                        let least = usize::from(!new.is_empty() && !open.is_empty());
+                        let question =
+                            Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
+                        let picked = g.ask(io, ctx.you, question, Some(spell.id), choices.collect(), least, 1)?;
+                        let Some(i) = picked.first() else { break };
+                        new.push(open[*i]);
+                    }
+                    if new.len() == targets.len() {
+                        targets = new;
                     }
                 }
                 let cards = targets.iter().filter_map(|t| match t {

@@ -87,13 +87,21 @@ impl Game {
     /// Whether some X allows both paying the cost and choosing targets.
     fn can_start(&self, p: PlayerId, cost: &Cost, effect: Option<&Effect>, ctx: &Ctx) -> bool {
         let targets = |ctx: &Ctx| effect.is_none_or(|e| self.has_targets(e, ctx));
-        if !cost.mana.symbols.contains(&ManaSymbol::X) {
+        if !cost.asks_for_x() {
             return self.can_pay(cost, 0, p, ctx) && targets(ctx);
         }
         // discarding a card with mana value X, for example, need not work for every smaller X
         let with = |x| Ctx { x, ..ctx.clone() };
-        let mana = |x: &i32| self.plan(&cost.mana, *x, p, &[], true).is_some();
-        (0..).take_while(mana).any(|x| self.can_pay(cost, x, p, &with(x)) && targets(&with(x)))
+        self.affordable_x(p, cost).any(|x| self.can_pay(cost, x, p, &with(x)) && targets(&with(x)))
+    }
+
+    /// Every X up to what there is mana and life for.
+    fn affordable_x(&self, p: PlayerId, cost: &Cost) -> impl Iterator<Item = i32> {
+        let in_mana = cost.mana.symbols.contains(&ManaSymbol::X);
+        let life = cost.life.as_ref().filter(|l| l.is_x_paid()).map(|_| self.player(p).life.max(0));
+        (0..).take_while(move |x| {
+            life.is_none_or(|most| *x <= most) && (!in_mana || self.plan(&cost.mana, *x, p, &[], true).is_some())
+        })
     }
 
     fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
@@ -248,12 +256,11 @@ impl Game {
     }
 
     fn choose_x(&self, io: Io<'_, '_>, p: PlayerId, cost: &Cost, ctx: &Ctx) -> Result<i32, Stop> {
-        if !cost.mana.symbols.contains(&ManaSymbol::X) {
+        if !cost.asks_for_x() {
             return Ok(ctx.x);
         }
-        let mana = |x: &i32| self.plan(&cost.mana, *x, p, &[], true).is_some();
         let possible = |x: &i32| self.can_pay(cost, *x, p, &Ctx { x: *x, ..ctx.clone() });
-        let amounts: Vec<_> = (0..).take_while(mana).filter(possible).collect();
+        let amounts: Vec<_> = self.affordable_x(p, cost).filter(possible).collect();
         let choices = amounts.iter().copied().map(Choice::Number).collect();
         let picked = self.ask(io, p, Question::X, Some(ctx.source.obj.id), choices, 1, 1)?;
         Ok(picked.first().map_or(0, |i| amounts[*i]))

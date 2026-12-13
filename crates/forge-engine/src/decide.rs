@@ -23,8 +23,12 @@ pub enum Question {
     PayAttack(CardId),
     /// What to tap to enlist it for this attacker.
     Enlist(CardId),
-    /// What to target instead of this, if anything.
-    NewTarget(String),
+    /// What to target instead of `old`, after this many other new targets. Nothing at first keeps
+    /// them all as they are.
+    NewTarget {
+        old: String,
+        chosen: usize,
+    },
     /// Which opponent to promise a gift, if any.
     Gift,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
