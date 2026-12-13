@@ -1090,3 +1090,246 @@ K:Lifelink
 Name:Snow-Covered Swamp
 ManaCost:no cost
 Types:Basic Snow Land Swamp
+
+Name:g_1_1_dog
+ManaCost:no cost
+Colors:green
+Types:Creature Dog
+PT:1/1
+
+Name:c_4_4_dragon_flying
+ManaCost:no cost
+Types:Creature Dragon
+PT:4/4
+K:Flying
+
+Name:Mongrel Pack
+ManaCost:3 G
+Types:Creature Dog
+PT:4/1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigToken | Phase$ BeginCombat->EndCombat | TriggerDescription$ When CARDNAME dies during combat, create four 1/1 green Dog creature tokens.
+SVar:TrigToken:DB$ Token | ActivationPhases$ BeginCombat->EndCombat | TokenAmount$ 4 | TokenScript$ g_1_1_dog | TokenOwner$ You
+
+Name:Sower of Discord
+ManaCost:4 B B
+Types:Creature Demon
+PT:6/6
+K:Flying
+K:ETBReplacement:Other:ChooseP
+SVar:ChooseP:DB$ ChoosePlayer | Defined$ You | Choices$ Player | AILogic$ Curse | RememberChosen$ True | SubAbility$ ChoosePTwo | SpellDescription$ As CARDNAME enters, choose two players.
+SVar:ChoosePTwo:DB$ ChoosePlayer | Defined$ You | Choices$ NonChosenPlayer | AILogic$ Curse
+T:Mode$ DamageDoneOnce | ActiveZones$ Battlefield | ValidTarget$ Player.Chosen | Execute$ TrigLoseLifeRemembered | TriggerDescription$ Whenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.
+T:Mode$ DamageDoneOnce | ActiveZones$ Battlefield | ValidTarget$ Player.IsRemembered | Execute$ TrigLoseLifeChosen | Secondary$ True | TriggerDescription$ Whenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.
+SVar:TrigLoseLifeRemembered:DB$ LoseLife | Defined$ Player.IsRemembered | LifeAmount$ X
+SVar:TrigLoseLifeChosen:DB$ LoseLife | Defined$ Player.Chosen | LifeAmount$ X
+SVar:X:TriggerCount$DamageAmount
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ DBCleanup | Static$ True
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Hercules, Olympian Hero
+ManaCost:3 W W
+Types:Legendary Creature Demigod Warrior Hero
+PT:3/3
+T:Mode$ Attacks | ValidCard$ Creature.Self | Execute$ TrigPutCounter1 | TriggerDescription$ Whenever NICKNAME attacks, put a +1/+1 counter on him. He gains indestructible until end of turn.
+SVar:TrigPutCounter1:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ DBPump
+SVar:DBPump:DB$ Pump | KW$ Indestructible | Defined$ Self
+T:Mode$ DamageDoneOnce | ValidTarget$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigPutCounter2 | FirstTime$ True | TriggerDescription$ Whenever NICKNAME is dealt damage for the first time each turn, put that many +1/+1 counters on him. (He must survive the damage to get the counters.)
+SVar:TrigPutCounter2:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ X
+SVar:X:TriggerCount$DamageAmount
+SVar:HasAttackEffect:TRUE
+
+Name:Matoc, Lavamancer
+ManaCost:3 R
+Types:Legendary Creature Human Barbarian Wizard
+PT:2/3
+T:Mode$ DamageDealtOnce | ValidSource$ Card.YouCtrl,Emblem.YouCtrl | AtLeastOneInstance$ EQ2 | Execute$ TrigExile | TriggerZones$ Battlefield | TriggerDescription$ Whenever a source you control deals damage, if at least one permanent or player was dealt exactly 2 of that damage, exile the top card of your library. You may play it until the end of your next turn.
+SVar:TrigExile:DB$ Dig | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | RememberObjects$ RememberedCard | StaticAbilities$ Play | ForgetOnMoved$ Exile | Duration$ UntilTheEndOfYourNextTurn | SubAbility$ DBCleanup
+SVar:Play:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ You may play the exiled card until the end of your next turn.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+A:AB$ DealDamage | Cost$ R T ExileFromGrave<2/Card> | ValidTgts$ Creature.Other,Planeswalker.Other,Battle.Other,Player | ValidTgtsDesc$ any other target | NumDmg$ 2 | SpellDescription$ NICKNAME deals 2 damage to any other target.
+
+Name:Knights of the Black Rose
+ManaCost:3 W B
+Types:Creature Human Knight
+PT:4/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMonarch | TriggerDescription$ When CARDNAME enters, you become the monarch.
+SVar:TrigMonarch:DB$ BecomeMonarch
+T:Mode$ BecomeMonarch | ValidPlayer$ Opponent | BeginTurn$ You | TriggerZones$ Battlefield | Execute$ TrigDrain | TriggerDescription$ Whenever an opponent becomes the monarch, if you were the monarch as the turn began, that player loses 2 life and you gain 2 life.
+SVar:TrigDrain:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 2 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 2
+
+Name:Ob Nixilis, Captive Kingpin
+ManaCost:2 B R
+Types:Legendary Creature Demon
+PT:4/3
+K:Flying
+K:Trample
+T:Mode$ LifeLostAll | ValidPlayer$ Opponent | ValidAmountEach$ EQ1 | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever one or more opponents each lose exactly 1 life, put a +1/+1 counter on CARDNAME. Exile the top card of your library. Until your next end step, you may play that card.
+SVar:TrigPutCounter:DB$ PutCounter | CounterType$ P1P1 | SubAbility$ DBExileTop
+SVar:DBExileTop:DB$ Dig | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect
+SVar:DBEffect:DB$ Effect | StaticAbilities$ STPlay | RememberObjects$ Remembered | Duration$ UntilYourNextEndStep | SubAbility$ DBCleanup | ForgetOnMoved$ Exile
+SVar:STPlay:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ Until your next end step, you may play that card.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Psychic Purge
+ManaCost:U
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+T:Mode$ Discarded | ValidCard$ Card.Self | ValidCause$ SpellAbility.OppCtrl | Execute$ TrigLoseLife | TriggerDescription$ When a spell or ability an opponent controls causes you to discard CARDNAME, that player loses 5 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ TriggeredCauseController | LifeAmount$ 5
+SVar:DiscardMeByOpp:3
+
+Name:Rain of Gore
+ManaCost:B R
+Types:Enchantment
+R:Event$ GainLife | ActiveZones$ Battlefield | ValidSource$ SpellAbility | SourceController$ True | AILogic$ LoseLife | ReplaceWith$ RLoseLife | Description$ If a spell or ability would cause its controller to gain life, that player loses that much life instead.
+SVar:RLoseLife:DB$ LoseLife | LifeAmount$ X | Defined$ ReplacedPlayer
+SVar:X:ReplaceCount$LifeGained
+
+Name:Sahir, Visitor in Darkness
+ManaCost:1 B B
+Types:Legendary Creature Human Wizard
+PT:3/3
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ TrigDamage | TriggerZones$ Command,Battlefield | TriggerDescription$ Eminence — At the beginning of your upkeep, NICKNAME deals 1 damage to you. This ability triggers only if NICKNAME is in the command zone or on the battlefield.
+SVar:TrigDamage:DB$ DealDamage | Defined$ You | NumDmg$ 1
+T:Mode$ DamageDone | ValidTarget$ You | ValidSource$ Card.YouCtrl,Emblem.YouCtrl | DamageAmount$ EQ1 | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever a source you control deals exactly 1 damage to you and whenever a spell or ability you control causes you to lose exactly 1 life, put a +1/+1 counter on NICKNAME. If this is the second time this ability has resolved this turn, draw a card.
+T:Mode$ LifeLost | ValidPlayer$ You | TriggerZones$ Battlefield | ValidCause$ SpellAbility.YouCtrl | LifeAmount$ EQ1 | Execute$ TrigPutCounter | Secondary$ True | TriggerDescription$ Whenever a source you control deals exactly 1 damage to you and whenever a spell or ability you control causes you to lose exactly 1 life, put a +1/+1 counter on NICKNAME. If this is the second time this ability has resolved this turn, draw a card.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ2
+SVar:X:Count$ResolvedThisTurn
+
+Name:Scourge of the Throne
+ManaCost:4 R R
+Types:Creature Dragon
+PT:5/5
+K:Flying
+K:Dethrone
+T:Mode$ Attacks | ValidCard$ Creature.Self | TriggerZones$ Battlefield | Execute$ TrigUntap | FirstAttack$ True | CheckDefinedPlayer$ TriggeredDefender.withMostLife | TriggerDescription$ Whenever CARDNAME attacks for the first time each turn, if it's attacking the player with the most life or tied for most life, untap all attacking creatures. After this phase, there is an additional combat phase.
+SVar:TrigUntap:DB$ UntapAll | ValidCards$ Creature.attacking | SubAbility$ DBAddCombat
+SVar:DBAddCombat:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat
+
+Name:Skyshroud Ambush
+ManaCost:1 G
+Types:Instant
+A:SP$ TargetOnly | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Choose target creature you control | ImprintCards$ ThisTargetedCard | SubAbility$ DBFight | StackDescription$ Target creature you control [{c:ThisTargetedCard}] | SpellDescription$ Target creature you control fights target creature you don't control. When the creature you control wins the fight, draw a card.
+SVar:DBFight:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.YouDontCtrl | TgtPrompt$ Choose target creature you don't control | SubAbility$ DBEffect | StackDescription$ fights target creature you don't control [{c:ThisTargetedCard}]. When the creature you control wins the fight, draw a card.
+SVar:DBEffect:DB$ Effect | Triggers$ TrigWin | RememberObjects$ ParentTarget | ImprintCards$ Imprinted | Duration$ UntilStateBasedActionChecked | SubAbility$ DBCleanup
+SVar:TrigWin:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Creature.IsRemembered | IsPresent$ Creature.IsImprinted | NoResolvingCheck$ True | Execute$ TrigDraw | TriggerDescription$ When the creature you control wins the fight, draw a card.
+SVar:TrigDraw:DB$ Draw
+SVar:DBCleanup:DB$ Cleanup | ClearImprinted$ True
+
+Name:Obeka, Brute Chronologist
+ManaCost:1 U B R
+Types:Legendary Creature Ogre Wizard
+PT:3/4
+A:AB$ EndTurn | Cost$ T | Defined$ ActivePlayer | Optional$ True | StackDescription$ REP The player whose turn it is_{p:ActivePlayer} | SpellDescription$ The player whose turn it is may end the turn. (Exile all spells and abilities from the stack. The player whose turn it is discards down to their maximum hand size. Damage wears off, and "this turn" and "until end of turn" effects end.)
+
+Name:Library of Leng
+ManaCost:1
+Types:Artifact
+S:Mode$ Continuous | EffectZone$ Battlefield | Affected$ You | SetMaxHandSize$ Unlimited | Description$ You have no maximum hand size.
+R:Event$ Moved | ActiveZones$ Battlefield | ValidCard$ Card.YouCtrl | Discard$ True | EffectOnly$ True | ReplaceWith$ DiscardToLibrary | Optional$ True | Description$ If an effect causes you to discard a card, discard it, but you may put it on top of your library instead of into your graveyard.
+SVar:DiscardToLibrary:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Library | NoShuffle$ True | Defined$ ReplacedCard
+
+Name:Arbiter of the Ideal
+ManaCost:4 U U
+Types:Creature Sphinx
+PT:4/5
+K:Flying
+T:Mode$ Untaps | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigReveal | TriggerDescription$ Inspired — Whenever CARDNAME becomes untapped, reveal the top card of your library. If it's an artifact, creature, or land card, you may put it onto the battlefield with a manifestation counter on it. That permanent is an enchantment in addition to its other types.
+SVar:TrigReveal:DB$ Dig | DigNum$ 1 | Reveal$ True | Optional$ True | ChangeValid$ Artifact,Creature,Land | DestinationZone$ Battlefield | LibraryPosition2$ 0 | WithCounters$ MANIFESTATION | StaticEffect$ Enchantment
+SVar:Enchantment:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Enchantment
+
+Name:Panoptic Projektor
+ManaCost:4
+Types:Artifact
+A:AB$ Effect | Cost$ T | StaticAbilities$ ReduceCost | ForgetOnCast$ Creature.faceDown+YouCtrl | SpellDescription$ The next face-down creature spell you cast this turn costs {3} less to cast.
+SVar:ReduceCost:Mode$ ReduceCost | Type$ Spell | ValidCard$ Creature.faceDown | Activator$ You | Amount$ 3 | Description$ The next face-down creature spell you cast this turn costs {3} less to cast.
+S:Mode$ Panharmonicon | ValidMode$ TurnFaceUp | ValidCard$ Permanent.YouCtrl | ValidTurned$ Permanent | Description$ If turning a face-down permanent face up causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.
+
+Name:Khârn the Betrayer
+ManaCost:3 R
+Types:Legendary Creature Astartes Berserker
+PT:5/1
+S:Mode$ MustAttack | ValidCreature$ Card.Self | Description$ Berzerker — CARDNAME attacks or blocks each combat if able.
+S:Mode$ MustBlock | ValidCreature$ Card.Self
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ Sigil of Corruption — When you lose control of CARDNAME, draw two cards.
+T:Mode$ ChangesController | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigDraw | Secondary$ True | TriggerController$ TriggeredOriginalController | TriggerDescription$ Sigil of Corruption — When you lose control of CARDNAME, draw two cards.
+SVar:TrigDraw:DB$ Draw | NumCards$ 2
+R:Event$ DamageDone | ActiveZones$ Battlefield | ValidTarget$ Card.Self | ReplaceWith$ ChoosePlayer | PreventionEffect$ True | AlwaysReplace$ True | Description$ The Betrayer — If damage would be dealt to CARDNAME, prevent that damage and an opponent of your choice gains control of it.
+SVar:ChoosePlayer:DB$ ChoosePlayer | Choices$ Opponent | ChoiceTitle$ Choose an opponent | SubAbility$ DBGainControl
+SVar:DBGainControl:DB$ GainControl | NewController$ ChosenPlayer | SubAbility$ DBClearChosen
+SVar:DBClearChosen:DB$ Cleanup | ClearChosenPlayer$ True
+
+Name:Guardian Beast
+ManaCost:3 B
+Types:Creature Beast
+PT:2/4
+S:Mode$ Continuous | Affected$ Artifact.nonCreature+YouCtrl | AddKeyword$ Indestructible | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, noncreature artifacts you control have indestructible, and other players can't gain control of them.
+S:Mode$ CantGainControl | ValidCard$ Artifact.nonCreature+YouCtrl | IsPresent$ Card.Self+untapped
+S:Mode$ CantAttach | ValidCardToTarget$ Aura.!Attached | Target$ Artifact.nonCreature+YouCtrl | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, noncreature artifacts you control can't be enchanted. This effect doesn't remove Auras already attached to those artifacts.
+
+Name:Steal Artifact
+ManaCost:2 U U
+Types:Enchantment Aura
+K:Enchant:Artifact
+S:Mode$ Continuous | AffectedDefined$ Enchanted | GainControl$ You | Description$ You control enchanted artifact.
+
+Name:Rasputin Dreamweaver
+ManaCost:4 W U
+Types:Legendary Creature Human Wizard
+PT:4/1
+K:etbCounter:DREAM:7
+S:Mode$ MaxCounter | ValidCard$ Card.Self | CounterType$ DREAM | MaxNum$ 7 | Description$ CARDNAME can't have more than seven dream counters on it.
+A:AB$ Mana | Cost$ SubCounter<1/DREAM/NICKNAME> | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ PreventDamage | Cost$ SubCounter<1/DREAM/NICKNAME> | Defined$ Self | Amount$ 1 | SpellDescription$ Prevent the next 1 damage that would be dealt to NICKNAME this turn.
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigPutCounter | IsPresent$ Card.Self+startedTheTurnUntapped | TriggerDescription$ At the beginning of your upkeep, if NICKNAME started the turn untapped, put a dream counter on it.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ DREAM | CounterNum$ 1
+
+Name:Quicksilver Servitor
+ManaCost:2 U
+Types:Creature Phyrexian Cleric
+PT:3/3
+K:Ward:2
+T:Mode$ SpellCast | ValidCard$ Card.ThisTurnEnteredYourHand | ValidActivatingPlayer$ You | Execute$ TrigProliferate | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a spell from among cards put into your hand this turn, proliferate.
+SVar:TrigProliferate:DB$ Proliferate
+
+Name:Ugin's Nexus
+ManaCost:5
+Types:Legendary Artifact
+R:Event$ BeginTurn | ActiveZones$ Battlefield | ExtraTurn$ True | Skip$ True | Description$ If a player would begin an extra turn, that player skips that turn instead.
+R:Event$ Moved | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | ReplaceWith$ DBExile | Description$ If CARDNAME would be put into a graveyard from the battlefield, instead exile it and take an extra turn after this one.
+SVar:DBExile:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile | SubAbility$ DBAddTurn
+SVar:DBAddTurn:DB$ AddTurn | Defined$ ReplacedCardLKIController | NumTurns$ 1
+SVar:SacMe:5
+
+Name:Curse of Misfortunes
+ManaCost:4 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigMisfortune | TriggerDescription$ At the beginning of your upkeep, you may search your library for a Curse card that doesn't have the same name as a Curse attached to enchanted player, put it onto the battlefield attached to that player, then shuffle you library.
+SVar:TrigMisfortune:DB$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Aura.Curse+NameNotEnchantingEnchantedPlayer | ChangeNum$ 1 | AttachedToPlayer$ EnchantedPlayer | ShuffleNonMandatory$ True | AILogic$ Curse
+
+Name:Cogwork Tracker
+ManaCost:4
+Types:Artifact Creature Dog Construct
+PT:4/4
+Draft:Reveal CARDNAME as you draft it.
+Draft:Note the player who passed CARDNAME to you.
+S:Mode$ MustAttack | ValidCreature$ Card.Self | Description$ This creature attacks each combat if able.
+S:Mode$ MustAttack | ValidPlayer$ Opponent.NotedDefender | ValidCreature$ Card.Self | Description$ This creature attacks a player you noted for cards named Cogwork Tracker each combat if able.
+
+Name:Sword of Dungeons & Dragons
+ManaCost:3
+Types:Artifact Equipment
+K:Equip:2
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | AddSVar$ SwordOfBodyAndMindCE | AddKeyword$ Protection:Rogue & Protection:Cleric | Description$ Equipped creature gets +2/+2 and has protection from Rogues and from Clerics.
+T:Mode$ DamageDone | ValidSource$ Creature.EquippedBy | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigLoop | TriggerZones$ Battlefield | TriggerDescription$ Whenever equipped creature deals combat damage to a player, create a 4/4 gold Dragon creature token with flying and roll a d20 (a twenty-sided die). If you roll a 20, repeat this process.
+SVar:TrigLoop:DB$ Repeat | RepeatCheckSVar$ RepeatCheck | RepeatSVarCompare$ GT0 | RepeatSubAbility$ TrigToken | StackDescription$ Create a 4/4 gold Dragon creature token with flying and roll a d20. If you roll a 20, repeat this process.
+SVar:TrigToken:DB$ Token | TokenScript$ c_4_4_dragon_flying | TokenOwner$ You | SubAbility$ RollDie
+SVar:RollDie:DB$ RollDice | Sides$ 20 | ResultSubAbilities$ 20:Win,Else:Lose
+SVar:Win:DB$ StoreSVar | SVar$ RepeatCheck | Type$ Number | Expression$ 1
+SVar:Lose:DB$ StoreSVar | SVar$ RepeatCheck | Type$ Number | Expression$ 0
+SVar:RepeatCheck:Number$ 1
+SVar:SwordOfBodyAndMindCE:SVar:MustBeBlocked:AttackingPlayerConservative

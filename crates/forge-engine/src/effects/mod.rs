@@ -324,6 +324,18 @@ impl Game {
                 let whom = self.instead_of_paid(item.ctx.source.obj);
                 how.attacks.extend(whom.map(|defender| (id, Joins::Instead(defender))));
             }
+            // an Aura that cannot be attached to what it targets. Java: `AttachEffect` leaves it as it is then, and
+            // `GameAction.changeZone` looks for something else that it can enchant
+            let enchant = self.card(id).rules.enchant.clone();
+            if let (Some(host), Some(enchant)) = (attach_to, enchant.filter(|_| how.enchants.is_empty()))
+                && !self.can_attach_for(item.ctx.you, id, None, host, false)
+            {
+                how.attach_to = None;
+                if !self.choose_host(io, id, item.ctx.you, &enchant, &mut how)? {
+                    self.move_cards(io, &[id], Zone::Graveyard)?;
+                    return Ok(false);
+                }
+            }
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
             self.moves_event();

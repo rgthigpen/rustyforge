@@ -124,7 +124,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::EndTurn => {
             aim.mark();
-            Arc::new(EndTurn)
+            let who = if aim.targets { Some(Defined::Targets) } else { None };
+            let who = r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?.or(who);
+            Arc::new(EndTurn { who, optional: r.flag("Optional")? })
         }
         ApiType::WinsGame => Arc::new(Over { who: aim.who("You")?, wins: true }),
         ApiType::LosesGame => Arc::new(Over { who: aim.who("You")?, wins: false }),
@@ -158,10 +160,20 @@ impl Act for ExtraTurns {
 
 /// Java: `EndTurnEffect`.
 #[derive(Debug)]
-struct EndTurn;
+struct EndTurn {
+    /// Who is asked, if it is optional.
+    who: Option<Defined>,
+    optional: bool,
+}
 
 impl Act for EndTurn {
-    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let who = self.who.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied()).unwrap_or(ctx.you);
+        if self.optional
+            && !g.ask_yes(io, who, crate::decide::Question::May("End the turn".to_owned()), Some(ctx.source.obj.id))?
+        {
+            return Ok(());
+        }
         g.waiting.clear();
         // everything on the stack, with the spell that does this
         let mut spells: Vec<_> = std::mem::take(&mut g.stack).into_iter().filter_map(|s| s.spell).collect();

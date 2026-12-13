@@ -412,6 +412,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilStateBasedActionChecked") => Duration::StateActions,
             Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
             Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,
             Some("UntilUnattached") => Duration::WhileAttached,

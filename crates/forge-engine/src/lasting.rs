@@ -28,6 +28,8 @@ pub enum Until {
         player: PlayerId,
         armed: bool,
     },
+    /// State-based actions have been checked.
+    StateActions,
     /// The end of combat in this player's next turn after this one.
     EndOfCombatOf {
         player: PlayerId,
@@ -91,6 +93,7 @@ impl Game {
                 }
                 vec![Until::Leaves(target), Until::Untaps(target)]
             }
+            Duration::StateActions => vec![Until::StateActions],
             Duration::EndOfCombatYourNextTurn => vec![Until::EndOfCombatOf { player: you, after: self.turn }],
             Duration::WhileAttached if there => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Unattached(o, host.attached_to?)]

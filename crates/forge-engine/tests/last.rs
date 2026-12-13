@@ -1474,3 +1474,298 @@ fn psychic_paper_gives_a_name_and_a_type() {
     assert_eq!(now.name, "Craw Wurm", "{}", p.log());
     assert!(now.types.has_subtype("Goblin") && !now.types.has_subtype("Bear"), "{:?}", now.types);
 }
+
+// --- the last ones ---
+
+#[test]
+fn mongrel_pack_only_leaves_dogs_in_combat() {
+    for (fights, dogs) in [(true, 4), (false, 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Mongrel Pack"]);
+        p.field(YOU, &["Craw Wurm"]);
+        p.hand(ME, &["Murder"]);
+        if fights {
+            p.moves(ME, &["attack Mongrel Pack"]);
+            p.moves(YOU, &["Craw Wurm blocks Mongrel Pack"]);
+        } else {
+            p.moves(ME, &["cast Murder", "Mongrel Pack"]);
+        }
+        p.run(1);
+        let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+        assert_eq!(made, dogs, "{}", p.log());
+    }
+}
+
+/// Whatever one of the two is dealt, the other one loses.
+#[test]
+fn sower_of_discord_ties_two_players() {
+    let mut p = with_lands();
+    p.hand(ME, &["Sower of Discord", "Shock"]);
+    p.moves(ME, &["cast Sower of Discord", "then me", "main2", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 18), "{}", p.log());
+}
+
+#[test]
+fn hercules_grows_the_first_time_he_is_hurt() {
+    let mut p = with_lands();
+    let hero = p.field(ME, &["Hercules, Olympian Hero"])[0];
+    p.hand(ME, &["Shock", "Shock"]);
+    let shock = ["cast Shock", "Hercules, Olympian Hero"];
+    p.moves(ME, &[&shock[..], &["main2"], &shock[..]].concat());
+    p.run(1);
+    assert_eq!((p.zone(hero), counters(&p, hero)), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+/// Two damage to one of them is enough, three is not two.
+#[test]
+fn matoc_wants_exactly_two() {
+    for (spell, triggers) in [("Shock", true), ("Lightning Bolt", false)] {
+        let mut p = with_lands();
+        p.field(ME, &["Matoc, Lavamancer"]);
+        p.hand(ME, &[spell]);
+        p.moves(ME, &[&format!("cast {spell}"), "you"]);
+        p.run(1);
+        assert_eq!(p.log().contains("Matoc, Lavamancer triggers"), triggers, "{}", p.log());
+    }
+}
+
+/// Only if I was the monarch as the turn began.
+#[test]
+fn knights_of_the_black_rose_avenge_the_crown() {
+    let mut p = with_lands();
+    p.hand(ME, &["Knights of the Black Rose"]);
+    p.field(YOU, &["Raging Goblin"]);
+    p.moves(ME, &["cast Knights of the Black Rose"]);
+    p.moves(YOU, &["attack Raging Goblin"]);
+    p.run(2);
+    // 1 from the Goblin and 2 back
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 18), "{}", p.log());
+}
+
+#[test]
+fn ob_nixilis_wants_one_life_lost() {
+    let mut p = with_lands();
+    let demon = p.field(ME, &["Ob Nixilis, Captive Kingpin"])[0];
+    p.field(ME, &["Creeping Bloodsucker"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["main2", "cast Shock", "you"]);
+    p.run(1);
+    // one for the Bloodsucker, none for the two of Shock
+    assert_eq!(counters(&p, demon), 1, "{}", p.log());
+}
+
+#[test]
+fn psychic_purge_punishes_whoever_made_me_discard() {
+    let mut p = with_lands();
+    p.hand(ME, &["Psychic Purge"]);
+    p.hand(YOU, &["Mind Rot"]);
+    p.run(1);
+    p.moves(YOU, &["cast Mind Rot", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 15), "{}", p.log());
+}
+
+/// Life from something of mine is lost instead, and life from theirs is gained.
+#[test]
+fn rain_of_gore_asks_whose_spell_it_is() {
+    for (caster, life) in [(ME, 17), (YOU, 23)] {
+        let mut p = with_lands();
+        p.field(ME, &["Rain of Gore"]);
+        p.hand(caster, &["Healing Salve"]);
+        p.run(if caster == ME { 0 } else { 1 });
+        p.moves(caster, &["cast Healing Salve", "Target player gains 3 life.", "me"]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn sahir_grows_for_one_life() {
+    let mut p = with_lands();
+    let sahir = p.field(ME, &["Sahir, Visitor in Darkness"])[0];
+    p.run(1);
+    // his own damage in the upkeep
+    assert_eq!((p.life(ME), counters(&p, sahir)), (19, 1), "{}", p.log());
+}
+
+#[test]
+fn scourge_of_the_throne_attacks_whoever_has_most_life() {
+    // the first attack gives a counter and another combat, but by then they have less life than I do
+    for (life, attacks, damage) in [(20, 2, 6 + 6), (10, 1, 5)] {
+        let mut p = with_lands();
+        p.field(ME, &["Scourge of the Throne"]);
+        p.game.player_mut(YOU).life = life;
+        p.moves(ME, &vec!["attack Scourge of the Throne"; attacks]);
+        p.run(1);
+        assert_eq!(life - p.life(YOU), damage, "{}", p.log());
+    }
+}
+
+#[test]
+fn skyshroud_ambush_draws_for_the_winner() {
+    for (mine, theirs, cards) in [("Craw Wurm", "Grizzly Bears", 1), ("Grizzly Bears", "Craw Wurm", 0)] {
+        let mut p = with_lands();
+        p.field(ME, &[mine]);
+        p.field(YOU, &[theirs]);
+        p.hand(ME, &["Skyshroud Ambush"]);
+        p.moves(ME, &["cast Skyshroud Ambush"]);
+        p.run(1);
+        assert_eq!(p.game.player(ME).hand.len(), cards, "{}", p.log());
+        assert!(p.game.cards_in(Zone::Command).is_empty(), "{}", p.log());
+    }
+}
+
+/// The player whose turn it is may end it.
+#[test]
+fn obeka_asks_the_active_player() {
+    for (answer, life) in [("then yes", 20), ("then no", 19)] {
+        let mut p = with_lands();
+        p.field(ME, &["Obeka, Brute Chronologist"]);
+        p.field(YOU, &["Raging Goblin"]);
+        p.run(1);
+        p.moves(ME, &["use Obeka, Brute Chronologist"]);
+        p.moves(YOU, &[&[answer][..], if life == 19 { &["attack Raging Goblin"] } else { &[] }].concat());
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+/// A discard for an effect can go on top of the library, one for a cost cannot.
+#[test]
+fn library_of_leng_is_about_effects() {
+    let mut p = with_lands();
+    p.field(ME, &["Library of Leng"]);
+    let cards = p.hand(ME, &["Shock", "Murder"]);
+    p.hand(YOU, &["Mind Rot"]);
+    p.run(1);
+    p.moves(YOU, &["cast Mind Rot", "me"]);
+    p.moves(ME, &["then yes", "then no"]);
+    p.run(1);
+    let zones = [p.zone(cards[0]), p.zone(cards[1])];
+    assert!(zones.contains(&Zone::Library) && zones.contains(&Zone::Graveyard), "{zones:?} {}", p.log());
+}
+
+#[test]
+fn arbiter_of_the_ideal_makes_enchantments() {
+    let mut p = with_lands();
+    p.field(ME, &["Arbiter of the Ideal"]);
+    p.moves(ME, &["attack Arbiter of the Ideal"]);
+    p.run(2);
+    let top = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(top), Zone::Battlefield, "{}", p.log());
+    let types = &p.game.card(top).rules.types;
+    assert!(types.has_subtype("Bear") && format!("{types}").contains("Enchantment"), "{types}");
+    assert_eq!(counters(&p, top), 1, "{}", p.log());
+}
+
+#[test]
+fn panoptic_projektor_doubles_what_turning_up_triggers() {
+    let mut p = with_lands();
+    let goat = p.hand(ME, &["Battering Craghorn"])[0];
+    p.field(ME, &["Growing Dread", "Panoptic Projektor"]);
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert_eq!(counters(&p, goat), 2, "{}", p.log());
+}
+
+#[test]
+fn khârn_goes_to_an_opponent_instead_of_being_hurt() {
+    let mut p = with_lands();
+    let kharn = p.field(ME, &["Khârn the Betrayer"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.run(1);
+    p.moves(YOU, &["cast Shock", "Khârn the Betrayer"]);
+    p.run(1);
+    assert_eq!((p.zone(kharn), p.game.card(kharn).controller), (Zone::Battlefield, YOU), "{}", p.log());
+    // whoever had him draws two
+    assert_eq!(p.game.player(ME).hand.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn guardian_beast_keeps_artifacts() {
+    for tapped in [false, true] {
+        let mut p = with_lands();
+        let beast = p.field(ME, &["Guardian Beast", "Panoptic Projektor"]);
+        p.hand(YOU, &["Steal Artifact"]);
+        p.run(1);
+        p.game.card_mut(beast[0]).tapped = tapped;
+        p.moves(YOU, &["cast Steal Artifact", "Panoptic Projektor"]);
+        p.run(1);
+        assert_eq!(p.game.card(beast[1]).controller, if tapped { YOU } else { ME }, "{}", p.log());
+    }
+}
+
+#[test]
+fn rasputin_never_has_more_than_seven() {
+    let mut p = with_lands();
+    let rasputin = p.hand(ME, &["Rasputin Dreamweaver"])[0];
+    p.moves(ME, &["cast Rasputin Dreamweaver"]);
+    p.run(1);
+    assert_eq!(counters(&p, rasputin), 7, "{}", p.log());
+    p.run(2);
+    // he began my turn untapped, but there is no room
+    assert!(p.log().contains("Rasputin Dreamweaver triggers"), "{}", p.log());
+    assert_eq!(counters(&p, rasputin), 7, "{}", p.log());
+}
+
+#[test]
+fn quicksilver_servitor_wants_a_card_from_this_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Quicksilver Servitor"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(2);
+    assert!(!p.log().contains("Quicksilver Servitor triggers"), "{}", p.log());
+    p.put(ME, Zone::Library, &["Shock"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert!(p.log().contains("Quicksilver Servitor triggers"), "{}", p.log());
+}
+
+#[test]
+fn ugins_nexus_gives_a_turn_to_whoever_had_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Ugin's Nexus"]);
+    p.hand(YOU, &["Naturalize"]);
+    p.run(1);
+    p.moves(YOU, &["cast Naturalize"]);
+    p.run(3);
+    assert!(p.log().contains("Turn 3: me") && p.log().contains("Turn 4: me"), "{}", p.log());
+}
+
+/// A Curse that is not on that player yet.
+#[test]
+fn curse_of_misfortunes_finds_a_new_one() {
+    let mut p = with_lands();
+    p.hand(ME, &["Curse of Misfortunes"]);
+    p.moves(ME, &["cast Curse of Misfortunes", "you"]);
+    p.run(2);
+    let found = p.put(ME, Zone::Library, &["Curse of Misfortunes", "Curse of Thirst"]);
+    p.moves(ME, &["then yes", "then Curse of Thirst"]);
+    p.run(1);
+    assert_eq!([p.zone(found[0]), p.zone(found[1])], [Zone::Library, Zone::Battlefield], "{}", p.log());
+}
+
+#[test]
+fn cogwork_tracker_attacks_if_it_can() {
+    let mut p = with_lands();
+    p.field(ME, &["Cogwork Tracker"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+/// It goes on as long as the die shows a 20.
+#[test]
+fn sword_of_dungeons_and_dragons_makes_a_dragon() {
+    let mut p = with_lands();
+    p.field(ME, &["Sword of Dungeons & Dragons", "Grizzly Bears"]);
+    p.moves(ME, &["use Sword of Dungeons & Dragons", "attack Grizzly Bears"]);
+    p.run(1);
+    let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+    assert_eq!((p.life(YOU), made >= 1), (16, true), "{}", p.log());
+}

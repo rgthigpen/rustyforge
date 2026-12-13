@@ -1178,6 +1178,8 @@ pub enum Duration {
     WhileTapped,
     /// As long as what it targets is.
     WhileTargetTapped,
+    /// The next time state-based actions have been checked.
+    StateActions,
     EndOfCombatYourNextTurn,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,

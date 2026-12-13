@@ -44,6 +44,8 @@ pub struct Marks {
     pub visited: bool,
     /// It was turned face up this turn.
     pub turned_up: bool,
+    /// It was untapped as the turn began.
+    pub began_untapped: bool,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.

@@ -406,6 +406,7 @@ impl Game {
         self.annals.fought.clear();
         self.annals.regenerated.clear();
         self.annals.drawn.clear();
+        self.monarch_before = self.monarch;
         self.annals.used.clear();
         (self.annals.upkeeps, self.annals.ends, self.annals.most_sources) = (0, 0, 0);
         self.annals.moves.clone_from(&self.moves);

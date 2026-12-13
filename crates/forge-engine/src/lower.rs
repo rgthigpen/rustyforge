@@ -102,6 +102,12 @@ const UNREAD: &[(&str, &str)] = &[
     ("Attacks", "TargetMax"),
     ("Attacks", "ValidSource"),
     ("CantSacrifice", "ActiveZones"),
+    // triggers look at `TriggerZones$`, and without it they are there in every zone
+    ("DamageDoneOnce", "ActiveZones"),
+    // only `PlayerMustAttack` asks who attacks
+    ("MustAttack", "ValidPlayer"),
+    // a restriction on using an ability, which nobody does with a part of a trigger
+    ("Token", "ActivationPhases"),
     ("CastWithFlash", "AffectedZone"),
     ("ChangeZone", "Amount"),
     ("ChangeZone", "AnyNumber"),
@@ -673,7 +679,7 @@ impl<'a> Lower<'a> {
         let count = |c| Ok(Amount::Count(Box::new(c)));
         let simple = || match e.source.as_str() {
             "SVar" => self.amount(&e.body),
-            "Number" => self.amount(&e.body),
+            "Number" => self.amount(e.body.trim()),
             "Count" => {
                 if let Some((zone, rest)) = count_zone(&e.body) {
                     match rest.split_once('$') {
@@ -1359,6 +1365,7 @@ impl<'a> Lower<'a> {
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
+            "ThisTurnEnteredYourHand" => return yes(Prop::Look(Box::new(Look::NewInHand))),
             "IsCommander" => return yes(Prop::Commander),
             "HasCounters" => return yes(Prop::HasCounters),
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
@@ -1750,6 +1757,11 @@ impl<'a> Lower<'a> {
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ChoosingPlayer" => Defined::ModeChooser,
+            // whoever controlled it before
+            "TriggeredOriginalController" if self.trigger == Some(T::ChangesController) => Defined::TriggerPlayer,
+            "TriggeredCauseController" if self.trigger == Some(T::Discarded) => {
+                controller(Defined::Event(crate::watched::Key::Cause))
+            }
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
@@ -1761,7 +1773,9 @@ impl<'a> Lower<'a> {
             "ReplacedCard" | "ReplacedCardLKI" | "ReplacedPlayer" | "ReplacedTarget" if self.replacing.is_some() => {
                 Defined::Replaced
             }
-            "ReplacedCardController" | "ReplacedTargetController" if self.replacing.is_some() => {
+            "ReplacedCardController" | "ReplacedCardLKIController" | "ReplacedTargetController"
+                if self.replacing.is_some() =>
+            {
                 controller(Defined::Replaced)
             }
             "ReplacedCards" if self.replaces(ReplacementType::Cascade) => Defined::ReplacedCards,
@@ -2508,7 +2522,10 @@ impl<'a> Lower<'a> {
             }
             if let Some(who) = r.get("CheckDefinedPlayer") {
                 let (cmp, to) = self.compare(r.get("DefinedPlayerCompare").unwrap_or("GE1"))?;
-                let anyone = Filter(vec![alternative(Base::Player)]);
+                let (who, anyone) = match who.split_once('.') {
+                    Some((who, like)) if who.starts_with("Triggered") => (who, self.filter(&format!("Player.{like}"))?),
+                    _ => (who, Filter(vec![alternative(Base::Player)])),
+                };
                 let value = Count::Matching(self.defined(who)?, anyone);
                 out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
             }

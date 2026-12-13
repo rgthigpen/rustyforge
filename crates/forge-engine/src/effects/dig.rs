@@ -38,6 +38,8 @@ struct Dig {
     chooser: Option<Defined>,
     /// The chooser is the chosen player from then on.
     choose_chooser: bool,
+    /// What enters is different because of this.
+    effect: Option<Arc<crate::rules::CardRules>>,
     /// What enters is yours, whoever owns it.
     control: bool,
     random: bool,
@@ -177,6 +179,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         ask_first: r.flag("PromptToSkipOptionalAbility")?,
         chooser: r.get("Choser").map(|d| l.defined(d)).transpose()?,
         choose_chooser: r.flag("SetChosenPlayer")?,
+        effect: r.get("StaticEffect").map(|name| super::effect::for_what_enters(l, name)).transpose()?,
         control: r.flag("GainControl")?,
         random: r.flag("RandomChange")?,
         from_bottom: r.flag("FromBottom")?,
@@ -345,8 +348,14 @@ impl Act for Dig {
                 let whom = whom.as_ref().map(|d| g.defined(d, ctx, steps));
                 attacks.extend(taken.iter().map(|id| (*id, Joins::chosen(ctx, whom.clone()))));
             }
+            let effect = self.effect.as_ref().filter(|_| self.to.0 == Zone::Battlefield && !taken.is_empty());
+            let effect = effect.map(|rules| {
+                let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                g.add_effect(Arc::clone(rules), ctx.you, &source, Vec::new())
+            });
             let how = Arrival {
                 attacks,
+                effect,
                 controller: self.control.then_some(ctx.you),
                 tapped: self.tapped,
                 position: self.to.1,

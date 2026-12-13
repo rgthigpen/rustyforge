@@ -223,6 +223,10 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// One of the things that were dealt damage was dealt this much.
+    SomeHit(Cmp, i32),
+    /// Who was the monarch as the turn began.
+    MonarchBefore(Filter),
     /// It attacks a player, and something else attacks another one.
     AttackElsewhere,
     /// The defending player has poison counters.
@@ -658,6 +662,19 @@ impl Lower<'_> {
             {
                 tests.push(Test::Amount(cmp, n));
             }
+            if mode == T::DamageDoneOnce && r.flag("FirstTime")? {
+                tests.push(Test::Flag(Flag::FirstTime, true));
+            }
+            if mode == T::DamageDealtOnce
+                && let Some((cmp, n)) = fixed("AtLeastOneInstance")?
+            {
+                tests.push(Test::SomeHit(cmp, n));
+            }
+        }
+        if mode == T::LifeLost
+            && let Some(f) = r.get("ValidCause")
+        {
+            tests.push(Test::Spell(Key::Cause, self.spell_filter(f)?));
         }
         if mode == T::LifeLost
             && let Some((cmp, n)) = fixed("LifeAmount")?
@@ -765,6 +782,19 @@ impl Lower<'_> {
                 }
                 if r.flag("FirstTime")? {
                     tests.push(Test::Flag(Flag::FirstTime, true));
+                }
+            }
+            T::BecomeMonarch => {
+                if let Some(f) = r.get("BeginTurn") {
+                    tests.push(Test::MonarchBefore(self.filter(f)?));
+                }
+            }
+            T::LifeLostAll => {
+                if let Some(text) = r.get("ValidAmountEach") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ValidAmountEach", text));
+                    };
+                    tests.push(Test::Amount(cmp, n));
                 }
             }
             T::DamageDone => {
@@ -1236,6 +1266,11 @@ impl Game {
                     let others = open.iter().filter(|t| !s.item.steps[part].targets.contains(t));
                     others.filter(|t| matches!(t, Target::Card(_))).any(|t| self.target_matches(f, *t, &theirs))
                 }),
+                Test::SomeHit(cmp, n) => {
+                    let hits = cause.objects.iter().filter(|(k, _)| *k == Key::Targets).flat_map(|(_, l)| l);
+                    hits.into_iter().any(|(_, by)| cmp.test(*by, *n))
+                }
+                Test::MonarchBefore(f) => self.monarch_before.is_some_and(|p| self.player_matches(f, p, ctx)),
                 Test::AttackElsewhere => {
                     let others = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender);
                     let player = |t: &Target| matches!(t, Target::Player(_));

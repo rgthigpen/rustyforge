@@ -174,6 +174,11 @@ impl Act for Swap {
         let first = g.ask_cards(io, ctx.you, question(one), source, choices(first), 0, most)?;
         let n = first.len();
         let second = g.ask_cards(io, ctx.you, question(two), source, choices(second), n, n)?;
+        // all or nothing
+        let able = |ids: &[crate::state::CardId], p| ids.iter().all(|id| g.can_be_controlled(*id, p));
+        if !able(&first, two) || !able(&second, one) {
+            return Ok(());
+        }
         let time = g.tick();
         for (ids, to) in [(first, two), (second, one)] {
             for id in ids {
@@ -225,6 +230,7 @@ impl Act for Shuffle {
             }
         }
         let time = g.tick();
+        gains.retain(|(id, p)| g.can_be_controlled(*id, *p));
         for (id, p) in gains {
             g.alter_at(time, vec![g.obj(id)], vec![What::Control(p)], Vec::new());
         }
@@ -257,7 +263,7 @@ impl Act for GainControl {
             }
         };
         for o in cards {
-            if !g.on_battlefield(o) || g.player(who).lost {
+            if !g.on_battlefield(o) || !g.can_be_controlled(o.id, who) {
                 continue;
             }
             let question = || Question::May(format!("get control of {}", g.name(o.id)));

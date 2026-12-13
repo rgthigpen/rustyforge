@@ -318,7 +318,12 @@ impl Game {
             let by = dealt.iter().filter(|d| d.1 == target);
             let by: Vec<_> = by.map(|(s, .., n)| (Thing::Card(Arc::clone(s)), *n)).collect();
             let attacker = dealt.iter().find(|d| d.1 == target).map(|d| Thing::Player(d.0.controller));
+            // Java compares with all damage of that kind this turn
+            let now: i32 = dealt.iter().filter(|d| d.1 == target).map(|d| d.3).sum();
+            let all = self.annals.damage.iter().filter(|d| d.to == target && d.combat == combat);
+            let first = all.map(|d| d.n).sum::<i32>() == now;
             let cause = Cause { combat, copies: true, ..Cause::default() }
+                .flag(crate::watched::Flag::FirstTime, first)
                 .with(Key::Target, thing(&target, snap))
                 .with(Key::AttackingPlayer, attacker)
                 .weighted(Key::Sources, by);

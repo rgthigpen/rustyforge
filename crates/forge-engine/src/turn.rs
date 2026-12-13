@@ -213,6 +213,7 @@ impl Game {
             card.attacks_this_turn = 0;
             card.marks.visited = false;
             card.marks.turned_up = false;
+            card.marks.began_untapped = !card.tapped;
             card.taps_this_turn = 0;
         }
 
@@ -651,6 +652,8 @@ impl Game {
         if self.winner.is_none() {
             changed |= self.check_losers(io)?;
         }
+        // Java: `Game.runSBACheckedCommands`
+        self.end(|u| *u == Until::StateActions);
         Ok(changed)
     }
 

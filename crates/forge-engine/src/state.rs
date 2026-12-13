@@ -933,6 +933,8 @@ pub struct Game {
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
     pub extra_turns: Vec<ExtraTurn>,
+    /// The monarch as this turn began.
+    pub monarch_before: Option<PlayerId>,
     /// Changes of control that end once something about the card is so.
     pub watches: Vec<crate::layers::Watch>,
     /// The turn that begins has no untap step.
@@ -1069,6 +1071,7 @@ impl Game {
             no_prevention: false,
             no_redirection: false,
             last_damage: 0,
+            monarch_before: None,
             watches: Vec::new(),
             no_untap_step: false,
             at_turns: Vec::new(),

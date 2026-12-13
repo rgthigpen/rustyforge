@@ -45,6 +45,12 @@ pub enum Look {
     PowerRaised,
     /// Turned face up this turn.
     TurnedUp,
+    /// Untapped as the turn began.
+    BeganUntapped,
+    /// The player that the source enchants is not enchanted by anything with that name.
+    NewCurse,
+    /// It was put into your hand this turn.
+    NewInHand,
     /// One of these blocks it now.
     BlockedBy(Defined),
     /// Controlled by whoever the first remembered card attacks.
@@ -253,6 +259,8 @@ impl Lower<'_> {
             "powerNOTbasePower" => Look::PowerChanged,
             "powerGTbasePower" => Look::PowerRaised,
             "turnedFaceUpThisTurn" => Look::TurnedUp,
+            "startedTheTurnUntapped" => Look::BeganUntapped,
+            "NameNotEnchantingEnchantedPlayer" => Look::NewCurse,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
             "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
             "ChosenColorSource" => Look::ChosenColorSource,
@@ -365,6 +373,19 @@ impl Game {
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
             Look::TurnedUp => self.card(card.obj.id).marks.turned_up,
+            Look::BeganUntapped => self.card(card.obj.id).marks.began_untapped,
+            Look::NewCurse => self.card(ctx.source.obj.id).marks.enchants.is_some_and(|p| {
+                let same = |id: &crate::state::CardId| {
+                    self.card(*id).marks.enchants == Some(p) && self.card(*id).rules.name == card.rules.name
+                };
+                !self.battlefield.iter().any(same)
+            }),
+            Look::NewInHand => {
+                let mut entered = self.moves.iter().filter(|m| m.to == Zone::Hand);
+                card.entered_this_turn
+                    && self.card(card.obj.id).owner == ctx.you
+                    && entered.any(|m| m.after.obj.id == card.obj.id)
+            }
             Look::PowerRaised => card.now.power > card.now.own_size.0,
             Look::BlockedBy(d) => {
                 let blockers = attacks().filter(|a| a.attacker == card.obj).flat_map(|a| &a.blockers);
