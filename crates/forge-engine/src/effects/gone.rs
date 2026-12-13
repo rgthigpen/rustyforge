@@ -149,9 +149,7 @@ impl Act for Sacrifice {
             if self.strict && own.len() < min {
                 continue;
             }
-            if self.optional
-                && !g.ask_yes(io, p, Question::May("Make a sacrifice".to_owned()), Some(source.id))?
-            {
+            if self.optional && !g.ask_yes(io, p, Question::May("Make a sacrifice".to_owned()), Some(source.id))? {
                 continue;
             }
             let most = n.min(own.len());

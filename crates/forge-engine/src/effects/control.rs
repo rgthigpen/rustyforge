@@ -349,6 +349,27 @@ struct Vote {
     remember: bool,
 }
 
+/// Java: `TwoPilesEffect`.
+#[derive(Debug)]
+struct Piles {
+    who: Defined,
+    pool: Pool,
+    valid: Option<Filter>,
+    separator: Option<Defined>,
+    chooser: Option<Defined>,
+    remember: bool,
+    chosen: Option<Arc<Effect>>,
+    other: Option<Arc<Effect>>,
+    keep: bool,
+}
+
+#[derive(Debug)]
+enum Pool {
+    In(Zone),
+    These(Defined),
+    Piles(Defined, Defined),
+}
+
 #[derive(Debug)]
 enum Options {
     Effects(Vec<(Arc<Effect>, String)>),
@@ -373,6 +394,32 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 return Err(r.bad("SVar", &name));
             }
             Arc::new(Store { name, value })
+        }
+        ApiType::TwoPiles => {
+            r.get("FaceDown");
+            let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
+            let pool = match (r.get("DefinedPiles"), with("DefinedCards")?) {
+                (Some(piles), _) => {
+                    let (a, b) = piles.split_once(',').ok_or_else(|| r.bad("DefinedPiles", piles))?;
+                    Pool::Piles(l.defined_with(a, aim.targets)?, l.defined_with(b, aim.targets)?)
+                }
+                (None, Some(d)) => {
+                    r.get("Zone");
+                    Pool::These(d)
+                }
+                (None, None) => Pool::In(crate::lower::zone(r.need("Zone")?)?),
+            };
+            Arc::new(Piles {
+                who: aim.who("You")?,
+                pool,
+                valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
+                separator: with("Separator")?,
+                chooser: with("Chooser")?,
+                remember: r.flag("RememberChosen")?,
+                chosen: nested("ChosenPile")?,
+                other: nested("UnchosenPile")?,
+                keep: r.flag("KeepRemembered")?,
+            })
         }
         ApiType::Vote => {
             r.get("Secretly");
@@ -497,6 +544,77 @@ impl Act for Vote {
         if self.remember {
             let voted: Vec<_> = (0..votes.len()).filter(|i| !votes[*i].is_empty()).collect();
             g.remember(ctx, voted.into_iter().filter_map(|i| objects.get(i).copied()).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+}
+
+impl Act for Piles {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj.id;
+        let owner = g.known(ctx.source.obj).map_or(ctx.you, |s| s.controller);
+        let players = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        let Some(&first) = players.first() else { return Ok(()) };
+        let mut somebody = |g: &mut Game, d: &Option<Defined>, otherwise: PlayerId| -> Result<PlayerId, Stop> {
+            let Some(d) = d else { return Ok(otherwise) };
+            let open: Vec<_> = g.defined_players(d, ctx, steps).into_iter().map(Target::Player).collect();
+            Ok(match g.choose_objects(io, ctx.you, source, &open, (1, 1))?.first() {
+                Some(Target::Player(p)) => *p,
+                _ => otherwise,
+            })
+        };
+        let separator = somebody(g, &self.separator, owner)?;
+        let chooser = somebody(g, &self.chooser, first)?;
+        for p in players {
+            let (one, two) = if let Pool::Piles(a, b) = &self.pool {
+                (g.defined(a, ctx, steps), g.defined(b, ctx, steps))
+            } else {
+                let mut pool = match &self.pool {
+                    Pool::In(zone) => {
+                        let own = |id: &crate::state::CardId| match zone {
+                            Zone::Battlefield => g.card(*id).controller == p,
+                            _ => g.card(*id).owner == p,
+                        };
+                        let cards = g.cards_in(*zone).into_iter().filter(own);
+                        cards.map(|id| Target::Card(g.obj(id))).collect()
+                    }
+                    Pool::These(d) | Pool::Piles(d, _) => g.defined(d, ctx, steps),
+                };
+                if let Some(f) = &self.valid {
+                    pool.retain(|t| g.target_matches(f, *t, ctx));
+                }
+                if pool.is_empty() {
+                    return Ok(());
+                }
+                let one = g.choose_objects(io, separator, source, &pool, (0, pool.len()))?;
+                pool.retain(|t| !one.contains(t));
+                (one, pool)
+            };
+            let text = |g: &Game, pile: &[Target]| {
+                let names = pile.iter().map(|t| match t {
+                    Target::Card(o) => g.name(o.id).to_owned(),
+                    Target::Player(p) => g.player(*p).name.clone(),
+                });
+                Choice::Text(format!("[{}]", names.collect::<Vec<_>>().join(", ")))
+            };
+            let choices = vec![text(g, &one), text(g, &two)];
+            let picked = g.ask(io, chooser, Question::Choose(Wanted::Either), Some(source), choices, 1, 1)?;
+            let (chosen, other) = if picked == [0] { (one, two) } else { (two, one) };
+            if self.remember {
+                g.remember(ctx, chosen.clone());
+            }
+            for (effect, pile) in [(&self.chosen, chosen), (&self.other, other)] {
+                let Some(effect) = effect else { continue };
+                let before = g.memory(ctx);
+                before.iter().for_each(|t| g.forget(ctx, *t));
+                g.remember(ctx, pile.clone());
+                g.run_nested(io, effect, ctx, steps)?;
+                pile.into_iter().for_each(|t| g.forget(ctx, t));
+                g.remember(ctx, before);
+            }
+        }
+        if !self.keep && !self.remember {
+            g.forget_all(ctx);
         }
         Ok(())
     }

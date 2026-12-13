@@ -26,6 +26,11 @@ enum What {
     /// Java: `GameWinEffect`, `GameLossEffect`.
     Win,
     Lose,
+    /// Java: `LifeExchangeEffect`.
+    Exchange {
+        remember_loss: bool,
+        remember_difference: bool,
+    },
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -34,6 +39,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Poison => What::Poison(l.amount(r.need("Num")?)?),
         ApiType::WinsGame => What::Win,
         ApiType::LosesGame => What::Lose,
+        ApiType::ExchangeLife => What::Exchange {
+            remember_loss: r.flag("RememberOwnLoss")?,
+            remember_difference: r.flag("RememberDifference")?,
+        },
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(Arc::new(Life { who: aim.who("You")?, what }))))
@@ -64,6 +73,27 @@ impl Act for Life {
                 } else {
                     let puts: Puts = players.into_iter().map(|p| (Target::Player(p), kind.clone(), n)).collect();
                     g.put_counters(puts, ctx.you);
+                }
+            }
+            What::Exchange { remember_loss, remember_difference } => {
+                let (one, two) = match players[..] {
+                    [other] => (ctx.you, other),
+                    [one, two, ..] => (one, two),
+                    [] => return Ok(()),
+                };
+                let (a, b) = (g.player(one).life, g.player(two).life);
+                let (high, low) = if b > a { (two, one) } else { (one, two) };
+                let n = (a - b).abs();
+                if n > 0 {
+                    g.lose_life(high, n);
+                    g.gain_life(low, n);
+                    if *remember_loss && high == ctx.you {
+                        g.chosen_mut(ctx).numbers.push(n);
+                    }
+                }
+                if *remember_difference {
+                    let n = g.player(high).life - g.player(low).life;
+                    g.chosen_mut(ctx).numbers.push(n);
                 }
             }
             What::Win => {

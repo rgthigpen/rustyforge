@@ -68,8 +68,7 @@ impl Act for Connive {
         let source = ctx.source.obj.id;
         let n = g.amount(&self.amount, ctx, steps).max(0);
         // Java goes by who controlled them last, even if they are gone
-        let all: Vec<_> =
-            g.as_they_were(&self.who, ctx, steps).into_iter().map(|s| (s.controller, s.obj)).collect();
+        let all: Vec<_> = g.as_they_were(&self.who, ctx, steps).into_iter().map(|s| (s.controller, s.obj)).collect();
         for p in g.in_turn_order(g.alive(), Some(g.active)) {
             let mut left: Vec<_> = all.iter().filter(|(c, _)| *c == p).map(|(_, o)| Target::Card(*o)).collect();
             while !left.is_empty() {

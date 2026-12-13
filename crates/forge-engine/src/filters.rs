@@ -93,8 +93,8 @@ impl Lower<'_> {
                 if let Some(d) = name.strip_prefix("AttachedTo ") {
                     // a filter or cards of which it is one; Java tries both
                     match of(d) {
-                        Ok(d) if d != Defined::You => Fact::AttachedTo(d),
-                        Ok(_) => return Ok(None),
+                        // nothing can be attached to a player yet, so for "you" this is never true
+                        Ok(d) => Fact::AttachedTo(d),
                         Err(_) if d.starts_with("Player") => return Ok(None),
                         Err(_) => Fact::AttachedToAny(self.filter(d)?),
                     }

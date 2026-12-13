@@ -467,6 +467,11 @@ public final class Record {
         }
 
         @Override
+        public boolean chooseCardsPile(SpellAbility sa, CardCollectionView pile1, CardCollectionView pile2, String faceUp) {
+            return chose(sa, "binary", () -> super.chooseCardsPile(sa, pile1, pile2, faceUp), first -> first ? "yes" : "no");
+        }
+
+        @Override
         public boolean willPutCardOnTop(Card c) {
             boolean top = super.willPutCardOnTop(c);
             if (inside == 0) {
