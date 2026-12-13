@@ -88,9 +88,10 @@ impl Game {
         let max = choices.len();
         let mut attacks: Vec<(CardId, Target)> = Vec::new();
         let mut exerting = Vec::new();
+        let declares = self.player(p).attacks_by.unwrap_or(p);
         // if not everything is paid for and the rest cannot attack without it, all is declared again
         for _ in 0..DECLARATIONS {
-            let picked = self.ask(io, p, Question::Attack, None, choices.clone(), 0, max)?;
+            let picked = self.ask(io, declares, Question::Attack, None, choices.clone(), 0, max)?;
             attacks.clear();
             for i in picked {
                 if attacks.iter().all(|(id, _)| *id != options[i].0) {
@@ -105,7 +106,9 @@ impl Game {
                 let statics = self.card(*id).rules.statics.clone();
                 for s in &statics {
                     let Static::ExertToAttack { then, conditions } = &**s else { continue };
-                    if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                    if self.all_hold(conditions, &self.ctx(*id))
+                        && self.ask_yes(io, declares, Question::Exert, Some(*id))?
+                    {
                         crate::seen::worked(&**s);
                         exerting.push((*id, then.clone()));
                     }
@@ -309,6 +312,8 @@ impl Game {
         let Some(mut combat) = self.combat.clone() else { return Ok(()) };
         for p in self.opponents(self.active) {
             let limit = self.block_limit(p);
+            // Java: `PhaseHandler.declareBlockersFor`
+            let declares = self.player(p).blocks_by.unwrap_or(p);
             let full = |g: &Self, combat: &Combat, id: CardId| {
                 let all = combat.attacks.iter().flat_map(|a| &a.blockers).map(|o| o.id);
                 let others = all.filter(|b| *b != id && g.card(*b).controller == p).collect::<BTreeSet<_>>();
@@ -336,7 +341,7 @@ impl Game {
                 let (open, least) = if must.is_empty() { (open, usize::from(any)) } else { (must, 1) };
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
                 let most = self.most_blocks(id).min(open.len());
-                for i in self.ask(io, p, Question::Block(id), None, choices, least, most)? {
+                for i in self.ask(io, declares, Question::Block(id), None, choices, least, most)? {
                     let band = combat.attacks[open[i]].band;
                     let o = self.obj(id);
                     for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {

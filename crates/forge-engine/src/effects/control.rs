@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use forge_cards::ability::SVar;
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Spell;
 
@@ -45,6 +45,8 @@ struct RepeatEach {
     types: Option<Defined>,
     /// Asked before anything happens.
     ask_first: Option<String>,
+    /// The effect knows how many votes each of them got.
+    votes: bool,
 }
 
 /// What the repeated effects do at the same time.
@@ -138,6 +140,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 },
                 spells,
                 types,
+                votes: r.get("AmountFromVotes").is_some(),
                 ask_first: match (r.get("Optional"), r.get("OptionPrompt")) {
                     (Some(_), Some(text)) => Some(text.to_owned()),
                     _ => None,
@@ -278,6 +281,16 @@ impl Act for Branch {
     }
 }
 
+impl RepeatEach {
+    /// Java: `RepeatEachEffect.setVoteAmount`.
+    fn count_votes(&self, ctx: &mut Ctx, t: Target) {
+        if self.votes {
+            let n = ctx.votes.iter().find(|(voted, _)| *voted == t).map_or(0, |(_, n)| *n);
+            ctx.set("Votes", n);
+        }
+    }
+}
+
 impl Act for RepeatEach {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         if let Some(text) = &self.ask_first
@@ -312,12 +325,14 @@ impl Act for RepeatEach {
                 match t {
                     Target::Card(o) if self.imprint => {
                         g.imprint(ctx, [o]);
+                        self.count_votes(ctx, t);
                         g.run_nested(io, &self.effect, ctx, steps)?;
                         let this = |t: &Target| matches!(t, Target::Card(i) if i.id == o.id);
                         g.change_memory(ctx, |_, imprinted| imprinted.retain(|t| !this(t)));
                     }
                     t => {
                         g.remember(ctx, [t]);
+                        self.count_votes(ctx, t);
                         g.run_nested(io, &self.effect, ctx, steps)?;
                         g.forget(ctx, t);
                     }
@@ -355,6 +370,7 @@ impl Act for RepeatEach {
                 {
                     continue;
                 }
+                self.count_votes(ctx, Target::Player(p));
                 g.run_for(io, &self.effect, p, ctx, steps)?;
             }
             Ok(())
@@ -470,6 +486,8 @@ struct Store {
 #[derive(Debug)]
 struct Vote {
     who: Defined,
+    /// Nobody can vote for themselves.
+    others: bool,
     options: Options,
     up_to: bool,
     /// Every choice happens and knows how many votes it got, or happens once for each vote.
@@ -600,16 +618,14 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 Options::Objects(Defined::Valid(from, l.filter(f)?))
             } else {
                 match r.need("VotePlayer")? {
-                    "Other" => return Err(r.bad("VotePlayer", "Other")),
+                    "Other" => Options::Objects(Defined::Players),
                     d => Options::Objects(l.defined(d)?),
                 }
             };
             let count = r.get("StoreVoteNum").is_some();
-            if count && matches!(options, Options::Objects(_)) {
-                return Err("param Vote StoreVoteNum for objects".to_owned());
-            }
             Arc::new(Vote {
                 who,
+                others: r.get("VotePlayer") == Some("Other"),
                 options,
                 up_to: r.get("UpTo").is_some(),
                 count,
@@ -660,13 +676,28 @@ impl Act for Vote {
         let voters = g.defined_players(&self.who, ctx, steps);
         let first = voters.contains(&ctx.you).then_some(ctx.you);
         let mut votes: Vec<Vec<PlayerId>> = vec![Vec::new(); choices.len()];
+        let controls = g.player_ids().find(|p| g.player(*p).votes.controls);
         for p in g.in_turn_order(voters, first) {
-            let min = usize::from(!self.up_to);
-            let picked = g.ask(io, p, Question::Choose(Wanted::Vote), Some(source), choices.clone(), min, 1)?;
-            if let Some(i) = picked.first() {
-                votes[*i].push(p);
+            let open: Vec<_> =
+                (0..choices.len()).filter(|i| !(self.others && choices[*i] == Choice::Player(p))).collect();
+            if open.is_empty() {
+                continue;
+            }
+            let theirs = g.player(p).votes;
+            let optional =
+                if theirs.optional > 0 { g.choose_number(io, p, source, (0..=theirs.optional).collect())? } else { 0 };
+            for _ in 0..1 + theirs.more + optional {
+                let min = usize::from(!self.up_to);
+                let options = open.iter().map(|i| choices[*i].clone()).collect();
+                let asked = Question::Choose(Wanted::Vote);
+                let picked = g.ask(io, controls.unwrap_or(p), asked, Some(source), options, min, 1)?;
+                if let Some(i) = picked.first() {
+                    votes[open[*i]].push(p);
+                }
             }
         }
+        let cast: Vec<_> = votes.iter().filter(|by| !by.is_empty()).cloned().collect();
+        g.happen_watched(TriggerType::Vote, Cause { votes: cast, ..Cause::default() });
         let most = votes.iter().map(Vec::len).max().unwrap_or(0);
         let winners: Vec<usize> = (0..votes.len()).filter(|i| most > 0 && votes[*i].len() == most).collect();
         let mut then: Vec<(Arc<Effect>, i32)> = Vec::new();
@@ -684,6 +715,9 @@ impl Act for Vote {
             if self.count {
                 then.extend(list.iter().zip(&votes).map(|((e, _), v)| (Arc::clone(e), v.len() as i32)));
             }
+        }
+        if self.count && !objects.is_empty() {
+            ctx.votes = objects.iter().zip(&votes).map(|(t, by)| (*t, by.len() as i32)).collect();
         }
         if !self.count {
             match (&self.tied, &self.then, &self.options) {

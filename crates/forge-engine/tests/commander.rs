@@ -310,3 +310,66 @@ fn what_a_loser_had_exiled_comes_back_at_once() {
     assert!(p.game.player(YOU).lost, "{}", p.log());
     assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }
+
+/// I cast a spell that has everybody vote, with Grudge Keeper watching.
+fn council(mine: &[&str], yours: &[&str], thirds: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Island", "Swamp", "Swamp", "Swamp", "Swamp", "Grudge Keeper"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Illusion of Choice", "Bite of the Black Rose"]);
+    p.moves(ME, mine);
+    p.moves(YOU, yours);
+    p.moves(THIRD, thirds);
+    p.run(1);
+    p
+}
+
+#[test]
+fn who_votes_for_something_else_is_noticed() {
+    let p = council(&["cast Bite of the Black Rose", "Sickness"], &["Psychosis"], &["Sickness"]);
+    assert_eq!((p.life(ME), p.life(YOU), p.life(THIRD)), (20, 18, 20), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn one_player_can_vote_for_everybody() {
+    let votes = ["cast Illusion of Choice", "cast Bite of the Black Rose", "Sickness", "Psychosis", "Sickness"];
+    let p = council(&votes, &[], &[]);
+    assert_eq!((p.life(ME), p.life(YOU), p.life(THIRD)), (20, 18, 20), "{}", p.log());
+}
+
+#[test]
+fn a_curse_pays_whoever_attacks_the_cursed() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Mountain"]);
+    p.hand(ME, &["Curse of Opulence"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Curse of Opulence", "third"]);
+    p.moves(YOU, &["attack Craw Wurm at third"]);
+    p.run(2);
+    let gold = |who| p.board(who).iter().filter(|n| **n == "Gold Token").count();
+    assert_eq!((gold(ME), gold(YOU), gold(THIRD)), (1, 1, 0), "{}", p.log());
+}
+
+#[test]
+fn the_attacker_can_choose_the_blocks() {
+    let mut p = Position::new();
+    p.field(ME, &["Craw Wurm", "Hill Giant", "Invasion Plans"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    // it has to block, and I say which of them
+    p.moves(ME, &["attack Craw Wurm", "attack Hill Giant", "Grizzly Bears blocks Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}
+
+#[test]
+fn a_trigger_knows_the_defending_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Electryte", "Craw Wurm"]);
+    let blocker = p.field(YOU, &["Hill Giant"])[0];
+    p.moves(ME, &["attack Electryte", "attack Craw Wurm"]);
+    p.moves(YOU, &["Hill Giant blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(blocker)), (17, Zone::Graveyard), "{}", p.log());
+    assert!(p.log().contains("Electryte triggers"), "{}", p.log());
+}

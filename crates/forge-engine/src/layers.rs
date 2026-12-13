@@ -251,6 +251,18 @@ pub struct Modifiers {
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
     pub untap_limit: Option<UntapLimit>,
+    pub votes: Votes,
+    /// Who declares attacks and blocks for the affected players.
+    pub declares_attackers: Option<Defined>,
+    pub declares_blockers: Option<Defined>,
+}
+
+/// How many more votes a player has, and whether their controller votes for everybody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Votes {
+    pub more: i32,
+    pub optional: i32,
+    pub controls: bool,
 }
 
 /// Affected players untap only so many permanents of a kind in their untap step.
@@ -350,6 +362,9 @@ impl Modifiers {
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
                     || self.untap_limit.is_some()
+                    || self.votes != Votes::default()
+                    || self.declares_attackers.is_some()
+                    || self.declares_blockers.is_some()
             }
         }
     }
@@ -807,6 +822,8 @@ impl Game {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
             p.untouchable = false;
             p.untap_limits.clear();
+            p.votes = Votes::default();
+            (p.attacks_by, p.blocks_by) = (None, None);
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
@@ -972,6 +989,23 @@ impl Game {
                 self.player_mut(p).untouchable |=
                     m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
                 continue;
+            }
+            let votes = &mut self.player_mut(p).votes;
+            votes.more += m.votes.more;
+            votes.optional += m.votes.optional;
+            // the newest one counts, and they come in that order
+            if m.votes.controls {
+                self.players.iter_mut().for_each(|q| q.votes.controls = false);
+                self.player_mut(p).votes.controls = true;
+            }
+            let who = |g: &Self, d: &Option<Defined>| {
+                d.as_ref().and_then(|d| g.defined_players(d, &ctx, &[]).first().copied())
+            };
+            if let Some(by) = who(self, &m.declares_attackers) {
+                self.player_mut(p).attacks_by = Some(by);
+            }
+            if let Some(by) = who(self, &m.declares_blockers) {
+                self.player_mut(p).blocks_by = Some(by);
             }
             if let Some(limit) = &m.untap_limit {
                 let limits = &mut self.player_mut(p).untap_limits;

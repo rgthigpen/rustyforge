@@ -581,3 +581,57 @@ K:Flying
 T:Mode$ ChangesZone | ValidCard$ Card.Self+attacking | Origin$ Hand | Destination$ Battlefield | Execute$ TrigCopy | TriggerDescription$ When CARDNAME enters from your hand, if it's attacking, create a token that's a copy of another target attacking creature. The token enters tapped and attacking.
 SVar:TrigCopy:DB$ CopyPermanent | ValidTgts$ Creature.Other+attacking | TgtPrompt$ Select another target attacking creature | TokenTapped$ True | TokenAttacking$ True
 DeckHas:Ability$Token
+
+Name:Grudge Keeper
+ManaCost:1 B
+Types:Creature Zombie Wizard
+PT:2/1
+T:Mode$ Vote | TriggerZones$ Battlefield | Execute$ TrigLoseLife | List$ OppVotedDiff | TriggerDescription$ Whenever players finish voting, each opponent who voted for a choice you didn't vote for loses 2 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ TriggeredOpponentVotedDiff | LifeAmount$ 2
+
+Name:Bite of the Black Rose
+ManaCost:3 B
+Types:Sorcery
+A:SP$ Vote | Defined$ Player | Choices$ DBPumpAll,DBDiscard | VoteTiedAbility$ DBDiscard | SpellDescription$ Will of the Council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.
+SVar:DBPumpAll:DB$ PumpAll | NumAtt$ -2 | NumDef$ -2 | ValidCards$ Creature.OppCtrl | IsCurse$ True | SpellDescription$ Sickness
+SVar:DBDiscard:DB$ Discard | Defined$ Player.Opponent | NumCards$ 2 | Mode$ TgtChoose | SpellDescription$ Psychosis
+AI:RemoveDeck:All
+
+Name:Illusion of Choice
+ManaCost:U
+Types:Instant
+A:SP$ Effect | StaticAbilities$ STVoter | SubAbility$ DBDraw | SpellDescription$ You choose how each player votes this turn. Draw a card.
+SVar:DBDraw:DB$ Draw
+SVar:STVoter:Mode$ Continuous | Affected$ You | ControlVote$ True | Description$ You choose how each player votes this turn.
+AI:RemoveDeck:All
+
+Name:Curse of Opulence
+ManaCost:R
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ AttackersDeclared | AttackedTarget$ Player.EnchantedBy | Execute$ TrigToken | TriggerZones$ Battlefield | TriggerDescription$ Whenever enchanted player is attacked, create a Gold token. Each opponent attacking that player does the same. (A Gold token is an artifact with "Sacrifice this token: Add one mana of any color.")
+SVar:TrigToken:DB$ Token | TokenScript$ c_a_gold_sac | SubAbility$ DBToken
+SVar:DBToken:DB$ Token | TokenOwner$ Player.Opponent+controlsCreature.attacking Player.EnchantedBy | TokenScript$ c_a_gold_sac
+
+Name:Invasion Plans
+ManaCost:2 R
+Types:Enchantment
+S:Mode$ MustBlock | ValidCreature$ Creature | Description$ All creatures block each combat if able.
+S:Mode$ Continuous | Affected$ Player | DeclaresBlockers$ AttackingPlayer | Description$ The attacking player chooses how each creature blocks each combat.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+
+Name:Electryte
+ManaCost:3 R R
+Types:Creature Trilobite Beast
+PT:3/3
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player.TriggeredDefendingPlayer | CombatDamage$ True | Execute$ TrigDmgBlockers | TriggerDescription$ Whenever CARDNAME deals combat damage to defending player, it deals damage equal to its power to each blocking creature.
+SVar:TrigDmgBlockers:DB$ DamageAll | ValidCards$ Creature.blocking | NumDmg$ X | ValidDescription$ each blocking creature
+SVar:X:Count$CardPower
+SVar:MustBeBlocked:True
+
+Name:Gold Token
+ManaCost:no cost
+Types:Artifact Gold
+A:AB$ Mana | Cost$ Sac<1/CARDNAME/this token> | Produced$ Any | SpellDescription$ Add one mana of any color.

@@ -17,7 +17,7 @@ use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
-    SharedKeywords, UntapLimit,
+    SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -958,6 +958,10 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
+    /// Opponents who voted for something that you voted for, or for something else.
+    Voters {
+        same: bool,
+    },
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
