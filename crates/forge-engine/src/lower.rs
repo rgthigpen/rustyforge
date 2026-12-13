@@ -2016,6 +2016,8 @@ impl<'a> Lower<'a> {
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
+        // Java: `CharmEffect.makeChoices` starts by taking away whatever follows, so only the modes are left
+        let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
         let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });

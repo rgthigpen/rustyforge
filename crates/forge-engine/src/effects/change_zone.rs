@@ -817,9 +817,12 @@ fn made_to_enchant(rules: &CardRules) -> Option<&Filter> {
 /// nothing is.
 ///
 /// Java: `equalsWithGameTimestamp` in both ways to resolve a `ChangeZoneEffect`. A triggered ability
-/// refers to the card as it was when that triggered, which is after it moved.
+/// refers to the card as it was when that triggered, which is after it moved. What enters the battlefield
+/// stays the same card for Java (`GameAction.changeZone`), so an ability that put its card there still has it.
 fn lost_itself(g: &Game, ctx: &Ctx, what: &Defined) -> bool {
-    *what == Defined::Source && !g.is_current(ctx.source.obj)
+    let o = ctx.source.obj;
+    let entered = g.card(o.id).zone == Zone::Battlefield && g.is_current(Obj { stay: o.stay + 1, ..o });
+    *what == Defined::Source && !g.is_current(o) && !entered
 }
 
 impl Act for Known {

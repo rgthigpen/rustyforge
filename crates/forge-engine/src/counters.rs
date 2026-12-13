@@ -213,8 +213,10 @@ impl Game {
                 self.update_radiation(*p);
             }
         }
-        self.refresh();
         self.counters_together(together.clone(), by);
+        // what triggers on that is decided before the counters change what anything is. Java: `resetActiveTriggers`
+        self.collect_triggers(false);
+        self.refresh();
         Ok(together)
     }
 

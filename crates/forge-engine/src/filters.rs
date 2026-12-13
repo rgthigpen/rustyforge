@@ -62,8 +62,8 @@ pub enum Fact {
     /// It could be attached to the source.
     FitsSource,
     AttackingYou,
-    /// Or a planeswalker that the player controls. With `true` also if the attacker has left since.
-    AttackingYouOrPlaneswalker(bool),
+    /// Or a planeswalker that the player controls.
+    AttackingYouOrPlaneswalker,
     /// Nothing that the source remembers has a greater mana value.
     GreatestRemembered,
     Blocked,
@@ -205,8 +205,9 @@ impl Lower<'_> {
             "attackedLastTurn" => Fact::AttackedLastTurn,
             "CanEnchantSource" => Fact::FitsSource,
             "attackingYou" => Fact::AttackingYou,
-            "attackingYouOrYourPW" => Fact::AttackingYouOrPlaneswalker(false),
-            "attackingYouOrYourPWLKI" => Fact::AttackingYouOrPlaneswalker(true),
+            // Java keeps what has left by its number and its time, and what it has become has another time
+            // (`Game.getChangeZoneLKIInfo`). So the second does not find more than the first.
+            "attackingYouOrYourPW" | "attackingYouOrYourPWLKI" => Fact::AttackingYouOrPlaneswalker,
             "greatestRememberedCMC" => Fact::GreatestRemembered,
             "attackingBattle" => Fact::AttackingBattle,
             "attackedBattleThisTurn" => Fact::AttackedBattle,
@@ -427,12 +428,9 @@ impl Game {
             Fact::AttackedBattle => self.attacked_this_turn.iter().any(|(s, whom)| s.obj == card.obj && battle(*whom)),
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
             // Java: `Game.getChangeZoneLKIInfo` keeps what has left until the stack is empty
-            Fact::AttackingYouOrPlaneswalker(past) => {
+            Fact::AttackingYouOrPlaneswalker => {
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                let mut own = attacks.filter(|a| {
-                    a.attacker == card.obj && card.attacking
-                        || *past && a.attacker.id == card.obj.id && !self.is_current(a.attacker)
-                });
+                let mut own = attacks.filter(|a| a.attacker == card.obj && card.attacking);
                 own.any(|a| match a.defender {
                     Target::Player(p) => p == ctx.you,
                     Target::Card(o) => {

@@ -1418,3 +1418,195 @@ Name:c_a_gold_sac
 ManaCost:no cost
 Types:Artifact Gold
 A:AB$ Mana | Cost$ Sac<1/CARDNAME/this token> | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Hidden Retreat
+ManaCost:2 W
+Types:Enchantment
+A:AB$ Effect | Cost$ PutCardToLibFromHand<1/0/Card> | ValidTgts$ Instant,Sorcery | AILogic$ Prevent | Stackable$ False | TgtZone$ Stack | TgtPrompt$ Select target instant or sorcery spell to prevent damage from | StaticAbilities$ PreventDmg | ExileOnMoved$ Stack | RememberObjects$ TargetedSource | SpellDescription$ Prevent all damage target instant or sorcery spell would deal this turn.
+SVar:PreventDmg:Mode$ Continuous | AffectedZone$ Stack | Affected$ Card.IsRemembered | AddKeyword$ Prevent all damage that would be dealt by CARDNAME. | Description$ Prevent all damage target instant or sorcery spell would deal this turn.
+
+Name:Evershrike
+ManaCost:3 WB WB
+Types:Creature Elemental Spirit
+PT:2/2
+K:Flying
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ Y | AddToughness$ Y | Description$ CARDNAME gets +2/+2 for each Aura attached to it.
+SVar:Y:Count$Valid Aura.Attached/Times.2
+A:AB$ ChangeZone | Cost$ X WB WB | Origin$ Graveyard | Destination$ Battlefield | ActivationZone$ Graveyard | SubAbility$ AttachAura | SpellDescription$ Return CARDNAME from your graveyard to the battlefield. You may put an Aura card with mana value X or less from your hand onto the battlefield attached to it. If you don't, exile CARDNAME.
+SVar:AttachAura:DB$ ChangeZone | Origin$ Hand | Destination$ Battlefield | ChangeType$ Aura.CanEnchantSource+YouCtrl+cmcLEX | AttachedTo$ Self | RememberChanged$ True | SubAbility$ DBExile
+SVar:DBExile:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | Defined$ Self | ConditionDefined$ Remembered | ConditionPresent$ Aura | ConditionCompare$ EQ0 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$xPaid
+
+Name:Truth or Consequences
+ManaCost:2 U R
+Types:Sorcery
+A:SP$ Vote | Defined$ Player | Secretly$ True | Choices$ DBDraw,DBChoose | StoreVoteNum$ True | SpellDescription$ Secret council — Each player secretly votes for truth or consequences, then those votes are revealed. You draw cards equal to the number of truth votes. Then choose an opponent at random. CARDNAME deals 3 damage to that player for each consequences vote.
+SVar:DBDraw:DB$ Draw | NumCards$ VoteNum | SubAbility$ DBChoose | SpellDescription$ Truth
+SVar:DBChoose:DB$ ChoosePlayer | Defined$ You | Choices$ Opponent | Random$ True | SubAbility$ DBDamage | SpellDescription$ Consequences
+SVar:DBDamage:DB$ DealDamage | Defined$ ChosenPlayer | NumDmg$ X
+SVar:X:SVar$VoteNum/Times.3
+
+Name:Bind to Secrecy
+ManaCost:U B
+Types:Instant
+A:SP$ Charm | Choices$ CounterNonCreature,DBConjure | SubAbility$ DBDraft
+SVar:CounterNonCreature:DB$ Counter | TargetType$ Spell | TgtPrompt$ Select target noncreature spell | ValidTgts$ Card.nonCreature | SubAbility$ DBDraft | SpellDescription$ Counter target noncreature spell.
+SVar:DBConjure:DB$ MakeCard | Conjure$ True | TgtPrompt$ Select target creature card in an opponent's graveyard | ValidTgts$ Creature.OppOwn+inZoneGraveyard | TgtZone$ Graveyard | DefinedName$ Targeted | Zone$ Hand | RememberMade$ True | SubAbility$ DBAnimate | SpellDescription$ Conjure a duplicate of target creature card in an opponent's graveyard into your hand.
+SVar:DBAnimate:DB$ Animate | Defined$ Remembered | Keywords$ Prismatic | Duration$ Perpetual | SubAbility$ DBCleanup | StackDescription$ SpellDescription | SpellDescription$ It perpetually gains prismatic.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | SubAbility$ DBDraft
+SVar:DBDraft:DB$ Draft | ConditionCheckSVar$ Count$ValidGraveyard Card.YouOwn$DifferentCardManaCost | ConditionSVarCompare$ GE5 | Spellbook$ Corpse Churn,Corpse Hauler,Courier Bat,Durable Coilbug,Fear of Death,Gorging Vulture,Locked in the Cemetery,Naga Oracle,Necrotic Wound,Obsessive Stitcher,Reassembling Skeleton,Strategic Planning,Unmarked Grave,Wonder | StackDescription$ SpellDescription | SpellDescription$ If there are five or more mana values among cards in your graveyard, draft a card from CARDNAME's spellbook.
+
+Name:Model of Unity
+ManaCost:3
+Types:Artifact
+T:Mode$ Vote | TriggerZones$ Battlefield | Execute$ TrigScry | List$ OppVotedSame | TriggerDescription$ Whenever players finish voting, you and each opponent who voted for a choice you voted for may scry 2.
+SVar:TrigScry:DB$ Scry | Defined$ TriggeredOpponentVotedSame & You | ScryNum$ 2 | Optional$ True
+A:AB$ Mana | Cost$ T | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Pestilence
+ManaCost:2 B B
+Types:Enchantment
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | IsPresent$ Creature | PresentCompare$ EQ0 | Execute$ TrigSac | TriggerDescription$ At the beginning of the end step, if no creatures are on the battlefield, sacrifice CARDNAME.
+SVar:TrigSac:DB$ Sacrifice
+A:AB$ DamageAll | Cost$ B | NumDmg$ 1 | ValidCards$ Creature | ValidPlayers$ Player | ValidDescription$ each creature and each player. | AILogic$ DmgAllCreaturesAndPlayers | SpellDescription$ CARDNAME deals 1 damage to each creature and each player.
+
+Name:Ashling, the Limitless
+ManaCost:2 R
+Types:Legendary Creature Elemental Sorcerer
+PT:2/3
+S:Mode$ Continuous | Affected$ Permanent.Elemental+YouOwn | AffectedZone$ Hand | AddKeyword$ Evoke:4 | Description$ Elemental permanent spells you cast from your hand have evoke {4}. (If you cast a spell for its evoke cost, it's sacrificed when it enters.)
+T:Mode$ Sacrificed | ValidCard$ Elemental.!token | ValidPlayer$ You | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever you sacrifice a nontoken Elemental, create a token that's a copy of it. The token gains haste until end of turn. At the beginning of your next end step, sacrifice it unless you pay {W}{U}{B}{R}{G}.
+SVar:TrigCopy:DB$ CopyPermanent | Defined$ TriggeredCardLKICopy | PumpKeywords$ Haste | PumpDuration$ EOT | RememberTokens$ True | SubAbility$ DelTrig
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigSac | RememberObjects$ Remembered | TriggerDescription$ At the beginning of your next end step, sacrifice that token unless you pay {W}{U}{B}{R}{G}. | SubAbility$ DBCleanup
+SVar:TrigSac:DB$ SacrificeAll | Defined$ DelayTriggerRememberedLKI | UnlessCost$ W U B R G | UnlessPayer$ You
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Flame Spirit
+ManaCost:4 R
+Types:Creature Elemental Spirit
+PT:2/3
+A:AB$ Pump | Cost$ R | Defined$ Self | NumAtt$ +1 | SpellDescription$ CARDNAME gets +1/+0 until end of turn.
+
+Name:Ornitharch
+ManaCost:3 W W
+Types:Creature Archon
+PT:3/3
+K:Flying
+K:Tribute:2
+SVar:TrigNotTribute:DB$ Token | TokenAmount$ 2 | TokenScript$ w_1_1_bird_flying | TokenOwner$ You | SpellDescription$ When CARDNAME enters, if tribute wasn't paid, create two 1/1 white Bird creature tokens with flying.
+
+Name:w_1_1_bird_flying
+ManaCost:no cost
+Colors:white
+Types:Creature Bird
+PT:1/1
+K:Flying
+
+Name:Danny Pink
+ManaCost:3 U
+Types:Legendary Creature Human Soldier Advisor
+PT:4/3
+K:Mentor
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddTrigger$ CountersAdded | Description$ Creatures you control have "Whenever one or more counters are put on this creature for the first time each turn, draw a card."
+SVar:CountersAdded:Mode$ CounterTypeAddedAll | ValidObject$ Card.Self | FirstTime$ True | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ Whenever one or more counters are put on this creature for the first time each turn, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Corpse Churn
+ManaCost:1 B
+Types:Instant
+A:SP$ Mill | NumCards$ 3 | Defined$ You | SubAbility$ DBChangeZone | SpellDescription$ Mill three cards, then you may return a creature card from your graveyard to your hand. (To mill a card, put the top card of your library into your graveyard.)
+SVar:DBChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ChangeType$ Creature.YouCtrl | ChangeNum$ 1 | Hidden$ True
+
+Name:Corpse Hauler
+ManaCost:1 B
+Types:Creature Human Rogue
+PT:2/1
+A:AB$ ChangeZone | Cost$ 2 B Sac<1/CARDNAME> | TgtPrompt$ Choose another target creature card in your graveyard | ValidTgts$ Creature.Other+YouOwn | AITgts$ Creature.Other+YouOwn+cmcGE3 | AILogic$ AtOppEOT | Origin$ Graveyard | Destination$ Hand | SpellDescription$ Return another target creature card from your graveyard to your hand.
+
+Name:Courier Bat
+ManaCost:2 B
+Types:Creature Bat
+PT:2/2
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | CheckSVar$ X | Execute$ TrigChangeZone | TriggerDescription$ When CARDNAME enters, if you gained life this turn, return up to one target creature card from your graveyard to your hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | TargetMin$ 0 | TargetMax$ 1 | TgtPrompt$ Choose up to one target creature card in your graveyard | ValidTgts$ Creature.YouOwn
+SVar:X:Count$LifeYouGainedThisTurn
+
+Name:Durable Coilbug
+ManaCost:1 B
+Types:Creature Insect
+PT:2/2
+A:AB$ ChangeZone | Cost$ 4 B | Origin$ Graveyard | Destination$ Hand | ActivationZone$ Graveyard | SpellDescription$ Return CARDNAME from your graveyard to your hand.
+
+Name:Fear of Death
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMill | TriggerDescription$ When CARDNAME enters, mill two cards.
+SVar:TrigMill:DB$ Mill | NumCards$ 2 | Defined$ You
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ -X | Description$ Enchanted creature gets -X/-0, where X is the number of cards in your graveyard.
+SVar:X:Count$ValidGraveyard Card.YouOwn
+
+Name:Gorging Vulture
+ManaCost:2 B
+Types:Creature Bird
+PT:2/2
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMill | TriggerDescription$ When CARDNAME enters, mill four cards. You gain 1 life for each creature card milled this way. (To mill a card, put the top card of your library into your graveyard.)
+SVar:TrigMill:DB$ Mill | NumCards$ 4 | Defined$ You | RememberMilled$ True | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ X | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Remembered$Valid Card.Creature
+
+Name:Locked in the Cemetery
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigTap | IsPresent$ Card.YouCtrl | PresentCompare$ GE5 | PresentZone$ Graveyard | TriggerDescription$ When CARDNAME enters, if there are five or more cards in your graveyard, tap enchanted creature.
+SVar:TrigTap:DB$ Tap | Defined$ Enchanted
+R:Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Creature.AttachedBy | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ Enchanted creature doesn't untap during its controller's untap step.
+
+Name:Naga Oracle
+ManaCost:3 U
+Types:Creature Snake Cleric
+PT:2/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigSurveil | TriggerDescription$ When CARDNAME enters, surveil 3. (Look at the top three cards of your library, then put any number of them into your graveyard and the rest on top of your library in any order.)
+SVar:TrigSurveil:DB$ Surveil | Amount$ 3
+
+Name:Necrotic Wound
+ManaCost:B
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ -X | NumDef$ -X | ReplaceDyingDefined$ Targeted | IsCurse$ True | SpellDescription$ Target creature gets -X/-X until end of turn, where X is the number of creature cards in your graveyard. If that creature would die this turn, exile it instead.
+SVar:X:Count$ValidGraveyard Creature.YouOwn
+
+Name:Obsessive Stitcher
+ManaCost:1 U B
+Types:Creature Human Wizard
+PT:0/3
+A:AB$ Draw | Cost$ T | NumCards$ 1 | SpellDescription$ Draw a card, then discard a card. | SubAbility$ DBDiscard
+SVar:DBDiscard:DB$ Discard | Defined$ You | NumCards$ 1 | Mode$ TgtChoose
+A:AB$ ChangeZone | Cost$ 2 U B T Sac<1/CARDNAME> | TgtPrompt$ Choose target creature card in your graveyard | ValidTgts$ Creature.YouOwn | Origin$ Graveyard | Destination$ Battlefield | SpellDescription$ Return target creature card from your graveyard to the battlefield.
+
+Name:Reassembling Skeleton
+ManaCost:1 B
+Types:Creature Skeleton Warrior
+PT:1/1
+A:AB$ ChangeZone | Cost$ 1 B | Origin$ Graveyard | Destination$ Battlefield | ActivationZone$ Graveyard | Tapped$ True | SpellDescription$ Return CARDNAME from your graveyard to the battlefield tapped.
+
+Name:Strategic Planning
+ManaCost:1 U
+Types:Sorcery
+A:SP$ Dig | DigNum$ 3 | DestinationZone2$ Graveyard | NoReveal$ True | SpellDescription$ Look at the top three cards of your library. Put one of them into your hand and the rest into your graveyard.
+
+Name:Unmarked Grave
+ManaCost:1 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Graveyard | ChangeType$ Card.!Legendary | ChangeTypeDesc$ nonlegendary | SpellDescription$ Search your library for a nonlegendary card, put that card into your graveyard, then shuffle.
+
+Name:Wonder
+ManaCost:3 U
+Types:Creature Incarnation
+PT:2/2
+K:Flying
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | EffectZone$ Graveyard | AddKeyword$ Flying | IsPresent$ Island.YouCtrl | Description$ As long as CARDNAME is in your graveyard and you control a Island, creatures you control have flying.

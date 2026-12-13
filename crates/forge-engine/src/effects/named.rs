@@ -16,7 +16,7 @@ use crate::poison::rad;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `SacrificeEffect` for the keyword exploit.
@@ -478,6 +478,11 @@ impl Game {
                     marks.protector = self.choose_protector(io, you, id, *opponent)?;
                 }
                 Enters::Tribute(n) => {
+                    // Java asks nobody if it could not have them where it is going
+                    let there = Snap { zone: Zone::Battlefield, ..Snap::clone(&self.snap(id)) };
+                    if self.cant_put_counter(&there, &CounterKind::P1P1) {
+                        continue;
+                    }
                     let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
                     let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
                     let Some(Choice::Player(p)) = picked.first().map(|i| &choices[*i]) else { continue };

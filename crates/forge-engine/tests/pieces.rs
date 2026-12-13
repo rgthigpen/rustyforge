@@ -1347,3 +1347,71 @@ fn the_place_of_what_is_not_asked_for_does_not_matter() {
     p.run(1);
     assert_eq!(counters(&p, wurm, &CounterKind::P1P1), 1, "{}", p.log());
 }
+
+// --- found by random players ---
+
+#[test]
+fn a_spell_on_the_stack_is_kept_from_dealing_damage() {
+    let mut p = Position::new();
+    p.field(ME, &["Hidden Retreat"]);
+    p.hand(ME, &["Forest"]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.moves(ME, &["respond", "use Hidden Retreat"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+#[test]
+fn it_is_exiled_if_there_is_no_aura() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    let it = p.put(ME, Zone::Graveyard, &["Evershrike"])[0];
+    p.moves(ME, &["use Evershrike", "then 0"]);
+    p.run(1);
+    assert_eq!(p.zone(it), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn what_was_evoked_is_sacrificed_whoever_gave_it_that() {
+    let mut p = Position::new();
+    p.field(ME, &["Ashling, the Limitless"]);
+    p.field(ME, &["Mountain"; 4]);
+    let it = p.hand(ME, &["Flame Spirit"])[0];
+    p.moves(ME, &["cast Flame Spirit with Evoke"]);
+    p.run(1);
+    assert_eq!(p.zone(it), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn tribute_is_not_asked_for_without_counters() {
+    let mut p = Position::new();
+    p.field(ME, &["Solemnity"]);
+    p.field(ME, &["Plains"; 5]);
+    p.hand(ME, &["Ornitharch"]);
+    p.moves(ME, &["cast Ornitharch"]);
+    let before = p.board(ME).len();
+    p.run(1);
+    assert_eq!(p.board(ME).len(), before + 3, "{}", p.log());
+}
+
+#[test]
+fn legends_of_several_names_go_together() {
+    let mut p = Position::new();
+    p.field(ME, &["Kodama of the East Tree", "Kodama of the East Tree", "Danny Pink", "Danny Pink"]);
+    p.run(1);
+    assert_eq!((named(&p, "Kodama of the East Tree"), named(&p, "Danny Pink")), (1, 1), "{}", p.log());
+}
+
+#[test]
+fn only_a_mode_decides_what_follows() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp"]);
+    p.put(YOU, Zone::Graveyard, &["Grizzly Bears"]);
+    p.put(ME, Zone::Graveyard, &["Forest", "Shock", "Glory Seeker", "Nekrataal", "Craw Wurm", "Serra Angel"]);
+    p.hand(ME, &["Bind to Secrecy"]);
+    p.moves(ME, &["cast Bind to Secrecy", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.log().matches("drafts").count(), 1, "{}", p.log());
+}

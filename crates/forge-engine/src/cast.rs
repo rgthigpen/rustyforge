@@ -688,6 +688,18 @@ impl Game {
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.marks.gift = gift;
+        // CR 400.7g: the keyword that something gave it to be cast with stays. Java: `GameAction.changeZone`
+        if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
+            let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));
+            let given = listed.named.iter().find(has);
+            let given = given.filter(|n| !self.card(id).printed.named.iter().any(|own| own.name == n.name));
+            if let Some(n) = given.cloned() {
+                let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
+                let change = crate::rules::AbilityChange { gain, ..Default::default() };
+                let spell = self.obj(id);
+                self.alter(vec![spell], vec![crate::layers::What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
         if let Some((by, you)) = terms.filter(|t| t.exile).and_then(|t| t.by) {
             self.exiled_when_done(id, by, you);
         }

@@ -54,6 +54,11 @@ pub fn rules(name: &str) -> Arc<CardRules> {
     assert!(problems.is_empty(), "{name}: {problems:?}");
     let token = |script: &str| {
         if let Some(name) = script.strip_prefix(forge_engine::lower::CARD) {
+            // most cards have no rebalanced version
+            let there = |line: &str| line.strip_prefix("Name:") == Some(name);
+            if name.starts_with("A-") && !CARDS.iter().flat_map(|c| c.lines()).any(there) {
+                return Err(format!("token {script}"));
+            }
             return Ok(rules(name));
         }
         Ok(rules(match script {
