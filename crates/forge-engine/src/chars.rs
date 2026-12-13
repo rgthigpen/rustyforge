@@ -38,6 +38,7 @@ impl Game {
             vars: Vec::new(),
             paid: Vec::new(),
             spent: Arc::default(),
+            mode_chooser: None,
             choose: Vec::new(),
             tapped_for_mana: false,
             attached: Vec::new(),
@@ -48,6 +49,7 @@ impl Game {
             votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
+            life_paid: 0,
             if_chosen: None,
             before_event: false,
             root: None,
@@ -1287,6 +1289,10 @@ impl Game {
                 players(who)
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::ModeChooser => {
+                let known = steps.iter().find_map(|s| s.chooser).or(ctx.mode_chooser);
+                known.map(Target::Player).into_iter().collect()
+            }
             Defined::OriginalHost => {
                 let giver = match &ctx.root {
                     Some(Root::Activated(a)) => a.giver,

@@ -338,9 +338,12 @@ impl Game {
         let p = bill.payer;
         let mut out = Vec::new();
         let player = self.player(p);
-        for (zone, cards) in
-            [(Zone::Battlefield, &self.battlefield), (Zone::Hand, &player.hand), (Zone::Graveyard, &player.graveyard)]
-        {
+        for (zone, cards) in [
+            (Zone::Battlefield, &self.battlefield),
+            (Zone::Hand, &player.hand),
+            (Zone::Graveyard, &player.graveyard),
+            (Zone::Command, &player.command),
+        ] {
             for &id in cards {
                 let c = self.card(id);
                 if c.controller == p && c.rules.activated.iter().any(|a| a.is_mana && a.zone == zone) {
@@ -451,6 +454,9 @@ impl Game {
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
+            || a.per_turn_counted
+                .as_ref()
+                .is_some_and(|n| i64::from(used) >= i64::from(self.amount(n, &self.ctx(id), &[])))
             || a.boast && used >= self.activation_limit(p, &self.snap(id), a, 1)
             || a.per_game.is_some_and(|n| used_ever >= if a.exhaust || a.power_up { limit(n) } else { n })
             || a.loyalty && self.used_loyalty(id) > i32::from(self.twice_loyal(id))

@@ -1,0 +1,167 @@
+Name:Burning Wish
+ManaCost:1 R
+Types:Sorcery
+A:SP$ ChangeZone | Reveal$ True | Origin$ Sideboard | Destination$ Hand | ChangeType$ Sorcery.YouOwn | ChangeTypeDesc$ sorcery card they own | ChangeNum$ 1 | SubAbility$ DBChange | Hidden$ True | SpellDescription$ You may reveal a sorcery card you own from outside the game and put it into your hand. Exile CARDNAME.
+SVar:DBChange:DB$ ChangeZone | Origin$ Stack | Destination$ Exile
+
+Name:Coax from the Blind Eternities
+ManaCost:2 U
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Sideboard,Exile | Destination$ Hand | ChangeType$ Card.Eldrazi+YouOwn | ChangeNum$ 1 | Hidden$ True | Reveal$ True | StackDescription$ {p:You} may reveal an Eldrazi card they own from outside the game or in exile and put it into their hand. | SpellDescription$ You may reveal an Eldrazi card you own from outside the game or choose a face-up Eldrazi card you own in exile. Put that card into your hand.
+
+Name:Command the Chaff
+ManaCost:4 U U
+Types:Instant
+A:SP$ Play | Optional$ True | Valid$ Card.TargetedPlayerCtrl | ValidTgts$ Opponent | ValidZone$ Sideboard | WithoutManaCost$ True | SubAbility$ DBExile | StackDescription$ SpellDescription | SpellDescription$ Look at target opponent's sideboard. You may cast a card from that sideboard without paying its mana cost.
+SVar:DBExile:DB$ ChangeZone | Origin$ Stack | Destination$ Exile
+
+Name:Cardboard Carapace
+ManaCost:5 G
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ X | AddToughness$ X | Description$ For each other card named Cardboard Carapace you have with you outside the game, enchanted creature gets +1/+1.
+SVar:X:Count$ValidSideboard Card.namedCardboard Carapace
+
+Name:Legion Angel
+ManaCost:2 W W
+Types:Creature Angel Warrior
+PT:4/3
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChangeZone | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may reveal a card you own named Legion Angel from outside the game and put it into your hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Sideboard | Destination$ Hand | Reveal$ True | ChangeType$ Card.YouOwn+namedLegion Angel | ChangeNum$ 1
+
+Name:Wizened Arbiter
+ManaCost:W W
+Types:Creature Human Soldier Wizard
+PT:2/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DBChooseSb | TriggerDescription$ When CARDNAME enters, you may reveal a white card you own from outside the game. If you do, exchange that card with a card in your hand.
+SVar:DBChooseSb:DB$ ChooseCard | Defined$ You | Amount$ 1 | Choices$ Card.White+YouOwn | ChoiceZone$ Sideboard | SubAbility$ DBMoveHand
+SVar:DBMoveHand:DB$ ChangeZone | Origin$ Hand | Destination$ Sideboard | ChangeType$ Card.YouOwn | ChangeTypeDesc$ card | Mandatory$ True | ChangeNum$ 1 | SubAbility$ DBMoveSb | NoReveal$ True | RememberChanged$ True | ConditionDefined$ ChosenCard | ConditionPresent$ Card | ConditionCompare$ GE1
+SVar:DBMoveSb:DB$ ChangeZone | Origin$ Sideboard | Destination$ Hand | Defined$ ChosenCard | ConditionDefined$ Remembered | ConditionPresent$ Card | ConditionCompare$ GE1 | Reveal$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Frontier Explorer
+ManaCost:W
+Types:Creature Cat Scout
+PT:2/1
+A:AB$ Effect | Cost$ 3 T | StaticAbilities$ PlaySideboard | EffectOwner$ You | SpellDescription$ Until end of turn, you may play one basic Plains card from outside the game.
+SVar:PlaySideboard:Mode$ Continuous | Affected$ Land.Plains+Basic | MayPlay$ True | MayPlayLimit$ 1 | AffectedZone$ Sideboard | Description$ Until end of turn, you may play one basic Plains card from outside the game.
+
+Name:Invasion of Arcavios
+ManaCost:3 U U
+Types:Battle Siege
+Defense:7
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigSearch | TriggerDescription$ When CARDNAME enters, search your library, graveyard, and/or outside the game for an instant or sorcery card you own, reveal it, and put it into your hand. If you search your library this way, shuffle.
+SVar:TrigSearch:DB$ ChangeZone | Hidden$ True | Origin$ Library | Destination$ Hand | ShuffleNonMandatory$ True | OriginAlternative$ Graveyard,Sideboard | ChangeType$ Sorcery.YouOwn,Instant.YouOwn
+AlternateMode:DoubleFaced
+
+ALTERNATE
+
+Name:Invocation of the Founders
+ManaCost:no cost
+Colors:blue
+Types:Enchantment
+T:Mode$ SpellCast | TriggerZones$ Battlefield | ValidCard$ Instant.wasCastFromYourHand,Sorcery.wasCastFromYourHand | ValidActivatingPlayer$ You | Execute$ TrigCopy | TriggerDescription$ Whenever you cast an instant or sorcery spell from your hand, you may copy that spell. You may choose new targets for the copy.
+SVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Optional$ True | MayChooseTarget$ True
+
+Name:Spawnsire of Ulamog
+ManaCost:10
+Types:Creature Eldrazi
+PT:7/11
+K:Annihilator:1
+A:AB$ Token | Cost$ 4 | TokenAmount$ 2 | TokenScript$ c_0_1_eldrazi_spawn_sac | TokenOwner$ You | SpellDescription$ Create two 0/1 colorless Eldrazi Spawn creature tokens. They have "Sacrifice this creature: Add {C}."
+A:AB$ Play | Cost$ 20 | Valid$ Card.Eldrazi+YouOwn | ValidZone$ Sideboard | WithoutManaCost$ True | Amount$ All | Controller$ You | Optional$ True | SpellDescription$ Cast any number of Eldrazi spells from among cards you own outside the game without paying their mana costs.
+
+Name:Ring of Ma'rûf
+ManaCost:5
+Types:Artifact
+A:AB$ Effect | Cost$ 5 T Exile<1/CARDNAME> | ReplacementEffects$ DrawReplace | SpellDescription$ The next time you would draw a card this turn, instead put a card you own from outside the game into your hand.
+SVar:DrawReplace:Event$ Draw | ValidPlayer$ You | ReplaceWith$ TutorSideboard | Description$ The next time you would draw a card this turn, instead put a card you own from outside the game into your hand.
+SVar:TutorSideboard:DB$ ChangeZone | Origin$ Sideboard | Destination$ Hand | ChangeType$ Card.YouOwn | ChangeNum$ 1 | Hidden$ True | Mandatory$ True | SubAbility$ ExileEffect
+SVar:ExileEffect:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+
+Name:The Raven's Warning
+ManaCost:1 W U
+Types:Enchantment Saga
+K:Chapter:3:DBToken,DBEffect,DBWish
+SVar:DBToken:DB$ Token | TokenScript$ u_1_1_bird_flying | TokenOwner$ You | SubAbility$ DBGainLife | SpellDescription$ Create a 1/1 blue Bird creature token with flying. You gain 2 life.
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 2
+SVar:DBEffect:DB$ Effect | Triggers$ TrigDamage | SpellDescription$ Whenever one or more creatures you control with flying deal combat damage to a player this turn, look at that player's hand and draw a card.
+SVar:TrigDamage:Mode$ DamageDoneOnce | ValidSource$ Creature.YouCtrl+withFlying | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigPeek | TriggerDescription$ Whenever one or more creatures you control with flying deal combat damage to a player this turn, look at that player's hand and draw a card.
+SVar:TrigPeek:DB$ RevealHand | Defined$ TriggeredTarget | SubAbility$ DBDraw | Look$ True | SpellDescription$ Look at that player's hand.
+SVar:DBDraw:DB$ Draw | Defined$ You | NumCards$ 1 | SpellDescription$ Draw a card.
+SVar:DBWish:DB$ ChangeZone | Origin$ Sideboard | Destination$ Library | OptionalDecider$ You | ChangeType$ Card.YouOwn | ChangeNum$ 1 | Optional$ True | Hidden$ True | SpellDescription$ You may put a card you own from outside the game on top of your library.
+
+Name:Environmental Sciences
+ManaCost:2
+Types:Sorcery Lesson
+A:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Land.Basic | ChangeTypeDesc$ basic land | SubAbility$ DBGainLife | SpellDescription$ Search your library for a basic land card, reveal it, put it into your hand, then shuffle. You gain 2 life.
+SVar:DBGainLife:DB$ GainLife | LifeAmount$ 2
+
+Name:Mindslaver
+ManaCost:6
+Types:Legendary Artifact
+A:AB$ ControlPlayer | Cost$ 4 T Sac<1/CARDNAME> | ValidTgts$ Player | SpellDescription$ You control target player during that player's next turn.
+
+Name:Divination
+ManaCost:2 U
+Types:Sorcery
+A:SP$ Draw | NumCards$ 2 | SpellDescription$ Draw two cards.
+
+Name:Eldrazi Devastator
+ManaCost:8
+Types:Creature Eldrazi
+PT:8/9
+K:Trample
+
+Name:Channel
+ManaCost:G G
+Types:Sorcery
+A:SP$ Effect | Abilities$ ABMana | SpellDescription$ Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}.
+SVar:ABMana:AB$ Mana | Cost$ PayLife<1> | ActivationZone$ Command | Produced$ C | Amount$ 1 | AILifeThreshold$ 5 | SpellDescription$ Add {C}.
+
+Name:Derevi, Empyrial Tactician
+ManaCost:G W U
+Types:Legendary Creature Bird Wizard
+PT:2/3
+K:Flying
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigTapOrUntap | OptionalDecider$ You | TriggerDescription$ Whenever CARDNAME enters or a creature you control deals combat damage to a player, you may tap or untap target permanent.
+T:Mode$ DamageDone | ValidSource$ Creature.YouCtrl | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigTapOrUntap | TriggerZones$ Battlefield | OptionalDecider$ You | Secondary$ True | TriggerDescription$ Whenever CARDNAME enters or a creature you control deals combat damage to a player, you may tap or untap target permanent.
+SVar:TrigTapOrUntap:DB$ TapOrUntap | ValidTgts$ Permanent
+A:AB$ ChangeZone | Cost$ 1 G W U | ActivationZone$ Command | Origin$ Command | Destination$ Battlefield | SpellDescription$ Put NICKNAME onto the battlefield from the command zone.
+
+Name:Greater Gargadon
+ManaCost:9 R
+Types:Creature Beast
+PT:9/7
+K:Suspend:10:R
+A:AB$ RemoveCounter | Cost$ Sac<1/Artifact;Creature;Land/artifact, creature or land> | CostDesc$ Sacrifice an artifact, creature, or land: | Defined$ Self | CounterType$ TIME | CounterNum$ 1 | ActivationZone$ Exile | IsPresent$ Card.Self+suspended | PresentZone$ Exile | SpellDescription$ Remove a time counter from CARDNAME. Activate only if CARDNAME is suspended.
+
+Name:Guardian Angel
+ManaCost:X W
+Types:Instant
+A:SP$ PreventDamage | ValidTgts$ Any | Amount$ X | SubAbility$ GuardianEffect | SpellDescription$ Prevent the next X damage that would be dealt to any target this turn. Until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage that would be dealt to that permanent or player this turn.
+SVar:GuardianEffect:DB$ Effect | Abilities$ ABProtect | RememberObjects$ Targeted | ForgetOnMoved$ Battlefield
+SVar:ABProtect:AB$ PreventDamage | ActivationZone$ Command | Cost$ 1 | InstantSpeed$ True | Defined$ Remembered | Amount$ 1 | SpellDescription$ You may pay 1 any time you could cast an instant. If you do, prevent the next 1 damage that would be dealt to that permanent or player this turn.
+SVar:X:Count$xPaid
+
+Name:Torrent Elemental
+ManaCost:4 U
+Types:Creature Elemental
+PT:3/5
+K:Flying
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigTap | TriggerDescription$ Whenever CARDNAME attacks, tap all creatures defending player controls.
+SVar:TrigTap:DB$ TapAll | ValidCards$ Creature.ControlledBy TriggeredDefendingPlayer
+A:AB$ ChangeZone | Cost$ 3 BG BG | ActivationZone$ Exile | Origin$ Exile | Destination$ Battlefield | Tapped$ True | SorcerySpeed$ True | SpellDescription$ Put CARDNAME from exile onto the battlefield tapped. Activate only as a sorcery.
+
+Name:Q, Stacking the Deck
+ManaCost:2 R R
+Types:Legendary Creature Q
+PT:4/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigShuffle | TriggerDescription$ When NICKNAME enters, shuffle your library, then exile cards from the top of your library until you exile a nonland card. That nonland card gains "Exile a card from your hand: Create a copy of this card. You may cast the copy. Activate only during your turn and only if this card is exiled."
+SVar:TrigShuffle:DB$ Shuffle | SubAbility$ DBDigUntil
+SVar:DBDigUntil:DB$ DigUntil | Defined$ You | Valid$ Card.nonLand | FoundDestination$ Exile | RevealedDestination$ Exile | RememberFound$ True | SubAbility$ DBAnimate
+SVar:DBAnimate:DB$ Animate | Defined$ Remembered | Abilities$ ABPlay | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:ABPlay:AB$ Play | Cost$ ExileFromHand<1/Card> | ActivationZone$ Exile | PlayerTurn$ True | Valid$ Card.Self | ValidZone$ Exile | Amount$ All | ValidSA$ Spell | Optional$ True | CopyCard$ True | SpellDescription$ Create a copy of this card. You may cast the copy. Activate only during your turn and only if this card is exiled.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

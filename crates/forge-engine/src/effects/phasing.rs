@@ -95,8 +95,8 @@ impl Act for Phases {
                 g.remember(ctx, [Target::Card(*o)]);
             }
         }
-        if self.both_ways {
-            // recordings show that what watches this does so before another effect of the same kind goes on
+        if self.both_ways && io[usize::from(ctx.you.0)].settles_triggers(g, ctx.you) {
+            // what watches this does so before another effect of the same kind goes on
             g.run_phased_in(io)?;
         }
         if self.remember_all {

@@ -36,6 +36,10 @@ struct Dig {
     /// Asks whether to do it at all before anything is chosen.
     ask_first: bool,
     chooser: Option<Defined>,
+    /// The chooser is the chosen player from then on.
+    choose_chooser: bool,
+    /// What enters is yours, whoever owns it.
+    control: bool,
     random: bool,
     from_bottom: bool,
     reveal_optional: bool,
@@ -54,6 +58,8 @@ struct Dig {
     imprint_moved: bool,
     forget_others: bool,
     hides: Hides,
+    /// Who counts as having exiled them.
+    exiler: Option<Defined>,
 }
 
 /// One card of each kind. Java: `DigMultipleEffect`.
@@ -68,6 +74,11 @@ struct DigMultiple {
     tapped: bool,
     rest_random: bool,
     remember: bool,
+    /// So many of those that were found go there instead.
+    again: Option<(Amount, Zone)>,
+    /// Nothing is moved now.
+    later: bool,
+    imprint_rest: bool,
 }
 
 /// Java: `DigUntilEffect`.
@@ -124,6 +135,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 tapped: r.flag("Tapped")?,
                 rest_random: r.flag("RestRandomOrder")?,
                 remember: r.flag("RememberChanged")?,
+                again: match (r.get("ChooseAmount"), r.get("ChosenZone")) {
+                    (None, None) => None,
+                    (n, to) => Some((l.amount(n.unwrap_or("1"))?, to.map_or(Ok(Zone::Battlefield), zone)?)),
+                },
+                later: r.flag("ChangeLater")?,
+                imprint_rest: r.flag("ImprintRest")?,
             }))
         }
         _ => return Ok(None),
@@ -159,6 +176,8 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         optional: r.flag("Optional")?,
         ask_first: r.flag("PromptToSkipOptionalAbility")?,
         chooser: r.get("Choser").map(|d| l.defined(d)).transpose()?,
+        choose_chooser: r.flag("SetChosenPlayer")?,
+        control: r.flag("GainControl")?,
         random: r.flag("RandomChange")?,
         from_bottom: r.flag("FromBottom")?,
         reveal_optional: r.flag("RevealOptional")?,
@@ -178,6 +197,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         imprint_revealed: r.flag("ImprintRevealed")?,
         imprint_moved: r.flag("Imprint")?,
         hides: Hides::read(r)?,
+        exiler: r.get("DefinedExiler").map(|d| l.defined_with(d, aim.targets)).transpose()?,
         forget_others: r.flag("ForgetOtherRemembered")?,
     };
     if reader.counters.is_some() && reader.to.0 != Zone::Battlefield {
@@ -263,6 +283,9 @@ impl Act for Dig {
             }
             if let Some(d) = &self.chooser {
                 chooser = g.one_player(io, ctx, g.defined_players(d, ctx, steps))?.unwrap_or(chooser);
+                if self.choose_chooser {
+                    g.chosen_mut(ctx).player = Some(chooser);
+                }
             }
             let mut left = self.total_mana_value.as_ref().map(|n| g.amount(n, ctx, steps));
             let mut open = top.clone();
@@ -308,6 +331,10 @@ impl Act for Dig {
             }
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
             let with = g.exiling(ctx, Zone::Exile);
+            let exiled_by = match &self.exiler {
+                Some(d) => g.defined_players(d, ctx, steps).first().copied(),
+                None => Some(ctx.you),
+            };
             let exiled = |zone: Zone| {
                 let counters = self.exile_counters.iter().filter(|_| zone == Zone::Exile).map(|k| (k.clone(), 1));
                 (counters.collect::<Vec<_>>(), with.filter(|_| zone == Zone::Exile))
@@ -320,10 +347,12 @@ impl Act for Dig {
             }
             let how = Arrival {
                 attacks,
+                controller: self.control.then_some(ctx.you),
                 tapped: self.tapped,
                 position: self.to.1,
                 counters: counters.into_iter().chain(exile_counters).collect(),
                 exiled_with,
+                exiled_by,
                 ..Arrival::default()
             };
             for o in g.arrive(io, &taken, self.to.0, how)? {
@@ -382,23 +411,52 @@ impl Act for DigMultiple {
                 let question = Question::Find(format!("cards to put into {:?}", self.to.0));
                 taken.extend(g.ask_cards(io, p, question, source, choices, needed, max)?);
             }
+            let mut first = Vec::new();
+            if let Some((n, to)) = &self.again
+                && !taken.is_empty()
+            {
+                let n = usize::try_from(g.amount(n, ctx, steps)).unwrap_or(0).min(taken.len());
+                let choices = taken.iter().copied().map(Choice::Card).collect();
+                let question = Question::Find(format!("cards to put into {to:?}"));
+                first = g.ask_cards(io, p, question, source, choices, n, n)?;
+                taken.retain(|id| !first.contains(id));
+                g.arrive(io, &first, *to, Arrival::default())?;
+            }
+            if self.later {
+                let rest: Vec<_> =
+                    top.iter().copied().filter(|id| !taken.contains(id) && !first.contains(id)).collect();
+                if self.remember {
+                    g.remember(ctx, cards(g, &taken));
+                }
+                if self.imprint_rest {
+                    let rest: Vec<_> = rest.iter().map(|id| g.obj(*id)).collect();
+                    g.imprint(ctx, rest);
+                }
+                continue;
+            }
             let exiling = g.exiling(ctx, Zone::Exile);
             let exiled = |zone| exiling.filter(|_| zone == Zone::Exile);
             let how = Arrival {
                 tapped: self.tapped && self.to.0 == Zone::Battlefield,
                 position: self.to.1,
                 exiled_with: exiled(self.to.0),
+                exiled_by: Some(ctx.you),
                 ..Arrival::default()
             };
-            let mut rest: Vec<_> = top.iter().copied().filter(|id| !taken.contains(id)).collect();
+            let mut rest: Vec<_> =
+                top.iter().copied().filter(|id| !taken.contains(id) && !first.contains(id)).collect();
             if self.rest_random {
                 rest = g.in_random_order(io, p, rest);
             }
             if self.rest_to.1 != -1 {
                 rest.reverse();
             }
-            let rest_how =
-                Arrival { position: self.rest_to.1, exiled_with: exiled(self.rest_to.0), ..Arrival::default() };
+            let rest_how = Arrival {
+                position: self.rest_to.1,
+                exiled_with: exiled(self.rest_to.0),
+                exiled_by: Some(ctx.you),
+                ..Arrival::default()
+            };
             let moved = g.arrive(io, &taken, self.to.0, how)?;
             if self.remember {
                 g.remember(ctx, moved.into_iter().map(Target::Card));
@@ -497,6 +555,7 @@ impl DigUntil {
                     tapped: self.tapped && to == Zone::Battlefield,
                     position,
                     exiled_with: g.exiling(ctx, to),
+                    exiled_by: Some(ctx.you),
                     ..Arrival::default()
                 };
                 g.arrive(io, &[id], to, how)?;
@@ -522,7 +581,12 @@ impl DigUntil {
                 _ => {}
             }
             let exiled_with = g.exiling(ctx, to);
-            g.arrive(io, &revealed, to, Arrival { position, exiled_with, ..Arrival::default() })?;
+            g.arrive(
+                io,
+                &revealed,
+                to,
+                Arrival { position, exiled_with, exiled_by: Some(ctx.you), ..Arrival::default() },
+            )?;
         }
         if shuffle {
             g.shuffle(io, p);

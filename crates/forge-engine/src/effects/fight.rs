@@ -25,12 +25,15 @@ struct Fight {
 
 /// Java: `DamageResolveEffect`.
 #[derive(Debug)]
-struct Resolve;
+struct Resolve {
+    /// Remember what was dealt damage by the source.
+    remember: bool,
+}
 
 /// Java: `FightEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api == ApiType::DamageResolve {
-        return Ok(Some(Op::Act(Arc::new(Resolve))));
+        return Ok(Some(Op::Act(Arc::new(Resolve { remember: r.get("RememberDamaged").is_some() }))));
     }
     if api != ApiType::Fight {
         return Ok(None);
@@ -89,7 +92,12 @@ impl Act for Fight {
 impl Act for Resolve {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let hits = ctx.gathered.take().unwrap_or_default();
-        g.deal_damage(io, &hits, false)?;
+        let dealt = g.deal_damage(io, &hits, false)?;
+        if self.remember {
+            let source = ctx.source.obj.id;
+            let own: Vec<_> = dealt.into_iter().filter(|(by, _)| *by == source).map(|(_, t)| t).collect();
+            g.remember(ctx, own);
+        }
         Ok(())
     }
 }

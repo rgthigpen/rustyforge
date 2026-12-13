@@ -80,6 +80,8 @@ evergreen! {
     MayStayTapped = "may stay tapped",
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
+    MustBeBlockedByOne = "must be blocked by exactly one creature if able",
+    MustBeBlockedByTwo = "must be blocked by two or more creatures if able",
     StaysTapped = "doesn't untap during your next untap step",
     AttacksOnlyAlone = "can only attack alone",
     NotAttackingAlone = "can't attack alone",
@@ -134,6 +136,8 @@ pub enum Zone {
     ContraptionDeck,
     StickerSheets,
     Junkyard,
+    /// What a player owns outside the game.
+    Sideboard,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -993,6 +997,8 @@ pub enum Defined {
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
+    /// Who chose the modes, if that was an opponent.
+    ModeChooser,
     DefendingPlayer,
     /// Whom the source, or what it is attached to, is attacking.
     AttackedBySource,
@@ -1045,6 +1051,7 @@ impl Defined {
             | Self::Opponents
             | Self::Players
             | Self::TriggerPlayer
+            | Self::ModeChooser
             | Self::DefendingPlayer
             | Self::AttackedBySource
             | Self::ControllerOf(_)
@@ -1075,6 +1082,8 @@ pub struct TargetSpec {
     pub zones: Vec<Zone>,
     pub min: Amount,
     pub max: Amount,
+    /// Only asked as they are chosen.
+    pub at_first: Option<Filter>,
     /// Not something an earlier part of the same spell targets.
     pub unique: bool,
     /// How much the targets share between them, each getting at least one.
@@ -1100,6 +1109,12 @@ pub struct TargetSpec {
 /// A rule about which targets go together.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TargetLimit {
+    /// No more than what the part before targets.
+    PowerUpTo,
+    ManaValueUpTo,
+    /// No more than the cards in its controller's graveyard.
+    ManaValueUpToGraveyard,
+    PowerUpToGraveyard,
     /// Controlled, or owned outside the battlefield, by one of these players.
     ControllerIn(Defined),
     SameController,
@@ -1123,8 +1138,6 @@ pub enum TargetLimit {
     Kind(Filter),
     /// Not one of these cards.
     NoneOf(Defined),
-    /// A player who matches this as the target is chosen. It does not matter later.
-    AtFirst(Filter),
 }
 
 /// One step of a spell or ability, with whatever follows it.
@@ -1182,8 +1195,9 @@ pub enum Duration {
     WhileControlled,
     /// As long as the source is tapped.
     WhileTapped,
-    /// As long as what is targeted is tapped.
+    /// As long as what it targets is.
     WhileTargetTapped,
+    EndOfCombatYourNextTurn,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,
 }
@@ -1488,7 +1502,7 @@ pub enum Op {
         random: Option<Vec<Condition>>,
         /// What each mode is worth, if all of them together can only be worth `max`.
         prints: Vec<usize>,
-        /// An opponent chooses them.
+        /// An opponent does, whom the player chooses first.
         by_opponent: bool,
     },
     /// Attach the source to the target.
@@ -1580,6 +1594,8 @@ pub enum What {
     Cards(Filter),
     /// Only those on top of where they are.
     OnTop(Filter),
+    /// Cards like this that all have the same name, or none of them the same as another.
+    Named(Filter, bool),
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -1873,6 +1889,8 @@ pub struct Activated {
     /// Not after the first combat of the turn.
     pub first_combat: bool,
     pub per_turn: Option<u32>,
+    /// The same, if it has to be counted.
+    pub per_turn_counted: Option<Amount>,
     /// A planeswalker's: only one of them each turn.
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.
@@ -1978,6 +1996,8 @@ pub enum Event {
     },
     TurnedUp {
         card: Filter,
+        /// Only if you did it, or a spell or ability that you control.
+        by_you: bool,
     },
     /// An Aura or Equipment becomes attached to something.
     Attached {
@@ -2289,6 +2309,8 @@ pub enum Times {
     Fixed(Amount),
     /// Worked out for the spell or ability, but still with the source of the change.
     Relative(Amount),
+    /// The same, where it matters what is targeted. Before that is known it is the best there could be.
+    AboutTarget(Amount),
     /// Worked out for the card that costs more or less.
     Affected(Amount),
     /// Once for each card type that it shares with these.
@@ -2538,6 +2560,8 @@ pub enum Viewer {
     Everyone,
     /// Whoever controls the permanent that made the effect.
     ControllerOfSource,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// Who may play cards because of a [`MayPlay`].
@@ -2548,6 +2572,8 @@ pub enum Permitted {
     Owner,
     /// Whoever has the turn.
     Active,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -2797,7 +2823,9 @@ impl Event {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::Watched(TriggerType::Destroyed | TriggerType::SacrificedOnce) => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
-                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
+                // all zones without some are not what Java looks for here, and only then no zone is among them
+                let named = |l: &Vec<Zone>, z| l.contains(&z) && !l.contains(&Zone::Nowhere);
+                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| named(l, z));
                 has(from, Zone::Battlefield)
                     || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])
                     || has(to, Zone::Library)

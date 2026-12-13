@@ -53,6 +53,7 @@ impl Lower<'_> {
             let from = match fields[0] {
                 "ChosenType" => "Card.ChosenType".to_owned(),
                 "Player.PlayerUID_ChosenPlayerUID" => "Card.ChosenCtrl,Emblem.ChosenCtrl".to_owned(),
+                "Player.Opponent" => "Card.OppCtrl".to_owned(),
                 who if who.starts_with("Player") => format!("Card.ControlledBy {who},Emblem.ControlledBy {who}"),
                 other => other.to_owned(),
             };
@@ -248,10 +249,11 @@ impl Game {
     /// Whether something about `host` prevents damage from this source: what it deals itself if `by`,
     /// otherwise what is dealt to it.
     pub(crate) fn prevents(&self, host: &Snap, by: bool, source: &Snap, in_combat: bool) -> bool {
-        host.zone == Zone::Battlefield
+        // Java: `CardFactoryUtil.addReplacementEffect` only says where the card has to be for protection
+        matches!(host.zone, Zone::Battlefield | Zone::Stack)
             && host.rules.guards().any(|g| match g {
                 Guard::Prevent { by: deals, to, combat } => (if by { *deals } else { *to }) && (!combat || in_combat),
-                Guard::Protection { from, giver, .. } if !by => {
+                Guard::Protection { from, giver, .. } if !by && host.zone == Zone::Battlefield => {
                     from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(giver.unwrap_or(host.obj.id))))
                 }
                 _ => false,
@@ -262,15 +264,14 @@ impl Game {
 impl Game {
     /// Whether a player has protection from this source.
     pub(crate) fn guarded_player(&self, p: PlayerId, source: &Snap) -> bool {
-        self.player(p).untouchable
-            || self.player(p).guards.iter().any(|g| match g {
-                Guard::Protection { from: Some(f), giver, .. } => {
-                    // Java: the keywords of a player are on a card that this player controls
-                    let ctx = Ctx { you: p, ..self.ctx(giver.unwrap_or(source.obj.id)) };
-                    self.matches(f, source, &ctx)
-                }
-                _ => false,
-            })
+        self.player(p).guards.iter().any(|g| match g {
+            Guard::Protection { from: Some(f), giver, .. } => {
+                // Java: the keywords of a player are on a card that this player controls
+                let ctx = Ctx { you: p, ..self.ctx(giver.unwrap_or(source.obj.id)) };
+                self.matches(f, source, &ctx)
+            }
+            _ => false,
+        })
     }
 }
 

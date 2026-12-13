@@ -58,6 +58,7 @@ pub enum Occasion {
         card: Option<Filter>,
         own_step: Option<Filter>,
     },
+    /// `cause` is the spell or ability that does it.
     Countered {
         card: Option<Filter>,
         cause: Option<crate::watched::SpellFilter>,
@@ -212,6 +213,8 @@ pub struct Replacement {
     pub always: bool,
     /// How much damage it can take care of altogether.
     pub shield: Option<Amount>,
+    /// Whether somebody says how much of that each player and permanent gets if it is not enough for all.
+    pub divides: bool,
     pub split: Split,
     pub layer: Layer,
     /// Where the card has to be. `None` is anywhere.
@@ -255,6 +258,7 @@ impl Replacement {
             prevents: false,
             always: false,
             shield: None,
+            divides: false,
             split: Split::Neither,
             layer: Layer::Other,
             zones: None,
@@ -487,7 +491,9 @@ impl Game {
 
     /// Whether any card has something to do with this kind of event.
     pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
-        let shielded = |c: &Card| matches!(what, What::Damage(_)) && c.zone == Zone::Battlefield && c.rules.shields();
+        let shielded = |c: &Card| {
+            matches!(what, What::Damage(_)) && matches!(c.zone, Zone::Battlefield | Zone::Stack) && c.rules.shields()
+        };
         let counters = |c: &Card| {
             matches!(what, What::Damage(_) | What::Destroy { .. })
                 && c.zone == Zone::Battlefield
@@ -495,8 +501,8 @@ impl Game {
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
-        let safe =
-            matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable || !p.guards.is_empty());
+        let safe = matches!(what, What::Damage(_))
+            && self.players.iter().any(|p| p.safe_from.is_some() || !p.guards.is_empty());
         let moves = matches!(what, What::Move { .. }) && self.cards.iter().any(|c| self.minds_moving(c));
         leaves || safe || moves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
@@ -651,7 +657,7 @@ impl Game {
         let source = &d.sources[0];
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
-            && self.guarded_player(p, source)
+            && (self.is_safe_from(p, source.controller) || self.guarded_player(p, source))
             && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
             out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));
@@ -755,6 +761,7 @@ impl Game {
                     _ => false,
                 };
                 d.amount > 0
+                    && (to.is_none() || !self.no_redirection)
                     && cause.as_ref().is_none_or(|(f, is_source)| {
                         let by = if d.combat { None } else { self.cause_now() };
                         by.is_some_and(|by| {
@@ -1179,8 +1186,10 @@ impl Lower<'_> {
             (Some("NextN"), _) | (_, Split::Damage) => now.as_ref().and_then(|e| crate::effects::shield_of(&e.op)),
             _ => None,
         };
+        let divides = now.as_ref().is_some_and(|e| matches!(&e.op, crate::rules::Op::Act(a) if a.divides_shield()));
         let replacement = Replacement {
             on,
+            divides,
             after,
             per_source: r.get("ExecuteMode") == Some("PerSource"),
             per_target: r.get("ExecuteMode") == Some("PerTarget"),
@@ -1194,6 +1203,9 @@ impl Lower<'_> {
                 let mut conditions = cx.conditions(&r, "")?;
                 if let Some(yours) = only("PlayerTurn") {
                     conditions.push(crate::lower::your_turn(yours));
+                }
+                if let Some(phases) = r.get("ActivePhases") {
+                    conditions.push(crate::lower::during(phases)?);
                 }
                 conditions
             },

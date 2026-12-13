@@ -28,6 +28,11 @@ pub enum Until {
         player: PlayerId,
         armed: bool,
     },
+    /// The end of combat in this player's next turn after this one.
+    EndOfCombatOf {
+        player: PlayerId,
+        after: u32,
+    },
     Leaves(Obj),
     PhasesOut(Obj),
     /// Someone else gets control of it.
@@ -75,18 +80,18 @@ impl Game {
             Duration::WhileControlled if there && yours => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::ControlOf(o)]
             }
+            Duration::WhileTapped if there && host.tapped => {
+                vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
+            }
+            // phasing out does not end it. Java: `SpellAbilityEffect.addUntilCommand`
             Duration::WhileTargetTapped => {
-                // Java: only leaving and untapping end it, but it does not begin while that is phased out
                 let target = ctx.targets.iter().find_map(|t| if let Target::Card(o) = t { Some(*o) } else { None })?;
-                let card = self.card(target.id);
-                if !self.is_current(target) || card.zone != Zone::Battlefield || !card.tapped {
+                if !self.on_battlefield(target) || !self.card(target.id).tapped {
                     return None;
                 }
                 vec![Until::Leaves(target), Until::Untaps(target)]
             }
-            Duration::WhileTapped if there && host.tapped => {
-                vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
-            }
+            Duration::EndOfCombatYourNextTurn => vec![Until::EndOfCombatOf { player: you, after: self.turn }],
             Duration::WhileAttached if there => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Unattached(o, host.attached_to?)]
             }
@@ -121,7 +126,7 @@ impl Game {
     }
 
     /// Whether this permanent has not left, though it may be phased out.
-    fn has_stayed(&self, o: Obj) -> bool {
+    pub(crate) fn has_stayed(&self, o: Obj) -> bool {
         self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut)
     }
 
@@ -160,7 +165,9 @@ impl Game {
                 // Java: `addForgetCounterTrigger`. It goes on if what it remembered left with a player who lost
                 let mut memory = self.card(id).remembered.clone();
                 let before = memory.len();
-                memory.retain(|t| self.still_has(*t, &kind));
+                // what has left did not lose its counters there, so it is still remembered
+                let left = |t: &Target| matches!(t, Target::Card(o) if !self.has_stayed(*o));
+                memory.retain(|t| left(t) || self.still_has(*t, &kind));
                 let over = memory.is_empty() && before > 0;
                 self.card_mut(id).remembered = memory;
                 if over {

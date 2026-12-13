@@ -49,6 +49,7 @@ pub struct Delayed {
 pub struct ExtraTurn {
     pub player: PlayerId,
     pub triggers: Vec<Delayed>,
+    pub skips_untap: bool,
 }
 
 /// When a delayed trigger starts to look for its event.
@@ -234,6 +235,7 @@ impl Game {
                 Some(w) => {
                     let matches = self.event_matches(&d.trigger.event, &w.event, &ctx);
                     let cause = if matches { self.cause_for(&d.trigger, w, &ctx) } else { None };
+                    let cause = cause.map(|c| Arc::new(Cause { spawner: d.from.cause.clone(), ..Cause::clone(&c) }));
                     ctx.cause.clone_from(&cause);
                     cause.is_some()
                 }

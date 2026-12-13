@@ -25,6 +25,15 @@ struct Deal {
     excess: Option<(String, Option<Filter>)>,
     /// Who gets that damage instead, if the source is like this.
     redirect: Option<(Defined, Option<Filter>)>,
+    /// The numbers that were dealt, and what was too much and went elsewhere, are remembered.
+    note: bool,
+    note_excess: bool,
+    /// Every target gets the same, rounded down.
+    evenly: bool,
+    /// `to` is about each card that deals damage.
+    relative: bool,
+    /// The damage cannot be dealt to something else instead.
+    stays: bool,
 }
 
 #[derive(Debug)]
@@ -48,6 +57,8 @@ enum To {
 struct Each {
     from: Dealers,
     to: Option<Defined>,
+    /// Each of these deals damage to the others instead.
+    mutual: Option<Defined>,
     amount: Amount,
 }
 
@@ -66,6 +77,10 @@ const MORE: &[&str] = &[
     "RememberDamaged",
     "ExcessSVar",
     "ExcessDamage",
+    "RememberAmount",
+    "DivideEvenly",
+    "RelativeTarget",
+    "NoRedirection",
 ];
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -83,12 +98,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             } else if cards.is_some() || players.is_some() {
                 To::Choose { cards, players, amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))? }
             } else {
-                To::Defined(aim.who("Self")?, r.get("DividedAsYouChoose").is_some())
+                // Java: `getTargetEntities`, which only looks at `Defined$` if there are no targets
+                To::Defined(aim.targets_first("Self")?, r.get("DividedAsYouChoose").is_some())
             };
             let hold = r.get("DamageMap").is_some();
             let remember = r.get("RememberDamaged").is_some();
-            if hold && remember {
+            let note = r.flag("RememberAmount")?;
+            if hold && (remember || note) {
                 return Err("param DealDamage RememberDamaged with DamageMap".to_owned());
+            }
+            let evenly = match r.get("DivideEvenly") {
+                None => false,
+                Some("RoundedDown") => true,
+                Some(how) => return Err(r.bad("DivideEvenly", how)),
+            };
+            let relative = r.flag("RelativeTarget")?;
+            if relative && aim.targets {
+                return Err("param DealDamage RelativeTarget with targets".to_owned());
             }
             let condition = |key: &str| r.get(key).map(|f| l.filter(f)).transpose();
             let excess = match r.get("ExcessSVar") {
@@ -111,20 +137,28 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember,
                 excess,
                 redirect,
+                note,
+                note_excess: r.flag("RememberRedirectedExcess")?,
+                evenly,
+                relative,
+                stays: r.flag("NoRedirection")?,
             })
         }
         ApiType::EachDamage => {
+            let mutual = with("ToEachOther")?;
             let from = match r.get("DefinedDamagers") {
                 Some(d) => Dealers::Defined(l.defined_with(d, aim.targets)?),
+                None if mutual.is_some() => Dealers::Defined(Defined::All(Vec::new())),
                 None => Dealers::Matching(l.filter(r.need("ValidCards")?)?),
             };
             let itself = r.get("EachToItself").is_some();
-            if itself {
+            if itself || mutual.is_some() {
                 aim.mark();
             }
             Arc::new(Each {
                 from,
-                to: if itself { None } else { Some(aim.who("Self")?) },
+                to: if itself || mutual.is_some() { None } else { Some(aim.who("Self")?) },
+                mutual,
                 amount: each_amount(l, r.get("NumDmg").unwrap_or("X"))?,
             })
         }
@@ -206,9 +240,18 @@ impl Act for Deal {
         if self.hold && ctx.gathered.is_none() {
             ctx.gathered = Some(Vec::new());
         }
+        let n = if self.evenly { n / (targets.len().max(1) as i32) } else { n };
         let share = |i: usize| shares.as_ref().and_then(|s| s.get(i)).copied().unwrap_or(n);
         let mut hits: Vec<_> = Vec::new();
+        let mut redirected = Vec::new();
         for d in &dealers {
+            // what is dealt to can depend on the card that deals it
+            let targets = match &self.to {
+                To::Defined(to, false) if self.relative => {
+                    g.defined(to, &Ctx { source: Arc::clone(d), ..ctx.clone() }, steps)
+                }
+                _ => targets.clone(),
+            };
             for (i, t) in targets.iter().enumerate() {
                 let n = share(i);
                 let redirect = self.redirect.as_ref().filter(|(_, f)| f.as_ref().is_none_or(|f| g.matches(f, d, ctx)));
@@ -221,12 +264,23 @@ impl Act for Deal {
                         hits.push((Arc::clone(d), *t, n.min(takes)));
                         let other = g.defined(who, ctx, steps).first().copied();
                         hits.extend(other.map(|t| (Arc::clone(d), t, n - n.min(takes))));
+                        if self.note_excess {
+                            redirected.push(n - n.min(takes));
+                        }
                     }
                     _ => hits.push((Arc::clone(d), *t, n)),
                 }
             }
         }
+        g.chosen_mut(ctx).numbers.extend(redirected);
+        // nothing can deal it to somebody else instead
+        g.no_redirection = self.stays;
         let dealt = g.deal(io, ctx, hits)?;
+        g.no_redirection = false;
+        if self.note {
+            let total = g.last_damage;
+            g.chosen_mut(ctx).numbers.push(total);
+        }
         if let Some((name, only)) = &self.excess {
             let fits =
                 |o: crate::state::Obj| only.as_ref().is_none_or(|f| g.known(o).is_some_and(|s| g.matches(f, &s, ctx)));
@@ -253,6 +307,16 @@ impl Act for Each {
             Dealers::Matching(f) => g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| g.snap(id)).collect(),
         };
         let amount = |g: &Game, d: &Arc<Snap>| g.amount(&self.amount, &g.ctx_of(Arc::clone(d)), &[]).max(0);
+        if let Some(d) = &self.mutual {
+            let all = g.dealers(d, ctx, steps);
+            let mut hits = Vec::new();
+            for by in &all {
+                let others = all.iter().filter(|o| o.obj != by.obj);
+                hits.extend(others.map(|o| (Arc::clone(by), Target::Card(o.obj), amount(g, by))));
+            }
+            g.deal(io, ctx, hits)?;
+            return Ok(());
+        }
         let hits: Vec<_> = match &self.to {
             None => dealers.iter().map(|d| (Arc::clone(d), Target::Card(d.obj), amount(g, d))).collect(),
             Some(to) => {

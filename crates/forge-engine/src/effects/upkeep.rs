@@ -44,13 +44,17 @@ impl Act for Keep {
         let bill =
             Bill { ctx, payer: you, of: if self.cumulative { Of::Upkeep } else { Of::Effect }, steps: Some(steps) };
         let text = || Question::PayUnless { text: format!("keep {}", ctx.source.rules.name), paid: false };
-        let paid = g.can_pay(&cost, &bill)
-            && g.ask_yes(io, you, text(), Some(o.id))?
-            && g.pay(io, &cost, &bill, None)?.is_some();
+        let receipt = if g.can_pay(&cost, &bill) && g.ask_yes(io, you, text(), Some(o.id))? {
+            g.pay(io, &cost, &bill, None)?
+        } else {
+            None
+        };
+        let paid = receipt.is_some();
         {
             let mode = if self.cumulative { TriggerType::PayCumulativeUpkeep } else { TriggerType::PayEcho };
             let card = g.known(o).unwrap_or_else(|| Arc::clone(&ctx.source));
-            let cause = Cause { card: Some(Arc::clone(&card)), ..Cause::default() }.flag(Flag::Paid, paid);
+            let spent = receipt.iter().flat_map(|r| &r.mana).map(|m| m.kind).collect();
+            let cause = Cause { card: Some(Arc::clone(&card)), spent, ..Cause::default() }.flag(Flag::Paid, paid);
             g.happen_watched(mode, cause.with(Key::Card, [Thing::Card(card)]));
         }
         if !paid && here(g) && g.card(o.id).controller == you {

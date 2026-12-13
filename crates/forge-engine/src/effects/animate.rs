@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::mana::ManaCost;
 use forge_cards::types::{TypeChange, TypeLine};
 
 use super::pump::On;
@@ -38,6 +39,8 @@ struct Animate {
     name: Option<Arc<str>>,
     /// It loses the ability that does this.
     lose_this: bool,
+    /// Another mana cost, or more of it.
+    mana: Option<(Arc<ManaCost>, bool)>,
     /// Its controller can end it for this at any time.
     revert: Option<Cost>,
     remember: bool,
@@ -98,6 +101,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Err(r.bad("Duration", "Perpetual"));
     }
     let lose_this = r.flag("RemoveThisAbility")?;
+    let mana = |key: &str, more: bool| match r.get(key) {
+        None => Ok(None),
+        // Java only does this for good
+        Some(_) if duration != Duration::Perpetual => Err(r.bad("Duration", key)),
+        Some(text) => Ok(Some((Arc::new(ManaCost::parse(text).map_err(|_| r.bad(key, text))?), more))),
+    };
+    let mana = mana("Incorporate", true)?.or(mana("ManaCost", false)?);
     let revert = match r.get("RevertCost") {
         None => None,
         Some(text) => Some(l.cost(&ScriptCost::parse(text).map_err(|_| r.bad("RevertCost", text))?)?),
@@ -119,6 +129,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         name: r.get("Name").map(Arc::from),
         lose_this,
+        mana,
         revert,
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
         hidden: hidden.union(granted.hidden),
@@ -147,8 +158,10 @@ impl Act for Animate {
         let amount = |n: &Option<Amount>| n.as_ref().map(|n| g.amount(n, ctx, steps));
         let size = (amount(&self.power), amount(&self.toughness));
         let mut cards = self.on.cards(&self.zones, g, ctx, steps);
-        // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since
-        if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) {
+        // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since. Only what
+        // enters the battlefield stays the same card (`GameAction.changeZone`)
+        let there = g.card(ctx.source.obj.id).zone == Zone::Battlefield;
+        if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) && !there {
             cards.clear();
         }
         if let Some(text) = &self.ask
@@ -158,6 +171,7 @@ impl Act for Animate {
         }
         let mut what = Vec::new();
         what.extend(self.name.clone().map(What::Name));
+        what.extend(self.mana.clone().map(|(mana, more)| What::Mana(mana, more)));
         if let Some(change) = &self.types {
             let mut change = Arc::clone(change);
             if self.chosen_type.is_some() {

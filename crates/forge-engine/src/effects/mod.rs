@@ -21,6 +21,7 @@ mod assimilate;
 mod attach;
 mod attractions;
 pub(crate) mod attributes;
+mod blocking;
 mod cards;
 mod cascade;
 pub(crate) mod chance;
@@ -59,6 +60,7 @@ mod poison;
 mod protect;
 mod pump;
 mod put_kinds;
+mod reorder;
 mod replacing;
 mod retarget;
 mod reveal;
@@ -96,6 +98,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// For effects that destroy permanents: which, and whether they can be regenerated.
+    fn destroys(&self, _g: &Game, _ctx: &Ctx, _steps: &[Step]) -> Option<(Vec<CardId>, bool)> {
+        None
+    }
+
     /// Whether no effect can copy a spell or ability with this.
     fn cant_be_copied(&self) -> bool {
         false
@@ -104,6 +111,16 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
     /// For effects that change damage: how much of it at most.
     fn shield(&self) -> Option<Amount> {
         None
+    }
+
+    /// Whether the spell or ability goes on even if none of its targets is legal any more.
+    fn never_fizzles(&self) -> bool {
+        false
+    }
+
+    /// Whether a player says how that is divided.
+    fn divides_shield(&self) -> bool {
+        false
     }
 
     /// For effects that change mana: how.
@@ -132,6 +149,7 @@ const FAMILIES: &[Family] = &[
     attach::lower,
     attractions::lower,
     attributes::lower,
+    blocking::lower,
     cards::lower,
     cascade::lower,
     chance::lower,
@@ -160,6 +178,7 @@ const FAMILIES: &[Family] = &[
     choose::lower,
     dig::lower,
     dungeon::lower,
+    reorder::lower,
     reveal::lower,
     set_state::lower,
     stack::lower,
@@ -211,6 +230,7 @@ impl Game {
     pub(crate) fn resolve_top(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut item) = self.stack.pop() else { return Ok(()) };
         self.frozen = true;
+        self.countered.clear();
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);
@@ -266,6 +286,7 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
+        aimed &= !item.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.never_fizzles()));
         let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
         let mutates = |id: CardId| self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Mutate));
         let mutating = item.spell.is_some_and(mutates);
@@ -888,7 +909,8 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.guarded_player(*p, &self.snap(id)) && self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.is_safe_from(*p, you) && !self.guarded_player(*p, &self.snap(id)))
+            .filter(|p| self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

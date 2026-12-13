@@ -112,7 +112,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         let before = rules.activated.len();
         inside.ability(a, &mut rules)?;
         for a in &mut rules.activated[before..] {
-            if matches!(a.effect.op, Op::Mana(_)) || a.zone != Zone::Battlefield {
+            if !matches!(a.zone, Zone::Battlefield | Zone::Command) {
                 return Err("param Effect Abilities".to_owned());
             }
             Arc::make_mut(a).zone = Zone::Command;
@@ -213,6 +213,10 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         l.delayed_trigger(r)?
     } else {
         let inside = Lower { reflexive: true, ..l.recalling() };
+        // nothing looks at that without `IsPresent$`
+        if r.peek("IsPresent").is_none() {
+            r.get("PresentZone");
+        }
         let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
             // `TriggerHandler` asks for these when it triggers, like for any other one

@@ -89,6 +89,7 @@ impl Game {
             self.next_turn_triggers();
             let next = self.active;
             self.end(|u| *u == Until::Turn(next));
+            self.start_of_turn(io, next)?;
             self.pass_losers(previous);
         }
         Ok(Outcome::TurnLimit)
@@ -200,6 +201,7 @@ impl Game {
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
+        self.piles_this_turn = 0;
         for card in &mut self.cards {
             card.detained.retain(|by| *by != p);
             card.must_attack = None;
@@ -211,6 +213,7 @@ impl Game {
             card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
             card.marks.visited = false;
+            card.marks.turned_up = false;
             card.taps_this_turn = 0;
         }
 
@@ -222,14 +225,19 @@ impl Game {
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
+        let mut triggers = Vec::new();
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
-            if self.replace(io, begins)?.is_some() {
+            // Java makes an effect that skips it (`SkipPhaseEffect.createSkipPhaseEffect`)
+            let skipped = phase == Phase::Untap && std::mem::take(&mut self.no_untap_step);
+            if skipped || self.replace(io, begins)?.is_some() {
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
                 }
             } else {
+                // if the phase is skipped they are gone as well
+                self.delayed.append(&mut triggers);
                 if phase == Phase::Untap {
                     self.do_phasing(p);
                     spells.into_iter().for_each(|n| self.pass_time(n));
@@ -245,8 +253,11 @@ impl Game {
                 phase = Phase::Cleanup;
                 continue;
             }
-            let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
-            phase = extra.map_or_else(|| after(phase), |i| self.extra_phases.remove(i).1);
+            let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
+            (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
+                Some((_, next, triggers)) => (next, triggers),
+                None => (after(phase), Vec::new()),
+            };
         }
     }
 
@@ -262,6 +273,7 @@ impl Game {
             let is_extra = !self.extra_turns.is_empty();
             if self.replace(io, &mut Attempt::about_player(next, What::Turn { extra: is_extra }))?.is_none() {
                 self.annals.extra_turn = is_extra;
+                self.no_untap_step = extra.as_ref().is_some_and(|e| e.skips_untap);
                 // what is only about this turn
                 self.delayed.extend(extra.into_iter().flat_map(|e| e.triggers));
                 return Ok(next);
@@ -323,7 +335,12 @@ impl Game {
                 for id in self.battlefield.clone() {
                     self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
                 }
-                self.end(|u| *u == Until::EndOfCombat);
+                let (active, now) = (self.active, self.turn);
+                self.end(|u| match u {
+                    Until::EndOfCombat => true,
+                    Until::EndOfCombatOf { player, after } => *player == active && now > *after,
+                    _ => false,
+                });
                 self.combat = None;
                 self.combats_over += 1;
             }
@@ -703,7 +720,6 @@ impl Game {
                 None => {}
             }
         }
-        dying.extend(self.old_worlds());
         let (mut fallen, loose) = self.loose_attachments();
         changed |= loose;
         // of several Roles one player controls on a permanent, only the newest stays
@@ -718,7 +734,16 @@ impl Game {
         );
         self.bless();
         changed |= self.start_engines();
-        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).chain(walkers).collect::<Vec<_>>());
+        // all of these are there until the last of them has been found. Java: `noRegCreats`
+        let legends = self.spare_legends(io)?;
+        let mut gone = Vec::new();
+        for id in dying.into_iter().chain(fallen).chain(legends).chain(walkers).chain(self.old_worlds()) {
+            if !gone.contains(&id) {
+                gone.push(id);
+            }
+        }
+        let gone = self.in_graveyard_order(io, &gone);
+        destroyed.retain(|id| !gone.contains(id));
         let destroyed = self.in_graveyard_order(io, &destroyed);
         if !gone.is_empty() || !destroyed.is_empty() {
             let opened = self.open_batch(&[&gone[..], &destroyed].concat());
@@ -736,7 +761,6 @@ impl Game {
             self.sacrifice(io, &sagas)?;
             changed = true;
         }
-        changed |= self.legend_rule(io)?;
         self.moves_event();
 
         // CR 704.5d: tokens outside the battlefield stop existing
@@ -794,27 +818,31 @@ impl Game {
         worlds.into_iter().filter(|id| tied || since(id) != newest).collect()
     }
 
-    fn legend_rule(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        let legends: Vec<_> = self
-            .battlefield
-            .iter()
-            .copied()
-            .filter(|id| self.card(*id).rules.types.supertypes.contains(&Supertype::Legendary))
-            .filter(|id| !self.no_legend_rule(*id))
-            .collect();
-        for &id in &legends {
-            let (p, name) = (self.card(id).controller, self.name(id).to_owned());
-            let same: Vec<_> =
-                legends.iter().copied().filter(|o| self.card(*o).controller == p && self.name(*o) == name).collect();
-            if same.len() > 1 {
-                let choices = same.iter().copied().map(Choice::Card).collect();
-                let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
-                let gone: Vec<_> = same.into_iter().filter(|o| !kept.contains(o)).collect();
-                self.move_cards(io, &gone, Zone::Graveyard)?;
-                return Ok(true);
+    /// CR 704.5j: legends of the same name that their controller does not keep, for all names at once.
+    ///
+    /// Java: `GameAction.handleLegendRule`.
+    fn spare_legends(&self, io: Io<'_, '_>) -> Result<Vec<CardId>, Stop> {
+        let mut spare = Vec::new();
+        for p in self.alive() {
+            let mut own = self.battlefield.clone();
+            own.retain(|id| {
+                let card = self.card(*id);
+                let legendary = card.rules.types.supertypes.contains(&Supertype::Legendary);
+                // a face-down card has no name, and shares that with nothing
+                card.controller == p && legendary && !self.name(*id).is_empty() && !self.no_legend_rule(*id)
+            });
+            while let Some(&first) = own.first() {
+                let name = self.name(first).to_owned();
+                let (same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
+                own = others;
+                if same.len() > 1 {
+                    let choices = same.iter().copied().map(Choice::Card).collect();
+                    let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
+                    spare.extend(same.into_iter().filter(|o| !kept.contains(o)));
+                }
             }
         }
-        Ok(false)
+        Ok(spare)
     }
 
     /// Java: `Player.loseConditionMet`. False if the player can't lose now.

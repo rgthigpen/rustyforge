@@ -8,7 +8,7 @@ use forge_engine::commander::identity;
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::CardRules;
 
-use crate::games::{Deck, Pool, add_own_decks, random_deck};
+use crate::games::{Deck, Pool, add_own_decks, random_deck, sideboard};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Format {
@@ -21,6 +21,8 @@ pub struct Format {
 pub struct Cards {
     pub commanders: Deck,
     pub main: Deck,
+    /// Outside the game.
+    pub sideboard: Deck,
 }
 
 impl Format {
@@ -43,7 +45,8 @@ impl Format {
         if self.commander {
             commander_deck(pool, rng)
         } else {
-            Cards { commanders: Deck::new(), main: random_deck(pool, aim, rng) }
+            let main = random_deck(pool, aim, rng);
+            Cards { commanders: Deck::new(), sideboard: sideboard(&main, &pool.all, rng), main }
         }
     }
 }
@@ -114,5 +117,5 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
     add_own_decks(&mut main, &pool.all, &pool.focus, rng);
-    Cards { commanders, main }
+    Cards { commanders, sideboard: sideboard(&main, &pool.all, rng), main }
 }

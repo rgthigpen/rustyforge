@@ -30,6 +30,8 @@ struct Sacrifice {
     strict: bool,
     fate: Fate,
     remember: bool,
+    /// Nobody chooses them.
+    random: bool,
 }
 
 /// Java: `SacrificeEffect` with `SacEachValid$`: as many of each kind, and as many kinds as possible.
@@ -75,7 +77,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.get("RememberSacrificed").is_some(),
             })
         }
-        ApiType::Sacrifice if any(&["RememberSacrificed", "Optional", "StrictAmount", "Destroy"]) => {
+        ApiType::Sacrifice if any(&["RememberSacrificed", "Optional", "StrictAmount", "Destroy", "Random"]) => {
             r.get("SacMessage");
             r.get("ChangeNum");
             let filter = match r.get("SacValid") {
@@ -98,6 +100,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 optional: r.get("Optional").is_some(),
                 strict: r.get("StrictAmount").is_some(),
+                random: r.get("Random").is_some(),
                 fate: if r.get("Destroy").is_some() { Fate::Destroyed { regenerate: true } } else { Fate::Sacrificed },
                 remember: r.get("RememberSacrificed").is_some(),
             })
@@ -177,12 +180,17 @@ impl Act for Sacrifice {
             if self.strict && own.len() < min {
                 continue;
             }
-            if self.optional && !g.ask_yes(io, p, Question::May("Make a sacrifice".to_owned()), Some(source.id))? {
-                continue;
-            }
             let most = n.min(own.len());
-            let choices = own.into_iter().map(Choice::Card).collect();
-            let chosen = g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?;
+            let chosen = if self.random {
+                g.at_random(io, p, &own, most)
+            } else {
+                let question = Question::May("Make a sacrifice".to_owned());
+                if self.optional && !g.ask_yes(io, p, question, Some(source.id))? {
+                    continue;
+                }
+                let choices = own.into_iter().map(Choice::Card).collect();
+                g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?
+            };
             let chosen = g.in_graveyard_order(io, &chosen);
             let gone = g.get_rid_of(io, &chosen, self.fate, ctx.you)?;
             if self.remember {
@@ -289,6 +297,15 @@ impl Act for All {
             g.remember(ctx, gone.into_iter().map(Target::Card));
         }
         Ok(())
+    }
+
+    fn destroys(&self, g: &Game, ctx: &Ctx, steps: &[Step]) -> Option<(Vec<CardId>, bool)> {
+        let Fate::Destroyed { regenerate } = self.fate else { return None };
+        let cards = match &self.what {
+            What::These(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            What::Matching(whose, f) => g.find_of_any(Zone::Battlefield, whose, f, ctx, steps),
+        };
+        Some((cards, regenerate))
     }
 
     fn is_harmful(&self) -> bool {
