@@ -7,6 +7,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 
 use crate::chars::mana_value;
+use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::lower::{Lower, Lowered};
 use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
 use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
@@ -46,6 +47,8 @@ pub enum Fact {
     LostLife,
     Criminal,
     DealtDamageThisTurn,
+    /// Has a sticker, of this kind if that matters.
+    Stickered(Option<StickerKind>),
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
     AttackedThisTurn,
@@ -192,6 +195,7 @@ impl Lower<'_> {
             "blockedBySourceLKI" => Fact::WasBlockedBySource,
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
+            "stickered" => Fact::Stickered(None),
             "equalPT" => Fact::EqualSize,
             "NoAbilities" => Fact::Vanilla,
             "DefendingPlayerCtrl" => Fact::Defending,
@@ -207,6 +211,8 @@ impl Lower<'_> {
                 let keyword = keyword.filter(|k| forge_cards::Keyword::ALL.iter().any(|known| known.name() == *k));
                 if let Some(k) = keyword {
                     Fact::Keyword(k.to_owned())
+                } else if let Some(kind) = name.strip_prefix("stickeredWith ") {
+                    Fact::Stickered(Some(sticker_kind(kind)?))
                 } else if let Some(f) = name.strip_prefix("blockedValidThisTurn ") {
                     Fact::Blocks { by_it: true, what: self.filter(f)? }
                 } else if let Some(f) = name.strip_prefix("blockedByValidThisTurn ") {
@@ -417,6 +423,7 @@ impl Game {
                 !card.counters.is_empty() || on.iter().any(modifies)
             }
             Fact::EqualSize => card.now.power == card.now.toughness,
+            Fact::Stickered(kind) => card.stickers.iter().any(|s| kind.is_none_or(|k| k == s.sticker.kind)),
             Fact::HasAny(names) => {
                 let types = card.types();
                 (types.is(CoreType::Creature) || types.is(CoreType::Kindred))

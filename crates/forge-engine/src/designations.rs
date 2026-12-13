@@ -62,6 +62,8 @@ const IRRADIATED: &str = "Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | Trigge
 cards. For each nonland card milled this way, you lose 1 life and a rad counter.";
 
 const BLESSING: &str = "Name:City's Blessing";
+/// Only shows where the counter is.
+const SPROCKETS: &str = "Name:Contraption Sprockets";
 
 /// What lasts for a player as long as they are in the game.
 #[derive(Clone, Debug, Default)]
@@ -81,6 +83,7 @@ enum Kind {
     Blessing,
     Speed,
     Radiation,
+    Sprockets,
     Initiative,
     Commander,
 }
@@ -124,7 +127,7 @@ fn ring(level: usize) -> Arc<CardRules> {
 
 /// Made once each: an ability that triggers once each turn has to stay the same one.
 fn fixed(kind: Fixed) -> Arc<CardRules> {
-    static RULES: OnceLock<[Arc<CardRules>; 6]> = OnceLock::new();
+    static RULES: OnceLock<[Arc<CardRules>; 7]> = OnceLock::new();
     let all = RULES.get_or_init(|| {
         [
             rules(MONARCH, None),
@@ -132,6 +135,7 @@ fn fixed(kind: Fixed) -> Arc<CardRules> {
             rules(SPEED, Some((FASTER, named::faster()))),
             rules(MAX_SPEED, None),
             rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
+            rules(SPROCKETS, None),
             rules(COMMANDER, None),
         ]
     });
@@ -146,6 +150,7 @@ enum Fixed {
     Speed,
     MaxSpeed,
     Radiation,
+    Sprockets,
     Commander,
 }
 
@@ -237,6 +242,11 @@ impl Game {
             self.say(|g| format!("{} gets the city's blessing", g.player(p).name));
             self.refresh();
         }
+    }
+
+    /// Java: `Player.createContraptionSprockets`.
+    pub(crate) fn show_sprockets(&mut self, p: PlayerId) {
+        self.designate(p, Kind::Sprockets, fixed(Fixed::Sprockets));
     }
 
     /// Rad counters come with an ability that takes them away again. Java: `Player.createRadiationEffect`.

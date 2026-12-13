@@ -515,6 +515,7 @@ impl Game {
         }
         let card = self.card(id);
         let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
+        let to = if self.to_junkyard(id, to) { Zone::Junkyard } else { to };
         let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
             // a finality counter sends what would die into exile
             || to == Zone::Graveyard && card.zone == Zone::Battlefield && card.counters(&finality()) > 0
@@ -654,6 +655,10 @@ impl Game {
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
         card.changes.clear();
         card.altered = false;
+        // CR 123.5
+        if matches!(to, Zone::Library | Zone::Hand | Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Nowhere) {
+            card.stickers.clear();
+        }
         card.rules = Arc::clone(&card.printed);
         card.now = Chars::of(&card.rules);
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);

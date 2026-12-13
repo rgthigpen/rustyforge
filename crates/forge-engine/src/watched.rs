@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use forge_cards::TriggerType;
 
+use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
@@ -156,10 +157,31 @@ pub enum Flag {
     Valiant,
     /// Every attacker attacks on its own.
     Won,
+    /// The die was rolled to visit Attractions.
+    Visiting,
     /// Cumulative upkeep.
     Paid,
     /// It was the library of whoever searched it.
     Own,
+}
+
+/// What a trigger can ask about a die.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Die {
+    pub sides: i32,
+    /// What it showed, before anything was added.
+    pub natural: i32,
+    /// How many its roller has rolled this turn, with this one.
+    pub number: i32,
+    /// The highest result, if this is about several dice.
+    pub highest: i32,
+}
+
+/// A result of a die that a trigger waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Number(Cmp, i32),
+    Highest,
 }
 
 /// What a trigger asks of an event.
@@ -185,6 +207,14 @@ pub enum Test {
     SpellOnItself(SpellFilter),
     Amount(Cmp, i32),
     Flag(Flag, bool),
+    Sticker(Vec<StickerKind>),
+    /// One of these results, or anything if there are none.
+    Rolled {
+        natural: bool,
+        wishes: Vec<Wish>,
+        sides: Option<i32>,
+        number: Option<i32>,
+    },
     Counter(CounterKind),
     /// So many counters of that kind are left.
     Left(CounterKind, i32),
@@ -202,15 +232,6 @@ pub enum Test {
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
     SingleTarget,
-    /// The result of a die, or what it showed if `natural`, is one of these.
-    Die {
-        /// `None` is the highest one it has.
-        results: Vec<Option<(Cmp, i32)>>,
-        natural: bool,
-        sides: Option<i32>,
-        /// Which die of the turn it is.
-        number: Option<i32>,
-    },
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
 }
@@ -249,6 +270,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
+        T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
         T::RoomEntered => &[],
         T::DungeonCompleted | T::TakesInitiative => &[Key::Player],
@@ -459,24 +481,37 @@ impl Lower<'_> {
             }
             T::RolledDie => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
-                let number = |key: &str| r.get(key).map(|n| n.parse().map_err(|_| r.bad(key, n))).transpose();
-                let result = |one: &str| match one {
-                    "Highest" => Ok(None),
-                    _ => match one.parse() {
-                        Ok(n) => Ok(Some((Cmp::Eq, n))),
-                        _ => match self.compare(one)? {
-                            (cmp, Amount::Fixed(n)) => Ok(Some((cmp, n))),
-                            _ => Err(r.bad("ValidResult", one)),
-                        },
-                    },
+                let wish = |text: &str| match (text.parse(), self.compare(text)) {
+                    (Ok(n), _) => Ok(Wish::Number(Cmp::Eq, n)),
+                    _ if text == "Highest" => Ok(Wish::Highest),
+                    (_, Ok((cmp, Amount::Fixed(n)))) => Ok(Wish::Number(cmp, n)),
+                    _ => Err(r.bad("ValidResult", text)),
                 };
-                let results = r.get("ValidResult").into_iter().flat_map(|all| all.split(','));
-                tests.push(Test::Die {
-                    results: results.map(result).collect::<Lowered<_>>()?,
+                let number = |key: &str| match r.get(key) {
+                    Some(n) => n.parse().map(Some).map_err(|_| r.bad(key, n)),
+                    None => Ok(None),
+                };
+                tests.push(Test::Rolled {
                     natural: r.get("Natural").is_some(),
+                    wishes: r
+                        .get("ValidResult")
+                        .into_iter()
+                        .flat_map(|t| t.split(','))
+                        .map(wish)
+                        .collect::<Result<_, _>>()?,
                     sides: number("ValidSides")?,
                     number: number("Number")?,
                 });
+                if r.get("RolledToVisitAttractions").is_some() {
+                    tests.push(Test::Flag(Flag::Visiting, true));
+                }
+            }
+            T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => {
+                if let Some(kinds) = r.get("StickerKind") {
+                    tests.push(Test::Sticker(kinds.split(',').map(sticker_kind).collect::<Result<_, _>>()?));
+                }
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                any(&mut tests, "ValidCard", Key::Card)?;
             }
             T::FlippedCoin => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
@@ -867,17 +902,19 @@ impl Game {
                     self.spell_matches(f, &s, &self.ctx_of(Arc::clone(&s.source)))
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
-                Test::Die { results, natural, sides, number } => cause.die.is_some_and(|die| {
+                Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
+                Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
+                Test::Rolled { natural, wishes, sides, number } => {
+                    let die = cause.die.unwrap_or_default();
                     let result = if *natural { die.natural } else { cause.amount };
-                    let fits = |r: &Option<(Cmp, i32)>| match r {
-                        Some((cmp, n)) => cmp.test(result, *n),
-                        None => result == die.sides,
+                    let granted = |w: &Wish| match w {
+                        Wish::Number(cmp, n) => cmp.test(result, *n),
+                        Wish::Highest => result == die.sides,
                     };
-                    (results.is_empty() || results.iter().any(fits))
+                    (wishes.is_empty() || wishes.iter().any(granted))
                         && sides.is_none_or(|n| n == die.sides)
                         && number.is_none_or(|n| n == die.number)
-                }),
-                Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
+                }
                 Test::Counter(kind) => match &cause.counter {
                     Some(k) => k == kind,
                     None => self.narrow_counters(&mut cause, kind) > 0,

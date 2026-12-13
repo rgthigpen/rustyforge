@@ -11,7 +11,7 @@ use crate::crew::Attribute;
 use crate::decide::Question;
 use crate::layers::{AbilityChange, Casting, Gained, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Alt, Defined, Face, Op, Zone};
+use crate::rules::{Alt, CardRules, Defined, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -103,13 +103,21 @@ impl Act for Alter {
 
 impl Game {
     /// A copy of its other spell waits in exile until it is cast or the permanent leaves.
+    ///
+    /// Java: `CardCloneStates.get` adds a face that is missing as another front, and `CardCopyService` asks for all
+    /// faces that the card itself has. So what mutated or became a copy of something else can still be prepared,
+    /// and what waits in exile then is a copy of its front. By the rules it has no other spell.
     pub(crate) fn prepare(&mut self, id: CardId, by: PlayerId) {
         let card = self.card(id);
-        if card.prepared.is_some() || card.original().face(Face::PreparedSpell).is_none() {
+        let has = |rules: &Arc<CardRules>| rules.face(Face::PreparedSpell).is_some();
+        let (real, own) = (has(card.original()), has(&card.whole));
+        if card.prepared.is_some() || !real && !own {
             return;
         }
         let copy = self.create(Arc::clone(self.card(id).original()), by, Zone::Exile, true);
-        self.show_face(copy, Face::PreparedSpell);
+        if real {
+            self.show_face(copy, Face::PreparedSpell);
+        }
         self.player_mut(by).exile.push(copy);
         self.card_mut(copy).prepared_by = Some(id);
         self.card_mut(id).prepared = Some(copy);

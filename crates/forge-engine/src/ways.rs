@@ -749,6 +749,7 @@ impl AltCast {
                     | Alt::Sneak
                     | Alt::Spectacle
                     | Alt::Surge
+                    | Alt::Warp
                     | Alt::WebSlinging
             )
     }

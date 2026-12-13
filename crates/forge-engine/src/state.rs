@@ -9,6 +9,7 @@ use forge_cards::types::TypeLine;
 
 use crate::damage::Hit;
 use crate::designations::Standing;
+use crate::effects::stickers::Stuck;
 use crate::events::{Batch, Table};
 use crate::lasting::Until;
 use crate::layers::Applied;
@@ -97,6 +98,7 @@ pub struct Card {
     pub changes: Vec<Applied>,
     /// Whether it is changed although it is not on the battlefield.
     pub altered: bool,
+    pub stickers: Vec<Stuck>,
     pub owner: PlayerId,
     /// Who controls it now.
     pub controller: PlayerId,
@@ -359,6 +361,7 @@ pub struct Snap {
     pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
     pub marks: Marks,
+    pub stickers: Vec<Stuck>,
 }
 
 /// What a creature does in combat.
@@ -412,6 +415,7 @@ impl Snap {
             intensity: rules.intensity,
             commander: false,
             marks: Marks::default(),
+            stickers: Vec::new(),
             remembered: Vec::new(),
             chosen: Chosen::default(),
             imprinted: Vec::new(),
@@ -461,6 +465,16 @@ pub struct Player {
     pub exile: Vec<CardId>,
     /// Commanders, and objects that are no cards.
     pub command: Vec<CardId>,
+    pub attraction_deck: Vec<CardId>,
+    pub contraption_deck: Vec<CardId>,
+    /// Of stickers.
+    pub sheets: Vec<CardId>,
+    /// The sprocket the CRANK! counter is on.
+    pub crank: i32,
+    pub junkyard: Vec<CardId>,
+    pub attractions_visited: i32,
+    /// Dice rolled this turn.
+    pub rolls: i32,
     pub commanders: Vec<CardId>,
     /// Combat damage from each commander.
     pub commander_damage: Vec<(CardId, i32)>,
@@ -507,6 +521,8 @@ pub struct Player {
     /// Protection from everything.
     pub untouchable: bool,
     pub kws: KwSet,
+    /// How many cards they start with, which is also how many they can keep unless something changes that.
+    pub hand_size: i32,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
     /// Lands the player can play each turn. `None` if any number.
@@ -521,16 +537,6 @@ impl Player {
         self.pool.iter().for_each(|m| out[m.kind] += 1);
         out
     }
-}
-
-/// A die that was rolled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Die {
-    /// What it showed, whatever the result is.
-    pub natural: i32,
-    pub sides: i32,
-    /// Which roll of the turn it was.
-    pub number: i32,
 }
 
 /// A card that moved together with others: where from, where to, before and after.
@@ -552,10 +558,11 @@ pub struct Cause {
     /// What the event is about, by the names Java has for it. See [`crate::watched`].
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
+    pub die: Option<crate::watched::Die>,
+    pub sticker: Option<crate::effects::stickers::StickerKind>,
     /// X of the spell or ability the event is about.
     pub x: Option<i32>,
     pub combat: bool,
-    pub die: Option<Die>,
     /// Java kept copies of the cards as they were, so later changes do not count.
     pub copies: bool,
     pub counter: Option<CounterKind>,
@@ -999,10 +1006,42 @@ impl Game {
         };
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
+            let (own, deck): (Vec<_>, Vec<_>) = deck.into_iter().partition(|rules| rules.own_deck().is_some());
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            let max_hand = Some(crate::layers::HAND_SIZE);
-            let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
-            game.players.push(Player { land_plays: Some(1), ..player });
+            let (mut attractions, mut contraptions, mut sheets) = (Vec::new(), Vec::new(), Vec::new());
+            for mut rules in own {
+                // which of its printings this is
+                if !rules.other_lights.is_empty() {
+                    let printing = game.rng.below(rules.other_lights.len());
+                    let lights = rules.other_lights[printing].clone();
+                    Arc::make_mut(&mut rules).lights = lights;
+                }
+                let deck = rules.own_deck().unwrap_or(Zone::AttractionDeck);
+                let list = match deck {
+                    Zone::ContraptionDeck => &mut contraptions,
+                    Zone::StickerSheets => &mut sheets,
+                    _ => &mut attractions,
+                };
+                list.push(game.create(rules, owner, deck, false));
+            }
+            game.rng.shuffle(&mut attractions);
+            game.rng.shuffle(&mut contraptions);
+            // CR 123.2c: three of them, at random
+            if sheets.len() > 3 {
+                game.rng.shuffle(&mut sheets);
+                sheets.drain(3..).for_each(|id| game.card_mut(id).zone = Zone::Nowhere);
+            }
+            let hand_size = crate::layers::HAND_SIZE;
+            let max_hand = Some(hand_size);
+            let player =
+                Player { name, life: 20, starting_life: 20, library, hand_size, max_hand, ..Player::default() };
+            game.players.push(Player {
+                land_plays: Some(1),
+                attraction_deck: attractions,
+                contraption_deck: contraptions,
+                sheets,
+                ..player
+            });
             game.annals.players.push(crate::annals::PlayerPast::default());
         }
         game
@@ -1019,6 +1058,7 @@ impl Game {
             rules,
             changes: Vec::new(),
             altered: false,
+            stickers: Vec::new(),
             owner,
             controller: owner,
             own_controller: owner,
@@ -1262,6 +1302,7 @@ impl Game {
             how: c.how,
             uses: c.uses.clone(),
             marks: c.marks.clone(),
+            stickers: c.stickers.clone(),
         })
     }
 
@@ -1283,6 +1324,10 @@ impl Game {
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
             Zone::Command => &mut self.player_mut(owner).command,
+            Zone::AttractionDeck => &mut self.player_mut(owner).attraction_deck,
+            Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
+            Zone::StickerSheets => &mut self.player_mut(owner).sheets,
+            Zone::Junkyard => &mut self.player_mut(owner).junkyard,
             Zone::Battlefield => &mut self.battlefield,
             Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
@@ -1296,6 +1341,10 @@ impl Game {
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
             Zone::Command => from(|p| &p.command),
+            Zone::AttractionDeck => from(|p| &p.attraction_deck),
+            Zone::ContraptionDeck => from(|p| &p.contraption_deck),
+            Zone::StickerSheets => from(|p| &p.sheets),
+            Zone::Junkyard => from(|p| &p.junkyard),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
@@ -1348,6 +1397,10 @@ impl Game {
             Zone::Graveyard,
             Zone::Exile,
             Zone::Command,
+            Zone::AttractionDeck,
+            Zone::ContraptionDeck,
+            Zone::StickerSheets,
+            Zone::Junkyard,
             Zone::Battlefield,
             Zone::PhasedOut,
             Zone::Stack,

@@ -284,7 +284,11 @@ impl Lower<'_> {
                 };
                 self.player_stat(who, body).ok_or_else(missing)?.map(Some)
             }
-            name if name.starts_with("TriggerObjects") => cards(of(&format!("Triggered{}", &name[14..]))?, body),
+            // the objects themselves, not what has become of them
+            name if name.starts_with("TriggerObjects") => {
+                let objects = format!("Triggered{}", &name[14..]);
+                cards(of(&format!("{objects}LKICopy")).or_else(|_| of(&objects))?, body)
+            }
             // Java: `SpellAbility.getSATargetingPlayer`, the nearest part that targets a player
             "TargetedPlayer" => self.player_stat(Defined::TargetedPlayers, body).ok_or_else(missing)?.map(Some),
             "TargetedController" => {
