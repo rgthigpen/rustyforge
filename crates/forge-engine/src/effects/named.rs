@@ -13,6 +13,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
+use crate::replace::Doing;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
 };
@@ -235,6 +236,7 @@ impl Game {
         let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
         let milled: Vec<_> =
             self.move_cards_with(io, &top, Zone::Graveyard, &how)?.iter().map(|o| self.snap(o.id)).collect();
+        self.milled_event(p, &milled);
         if !milled.is_empty() {
             self.deed_event(Deed::MillAll, p, milled.clone(), milled.len() as i32);
         }
@@ -351,6 +353,9 @@ impl Act for Become {
             Self::Time(night) => g.set_night(night.unwrap_or(g.night != Some(true))),
             Self::Learned(who) => {
                 for p in g.defined_players(who, ctx, steps) {
+                    if g.does(io, Target::Player(p), Doing::Learn, 1)?.is_none() {
+                        continue;
+                    }
                     let hand = g.player(p).hand.iter();
                     let lesson = |id: &&CardId| !g.is_controlled(p) && g.card(**id).rules.types.has_subtype("Lesson");
                     let all = g.player(p).sideboard.iter().filter(lesson).chain(hand);

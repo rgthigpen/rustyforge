@@ -7,7 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::expr::Expr;
 
 use crate::cost::{Bill, Of};
-use crate::lower::{Lower, Lowered, counter_kind, zone};
+use crate::lower::{Lower, Lowered, zone};
 use crate::rules::{Activated, Amount, Cmp, CounterKind, Defined, Filter, SaFilter, Zone};
 use crate::state::{CardId, Ctx, Game, MoveNote, Obj, PlayerId, Snap, Step, Target};
 
@@ -252,7 +252,7 @@ impl Lower<'_> {
             ("FinishedEndOfTurnsThisTurn", _) => Past::Ends,
             ("CountersRemovedThisTurn", _) => {
                 let (kind, from) = rest.split_once(' ').ok_or_else(missing)?;
-                Past::Removed { kind: counter_kind(kind)?, from: self.filter(from)? }
+                Past::Removed { kind: crate::lower::any_counter_kind(kind)?, from: self.filter(from)? }
             }
             ("CreaturesAttackedThisTurn", _) => Past::Attackers(self.filter(rest)?),
             ("YouCastThisGame", _) => Past::SpellsEver,

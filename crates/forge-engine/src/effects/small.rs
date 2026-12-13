@@ -77,13 +77,6 @@ struct Airbend {
     allow: Arc<Effect>,
 }
 
-/// Java: `TapAllEffect` with `RememberTapped$`.
-#[derive(Debug)]
-struct TapAndRemember {
-    whose: Option<Defined>,
-    filter: Filter,
-}
-
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let op: Arc<dyn Act> = match api {
         ApiType::Balance => Arc::new(Balance {
@@ -148,9 +141,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 )?,
             })
         }
-        ApiType::TapAll if r.flag("RememberTapped")? => {
-            Arc::new(TapAndRemember { whose: aim.whose()?, filter: l.filter_by_type(r.need("ValidCards")?)? })
-        }
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
@@ -160,7 +150,7 @@ impl Act for Balance {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
         let mut players = g.alive();
-        players.sort_by_key(|p| p.0);
+        players.sort_by_key(|p| g.place_of(*p));
         let fits = |g: &Game, p: PlayerId| -> Vec<CardId> {
             let cards = g.cards_of_player(p, self.zone).into_iter();
             cards.filter(|id| g.matches(&self.valid, &g.snap(*id), ctx)).collect()
@@ -391,19 +381,6 @@ impl Airbend {
             g.run_nested(io, &self.allow, ctx, steps)?;
             g.change_memory(ctx, |remembered, _| remembered.clone_from(&before));
         }
-        Ok(())
-    }
-}
-
-impl Act for TapAndRemember {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        g.forget_all(ctx);
-        let mut cards = g.find_of(Zone::Battlefield, &self.whose, &self.filter, ctx, steps);
-        // those that were tapped before as well
-        let all: Vec<_> = cards.iter().map(|id| Target::Card(g.obj(*id))).collect();
-        g.remember(ctx, all);
-        cards.retain(|id| g.tap_by(*id, Some(ctx.you)));
-        g.tapped_together(&cards);
         Ok(())
     }
 }

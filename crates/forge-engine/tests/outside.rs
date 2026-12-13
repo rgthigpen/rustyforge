@@ -182,7 +182,7 @@ fn an_effect_can_have_an_ability_about_what_it_remembers() {
 /// The card in exile gains an ability that makes copies of itself to cast.
 #[test]
 fn a_card_in_exile_can_gain_an_ability() {
-    let mut p = with(&["Mountain", "Mountain", "Mountain", "Mountain"]);
+    let mut p = with(&["Mountain"; 5]);
     let bolt = p.put(ME, Zone::Library, &["Lightning Bolt"])[0];
     let q = p.hand(ME, &["Q, Stacking the Deck", "Forest"])[0];
     p.moves(ME, &["cast Q, Stacking the Deck", "use Lightning Bolt", "then cast Lightning Bolt", "you"]);

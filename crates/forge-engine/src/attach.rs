@@ -84,6 +84,26 @@ impl Game {
             && (!is("Fortification") || h.rules.is(CoreType::Land) && !rules.is(CoreType::Land))
     }
 
+    /// Whether an Aura with this face could enchant a player. Java: `GameEntity.canBeAttached`.
+    pub(crate) fn can_enchant(&self, you: PlayerId, what: CardId, face: Option<Face>, p: PlayerId) -> bool {
+        let rules =
+            face.map_or_else(|| Arc::clone(&self.card(what).rules), |f| Arc::clone(&self.as_face(what, f).rules));
+        let fits = |f| self.player_matches(f, p, &Ctx { you, ..self.ctx(what) });
+        let creature = rules.is(CoreType::Creature);
+        !creature && !self.player(p).lost && !self.player(p).untouchable && rules.enchant.as_ref().is_some_and(fits)
+    }
+
+    /// Moves an Aura to a player. Java: `Card.attachToEntity`.
+    pub(crate) fn attach_to_player(&mut self, id: CardId, p: PlayerId) {
+        if !self.can_enchant(self.card(id).controller, id, None, p) || self.card(id).marks.enchants == Some(p) {
+            return;
+        }
+        self.unattach(id);
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.marks.enchants, card.timestamp) = (Some(p), time);
+    }
+
     /// This has just been attached to something by `you`, in whatever way. With reconfigure it is no creature
     /// until it comes off again. Java: `Card.attachToEntity`.
     pub(crate) fn reconfigured(&mut self, id: CardId, you: PlayerId) {
@@ -117,11 +137,7 @@ impl Game {
                 changed = true;
             }
             let c = self.card(id);
-            let enchants = |p: PlayerId| {
-                let fits = |f| self.player_matches(f, p, &self.ctx(id));
-                !self.player(p).lost && !self.player(p).untouchable && c.rules.enchant.as_ref().is_some_and(fits)
-            };
-            let cursed = c.marks.enchants.is_some_and(enchants);
+            let cursed = c.marks.enchants.is_some_and(|p| self.can_enchant(c.controller, id, None, p));
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {
                 fallen.push(id);
             }

@@ -17,10 +17,11 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nOx\nKraken\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\n[WalkerTypes]\nJace\nKaito\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nOx\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 14] = [
+const CARDS: [&str; 16] = [
+    include_str!("last.txt"),
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("blocking.txt"),
@@ -35,6 +36,7 @@ const CARDS: [&str; 14] = [
     include_str!("outside.txt"),
     include_str!("batch2.txt"),
     include_str!("seldom.txt"),
+    include_str!("pieces.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);
@@ -90,9 +92,11 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "g_x_x_fungus_dinosaur" => "Fungus Dinosaur Token",
             "c_a_treasure_sac" => "Treasure Token",
             "c_3_3_a_robot" => "Robot Token",
+            "c_a_map_sac_explore" => "Map Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
-            other => panic!("no test token {other}"),
+            // tokens in `pieces.txt` are named after their scripts
+            other => other,
         }))
     };
     Arc::new(lower(&card, &types, &token).unwrap_or_else(|m| panic!("{name}: {m:?}")))
@@ -113,7 +117,7 @@ const WAITS: [&str; 6] = ["respond", "main1", "declareattackers", "declareblocke
 
 fn is_move(text: &str) -> bool {
     // `then ...` waits for a question that is not asked right after a move
-    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
+    let verbs = ["cast ", "use ", "mana ", "play ", "attack ", "special ", "then "];
     text == NO_FIGHT || WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -131,7 +135,9 @@ fn describe(g: &Game, c: &Choice) -> String {
             }
         }
         Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
-        Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
+        Choice::Activate(id, _) => format!("use {}", g.name(*id)),
+        // with the place of the ability, as a land can have several
+        Choice::MakeMana(id, i) => format!("mana {i} {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => g.player(*p).name.clone(),
         Choice::Attack(id, Target::Player(THIRD)) => format!("attack {} at third", g.name(*id)),
@@ -166,6 +172,10 @@ impl Agent for Scripted {
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
         if self.2.is_some() { Then::AskAgain } else { Then::Change }
+    }
+
+    fn offer_mana(&self) -> bool {
+        self.1.borrow().front().is_some_and(|m| m.starts_with("mana "))
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {

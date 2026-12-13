@@ -9,6 +9,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::quirks::Quirk;
+use crate::replace::Doing;
 use crate::rules::{Amount, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -369,13 +370,21 @@ impl Act for Mill {
         }
         let mut milled = Vec::new();
         for p in players {
+            let mut n = n;
+            if self.to == Zone::Graveyard {
+                let Some(now) = g.does(io, Target::Player(p), Doing::Mill, n as i32)? else { continue };
+                n = usize::try_from(now).unwrap_or(0);
+            }
             let mut top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
             if self.to == Zone::Graveyard {
                 top = g.in_graveyard_order(io, &top);
             }
             g.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
-            milled.extend(g.move_cards_with(io, &top, self.to, &how)?);
+            let now = g.move_cards_with(io, &top, self.to, &how)?;
+            let cards: Vec<_> = now.iter().map(|o| g.snap(o.id)).collect();
+            g.milled_event(p, &cards);
+            milled.extend(now);
         }
         let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
         if let Some(first) = cards.first() {
@@ -410,6 +419,7 @@ impl Act for LookAtTop {
                 players.push(p);
             }
         }
+        let mut sizes = Vec::new();
         for p in players {
             let (more, sources) = if self.surveil { g.odd_sum(Quirk::SurveilsMore, p) } else { (0, 0) };
             let mut n = n;
@@ -418,6 +428,10 @@ impl Act for LookAtTop {
                     n += usize::try_from(more / sources).unwrap_or(0);
                 }
             }
+            let now = if self.surveil { Some(n as i32) } else { g.does(io, Target::Player(p), Doing::Scry, n as i32)? };
+            sizes.extend(now.filter(|n| *n > 0).map(|n| (p, usize::try_from(n).unwrap_or(0))));
+        }
+        for (p, n) in sizes {
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
             let question = if self.surveil { Question::Surveil } else { Question::ScryBottom };
             let away = g.ask_cards(io, p, question, source, choices(&top), 0, top.len())?;
@@ -469,6 +483,9 @@ impl Act for Explore {
         explorers.sort_by_key(|(p, _)| order.iter().position(|q| p == q));
         for (p, o) in explorers {
             for _ in 0..n {
+                if g.does(io, Target::Card(o), Doing::Explore, 1)?.is_none() {
+                    continue;
+                }
                 let top = g.player(p).library.first().copied();
                 let land = top.is_some_and(|id| g.card(id).rules.is(CoreType::Land));
                 if let Some(id) = top {

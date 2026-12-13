@@ -598,7 +598,7 @@ impl Blocks<'_> {
                 if g.block_cost(id, attacker).is_some() {
                     continue;
                 }
-                let more = g.blocker_limits(attacker).0.saturating_sub(1);
+                let more = g.blocker_limits_for(attacker, Some(self.p)).0.saturating_sub(1);
                 let mut helpers = 0;
                 for _ in 0..more {
                     let able = |o: &CardId| *o != id && g.can_block(*o, attacker);
@@ -627,7 +627,7 @@ impl Blocks<'_> {
                 }
                 let mut all = free.clone();
                 all.extend(a.blockers.iter().map(|b| b.id));
-                if g.blocker_limits(attacker).0 <= 1 || self.can_be_blocked_by(attacker, &all) {
+                if g.blocker_limits_for(attacker, Some(self.p)).0 <= 1 || self.can_be_blocked_by(attacker, &all) {
                     return Some(Refusal::MustBlock { blocker: id, attacker });
                 }
             }

@@ -33,14 +33,17 @@ enum Where {
     Defined(Defined),
     /// Anything that matches and can have it, with `true` except what it is on now.
     Choose(Zone, Filter, bool),
+    /// One of these players.
+    Player(Defined),
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::Attach {
         return Ok(None);
     }
-    if r.peek("SP").is_some() || r.peek("PlayerChoices").is_some() {
-        return Err("value Attach of a spell or to a player".to_owned());
+    // an Aura spell that moves itself
+    if r.peek("SP").is_some() && r.peek("Object").is_none() {
+        return Err("value Attach of a spell".to_owned());
     }
     let from = || zone(r.get("ChoiceZone").unwrap_or("Battlefield"));
     let choices = r.get("Choices").map(|f| l.filter(f)).transpose()?;
@@ -52,7 +55,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         None => aim.who("Self").map(Where::Defined),
     };
+    let players = r.get("PlayerChoices").map(|d| l.defined(d)).transpose()?;
     let (what, to) = match (object, choices) {
+        (Some(d), None) if let Some(players) = players => (What::Defined(d), Where::Player(players)),
         (Some(d), Some(f)) => {
             if aim.targets {
                 aim.mark();
@@ -145,6 +150,14 @@ impl Act for Attach {
         }
         let open = match &self.to {
             Where::Defined(d) => g.defined(d, ctx, steps),
+            Where::Player(d) => {
+                let mut open = g.defined(d, ctx, steps);
+                open.retain(|t| {
+                    let Target::Player(p) = t else { return false };
+                    what.iter().all(|o| g.can_enchant(g.card(o.id).controller, o.id, None, *p))
+                });
+                open
+            }
             Where::Choose(from, f, moving) => {
                 let mut open = found(g, *from, f);
                 open.retain(|t| {
@@ -156,7 +169,21 @@ impl Act for Attach {
             }
         };
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
-        let Some(&Target::Card(host)) = chosen.first() else { return Ok(()) };
+        let host = match chosen.first() {
+            Some(Target::Card(host)) => *host,
+            Some(Target::Player(host)) => {
+                if !self.optional || g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
+                    for o in what {
+                        g.attach_to_player(o.id, *host);
+                        if self.remember && g.card(o.id).marks.enchants == Some(*host) {
+                            g.remember(ctx, [Target::Card(o)]);
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
         for o in what {
             if self.optional && !g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
                 continue;
@@ -165,6 +192,7 @@ impl Act for Attach {
                 continue;
             }
             g.attach(o.id, host.id, ctx.you);
+            g.settle_attached(io)?;
             if self.remember && g.card(o.id).attached_to == Some(host.id) {
                 g.remember(ctx, [Target::Card(o)]);
             }

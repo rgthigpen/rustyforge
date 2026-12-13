@@ -96,7 +96,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             choice.push((name.to_owned(), Arc::new(AbilityChange { gain, ..AbilityChange::default() })));
         }
     }
-    let zones = r.get("PumpZone").unwrap_or("Battlefield").split(',').map(crate::lower::zone);
+    let zones = crate::lower::zones(r.get("PumpZone").unwrap_or("Battlefield"));
     let pump = Pump {
         on,
         power: size("NumAtt")?,
@@ -113,7 +113,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             r.get("CanBlockAmount").map(|n| l.amount(n)).transpose()?.map(Blocks::More)
         },
         duration: l.duration(r)?,
-        zones: zones.collect::<Lowered<_>>()?,
+        zones: zones?,
         remember: r.flag("RememberPumped")?,
         at_end: at_end::lower(r)?,
         optional: {

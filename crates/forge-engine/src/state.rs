@@ -269,6 +269,8 @@ pub struct Chosen {
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.
     pub numbers: Vec<i32>,
+    /// The direction: left, as turns usually go, or right.
+    pub left: Option<bool>,
     /// Whether odd was chosen, or even.
     pub odd: Option<bool>,
 }
@@ -755,10 +757,10 @@ pub struct PhasedOut {
     /// It phases in as this player's turn begins, or with what it is attached to.
     pub by: PlayerId,
     pub direct: bool,
+    /// Only an effect brings it back.
+    pub stays: bool,
     /// The permanents that entered after it.
     pub after: Vec<CardId>,
-    /// It does not come back by itself.
-    pub stays: bool,
 }
 
 /// A card that changed zones this turn.
@@ -770,11 +772,16 @@ pub struct MoveNote {
     pub to: Zone,
 }
 
+/// What happens once a card is back, and for whom.
+pub type Afterwards = (Arc<Effect>, Ctx);
+
 /// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
 #[derive(Clone, Debug)]
 pub struct UntilLeft {
     pub host: Obj,
     pub cards: Vec<(Obj, Zone)>,
+    /// What waits for a card to come back, for each of them.
+    pub then: Option<Afterwards>,
 }
 
 #[derive(Clone, Debug)]
@@ -840,8 +847,16 @@ pub struct Game {
     pub stack: Vec<StackItem>,
     /// What the spell that is leaving the stack can do instead of that.
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
+    /// What was attached to what since somebody could be asked about it.
+    pub just_attached: Vec<(Obj, Obj)>,
+    /// Whether turns go around to the right.
+    pub reversed: bool,
+    /// Who comes first in Java's list of players (`Game.ingamePlayers`).
+    pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// What is being paid for.
+    pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
     pub active: PlayerId,
     pub phase: Phase,
@@ -868,6 +883,8 @@ pub struct Game {
     pub lined_up: Vec<u64>,
     /// While something resolves or is paid for, triggers have to wait.
     pub frozen: bool,
+    /// What was drawn to pay for something, and the how many-th card of the turn that was.
+    pub drawn_to_pay: Vec<(Obj, i32)>,
     /// Uses this turn of triggers whose source is gone.
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
     /// The cards that are moving at the same time right now.
@@ -939,7 +956,7 @@ pub struct Game {
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
-    pub returning: Vec<(Obj, Zone)>,
+    pub returning: Vec<(Obj, Zone, Option<Afterwards>)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub annals: crate::annals::Annals,
@@ -962,7 +979,11 @@ impl Game {
             phased: Vec::new(),
             stack: Vec::new(),
             exits: Vec::new(),
+            just_attached: Vec::new(),
+            reversed: false,
+            first_seat: PlayerId(0),
             resolving_item: None,
+            paying_item: None,
             turn: 0,
             active: PlayerId(0),
             phase: Phase::Untap,
@@ -981,6 +1002,7 @@ impl Game {
             delayed: Vec::new(),
             lined_up: Vec::new(),
             frozen: false,
+            drawn_to_pay: Vec::new(),
             gone_uses: Vec::new(),
             open_batch: None,
             extra_turns: Vec::new(),
@@ -1216,8 +1238,17 @@ impl Game {
     /// Players still in the game, the active player first.
     pub fn alive(&self) -> Vec<PlayerId> {
         let n = self.players.len();
-        let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i) % n) as u8));
+        let step = if self.reversed { n - 1 } else { 1 };
+        let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i * step) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
+    }
+
+    /// The place of a player in the order in which Java goes through them (`Game.getPlayersInTurnOrder`). It does
+    /// not begin with whose turn it is.
+    pub(crate) fn place_of(&self, p: PlayerId) -> usize {
+        let n = self.players.len();
+        let seat = (usize::from(p.0) + n - usize::from(self.first_seat.0)) % n;
+        if self.reversed { n - 1 - seat } else { seat }
     }
 
     /// Who decides for a player.
@@ -1236,9 +1267,15 @@ impl Game {
     }
 
     pub fn next_player(&self, after: PlayerId) -> PlayerId {
+        self.next_to(after, !self.reversed)
+    }
+
+    /// The player next to one, to the left or to the right. Java: `Game.getNextPlayerAfter`.
+    pub(crate) fn next_to(&self, after: PlayerId, left: bool) -> PlayerId {
         let n = self.players.len();
+        let step = if left { 1 } else { n - 1 };
         (1..=n)
-            .map(|i| PlayerId(((usize::from(after.0) + i) % n) as u8))
+            .map(|i| PlayerId(((usize::from(after.0) + i * step) % n) as u8))
             .find(|p| !self.player(*p).lost)
             .unwrap_or(after)
     }

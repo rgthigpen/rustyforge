@@ -40,11 +40,12 @@ impl Format {
         Some(format)
     }
 
-    pub fn random_cards(self, pool: &Pool, rng: &mut JavaRandom) -> Cards {
+    /// `aim` is the place of the card in the focus that the deck is about.
+    pub fn random_cards(self, pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
         if self.commander {
             commander_deck(pool, rng)
         } else {
-            let main = random_deck(&pool.all, &pool.focus, &pool.basics, rng);
+            let main = random_deck(pool, aim, rng);
             Cards { commanders: Deck::new(), sideboard: sideboard(&main, &pool.all, rng), main }
         }
     }
@@ -115,6 +116,6 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
     let colors: Vec<_> = (0..5).filter(|c| allowed.0 & (1 << c) != 0).collect();
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
-    add_own_decks(&mut main, &pool.all, rng);
+    add_own_decks(&mut main, &pool.all, &pool.focus, rng);
     Cards { commanders, sideboard: sideboard(&main, &pool.all, rng), main }
 }

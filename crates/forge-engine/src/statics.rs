@@ -7,7 +7,7 @@ use forge_cards::{StaticMode, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::lower::{Lower, Lowered, Reader, any_zones};
 use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
@@ -34,6 +34,8 @@ pub enum Rule {
         whom: Option<Filter>,
         /// Not if this describes the defending player.
         unless: Option<Filter>,
+        /// Not if it is the next opponent in the chosen direction, or if no direction was chosen.
+        unless_nearest: bool,
     },
     CantBlock(Option<Filter>),
     /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
@@ -143,6 +145,8 @@ pub enum Rule {
     },
     CantPutCounter {
         card: Option<Filter>,
+        /// On these instead.
+        player: Option<Filter>,
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
@@ -328,6 +332,7 @@ impl Lower<'_> {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
                     unless: r.get("UnlessDefender").map(|p| self.defender_is(p)).transpose()?,
+                    unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
@@ -409,9 +414,10 @@ impl Lower<'_> {
                 }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantPutCounter => {
-                    // players do not get counters yet
-                    let kind = r.get("CounterType").map(counter_kind).transpose()?;
-                    vec![Rule::CantPutCounter { card: Some(self.filter(r.need("ValidCard")?)?), kind }]
+                    let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
+                    // Java does not look at that here
+                    r.get("AffectedZone");
+                    vec![Rule::CantPutCounter { card: filter("ValidCard")?, player: filter("ValidPlayer")?, kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
@@ -700,8 +706,13 @@ impl Game {
         // that is always about a player: whose planeswalker it is, or who protects the battle
         let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantAttack { card: c, whom, unless } => {
+            Rule::CantAttack { card: c, whom, unless, unless_nearest } => {
+                let next = || self.chosen(ctx).left.map(|left| Target::Player(self.next_to(card.controller, left)));
+                let battle =
+                    matches!(defender, Target::Card(o) if self.card(o.id).rules.is(forge_cards::CoreType::Battle));
+                let near = || battle || next().is_none_or(|next| player == Some(next));
                 self.fits(c, &card, ctx)
+                    && !(*unless_nearest && near())
                     && self.fits_target(whom, defender, ctx)
                     && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }
@@ -761,6 +772,12 @@ impl Game {
 
     /// How many creatures have to block an attacker if any does, and how many can.
     pub(crate) fn blocker_limits(&self, attacker: CardId) -> (usize, usize) {
+        let attack = self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == attacker);
+        self.blocker_limits_for(attacker, attack.and_then(|a| self.defending_player(a.defender)))
+    }
+
+    /// The same if this player is the one to block. Java: `getMinMaxBlocker`.
+    pub(crate) fn blocker_limits_for(&self, attacker: CardId, defender: Option<PlayerId>) -> (usize, usize) {
         let card = self.snap(attacker);
         let mut limits = (if card.now.kws.has(Kw::Menace) { 2 } else { 1 }, usize::MAX);
         let size = |n: i32| usize::try_from(n).unwrap_or(0);
@@ -770,9 +787,7 @@ impl Game {
                 if let Rule::MinMaxBlockers { card: c, everyone, min, max } = rule
                     && self.fits(c, &card, ctx)
                 {
-                    let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                    let attack = attacks.filter(|a| a.attacker.id == attacker).find(|_| *everyone);
-                    if let Some(p) = attack.and_then(|a| self.defending_player(a.defender)) {
+                    if let Some(p) = defender.filter(|_| *everyone) {
                         limits.0 = self.creatures_of(p);
                     }
                     min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
@@ -862,8 +877,17 @@ impl Game {
             return false;
         }
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPutCounter { card: c, kind: k } => {
+            Rule::CantPutCounter { card: c, player: None, kind: k } => {
                 k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_give_counter(&self, p: PlayerId, kind: &CounterKind) -> bool {
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantPutCounter { card: None, player, kind: k } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.fits_player(player, p, ctx)
             }
             _ => false,
         })

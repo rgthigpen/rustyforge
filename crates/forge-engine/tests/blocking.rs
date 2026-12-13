@@ -153,16 +153,17 @@ fn one_creature_can_have_to_block_everything() {
 /// Java: `attackerLureSatisfied`.
 #[test]
 fn some_have_to_be_blocked_by_a_certain_number() {
-    // "exactly one", but Java only asks whether somebody still has to block it
-    for (name, least, most) in [("Gorm the Great", 2, 3), ("Nacatl War-Pride", 1, 3)] {
+    // "exactly one", but Java only asks whether somebody who does not block still has to: with two blockers the third
+    // has to, and nobody is left to complain about three. Forge itself said so when asked
+    for (name, fine) in
+        [("Gorm the Great", [false, false, true, true]), ("Nacatl War-Pride", [false, true, false, true])]
+    {
         let (mut p, mine, theirs) = with(&[], &[name], &["Grizzly Bears", "Hill Giant", "Craw Wurm"]);
         p.run(0);
         fight(&mut p, &mine, YOU);
-        for n in 0..=3 {
-            let blocks: Vec<_> = theirs.iter().take(n).map(|id| (*id, mine[0])).collect();
-            let fine = (least..=most).contains(&n);
-            assert_eq!(p.game.refuses_blocks(YOU, &blocks).is_none(), fine, "{name} blocked by {n}");
-        }
+        let blocks = |n: usize| theirs.iter().take(n).map(|id| (*id, mine[0])).collect::<Vec<_>>();
+        let allowed = [0, 1, 2, 3].map(|n| p.game.refuses_blocks(YOU, &blocks(n)).is_none());
+        assert_eq!(allowed, fine, "{name}");
     }
 }
 

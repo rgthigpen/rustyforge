@@ -182,7 +182,7 @@ impl Lower<'_> {
 
     /// It enters with this many +1/+1 counters.
     fn enters_with_counters(self, n: Amount, text: &str) -> Lowered<Arc<Replacement>> {
-        let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, n)));
+        let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], n)));
         Ok(Arc::new(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text.to_owned())))
     }
 
@@ -224,6 +224,12 @@ impl Lower<'_> {
         for name in names("AddStaticAbility") {
             let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
             gain.statics.extend(self.static_ability(s)?.into_iter().map(Arc::new));
+        }
+        for name in names("AddReplacementEffect") {
+            let Some(SVar::Replacement(s)) = self.face.svars.get(name) else {
+                return Err(format!("replacement {name}"));
+            };
+            gain.replacements.push(Arc::new(self.replacement(s)?));
         }
         r.finish()?;
         let effect = simple(Op::Act(named::level_up(level, gain)));
