@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::continuous::fits_player;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{AbilityChange, Amount, Blocks, Defined, Duration, Filter, Gained, Kw, KwSet, MathOp, Op, Zone};
@@ -82,12 +83,22 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         zones: zones.collect::<Lowered<_>>()?,
         remember: r.flag("RememberPumped")?,
     };
+    // targets can be players, and so can what was damaged
+    let players = |f: &str| ["Player", "Opponent", "You", "Any"].iter().any(|p| f.split(['.', ',']).any(|w| w == *p));
+    let for_player = match &pump.on {
+        On::These(Defined::Targets) => r.get("ValidTgts").is_some_and(players),
+        On::These(d) => d.is_player(),
+        On::All(..) => false,
+    };
+    if for_player && (!fits_player(&pump.gain) || pump.hidden != KwSet::EMPTY || pump.switches > 0) {
+        return Err(format!("value {api} KW$ for a player"));
+    }
     if pump.duration == Duration::Perpetual
         && (pump.hidden != KwSet::EMPTY || pump.switches > 0 || pump.blocks.is_some())
     {
         return Err(format!("value {api} Duration$ Perpetual without a keyword or number"));
     }
-    Ok(Some(pump.simplest()))
+    Ok(Some(if for_player { Op::Act(Arc::new(pump)) } else { pump.simplest() }))
 }
 
 impl Pump {
@@ -117,6 +128,10 @@ impl Act for Pump {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
         let time = g.tick();
         let affected = self.on.cards(&self.zones, g, ctx, steps);
+        if let On::These(what) = &self.on {
+            let players = g.defined_players(what, ctx, steps);
+            g.alter_players(players, &self.gain, until.clone());
+        }
         let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
         let size = |s: &Size, own: i32| match s {
             Size::By(n) => g.amount(n, ctx, steps),

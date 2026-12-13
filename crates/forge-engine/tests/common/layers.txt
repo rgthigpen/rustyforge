@@ -198,3 +198,11 @@ Types:Creature Human Soldier
 PT:3/1
 K:Ward:2
 Oracle:Ward {2} (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {2}.)
+
+Name:Gilded Light
+ManaCost:1 W
+Types:Instant
+A:SP$ Pump | Defined$ You | KW$ Shroud | SpellDescription$ You gain shroud until end of turn. (You can't be the target of spells or abilities.)
+K:Cycling:2
+AI:RemoveDeck:All
+Oracle:You gain shroud until end of turn. (You can't be the target of spells or abilities.)\nCycling {2} ({2}, Discard this card: Draw a card.)

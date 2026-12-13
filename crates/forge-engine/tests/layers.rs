@@ -306,3 +306,15 @@ fn ward_counters_what_is_not_paid_for() {
         assert!(p.log().contains("triggers: Ward"), "{}", p.log());
     }
 }
+
+#[test]
+fn a_player_with_shroud_is_no_target() {
+    let mut p = with_lands();
+    p.hand(ME, &["Gilded Light"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Gilded Light"]);
+    // it cannot be aimed at me
+    p.moves(YOU, &["main2", "cast Shock", "me", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 18), "{}", p.log());
+}

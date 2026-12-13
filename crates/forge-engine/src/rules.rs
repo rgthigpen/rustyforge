@@ -294,6 +294,23 @@ pub enum Defined {
     OwnerOf(Box<Defined>),
 }
 
+impl Defined {
+    /// Whether this can only ever be players.
+    pub fn is_player(&self) -> bool {
+        match self {
+            Self::You
+            | Self::Opponents
+            | Self::Players
+            | Self::TriggerPlayer
+            | Self::DefendingPlayer
+            | Self::ControllerOf(_)
+            | Self::OwnerOf(_) => true,
+            Self::Now(d) => d.is_player(),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Condition {
     pub value: Amount,

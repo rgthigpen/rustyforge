@@ -240,6 +240,8 @@ pub enum Until {
 #[derive(Clone, Debug)]
 pub struct Lasting {
     pub affected: Vec<Obj>,
+    /// Players can have some keywords too.
+    pub players: Vec<PlayerId>,
     pub time: u64,
     pub what: Vec<What>,
     /// Whatever happens first ends it. Without any it stays.
@@ -533,6 +535,16 @@ impl Game {
                 }
             }
         }
+        for p in &mut self.players {
+            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
+        }
+        for l in &lasting {
+            for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
+                if let What::Abilities(change) = what {
+                    self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
+                }
+            }
+        }
         self.lasting = lasting;
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
@@ -542,9 +554,6 @@ impl Game {
                 c.altered = !c.changes.is_empty();
                 c.apply_changes();
             }
-        }
-        for p in &mut self.players {
-            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
         }
     }
 
@@ -928,7 +937,15 @@ impl Game {
 
     pub(crate) fn alter_at(&mut self, time: u64, affected: Vec<Obj>, what: Vec<What>, until: Vec<Until>) {
         if !affected.is_empty() && !what.is_empty() {
-            self.lasting.push(Lasting { affected, time, what, until });
+            self.lasting.push(Lasting { affected, players: Vec::new(), time, what, until });
+        }
+    }
+
+    /// Gives players keywords.
+    pub(crate) fn alter_players(&mut self, players: Vec<PlayerId>, gain: &Arc<AbilityChange>, until: Vec<Until>) {
+        if !players.is_empty() {
+            let (time, what) = (self.tick(), vec![What::Abilities(Arc::clone(gain))]);
+            self.lasting.push(Lasting { affected: Vec::new(), players, time, what, until });
         }
     }
 
@@ -1016,7 +1033,9 @@ impl Game {
             Until::Unattached(o, to) => self.card(o.id).attached_to != Some(*to),
             _ => false,
         };
-        let goes = |l: &Lasting| l.until.iter().any(stale) || !l.affected.iter().any(|o| l.is_about(self, *o));
+        let goes = |l: &Lasting| {
+            l.until.iter().any(stale) || l.players.is_empty() && !l.affected.iter().any(|o| l.is_about(self, *o))
+        };
         let (over, kept) = lasting.into_iter().partition(goes);
         self.lasting = kept;
         self.forget_copies(over);

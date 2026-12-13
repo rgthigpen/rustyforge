@@ -316,6 +316,12 @@ impl Gained {
     }
 }
 
+/// Whether these are all keywords that mean something for a player.
+pub(crate) fn fits_player(a: &AbilityChange) -> bool {
+    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
+    a.gain.kws.without(known) == KwSet::EMPTY && *a == AbilityChange::keywords(a.gain.kws)
+}
+
 /// Players can only have some of what cards can, and the other way round.
 fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
     let is_player = |a: &Alternative| matches!(a.base, Base::Player | Base::You | Base::Opponent);
@@ -327,12 +333,8 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         let for_player = m.max_hand.is_some() || m.land_plays.is_some();
         return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
-    if let Some(a) = &m.abilities {
-        let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
-        let gain = Gained { kws: a.gain.kws, ..Gained::default() };
-        if a.gain.kws.without(known) != KwSet::EMPTY || **a != (AbilityChange { gain, ..AbilityChange::default() }) {
-            return Err("granted keyword to a player".to_owned());
-        }
+    if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
+        return Err("granted keyword to a player".to_owned());
     }
     let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, ..m.clone() };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
