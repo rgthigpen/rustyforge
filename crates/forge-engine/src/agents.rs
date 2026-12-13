@@ -219,7 +219,11 @@ impl Agent for Simple {
             }
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
-            Question::Block(id) => block(g, d, *id),
+            Question::Block(id) => {
+                let answer = block(g, d, *id);
+                // some creatures have to block
+                if answer.is_empty() && d.min > 0 { vec![0] } else { answer }
+            }
             Question::Kick
             | Question::Gift
             | Question::PayAttack(_)
