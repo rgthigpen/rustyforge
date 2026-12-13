@@ -833,6 +833,8 @@ pub enum Defined {
     RememberedLki,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
+    /// The creatures that convoked the source.
+    Convoked,
     /// Cards the source has imprinted.
     Imprinted,
     /// Cards exiled with the source.
@@ -2245,6 +2247,8 @@ pub enum Enters {
     Amplify(i32),
     /// With as many lore counters as its controller likes, up to its last chapter.
     ReadAhead,
+    /// With fewer loyalty counters for the life that was paid for its mana.
+    Compleated,
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.

@@ -1453,6 +1453,7 @@ impl<'a> Lower<'a> {
             "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
             "ImprintedLKI" => Defined::ImprintedLki,
             "CardController" => controller(Defined::Source),
+            "Convoked" => Defined::Convoked,
             "CardOwner" => owner(Defined::Source),
             "CorrectedSelf" => now(Defined::Source),
             "ThisTargetedCard" if targets => Defined::Targets,

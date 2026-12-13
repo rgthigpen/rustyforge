@@ -413,3 +413,37 @@ fn players_are_compared_by_what_they_control() {
         assert_eq!((p.life(ME), p.life(YOU)), (20, life), "{}", p.log());
     }
 }
+
+/// CR 702.150.
+#[test]
+fn compleated_walkers_enter_with_less_loyalty_for_life_paid() {
+    for (lands, loyalty, life) in [(&["Swamp", "Swamp"][..], 5, 20), (&["Plains"][..], 3, 18)] {
+        let mut p = Position::new();
+        p.field(ME, lands);
+        let walker = p.hand(ME, &["Fading Walker"])[0];
+        p.moves(ME, &["cast Fading Walker"]);
+        p.run(1);
+        assert_eq!((p.game.snap(walker).counters(&CounterKind::Loyalty), p.life(ME)), (loyalty, life), "{}", p.log());
+    }
+}
+
+#[test]
+fn what_was_devoured_can_be_counted() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Iron Bear", "Craw Wurm"]);
+    p.hand(ME, &["Hungry Wurm"]);
+    p.moves(ME, &["cast Hungry Wurm", "Grizzly Bears", "Iron Bear", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+}
+
+#[test]
+fn creatures_that_convoked_a_spell_are_known() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears", "Grizzly Bears", "Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Choir of Helpers"]);
+    p.moves(ME, &["cast Choir of Helpers"]);
+    p.run(1);
+    let grown = bears.iter().filter(|id| p.game.snap(**id).counters(&CounterKind::P1P1) == 1).count();
+    assert_eq!(grown, 4, "{}", p.log());
+}

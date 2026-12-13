@@ -147,6 +147,8 @@ pub enum Flag {
     Valiant,
     /// Every attacker attacks on its own.
     Won,
+    /// Cumulative upkeep.
+    Paid,
 }
 
 /// What a trigger asks of an event.
@@ -209,6 +211,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
         T::LosesGame | T::TurnBegin => &[Key::Player],
+        T::PayCumulativeUpkeep => &[Key::Card],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
@@ -366,6 +369,12 @@ impl Lower<'_> {
                 // `Lower::rooms` has the number of the room there
                 let room = r.need("ValidRoom")?;
                 tests.push(Test::Amount(Cmp::Eq, room.parse().map_err(|_| r.bad("ValidRoom", room))?));
+            }
+            T::PayCumulativeUpkeep => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                if let Some(paid) = r.get("Paid") {
+                    tests.push(Test::Flag(Flag::Paid, paid == "True"));
+                }
             }
             T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin => {
                 any(&mut tests, "ValidPlayer", Key::Player)?

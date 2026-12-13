@@ -38,6 +38,8 @@ pub struct Marks {
     pub room: Option<usize>,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
+    /// What was sacrificed for it as it entered.
+    pub devoured: Vec<Obj>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }
@@ -55,6 +57,10 @@ impl Lower<'_> {
         let trigger = match keyword {
             Keyword::Riot => {
                 rules.enters.push(Enters::Riot);
+                return Ok(true);
+            }
+            Keyword::Compleated => {
+                rules.enters.push(Enters::Compleated);
                 return Ok(true);
             }
             // `Lower::face` knows how many chapters there are

@@ -500,6 +500,7 @@ impl Game {
                     }
                     counters(CounterKind::P1P1, shown.len() as i32 * n);
                 }
+                Enters::Compleated => counters(CounterKind::Loyalty, -self.card(id).compleated),
                 Enters::ReadAhead => {
                     let chapters = (1..=rules.chapters).collect();
                     let n = self.choose_number(io, you, id, chapters)?;
@@ -507,6 +508,7 @@ impl Game {
                 }
                 Enters::Devour(filter, n) => {
                     let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
+                    marks.devoured.extend(gone.iter().map(|s| s.obj));
                     counters(CounterKind::P1P1, gone.len() as i32 * n);
                 }
             }

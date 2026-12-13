@@ -459,6 +459,9 @@ impl Game {
             let Some(mana) = self.spend(bill, &spend) else { return Ok(false) };
             receipt.mana = mana;
         }
+        if bill.is_spell() {
+            self.card_mut(bill.source()).compleated += 2 * life;
+        }
         for _ in 0..life {
             self.lose_life(io, p, 2)?;
         }
@@ -484,6 +487,11 @@ impl Game {
             } else if self.tap(*id) {
                 tapped.push(*id);
             }
+        }
+        let convoking = |id: &CardId| self.card(*id).rules.is(CoreType::Creature);
+        let helped: Vec<_> = tapped.iter().copied().filter(convoking).map(|id| self.obj(id)).collect();
+        if self.card(source).rules.pays_with.convoke {
+            self.card_mut(source).convoked.extend(helped);
         }
         self.tapped_together(&tapped);
         Ok(())

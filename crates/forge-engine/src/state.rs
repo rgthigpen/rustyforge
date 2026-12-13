@@ -176,6 +176,9 @@ pub struct Card {
     pub chosen: Chosen,
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
+    /// Creatures tapped to cast it, and how much life was paid for Phyrexian mana in its cost.
+    pub convoked: Vec<Obj>,
+    pub compleated: i32,
     pub attacks_this_turn: u32,
     /// Players in whose last turn it attacked.
     pub attacked_last_turn_of: Vec<PlayerId>,
@@ -959,6 +962,8 @@ impl Game {
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
+            convoked: Vec::new(),
+            compleated: 0,
             attacked_last_turn_of: Vec::new(),
             taps_this_turn: 0,
             monstrous: false,

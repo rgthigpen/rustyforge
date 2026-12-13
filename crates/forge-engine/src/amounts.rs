@@ -56,6 +56,8 @@ pub enum Group {
     Cast(Filter),
     /// Creatures that you attacked with this turn, as often as they did.
     Attacked(Filter),
+    /// What the source has devoured.
+    Devoured(Filter),
     /// Permanents that were there when the source was cast, or those that are there if there were none.
     WhenCast(Filter),
     /// Cards that left a zone this turn.
@@ -151,6 +153,9 @@ impl Lower<'_> {
                 }
                 if let Some(filter) = what.strip_prefix("CreaturesAttackedThisTurn ") {
                     return cards(Group::Attacked(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix("Devoured ") {
+                    return cards(Group::Devoured(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix(LAST_STATE) {
                     return cards(Group::WhenCast(self.filter(filter)?), measure);
@@ -489,6 +494,10 @@ impl Game {
             Group::Attacked(f) => {
                 let own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == ctx.you);
                 own.map(|(s, _)| s).filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
+            Group::Devoured(f) => {
+                let gone = self.card(ctx.source.obj.id).marks.devoured.iter();
+                gone.filter_map(|o| self.known(*o)).filter(|s| self.matches(f, s, ctx)).collect()
             }
             Group::WhenCast(f) => {
                 let source = ctx.source.obj;

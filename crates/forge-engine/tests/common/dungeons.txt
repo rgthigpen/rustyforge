@@ -239,3 +239,27 @@ Name:Land Envy
 ManaCost:1
 Types:Sorcery
 A:SP$ LoseLife | Defined$ Player.withMoreCreaturesThanYou | LifeAmount$ 3 | SpellDescription$ Each player who controls more creatures than you loses 3 life.
+
+Name:Fading Walker
+ManaCost:1 BP
+Types:Legendary Planeswalker Jace
+Loyalty:5
+K:Compleated
+A:AB$ GainLife | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Hungry Wurm
+ManaCost:1
+Types:Creature Wurm
+PT:1/1
+K:Devour:1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you gain 1 life for each Bear it devoured.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Devoured Card.Bear
+
+Name:Choir of Helpers
+ManaCost:8 W
+Types:Creature Giant
+PT:1/1
+K:Convoke
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPut | TriggerDescription$ When CARDNAME enters, put a +1/+1 counter on each creature that convoked it.
+SVar:TrigPut:DB$ PutCounter | Defined$ Convoked | CounterType$ P1P1 | CounterNum$ 1

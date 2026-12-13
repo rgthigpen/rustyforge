@@ -981,6 +981,7 @@ impl Game {
                 self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
+            Defined::Convoked => self.card(ctx.source.obj.id).convoked.iter().copied().map(Target::Card).collect(),
             Defined::ImprintedLki => self.imprinted(ctx).into_iter().map(|t| self.follow(t)).collect(),
             Defined::Imprinted => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
