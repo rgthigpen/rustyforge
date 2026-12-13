@@ -4559,3 +4559,103 @@ fn a_yawgmoths_testament_finds_what_is_conjured() {
     assert_eq!(library.len(), before + 2, "{}", p.log());
     assert_eq!(p.game.name(library[before + 1]), "Think Twice", "{}", p.log());
 }
+
+#[test]
+fn a_nicol_bolas_makes_a_player_sacrifice_seven() {
+    let mut p = Position::new();
+    let bolas = p.field(ME, &["Nicol Bolas, Planeswalker"])[0];
+    p.game.card_mut(bolas).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
+    let scouts = p.field(YOU, &["Gladecover Scout"; 9]);
+    p.hand(YOU, &["Shock", "Murder"]);
+    p.moves(ME, &["use Nicol Bolas, Planeswalker #2", "you"]);
+    p.run(1);
+    let left = scouts.iter().filter(|id| p.zone(**id) == Zone::Battlefield).count();
+    assert_eq!((p.life(YOU), p.game.player(YOU).hand.len(), left), (13, 0, 2), "{}", p.log());
+}
+
+#[test]
+fn a_guile_charges_up_and_lets_go() {
+    let mut p = with_lands();
+    let guile = p.hand(ME, &["Guile, Sonic Soldier"])[0];
+    p.moves(ME, &["cast Guile, Sonic Soldier"]);
+    p.run(1);
+    let charges = |p: &Position| p.game.card(guile).counters.iter().map(|(_, n)| n).sum::<i32>();
+    assert_eq!((charges(&p), p.life(YOU)), (1, 20), "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["attack Guile, Sonic Soldier", "remove", "you"]);
+    p.run(1);
+    assert_eq!((charges(&p), p.life(YOU)), (0, 12), "{}", p.log());
+}
+
+#[test]
+fn a_garth_casts_a_copy_of_each_card_once() {
+    let mut p = with_lands();
+    p.field(ME, &["Garth One-Eye"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use Garth One-Eye", "Terror", "cast Terror", "Craw Wurm"]);
+    p.run(2);
+    assert!(p.log().contains("Craw Wurm is destroyed"), "{}", p.log());
+    p.moves(ME, &["use Garth One-Eye", "Shivan Dragon", "cast Shivan Dragon"]);
+    p.run(1);
+    let dragon = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Shivan Dragon");
+    assert!(dragon.is_some_and(|id| p.game.card(*id).token), "{}", p.log());
+}
+
+#[test]
+fn an_illuna_that_mutated_finds_a_permanent() {
+    for (place, answer) in [("Battlefield", "then yes"), ("Hand", "then no")] {
+        let mut p = with_lands();
+        p.field(ME, &["Craw Wurm"]);
+        p.hand(ME, &["Illuna, Apex of Wishes"]);
+        let cards = p.put(ME, Zone::Library, &["Forest", "Shock", "Grizzly Bears"]);
+        p.game.player_mut(ME).library.rotate_right(3);
+        p.moves(ME, &["cast Illuna, Apex of Wishes with Mutate", "Illuna, Apex of Wishes", answer]);
+        p.run(1);
+        let zones: Vec<_> = cards.iter().map(|id| format!("{:?}", p.zone(*id))).collect();
+        assert_eq!(zones, ["Exile", "Exile", place], "{}", p.log());
+    }
+}
+
+#[test]
+fn a_mr_house_rolls_a_die_for_each_treasure() {
+    let mut p = Position::new();
+    p.field(ME, &["Mr. House, President and CEO"]);
+    p.field(ME, &["Treasure Token"; 4]);
+    p.moves(ME, &["use Mr. House, President and CEO"]);
+    p.run(1);
+    let rolls = p.log().lines().find_map(|l| Some(l.strip_prefix("me rolls ")?.split(',').count()));
+    assert_eq!(rolls, Some(5), "{}", p.log());
+}
+
+#[test]
+fn a_kros_shields_and_taps_and_goads() {
+    let mut p = with_lands();
+    let kros = p.field(ME, &["Kros, Defense Contractor"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.run(1);
+    let card = p.game.card(wurm);
+    assert!(card.tapped && card.counters.len() == 1, "{}", p.log());
+    assert_eq!(p.zone(kros), Zone::Battlefield);
+}
+
+#[test]
+fn an_ever_changing_dane_becomes_what_was_sacrificed() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["The Ever-Changing 'Dane", "Craw Wurm"]);
+    p.moves(ME, &["use The Ever-Changing 'Dane"]);
+    p.run(1);
+    let dane = p.game.card(ids[0]);
+    assert_eq!((dane.rules.name.as_str(), dane.now.power), ("Craw Wurm", 6), "{}", p.log());
+    assert_eq!(p.zone(ids[1]), Zone::Graveyard);
+    assert_eq!(dane.rules.activated.len(), 1);
+}
+
+#[test]
+fn a_vexyr_makes_a_golem_for_seeking() {
+    let mut p = with_lands();
+    p.field(ME, &["Vexyr, Ich-Tekik's Heir"]);
+    p.hand(ME, &["Lukamina, Moon Druid"]);
+    p.moves(ME, &["cast Lukamina, Moon Druid"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count(), 1, "{}", p.log());
+}
