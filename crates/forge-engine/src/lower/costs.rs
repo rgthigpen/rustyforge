@@ -168,8 +168,9 @@ impl Lower<'_> {
             ScriptAmount::Fixed(n) => Ok(Amount::Fixed(n)),
             // Java writes the number into the cost of whatever is played
             ScriptAmount::Named(name) if name == "ConvertedManaCost" => {
-                Ok(Amount::Count(Box::new(Count::PlayedManaValue)))
+                Ok(Amount::Count(Box::new(Count::SpellManaValue)))
             }
+            ScriptAmount::Named(name) if name == "WholeManaCost" => Ok(Amount::Count(Box::new(Count::PlayedManaValue))),
             ScriptAmount::Named(name) => self.amount(&name).map_err(|e| format!("cost {} of {e}", part.kind.token())),
         };
         // what it is paid with is the second argument, except where there is another number before it

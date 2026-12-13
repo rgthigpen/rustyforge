@@ -445,7 +445,8 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
     }
     Ok(Static::MayPlay(Box::new(MayPlay {
         affected: l.filter(r.get("ValidCard").unwrap_or("Card"))?,
-        zones: vec![Zone::Hand],
+        // wherever something else lets it be cast from
+        zones: vec![Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Library, Zone::Command],
         active: Some(Zone::Battlefield),
         who,
         untimely: false,
