@@ -961,6 +961,7 @@ impl<'a> Lower<'a> {
                     unique: false,
                     divide: None,
                     whose: None,
+                    chooser: None,
                     targeting: None,
                     together: Vec::new(),
                 })
@@ -985,6 +986,11 @@ impl<'a> Lower<'a> {
                     None => None,
                     // of the part before, which is the last one with targets when these are chosen
                     Some("ParentTarget") => Some(Defined::Targets),
+                    Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
+                    Some(d) => Some(self.defined(d)?),
+                },
+                chooser: match r.get("TargetingPlayer") {
+                    None => None,
                     Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
                     Some(d) => Some(self.defined(d)?),
                 },
@@ -1741,6 +1747,7 @@ impl<'a> Lower<'a> {
                     unique: false,
                     divide: None,
                     whose: None,
+                    chooser: None,
                     targeting: None,
                     together: Vec::new(),
                 };
@@ -1846,6 +1853,7 @@ impl CardRules {
                 unique: false,
                 divide: None,
                 whose: None,
+                chooser: None,
                 targeting: None,
                 together: Vec::new(),
             };

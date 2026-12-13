@@ -400,6 +400,8 @@ pub struct TargetSpec {
     pub divide: Option<Amount>,
     /// Cards only count if one of these controls them.
     pub whose: Option<Defined>,
+    /// Who chooses them, if that is not whoever the spell or ability belongs to.
+    pub chooser: Option<Defined>,
     /// A spell only counts if it targets something like this.
     pub targeting: Option<Filter>,
     /// What the targets have to have in common, or must not.

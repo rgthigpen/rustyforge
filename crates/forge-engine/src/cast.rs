@@ -435,6 +435,16 @@ impl Game {
         ctx: &Ctx,
         steps: &[Step],
     ) -> Result<Option<Aimed>, Stop> {
+        let p = match &spec.chooser {
+            None => p,
+            Some(d) => {
+                let open: Vec<_> = self.defined_players(d, ctx, steps).into_iter().map(Target::Player).collect();
+                match self.choose_objects(io, p, ctx.source.obj.id, &open, (1, 1))?.first() {
+                    Some(Target::Player(p)) => *p,
+                    _ => return Ok(None),
+                }
+            }
+        };
         let legal = self.legal_targets(spec, ctx, steps);
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let most = self.largest_together(spec, &legal);
