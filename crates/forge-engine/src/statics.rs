@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
-use forge_cards::mana::ManaCost;
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
@@ -410,9 +409,7 @@ impl Lower<'_> {
                     if r.get("ValidSA") != Some("Spell") {
                         return Err("static OptionalCost for other cards".to_owned());
                     }
-                    let mut cost = self.extra(r.need("Cost")?)?;
-                    let pip = ManaCost::parse(r.need("ReduceColor")?).map_err(|e| r.bad("ReduceColor", &e))?;
-                    cost.less.push((Amount::Fixed(1), Some(pip)));
+                    let cost = self.extra(r.need("Cost")?)?;
                     vec![Rule::OffersExtra {
                         card: filter("ValidCard")?,
                         player: filter("Activator")?,

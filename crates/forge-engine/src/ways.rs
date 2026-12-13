@@ -269,7 +269,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             }
             let back = simple(Op::Act(Arc::new(crate::effects::set_state::Craft)));
             let craft = activated(cost.with(Pay::exile_source(Zone::Battlefield), 1), back, "Craft".to_owned());
-            rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..craft }));
+            let cost_text = format!("Exile<1/CARDNAME> {}", k.details);
+            rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..craft }));
             return Ok(true);
         }
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),

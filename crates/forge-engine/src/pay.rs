@@ -179,17 +179,21 @@ impl Game {
     }
 
     /// The permanent that gives an ability to a card, such as an Equipment. Java: `getOriginalHost`.
-    pub(crate) fn giver(&self, to: CardId, gives: impl Fn(&Gained) -> bool) -> Option<Obj> {
+    /// `before` is how often the card has the same ability before this one: several can give it, and then
+    /// each gives its own.
+    pub(crate) fn giver(&self, to: CardId, before: usize, gives: impl Fn(&Gained) -> bool) -> Option<Obj> {
         let has = |id: &CardId| {
             self.card(*id).rules.statics.iter().any(|s| match &**s {
                 Static::Continuous { modifiers, .. } => modifiers.abilities.as_ref().is_some_and(|a| gives(&a.gain)),
                 _ => false,
             })
         };
-        // several can give the same ability, and then each gives its own
-        let on_it = |id: &CardId| self.card(*id).attached_to == Some(to);
-        let all = || self.battlefield.iter().copied().filter(has);
-        all().find(on_it).or_else(|| all().next()).map(|id| self.obj(id))
+        let mut all: Vec<_> = self.battlefield.iter().copied().filter(has).collect();
+        if all.iter().any(|id| self.card(*id).attached_to == Some(to)) {
+            all.retain(|id| self.card(*id).attached_to == Some(to));
+        }
+        all.sort_by_key(|id| self.card(*id).timestamp);
+        all.get(before).or(all.first()).map(|id| self.obj(*id))
     }
 
     /// The same for what a cost is about.
@@ -200,7 +204,7 @@ impl Game {
         }
         let Of::Ability(a) = bill.of else { return None };
         let gives = |gain: &Gained| gain.activated.iter().any(|g| std::ptr::eq(&raw const **g, a));
-        self.giver(bill.source(), gives).and_then(current)
+        self.giver(bill.source(), 0, gives).and_then(current)
     }
 
     /// The cards a part of a cost can be paid with.

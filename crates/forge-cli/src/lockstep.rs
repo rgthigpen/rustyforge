@@ -19,7 +19,8 @@ use forge_engine::decide::Paying;
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Cmp, Count, CounterKind, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Way, What, Zone,
+    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Trigger,
+    Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wanted};
@@ -248,11 +249,26 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
         } else if (self.at..start).any(|i| self.free_of_extra(g, i)) {
             self.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
+        } else if (self.at..start).any(|i| self.lost_target(g, i)) {
+            self.fail(format!("{AI_ODDITY}it cast a spell with a target that the spell cannot have"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Whether this spell was cast with a target that is only legal as long as the card is not on the stack
+    /// yet. `ComputerUtil.handlePlayingSpellAbility` moves it there with the targets that it has.
+    fn lost_target(&self, g: &Game, i: usize) -> bool {
+        let r = &self.records[i];
+        if r.kind() != "stack" || r.get(1) != "spell" {
+            return false;
+        }
+        let (Some(id), Some(p)) = (self.ids.get(&r.id(2)).copied(), player(r.get(3))) else { return false };
+        let target = self.target(r.get(6)).filter(|_| g.card(id).zone != Zone::Stack);
+        let now = |t| if let Target::Card(o) = t { Target::Card(g.snap(o.id).obj) } else { t };
+        target.map(now).is_some_and(|t| g.could_target(p, id, t) && !g.could_target_on_stack(p, id, t))
     }
 
     /// `PlayerControllerAi.playSaFromPlayEffect` casts a spell that costs one of several things in addition
@@ -2088,7 +2104,9 @@ impl Follower {
         let mut picked = Vec::new();
         for i in self.at..self.until {
             let r = &self.records[i];
-            if r.used || r.kind() != "move" || picked.len() == d.max {
+            // the same card can have moved right before that
+            let other = d.question == Question::KeepLegend && r.get(3) != "Graveyard";
+            if r.used || other || r.kind() != "move" || picked.len() == d.max {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {
@@ -2441,6 +2459,9 @@ impl Agent for Seat {
     /// Forge's AI drops triggers it sees no use for.
     fn leaves_out(&mut self, g: &Game, card: CardId, text: &str) -> bool {
         let mut f = self.0.borrow_mut();
+        if f.problem.is_some() {
+            return false;
+        }
         f.match_new_tokens(g);
         let Some(source) = f.java(card) else { return false };
         let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source;
@@ -2453,6 +2474,12 @@ impl Agent for Seat {
         if waiting > window().filter(|r| goes_on(r) && this(r.get(7))).count() {
             let left = f.find("pending", |r| waits(r) && this(r.get(3)));
             left.into_iter().for_each(|i| f.records[i].used = true);
+            let is_state = |t: &std::sync::Arc<Trigger>| t.event == Event::State && t.text == text;
+            if g.card(card).rules.triggers.iter().any(is_state) {
+                // it triggers again at once, and that never ends
+                f.fail(format!("{AI_ODDITY}it left out an ability that triggers on a state"));
+                return false;
+            }
             return true;
         }
         false

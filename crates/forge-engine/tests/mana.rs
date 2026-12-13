@@ -488,3 +488,40 @@ fn an_ability_knows_what_gave_it() {
     assert_eq!((p.life(YOU), p.zone(kunai)), (17, Zone::Graveyard), "{}", p.log());
     assert!(p.log().contains("Ninja's Kunai deals 3 damage"), "{}", p.log());
 }
+
+#[test]
+fn an_additional_upkeep_comes_after_this_one() {
+    // it only triggers in the untap step, and resolves in the upkeep
+    let mut p = with(&["The Ninth Doctor", "Xanathar, Guild Kingpin"]);
+    let doctor = p.game.battlefield[0];
+    p.game.card_mut(doctor).tapped = true;
+    p.run(1);
+    assert_eq!(p.log().matches("Guild Kingpin triggers").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn each_giver_gives_its_own_ability() {
+    let mut p = with(&["Nettlevine Blight", "Nettlevine Blight", "Forest", "Island"]);
+    let cards = p.game.battlefield.clone();
+    for id in &cards[..2] {
+        p.game.card_mut(*id).attached_to = Some(cards[2]);
+    }
+    p.run(1);
+    // the ability on top sacrifices the Forest and moves its Blight. The other one falls off, so the
+    // second ability has nothing to attach any more
+    assert_eq!(p.zone(cards[2]), Zone::Graveyard, "{}", p.log());
+    assert_eq!((p.zone(cards[0]), p.game.card(cards[1]).attached_to), (Zone::Graveyard, Some(cards[3])), "{}", p.log());
+}
+
+#[test]
+fn a_copy_knows_what_the_spell_was_cast_for() {
+    let mut p = with(&["Swamp", "Swamp", "Mountain", "Mountain"]);
+    p.field(YOU, &["Grizzly Bears", "Raging Goblin"]);
+    p.put(YOU, Zone::Library, &["Forest"; 4]);
+    p.hand(ME, &["Baleful Mastery", "Reverberate"]);
+    let moves = ["cast Baleful Mastery with AltCost", "Grizzly Bears", "respond", "cast Reverberate", "Raging Goblin"];
+    p.moves(ME, &moves);
+    let before = p.game.player(YOU).hand.len();
+    p.run(1);
+    assert_eq!(p.game.player(YOU).hand.len(), before + 2, "{}", p.log());
+}

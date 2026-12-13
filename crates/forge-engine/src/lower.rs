@@ -233,6 +233,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) giving: u8,
     /// Numbers that are announced as a cost is paid, which are its X.
     pub(crate) x_names: &'a [&'a str],
+    /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
+    pub(crate) own_x: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -248,6 +250,7 @@ impl<'a> Lower<'a> {
             recalls: false,
             giving: 0,
             x_names: &[],
+            own_x: false,
         }
     }
 
@@ -603,7 +606,7 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         // the X of the spell that was cast, not of the card that noticed
-                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) => {
+                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) && !self.own_x => {
                             count(Count::Of(Group::TriggerCard, Measure::Each(Fold::Sum, Trait::X)))
                         }
                         "xPaid" => count(Count::XPaid),
@@ -1589,7 +1592,8 @@ impl<'a> Lower<'a> {
         if let Some(cost) = &mut cost {
             l.own_changes(&r, cost)?;
         }
-        let effect = l.effect_from(a, &r)?;
+        let own_x = cost.as_ref().is_some_and(Cost::asks_x);
+        let effect = Lower { own_x, ..l }.effect_from(a, &r)?;
         r.finish()?;
         Ok((effect, cost.filter(|_| !free)))
     }
@@ -2369,11 +2373,6 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
-        conditions.extend(during.map(|phases| Condition {
-            value: Amount::Count(Box::new(Count::During(phases))),
-            cmp: Cmp::Eq,
-            to: Amount::Fixed(1),
-        }));
         match r.get("Condition") {
             None => {}
             Some("Evolve") => conditions.push(Condition {
@@ -2400,6 +2399,7 @@ impl<'a> Lower<'a> {
             cost,
             tests,
             chapter: None,
+            phases: during,
             recheck: r.get("NoResolvingCheck").is_none() && mode != T::Always,
             resolves_per_turn: match r.get("ResolvedLimit") {
                 None => None,

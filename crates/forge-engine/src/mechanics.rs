@@ -21,6 +21,8 @@ use crate::state::{CardId, Game, Obj, PlayerId};
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
+    /// What the spell was cast for that this is a copy of.
+    pub copied_alt: Option<crate::rules::Alt>,
     pub tributed: bool,
     pub ring_bearer: bool,
     /// Levels a Class has reached beyond the first.

@@ -527,7 +527,7 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
-    /// Of the card that is played, with the face that it has outside the stack.
+    /// Of the card that is played, with the face that is played.
     PlayedManaValue,
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
@@ -1809,6 +1809,8 @@ pub struct Trigger {
     /// Checked when the event happens and, with `recheck`, again on resolution.
     pub conditions: Vec<Condition>,
     pub recheck: bool,
+    /// The phases in which it triggers. It can resolve in another one.
+    pub phases: Option<Vec<Phase>>,
     pub per_turn: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
@@ -1854,6 +1856,7 @@ impl Trigger {
             controller: None,
             conditions: Vec::new(),
             recheck: true,
+            phases: None,
             per_turn: None,
             resolves_per_turn: None,
             tests: Vec::new(),

@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
-    SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Group, More, Op, Pay, Pip, PriceChange, Prop, SaBase,
+    SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::statics::Rule;
@@ -272,6 +272,11 @@ impl Game {
             }
         }
         owed.less_generic(generic);
+        // Java: `SpellAbility.getPipsToReduce`. Only mana of that color, each time it was paid for
+        for (pip, color) in [(Pip::W, "W"), (Pip::U, "U"), (Pip::B, "B"), (Pip::R, "R"), (Pip::G, "G")] {
+            let times = if bill.is_spell() { bill.ctx.extras.get(Extra::Reduce(pip)) } else { 0 };
+            ManaSymbol::parse(color).iter().for_each(|s| owed.less_symbol(*s, times));
+        }
         for (id, s) in &changes {
             if let Static::Price(p) = &**s
                 && let Change::AtLeast(n) = p.change

@@ -230,7 +230,7 @@ impl Game {
                 Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
                 _ => false,
             }),
-            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
+            Prop::CastFor(alt) => card.cast.and_then(|c| c.alt).or(card.marks.copied_alt) == Some(*alt),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
             Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
@@ -555,7 +555,11 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
-            Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
+            // Java: `Spell.getAlternateHost` is the card with the face that is cast, if it is another one
+            Count::PlayedManaValue => match ctx.source.rules.face {
+                Face::LeftSplit | Face::RightSplit | Face::Backside | Face::Secondary => mana_value(&ctx.source),
+                _ => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
+            },
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)

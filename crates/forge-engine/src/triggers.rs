@@ -151,7 +151,8 @@ impl Game {
                 }
                 None => d.trigger.event == Event::Reflexive,
             };
-            if fires && self.all_hold(&d.trigger.conditions, &ctx) {
+            let phase = d.trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
+            if fires && phase && self.all_hold(&d.trigger.conditions, &ctx) {
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.trigger_now(io, &d.trigger, ctx)?;
@@ -247,13 +248,20 @@ impl Game {
             ctx.cause = Some(cause);
             ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
             if !source.printed_trigger(trigger) {
-                ctx.giver = self.giver(source.obj.id, |gain| gain.triggers.iter().any(|t| Arc::ptr_eq(t, trigger)));
+                let same = source.rules.triggers[..index].iter().filter(|t| Arc::ptr_eq(t, trigger)).count();
+                ctx.giver =
+                    self.giver(source.obj.id, same, |gain| gain.triggers.iter().any(|t| Arc::ptr_eq(t, trigger)));
             }
             // triggers that do the same thing share the limit
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
             let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
+            let phase = trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
-            if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
+            if phase
+                && self.all_hold(&trigger.conditions, &ctx)
+                && !self.resolved_too_often(trigger, &ctx)
+                && !used_up()
+            {
                 // what happens at once is not a triggered ability, except for mana
                 let more = match (trigger.immediate, &w.event) {
                     (true, Happened::TappedForMana { .. }) => {

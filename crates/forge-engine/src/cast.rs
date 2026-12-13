@@ -677,7 +677,8 @@ impl Game {
         let used = AbilityRef::activated(&self.card(id).rules, index);
         let mut ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         ctx.root = Some(Root::Activated(Arc::clone(&ability)));
-        ctx.giver = self.giver(id, |gain| gain.activated.iter().any(|a| Arc::ptr_eq(a, &ability)));
+        let same = self.card(id).rules.activated[..index].iter().filter(|a| Arc::ptr_eq(a, &ability)).count();
+        ctx.giver = self.giver(id, same, |gain| gain.activated.iter().any(|a| Arc::ptr_eq(a, &ability)));
         ctx.you = p;
         let Some(cost) = self.full_cost(id, &ability.cost).map(|c| c.into_owned()) else { return Ok(false) };
         ctx.x = self.choose_x(io, p, &cost, Of::Ability(&ability), &ctx)?;
@@ -901,7 +902,6 @@ impl Game {
         })
     }
 
-    /// `others` are targets of the same effect, which can rule this one out.
     /// Whether the spell on this card could have this as its first target, if it has targets.
     pub fn could_target(&self, p: PlayerId, card: CardId, t: Target) -> bool {
         let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx(card) };
@@ -909,6 +909,19 @@ impl Game {
         spec.is_none_or(|spec| self.is_legal(t, &spec, &ctx, &[], &[]))
     }
 
+    /// The same once the card is on the stack. What is legal can depend on the zone that it leaves.
+    pub fn could_target_on_stack(&self, p: PlayerId, card: CardId, t: Target) -> bool {
+        let mut then = self.clone();
+        let (owner, zone) = (self.card(card).owner, self.card(card).zone);
+        if let Some(list) = then.zone_list(owner, zone) {
+            list.retain(|id| *id != card);
+        }
+        then.card_mut(card).zone = Zone::Stack;
+        then.refresh();
+        then.could_target(p, card, t)
+    }
+
+    /// `others` are targets of the same effect, which can rule this one out.
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;

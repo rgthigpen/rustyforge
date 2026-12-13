@@ -60,8 +60,10 @@ impl Game {
         self.tap_power_for(card, a, bill.ctx, bill.payer)
     }
 
-    /// The same for an ability that was paid for already.
+    /// The same for an ability that was paid for already, with the power that the creature has by now.
     pub(crate) fn tap_power_paid(&self, card: &Snap, ctx: &Ctx) -> i32 {
+        let now = self.known(card.obj);
+        let card = now.as_deref().unwrap_or(card);
         let Some(Root::Activated(a)) = &ctx.root else { return card.now.power.max(0) };
         self.tap_power_for(card, a, ctx, ctx.you)
     }
