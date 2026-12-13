@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::{Phase, Zone};
+use forge_engine::rules::{Face, Phase, Zone};
 use forge_engine::state::{Attack, CardId, Combat, Target};
 use forge_engine::{Choice, Outcome};
 
@@ -971,4 +971,43 @@ fn nobody_defends_once_the_attackers_are_dead() {
     p.game.battlefield.retain(|id| *id != bears);
     p.game.card_mut(bears).zone = Zone::Graveyard;
     assert_eq!(allowed(&mut p, yare), []);
+}
+
+/// The second creature has to be controlled by the same player as the first. Java: `SpellAbility.setupTargets`.
+#[test]
+fn a_target_that_depends_on_another_has_to_exist_too() {
+    for (theirs, able) in [(1, 0), (2, 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        p.field(YOU, &vec!["Hill Giant"; theirs]);
+        let mutiny = p.hand(ME, &["Mutiny"])[0];
+        p.run(0);
+        assert_eq!(allowed(&mut p, mutiny).len(), able);
+    }
+}
+
+/// Java: `Overload` in `CardFactoryUtil.addSpellAbility` takes everything in the zone that the target is in.
+#[test]
+fn an_overloaded_spell_about_graveyards_looks_there() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain", "Mountain"]);
+    let shocks = p.put(ME, Zone::Graveyard, &["Shock", "Shock"]);
+    p.hand(ME, &["Mizzix's Mastery"]);
+    p.moves(ME, &["cast Mizzix's Mastery with Overload"]);
+    p.run(1);
+    assert!(shocks.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+}
+
+/// Java: `Card.getAllPossibleAbilities` asks the front, which loses its abilities like the rest.
+#[test]
+fn what_lost_its_abilities_cannot_be_turned_up_for_its_morph_cost() {
+    let mut p = with_lands();
+    let cleric = p.field(ME, &["Fallen Cleric"])[0];
+    p.run(0);
+    p.game.show_face(cleric, Face::FaceDown);
+    p.game.refresh();
+    assert_eq!(allowed(&mut p, cleric).len(), 1);
+    p.field(ME, &["Dress Down"]);
+    p.game.refresh();
+    assert_eq!(allowed(&mut p, cleric), []);
 }

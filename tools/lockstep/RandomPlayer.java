@@ -353,7 +353,17 @@ class RandomPlayer extends PlayerControllerAi {
                 }
             }
         }
-        if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
+        if (sa.getApi() == forge.game.ability.ApiType.Charm && sa.isEntwine()) {
+            // it has every mode, and each of them needs its targets
+            for (SpellAbility mode : sa.getAdditionalAbilityList("Choices")) {
+                mode.setActivatingPlayer(player);
+                if (!aimable(mode)) {
+                    return null;
+                }
+            }
+            return surely(sa);
+        }
+        if (sa.getApi() == forge.game.ability.ApiType.Charm) {
             sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
             String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
