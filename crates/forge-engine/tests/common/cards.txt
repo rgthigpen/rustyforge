@@ -1654,3 +1654,23 @@ K:Teamwork:2
 A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 5 | SubAbility$ DBDamage | SpellDescription$ CARDNAME deals 5 damage to target creature. If this spell was cast using teamwork, it also deals 2 damage to that creature's controller.
 SVar:DBDamage:DB$ DealDamage | Defined$ TargetedController | NumDmg$ 2 | ConditionCheckSVar$ X
 SVar:X:Count$Teamwork.1.0
+
+Name:Timeline Culler
+ManaCost:B B
+Types:Creature Drix Warlock
+PT:2/2
+K:Haste
+S:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | ValidSA$ Spell.Warp | AffectedZone$ Graveyard | EffectZone$ Graveyard | Description$ You may cast CARDNAME from your graveyard using its warp ability.
+K:Warp:B PayLife<2>
+
+Name:Withdraw
+ManaCost:U U
+Types:Instant
+A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand | SubAbility$ DBBounce | SpellDescription$ Return target creature to its owner's hand. Then return another target creature to its owner's hand unless its controller pays {1}.
+SVar:DBBounce:DB$ ChangeZone | ValidTgts$ Creature | TgtPrompt$ Select another target creature | TargetUnique$ True | Origin$ Battlefield | Destination$ Hand | UnlessCost$ 1 | UnlessPayer$ TargetedController
+
+Name:Coffin Purge
+ManaCost:B
+Types:Instant
+K:Flashback:B
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Exile | TgtPrompt$ Choose target card in a graveyard | ValidTgts$ Card | SpellDescription$ Exile target card from a graveyard.

@@ -521,6 +521,8 @@ pub struct Player {
     /// Protection from everything.
     pub untouchable: bool,
     pub kws: KwSet,
+    /// How many cards they start with, which is also how many they can keep unless something changes that.
+    pub hand_size: i32,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
     /// Lands the player can play each turn. `None` if any number.
@@ -1021,8 +1023,10 @@ impl Game {
                 game.rng.shuffle(&mut sheets);
                 sheets.drain(3..).for_each(|id| game.card_mut(id).zone = Zone::Nowhere);
             }
-            let max_hand = Some(crate::layers::HAND_SIZE);
-            let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
+            let hand_size = crate::layers::HAND_SIZE;
+            let max_hand = Some(hand_size);
+            let player =
+                Player { name, life: 20, starting_life: 20, library, hand_size, max_hand, ..Player::default() };
             game.players.push(Player {
                 land_plays: Some(1),
                 attraction_deck: attractions,
