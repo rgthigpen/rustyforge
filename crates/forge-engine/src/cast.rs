@@ -129,7 +129,7 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits {
+                    if fits && alt.is_none_or(|i| self.is_time_for(p, id, rules.ways[i].alt)) {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
@@ -147,7 +147,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() {
+                if adventurer && alt.is_spell() && self.is_time_for(p, id, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -272,7 +272,7 @@ impl Game {
         let rules = &source.rules;
         let permit = self.may_play(way.permit);
         let flash = permit.as_ref().is_some_and(|m| m.flash)
-            || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Sneak));
+            || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Offering | Alt::Sneak));
         let instant =
             rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.with_flash(p, &source);
         // CR 205.4e
@@ -422,7 +422,7 @@ impl Game {
     }
 
     /// What a spell costs with each card that can make it cost less, or without one. Java:
-    /// `CostAdjustment.adjustCostByEmerge` and the end of `GameActionUtil.addExtraKeywordCost`.
+    /// `CostAdjustment.adjustCostByEmerge`, `adjustCostByOffering` and the end of `GameActionUtil.addExtraKeywordCost`.
     fn helped(
         &self,
         p: PlayerId,
@@ -431,7 +431,8 @@ impl Game {
         cost: &Cost,
         ctx: &Ctx,
     ) -> Vec<(Option<CardId>, Cost)> {
-        let emerges = alt == Some(Alt::Emerge);
+        let offers = alt == Some(Alt::Offering);
+        let emerges = offers || alt == Some(Alt::Emerge);
         let mut cards = self.battlefield.clone();
         cards.retain(|id| {
             let c = self.card(*id);
@@ -445,7 +446,13 @@ impl Game {
                 (self.card(id).now.power, Pay::TapThis(id))
             };
             let mut cost = cost.clone().with(pay, 1);
-            cost.less.push((Amount::Fixed(n), None));
+            if offers {
+                // a card without a mana cost takes nothing off
+                let mana = self.card(id).rules.mana_cost.clone().unwrap_or_default();
+                cost.less.push((Amount::Fixed(1), Some(mana)));
+            } else {
+                cost.less.push((Amount::Fixed(n), None));
+            }
             (Some(id), cost)
         });
         let without = (!emerges).then(|| (None, cost.clone()));
@@ -540,7 +547,11 @@ impl Game {
             let able: Vec<_> = able.filter(|(_, cost)| self.can_start(p, cost, Of::Spell, None, &ctx)).collect();
             let needed = able.iter().all(|(id, _)| id.is_some());
             let choices: Vec<_> = able.iter().filter_map(|(id, _)| *id).map(Choice::Card).collect();
-            let question = if alt == Some(Alt::Emerge) { Question::Sacrifice } else { Question::Pay(Paying::Tap) };
+            let question = if matches!(alt, Some(Alt::Emerge | Alt::Offering)) {
+                Question::Sacrifice
+            } else {
+                Question::Pay(Paying::Tap)
+            };
             let picked = self.ask_cards(io, p, question, Some(id), choices, usize::from(needed), 1)?.first().copied();
             let Some((_, less)) = able.into_iter().find(|(id, _)| *id == picked) else { return Ok(false) };
             cost = less;
@@ -565,7 +576,7 @@ impl Game {
         if let Some((by, you)) = terms.filter(|t| t.exile).and_then(|t| t.by) {
             self.exiled_when_done(id, by, you);
         }
-        // what other cards give to spells like this one
+        // what something gives to spells can change the cost
         self.refresh();
         ctx.source = self.snap(id);
 
@@ -824,6 +835,13 @@ impl Game {
     }
 
     /// `others` are targets of the same effect, which can rule this one out.
+    /// Whether the spell on this card could have this as its first target, if it has targets.
+    pub fn could_target(&self, p: PlayerId, card: CardId, t: Target) -> bool {
+        let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx(card) };
+        let spec = self.card(card).rules.spell.as_ref().and_then(|e| e.target.clone());
+        spec.is_none_or(|spec| self.is_legal(t, &spec, &ctx, &[], &[]))
+    }
+
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;

@@ -18,7 +18,7 @@ use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Face, Filter, Kinds,
     Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
-use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorChange {
@@ -1181,18 +1181,45 @@ impl Game {
         self.lasting.extend(rest);
     }
 
+    /// What a card that is about to be cast would be on the stack, if something gives spells abilities.
+    /// `spell` is how it would look otherwise.
+    pub(crate) fn rules_on_stack(&self, id: CardId, spell: &Snap) -> Option<Arc<CardRules>> {
+        let gives = |s: &Arc<Static>| match &**s {
+            Static::Continuous { affected_zones, .. } => affected_zones.contains(&Zone::Stack),
+            _ => false,
+        };
+        if self.card(id).zone == Zone::Stack || !self.cards.iter().any(|c| c.rules.statics.iter().any(gives)) {
+            return None;
+        }
+        let mut ahead = self.clone();
+        ahead.combat = None;
+        let time = ahead.tick();
+        let face = spell.rules.face;
+        ahead.show_face(id, face);
+        let card = ahead.card_mut(id);
+        (card.zone, card.timestamp, card.cast, card.controller) = (Zone::Stack, time, spell.cast, spell.controller);
+        if let Some(cast) = spell.cast {
+            card.controller = cast.by;
+        }
+        ahead.refresh();
+        Some(Arc::clone(&ahead.card(id).rules))
+    }
+
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
         let rules = &self.card(id).rules;
-        // only worth trying if something could take abilities away
+        // only worth trying if something could take abilities away, or make it something else
         let takes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
-                m.types.as_ref().is_some_and(|t| t.clear.lands)
-                    || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+                m.types.is_some()
+                    || !rules.replacements.is_empty() && m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
             }
             _ => false,
         };
-        if rules.replacements.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
+        let counts = |(i, c): (usize, &Card)| {
+            i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
+        };
+        if !self.cards.iter().enumerate().filter(|c| counts(*c)).any(|(_, c)| c.rules.statics.iter().any(takes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();

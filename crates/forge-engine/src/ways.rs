@@ -219,6 +219,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let what = l.filter(&format!("{what}.YouCtrl"))?;
             AltCast { with_help: Some(what), ..way(Alt::Emerge, cost, Pays::Only, Zone::Hand) }
         }
+        Keyword::Offering => {
+            let what = l.filter(&format!("{}.YouCtrl", k.details))?;
+            AltCast { with_help: Some(what), ..way(Alt::Offering, Cost::default(), Pays::Same, Zone::Hand) }
+        }
         Keyword::Harmonize => {
             let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
             let creature = l.filter("Creature.YouCtrl")?;
@@ -374,6 +378,8 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
         Some(a) => return Err(r.bad("Announce", a)),
     };
     r.get("StackDescription");
+    // read with the rest of the card
+    r.get("ManaRestriction");
     r.finish()?;
     Ok(AltCast {
         alt: Alt::AltCost,
@@ -706,10 +712,13 @@ impl AltCast {
                     | Alt::Fuse
                     | Alt::Impending
                     | Alt::Mutate
+                    | Alt::Offering
                     | Alt::Overload
                     | Alt::Prototype
                     | Alt::Prowl
                     | Alt::Sneak
+                    | Alt::Spectacle
+                    | Alt::Surge
                     | Alt::WebSlinging
             )
     }
@@ -832,20 +841,25 @@ impl Game {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
                 Alt::Mayhem => c.how == Some(Moved::Discarded) && !later,
-                Alt::Sneak => self.phase == Phase::DeclareBlockers,
-                Alt::Prowl => {
-                    let card = self.snap(id);
-                    let hits = self.hit_players.iter().filter(|s| s.controller == p);
-                    hits.into_iter().any(|s| crate::chars::same_creature_type(s, &card))
-                }
-                // commanders count too, but there are none yet
-                Alt::Freerunning => {
-                    self.hit_players.iter().any(|s| s.controller == p && s.types().has_subtype("Assassin"))
-                }
-                Alt::Surge => self.casts.contains(&p),
-                Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
-                _ => true,
+                _ => self.is_time_for(p, id, alt.alt),
             }
+    }
+
+    /// Whether a spell can be cast in this way now, wherever it is cast from.
+    pub(crate) fn is_time_for(&self, p: PlayerId, id: CardId, alt: Alt) -> bool {
+        let hits = || self.hit_players.iter().filter(|s| s.controller == p);
+        match alt {
+            Alt::Sneak => self.phase == Phase::DeclareBlockers,
+            Alt::Prowl => {
+                let card = self.snap(id);
+                hits().any(|s| crate::chars::same_creature_type(s, &card))
+            }
+            // commanders count too, but there are none yet
+            Alt::Freerunning => hits().any(|s| s.types().has_subtype("Assassin")),
+            Alt::Surge => self.casts.contains(&p),
+            Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
+            _ => true,
+        }
     }
 
     fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {

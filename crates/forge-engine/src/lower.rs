@@ -336,6 +336,13 @@ impl<'a> Lower<'a> {
                 note(self.optional_cost(s, &mut rules));
             } else if s.modes == [StaticMode::AlternativeCost] && crate::ways::is_own_cost(s) {
                 note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
+                if let Some(f) = s.params.get("ManaRestriction") {
+                    let only = |source| {
+                        let rule = Rule::ManaFrom { source, others: false, other_cost: true };
+                        Static::Law(Law { rule, conditions: Vec::new(), zones: None })
+                    };
+                    note(self.filter(f).map(|f| rules.statics.push(Arc::new(only(f)))));
+                }
             } else {
                 note(self.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
             }
@@ -990,6 +997,7 @@ impl<'a> Lower<'a> {
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
+            "ThisTurnCast" => return yes(Prop::CastThisTurn),
             "ExiledWithEffectSource" if self.in_effect => return yes(Prop::ExiledWithEffectSource),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
             "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),
@@ -1083,6 +1091,12 @@ impl<'a> Lower<'a> {
         }
         if let Some(k) = name.strip_prefix("without").and_then(evergreen) {
             return no(Prop::Kw(k));
+        }
+        if let Some(what) = name.strip_prefix("hasKeywordEnchant:") {
+            return yes(Prop::Enchants(self.filter(what)?));
+        }
+        if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
+            return yes(Prop::Landwalk(walk.to_owned()));
         }
         // "withFlash" would find flashback in Java
         if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {

@@ -117,7 +117,9 @@ impl Game {
             Pay::Mill => count <= payer.library.len(),
             Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
             Pay::GainLife(who, players) => {
-                self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx)).count() >= *players
+                let possible = self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx));
+                let (able, not): (Vec<_>, Vec<_>) = possible.partition(|p| !self.cant_gain_life(*p));
+                able.len() >= *players || *players == usize::MAX && not.is_empty()
             }
             Pay::TapOthers { power: true, .. } => {
                 let power =

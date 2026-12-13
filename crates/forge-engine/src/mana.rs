@@ -10,9 +10,11 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{
-    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, What, Zone,
+    Activated, Alt, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, Static, What,
+    Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
+use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 
 /// Kinds of mana, and a seventh that only pays for generic costs: tapped or exiled helpers.
@@ -140,6 +142,20 @@ impl Game {
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
         mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
+            && self.takes_mana_from(&mana.source, bill)
+    }
+
+    /// Java: `SpellAbility.allowsPayingWithShard`.
+    fn takes_mana_from(&self, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
+        let card = &bill.ctx.source;
+        !bill.is_spell()
+            || card.rules.statics.iter().all(|s| match &**s {
+                Static::Law(Law { rule: Rule::ManaFrom { source: f, others, other_cost }, .. }) => {
+                    *other_cost && card.cast.is_none_or(|c| c.alt != Some(Alt::AltCost))
+                        || self.matches(f, source, bill.ctx) != *others
+                }
+                _ => true,
+            })
     }
 
     fn spec_allows(&self, spec: &ManaSpec, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
@@ -450,7 +466,7 @@ impl Game {
             });
             let mut outputs: Vec<Output> = vec![Vec::new()];
             let (mut different, mut flags) = (false, if is_snow(self, id) { SNOW } else { 0 });
-            let mut usable = true;
+            let mut usable = self.takes_mana_from(&ctx.source, bill);
             for m in made {
                 if let Some(spec) = &m.spec {
                     usable &= self.spec_allows(spec, &ctx.source, bill);
@@ -545,8 +561,9 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for &id in &self.battlefield {
-            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate) {
+        for id in self.static_sources() {
+            let zone = self.card(id).zone;
+            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {

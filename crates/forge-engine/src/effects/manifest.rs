@@ -81,8 +81,11 @@ impl Act for Manifest {
                         let choices = top.iter().copied().map(Choice::Card).collect();
                         let question = Question::Find("a card to manifest".to_owned());
                         let Some(&id) = g.ask_cards(io, p, question, source, choices, 1, 1)?.first() else { continue };
-                        made.extend(g.manifest(io, self, &[id], p)?);
+                        let moved = g.manifest(io, self, &[id], p)?;
                         top.retain(|c| *c != id);
+                        // a card that could not enter goes where the other one goes
+                        top.extend(moved.is_empty().then_some(id));
+                        made.extend(moved);
                         g.move_cards(io, &top, Zone::Graveyard)?;
                     }
                 }
@@ -121,10 +124,19 @@ impl Game {
     fn manifest(&mut self, io: Io<'_, '_>, how: &Manifest, ids: &[CardId], p: PlayerId) -> Result<Vec<Obj>, Stop> {
         let face = if how.cloak { Face::Cloaked } else { Face::FaceDown };
         let how = Arrival { face: Some(face), tapped: how.tapped, controller: Some(p), ..Arrival::default() };
-        let moved = self.move_cards_with(io, ids, Zone::Battlefield, &how)?;
-        for o in &moved {
-            self.card_mut(o.id).manifested = true;
+        // Java turns it face down first, so what looks at the card in its old zone sees a creature
+        ids.iter().for_each(|id| {
+            self.show_face(*id, face);
+        });
+        self.move_cards_with(io, ids, Zone::Battlefield, &how)?;
+        let (there, failed): (Vec<_>, Vec<_>) =
+            ids.iter().copied().partition(|id| self.card(*id).zone == Zone::Battlefield);
+        for id in failed {
+            self.show_face(id, Face::Original);
         }
-        Ok(moved)
+        for id in &there {
+            self.card_mut(*id).manifested = true;
+        }
+        Ok(there.into_iter().map(|id| self.obj(id)).collect())
     }
 }

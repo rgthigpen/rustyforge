@@ -369,6 +369,8 @@ public final class Record {
                 return "AltCost";
             } else if (sa.isBuyback()) {
                 return "Buyback";
+            } else if (sa.isOffering()) {
+                return "Offering";
             } else if (sa.isEntwine()) {
                 return "Entwine";
             } else if (sa.isJumpstart()) {

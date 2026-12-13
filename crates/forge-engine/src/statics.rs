@@ -10,7 +10,7 @@ use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Filter, Kw, Pip, SaFilter, SpendAs, Static,
+    Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs, Static,
     Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
@@ -159,6 +159,13 @@ pub enum Rule {
         player: Option<Filter>,
         extra: Extra,
         cost: Cost,
+    },
+    /// Only mana from such cards can be spent to cast the card itself, or only from others.
+    ManaFrom {
+        source: Filter,
+        others: bool,
+        /// Only if it is cast for its other cost.
+        other_cost: bool,
     },
     /// Mana can be spent as though it were other mana.
     SpendAs {
@@ -408,6 +415,11 @@ impl Lower<'_> {
                     cost.less.push((Amount::Fixed(1), Some(pip)));
                     vec![Rule::OffersExtra { card: filter("ValidCard")?, player: filter("Activator")?, extra, cost }]
                 }
+                M::ManaRestriction => vec![Rule::ManaFrom {
+                    source: self.filter(r.need("ValidSource")?)?,
+                    others: r.flag("InvertValidSource")?,
+                    other_cost: false,
+                }],
                 M::ManaConvert => vec![Rule::SpendAs {
                     player: filter("ValidPlayer")?,
                     card: filter("ValidCard")?,
@@ -754,7 +766,8 @@ impl Game {
 
     /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.
     pub fn barred_from_zone(&self, p: PlayerId, id: CardId) -> bool {
-        let card = self.snap(id);
+        // it can be face down there
+        let card = self.as_face(id, Face::Original);
         self.any_law(Some(id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, from: Some(from), .. } => {
                 from.contains(&card.zone) && self.fits(c, &card, ctx) && self.fits_player(who, p, ctx)

@@ -83,14 +83,8 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     let here = || Some(vec![Zone::Command]);
     for name in names("StaticAbilities") {
         let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
-        for mut s in inside.static_ability(s)? {
-            match &mut s {
-                Static::Law(law) => law.zones = here(),
-                Static::MayPlay(m) => m.active = Some(Zone::Command),
-                Static::Price(p) => p.zones = vec![Zone::Command],
-                _ => {}
-            }
-            rules.statics.push(Arc::new(s));
+        for s in inside.static_ability(s)? {
+            rules.statics.push(Arc::new(in_command_zone(s)?));
         }
     }
     for name in names("Triggers") {
@@ -150,13 +144,37 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     })
 }
 
+/// A static ability as an effect in the command zone has it. Every kind is listed, so that a new one
+/// makes somebody look whether it is found there: `Game::static_sources` is for that.
+fn in_command_zone(mut s: Static) -> Lowered<Static> {
+    match &mut s {
+        Static::Law(law) => law.zones = Some(vec![Zone::Command]),
+        Static::MayPlay(m) => m.active = Some(Zone::Command),
+        Static::Price(p) => p.zones = vec![Zone::Command],
+        // read with that zone already
+        Static::Continuous { zones, .. } if zones[..] == [Zone::Command] => {}
+        Static::Look { .. }
+        | Static::AttackCost { .. }
+        | Static::BlockCost { .. }
+        | Static::ActivateAsIfHaste(..)
+        | Static::KeepMana { .. } => {}
+        // these are only looked for on the card they are about
+        Static::Continuous { .. } | Static::Guard(_) | Static::ExertToAttack { .. } => {
+            return Err("param Effect StaticAbilities about its own card".to_owned());
+        }
+    }
+    Ok(s)
+}
+
 /// `StaticEffect$` of something that moves cards to the battlefield. Java: `GameAction.setupStaticEffect`.
 pub(super) fn for_what_enters(l: Lower<'_>, name: &str) -> Lowered<Arc<CardRules>> {
     let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
     let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
     let mut rules = effect_rules("Static Effect".to_owned());
     rules.colors = l.face.colors;
-    rules.statics.extend(inside.static_ability(s)?.into_iter().map(Arc::new));
+    for s in inside.static_ability(s)? {
+        rules.statics.push(Arc::new(in_command_zone(s)?));
+    }
     super::shield::forget_on_moved(&mut rules);
     rules.complete();
     Ok(Arc::new(rules))

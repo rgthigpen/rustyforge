@@ -340,6 +340,12 @@ pub enum Prop {
     ExiledWithSource,
     /// By the card that made the effect.
     ExiledWithEffectSource,
+    /// As a spell.
+    CastThisTurn,
+    /// An Aura that can enchant just this.
+    Enchants(Filter),
+    /// By the script name of the keyword.
+    Landwalk(String),
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
     ActivePlayer,
@@ -1933,6 +1939,8 @@ pub enum Alt {
     Mutate,
     /// As if it had flash, for more.
     MayFlash,
+    /// Java: an `OptionalCost`.
+    Offering,
     Overload,
     Plotted,
     Prototype,

@@ -135,6 +135,15 @@ impl Game {
         Ok(())
     }
 
+    /// Does what this card does from an opening hand, for a game that is followed from after that.
+    pub fn open_with(&mut self, io: Io<'_, '_>, id: CardId) -> Result<(), Stop> {
+        let rules = Arc::clone(&self.card(id).rules);
+        for (effect, _) in &rules.opening {
+            self.run_now(io, effect, self.ctx(id))?;
+        }
+        Ok(())
+    }
+
     fn take_turn(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.turn += 1;
         let p = self.active;

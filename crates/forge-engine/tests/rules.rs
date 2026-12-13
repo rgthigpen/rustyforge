@@ -1811,3 +1811,49 @@ fn a_spell_can_do_more_in_a_main_phase() {
         assert_eq!(p.life(YOU), life, "{}", p.log());
     }
 }
+
+#[test]
+fn offering_takes_the_mana_cost_of_what_is_sacrificed_off() {
+    let mut p = with_lands();
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    let patron = p.hand(ME, &["Patron of the Akki"])[0];
+    // it can be cast at any time like this
+    p.moves(ME, &["end", "cast Patron of the Akki with Offering", "Raging Goblin"]);
+    p.run(1);
+    assert_eq!((p.zone(patron), p.zone(goblin)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 5, "{}", p.log());
+}
+
+/// Whether Imperiosaur can be cast with three Forests and this.
+fn casts_imperiosaur_with(more: &str) {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest", more]);
+    let saur = p.hand(ME, &["Imperiosaur"])[0];
+    p.moves(ME, &["cast Imperiosaur"]);
+    p.run(1);
+    assert_eq!(p.zone(saur), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn some_spells_take_mana_from_basic_lands() {
+    casts_imperiosaur_with("Forest");
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn some_spells_take_no_other_mana() {
+    casts_imperiosaur_with("Llanowar Elves");
+}
+
+#[test]
+fn a_spell_that_takes_no_mana_can_be_convoked_and_delved() {
+    let mut p = Position::new();
+    p.field(ME, &["Grizzly Bears", "Llanowar Elves", "Forest", "Forest"]);
+    p.put(ME, Zone::Graveyard, &["Shock", "Shock", "Shock", "Shock", "Shock"]);
+    let hogaak = p.put(ME, Zone::Graveyard, &["Hogaak, Arisen Necropolis"])[0];
+    p.moves(ME, &["cast Hogaak, Arisen Necropolis"]);
+    p.run(1);
+    assert_eq!(p.zone(hogaak), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.cards_in(Zone::Exile).len(), 5, "{}", p.log());
+}
