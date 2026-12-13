@@ -138,6 +138,21 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
+After a change to attacking or blocking, `tools/combats.sh $FORGE $FORGE_JAR 5000 SEED` asks Java about some 70,000
+declarations on random boards full of cards that have rules about it, without playing a game. What is allowed is
+decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
+with those first. The boards have no bands, no battles and at most three players.
+
+## Suspected bugs in Java
+
+Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
+its AI belong in [AI_BUGS.md](AI_BUGS.md).
+
+| What happens | Java | Seen |
+|---|---|---|
+| Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
+| Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.

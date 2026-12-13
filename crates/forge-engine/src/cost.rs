@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
-    SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Face, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
+    SaBase, SaFilter, SaProp, Special, SpecialFor, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::statics::Rule;
@@ -26,7 +26,7 @@ pub(crate) enum Of<'a> {
     Upkeep,
     /// Something that neither uses the stack nor casts anything, such as turning a card face up. Java:
     /// `AbilityStatic`, which is no activated ability.
-    Special,
+    Special(Special),
 }
 
 /// A cost together with who pays it, and for what.
@@ -172,7 +172,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
             return out;
         }
         if bill.is_spell() && self.cast_from(bill) == Zone::Command {
@@ -248,7 +248,7 @@ impl Game {
                 owed.symbols.extend(more.symbols);
             }
         }
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
             return owed;
         }
         // Java: the part about power-up in `CostAdjustment.adjust`
@@ -462,7 +462,7 @@ impl Game {
                 !bill.is_spell() && !resolving
             }
             SaBase::Upkeep => matches!(bill.of, Of::Upkeep),
-            SaBase::Special => false,
+            SaBase::Special => matches!(bill.of, Of::Special(_)),
         };
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
@@ -491,6 +491,20 @@ impl Game {
             }
             SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
             SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
+            SaProp::Special(what) => {
+                let Of::Special(kind) = bill.of else { return false };
+                let card = self.card(bill.source());
+                match what {
+                    SpecialFor::Unlock => matches!(kind, Special::UnlockLeft | Special::UnlockRight),
+                    SpecialFor::Foretell => kind == Special::Foretell,
+                    SpecialFor::TurnUp => matches!(kind, Special::TurnUp | Special::Unmanifest),
+                    SpecialFor::MorphUp => {
+                        let disguise = card.whole.ways.iter().any(|w| w.face == Some(Face::Cloaked));
+                        kind == Special::TurnUp && !disguise
+                    }
+                    SpecialFor::ManifestUp => kind == Special::Unmanifest && card.face != Face::Cloaked,
+                }
+            }
             SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
             SaProp::Targeting(d) => {
                 let wanted = self.defined(d, ctx, &[]);

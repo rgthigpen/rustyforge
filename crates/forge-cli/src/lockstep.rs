@@ -873,6 +873,8 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // `PlayerControllerAi.chooseTarget` takes the first
+            Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
                 // what a copy targets is written down like this too, right before it goes on the stack
@@ -1056,6 +1058,10 @@ impl Follower {
                     return None;
                 }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                if self.forgot_mode(g, i) {
+                    self.fail(format!("{AI_ODDITY}it lost the mode of a triggered ability that it copied"));
+                    return None;
+                }
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
                 let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
@@ -1175,9 +1181,6 @@ impl Follower {
                     blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
                 let blocks: Vec<_> = blocks.collect();
-                if blocks.is_empty() {
-                    self.check_lost_block(g, d);
-                }
                 // who blocks one of a band blocks all of it, even those that it could not block alone
                 let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
                 let mut bands: BTreeMap<_, Option<usize>> = BTreeMap::new();
@@ -2528,11 +2531,14 @@ impl Follower {
     /// `AiBlockController.makeRequiredBlocks` puts a creature that has to block in front of the first
     /// attacker it can, even alone in front of one that takes two. `removeIllegalBlocks` undoes that
     /// and leaves it out, although there was another attacker it had to block then.
-    fn check_lost_block(&mut self, g: &Game, d: &Decision) {
-        let attackers = || d.choices.iter().filter_map(|c| if let Choice::Card(id) = c { Some(*id) } else { None });
-        let menace = attackers().any(|id| g.has(id, Kw::Menace));
-        let other = attackers().any(|id| !g.has(id, Kw::Menace));
-        if d.min > 0 && menace && other {
+    fn check_lost_block(&mut self, g: &Game, blocker: CardId) {
+        let attacks = || g.combat.iter().flat_map(|c| &c.attacks);
+        let open = |menace| {
+            let mut attackers = attacks().map(|a| a.attacker.id).filter(|id| g.has(*id, Kw::Menace) == menace);
+            attackers.any(|id| g.can_block(blocker, id))
+        };
+        let blocks = attacks().flat_map(|a| &a.blockers).any(|b| b.id == blocker);
+        if !blocks && open(true) && open(false) {
             self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
         }
     }
@@ -2570,6 +2576,32 @@ impl Follower {
         let Some(card) = card else { return false };
         let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
         next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// Whether a triggered ability went on the stack without a mode although the same one had a mode before.
+    /// `CharmAi.checkApiLogic` takes the mode away as it looks for new targets for a copy, and only puts one
+    /// back for spells. Seen in seed 6103600, game 147.
+    ///
+    /// So that nothing else hides behind it, it has to be a copy here too: something is resolving, which is
+    /// never so when triggered abilities go on the stack by themselves, and the original is still on the stack
+    /// with a mode. In the recording, the last one of the same ability has to have had a mode.
+    fn forgot_mode(&self, g: &Game, i: usize) -> bool {
+        let modes = |r: &Record| r.fields.get(11..).is_some_and(|m| m.iter().any(|m| !m.is_empty()));
+        let this = &self.records[i];
+        let same = |r: &&Record| {
+            r.kind() == "stack" && r.get(1) == "trigger" && r.id(2) == this.id(2) && r.get(7) == this.get(7)
+        };
+        let original = |s: &StackItem| {
+            let modal = s.steps.iter().position(|s| matches!(s.effect.op, Op::Charm { .. }));
+            let source = self.java(s.ctx.source.obj.id);
+            s.trigger.is_some() && source == Some(this.id(2)) && modal.is_some_and(|at| s.steps.len() > at + 1)
+        };
+        g.resolving_item.is_some()
+            && g.stack.iter().any(original)
+            && this.get(1) == "trigger"
+            && this.fields.get(11..).is_some_and(|m| !m.is_empty())
+            && !modes(this)
+            && self.records[..i].iter().rev().find(same).is_some_and(modes)
     }
 
     /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.
@@ -3040,10 +3072,14 @@ impl Agent for Seat {
     /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
-        let f = self.0.borrow();
+        let mut f = self.0.borrow_mut();
         let p = g.card(blocker).controller;
         let declares = g.player(p).blocks_by.unwrap_or(p);
-        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+        if f.problem.is_some() || f.is_random(declares) {
+            return Then::Change;
+        }
+        if !g.needs_several_blockers(attacker) {
+            f.check_lost_block(g, blocker);
             return Then::Change;
         }
         let nobody = f.java(attacker).map(|id| format!("{id}<"));

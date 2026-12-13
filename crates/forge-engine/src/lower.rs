@@ -421,7 +421,7 @@ impl<'a> Lower<'a> {
         let (mut missing, mut rules) = (Vec::new(), self.blank());
         rules.remembers_battlefield =
             f.svars.iter().any(
-                |(_, v)| matches!(v, SVar::Expr(e) if e.body.trim_start().starts_with(crate::amounts::LAST_STATE)),
+                |(_, v)| matches!(v, SVar::Expr(e) if [amounts::LAST_STATE, amounts::LAST_GRAVES].iter().any(|s| e.body.trim_start().starts_with(s))),
             ) || mentions(f, "Count$Presence_");
         for t in &f.types.core {
             use CoreType as T;
@@ -655,6 +655,14 @@ impl<'a> Lower<'a> {
             let spent = Amount::Count(Box::new(Count::SpentToCast(what)));
             return Ok(Amount::Count(Box::new(Count::AtLeast(spent, n, yes, no))));
         }
+        // about the cards that the spell was paid with
+        if e.scope.as_deref() == Some("CastSA")
+            && e.operators.is_empty()
+            && let Some(how) = paid(&e.source)
+            && let Some(amount) = self.measure_of(Defined::PaidWhenCast(how), &e.body)
+        {
+            return amount;
+        }
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
         }
@@ -841,7 +849,7 @@ impl<'a> Lower<'a> {
             "ReplaceCount" => match (self.replacing, e.body.as_str()) {
                 (Some(ReplacementType::DamageDone), "DamageAmount")
                 | (Some(ReplacementType::GainLife), "LifeGained")
-                | (Some(ReplacementType::LifeReduced), "Amount")
+                | (Some(ReplacementType::LifeReduced | ReplacementType::CopySpell), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
                 | (Some(ReplacementType::CreateToken), "TokenNum")
                 | (Some(ReplacementType::RollDice), "Number") => count(Count::Replaced),
@@ -1691,6 +1699,7 @@ impl<'a> Lower<'a> {
             "RememberedPlayer" => Defined::RememberedPlayers,
             "ExiledWithSource" => Defined::ExiledWith,
             "CardController" => controller(Defined::Source),
+            "CastSA>Collected" => Defined::PaidWhenCast(Paid::Collected),
             "Convoked" => Defined::Convoked,
             "CardOwner" => owner(Defined::Source),
             "CorrectedSelf" => now(Defined::Source),
@@ -1804,8 +1813,12 @@ impl<'a> Lower<'a> {
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
+            "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,
+            // a spell is what it was when it was cast
+            "TriggeredCardLKILKICopy" if self.trigger == Some(T::SpellCast) => Defined::TriggerCard,
+            "TriggeredExploitedLKICopy" if self.trigger == Some(T::Exploited) => Defined::TriggerTarget,
             "TriggeredCard" => now(Defined::TriggerCard),
             "TriggeredCardController" => controller(Defined::TriggerCard),
             "TriggeredCardOpponent" => {
@@ -3285,7 +3298,8 @@ impl<'a> Lower<'a> {
                     if names[..i].contains(name) {
                         continue;
                     }
-                    let (effect, cost) = self.executed(name)?;
+                    // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
+                    let (effect, cost) = Self { trigger: Some(TriggerType::CounterAdded), ..self }.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");

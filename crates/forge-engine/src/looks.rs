@@ -120,8 +120,6 @@ pub enum Look {
     Equipping,
     NotItsOwners,
     ControllerHas(Filter, Land),
-    /// In the zone of the defending players, or owned by the player that is enchanted.
-    DefendersControl,
     EnchantedPlayerOwns,
     Copy,
     CastFor(Alt),
@@ -298,7 +296,6 @@ impl Lower<'_> {
             "EnteredSinceYourLastTurn" => Look::EnteredSinceYourTurn,
             "equipping" => Look::Equipping,
             "OwnerDoesntControl" => Look::NotItsOwners,
-            "DefendingPlayerCtrl" => Look::DefendersControl,
             // Java looks at whose it is unless it ends in `Ctrl`, so it is not who controls it
             "EnchantedPlayerOwn" | "EnchantedPlayerCtr" => Look::EnchantedPlayerOwns,
             "copiedSpell" => Look::Copy,
@@ -541,7 +538,6 @@ impl Game {
                     Land::Some(cmp, n) => cmp.test(theirs, self.amount(n, ctx, &[])),
                 }
             }
-            Look::DefendersControl => attacks().any(|a| self.defending_player(a.defender) == Some(card.controller)),
             Look::EnchantedPlayerOwns => {
                 self.defined(&Defined::EnchantedPlayer, ctx, &[]).contains(&Target::Player(card.owner))
             }

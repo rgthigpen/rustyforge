@@ -325,7 +325,10 @@ impl Game {
                     && r.spell.is_none()
             }
             Fact::Defending => {
-                let fights = |a: &Attack| self.defending_player(a.defender) == Some(card.controller);
+                // Java: `Combat.isPlayerAttacked` wants an attacker that is still there
+                let fights = |a: &Attack| {
+                    self.on_battlefield(a.attacker) && self.defending_player(a.defender) == Some(card.controller)
+                };
                 self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(fights))
             }
             Fact::AttackedThisCombat => self.combat.as_ref().is_some_and(|c| c.declared.contains(&card.obj)),

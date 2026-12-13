@@ -533,7 +533,7 @@ impl CardRules {
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
-        (self.plot, self.madness, self.suspend) = (None, None, None);
+        (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
         self.enchant = None;
@@ -786,7 +786,7 @@ impl Card {
 
 impl Game {
     /// Works out again what every card is.
-    pub(crate) fn refresh(&mut self) {
+    pub fn refresh(&mut self) {
         self.end_stale();
         // again if something changed sides, which can end other changes
         for _ in 0..10 {

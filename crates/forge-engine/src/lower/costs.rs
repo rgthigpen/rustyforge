@@ -14,7 +14,7 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
-    Prop, SaBase, SaFilter, SaProp, Spent, Tag, Times, Valid, What, Zone,
+    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Valid, What, Zone,
 };
 use crate::tallies::Tally;
 
@@ -584,7 +584,25 @@ impl Lower<'_> {
                 Ok(with(true, SaBase::Spell, vec![(true, artifact)]))
             }
             "CantPayGenericCosts" => Err("value Mana RestrictValid$ CantPayGenericCosts".to_owned()),
-            _ if text.starts_with("Static") => Ok(with(false, SaBase::Special, Vec::new())),
+            _ if text.starts_with("Static.") => {
+                let props = text["Static.".len()..].split('+').map(|name| {
+                    Ok(match name {
+                        "Unlock" => (false, SaProp::Special(SpecialFor::Unlock)),
+                        "Foretelling" => (false, SaProp::Special(SpecialFor::Foretell)),
+                        "isTurnFaceUp" => (false, SaProp::Special(SpecialFor::TurnUp)),
+                        "MorphUp" => (false, SaProp::Special(SpecialFor::MorphUp)),
+                        "ManifestUp" => (false, SaProp::Special(SpecialFor::ManifestUp)),
+                        _ => {
+                            let (not, prop) = self.prop(name)?;
+                            if !is_plain(&prop) {
+                                return Err(format!("value Mana RestrictValid$ {text}"));
+                            }
+                            (not, SaProp::Card(prop))
+                        }
+                    })
+                });
+                Ok(with(false, SaBase::Special, props.collect::<Lowered<_>>()?))
+            }
             _ => match text.strip_prefix("CantCastSpellFrom") {
                 Some(z) => Ok(with(true, SaBase::Spell, vec![(false, SaProp::CastFrom(zone(z)?))])),
                 None => self.sa_filter(text),

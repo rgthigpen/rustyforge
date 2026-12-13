@@ -242,7 +242,7 @@ impl Game {
     }
 
     /// Makes a card show one of its faces. False if it already did, or has no such face.
-    pub(crate) fn show_face(&mut self, id: CardId, face: Face) -> bool {
+    pub fn show_face(&mut self, id: CardId, face: Face) -> bool {
         let card = self.card_mut(id);
         if card.face == face || card.whole.face(face).is_none() && card.original().face(face).is_none() {
             return false;

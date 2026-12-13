@@ -1124,6 +1124,11 @@ impl Game {
                 self.memory(ctx).into_iter().map(now).collect()
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
+            Defined::PaidWhenCast(how) => {
+                let cast = self.known(ctx.source.obj).is_some_and(|s| s.cast.is_some());
+                let paid = self.card(ctx.source.obj.id).paid_when_cast.iter().filter(|(h, _)| cast && h == how);
+                paid.map(|(_, s)| Target::Card(s.obj)).collect()
+            }
             Defined::Convoked => self.card(ctx.source.obj.id).convoked.iter().copied().map(Target::Card).collect(),
             Defined::RememberedPlayers => {
                 self.memory(ctx).into_iter().filter(|t| matches!(t, Target::Player(_))).collect()
@@ -1193,6 +1198,11 @@ impl Game {
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
+            }
+            Defined::TriggerCardBefore => {
+                let moved = cause.and_then(|c| c.moved);
+                let note = moved.and_then(|o| self.moves.iter().rev().find(|m| m.after.obj == o));
+                note.map(|m| Target::Card(m.before.obj)).into_iter().collect()
             }
             Defined::NewTriggerCard => {
                 // what has entered the battlefield since then is still the same object in Java

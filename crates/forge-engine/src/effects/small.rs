@@ -9,7 +9,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{Amount, CounterKind, Defined, Effect, Filter, Op, Zone};
+use crate::rules::{Amount, CounterKind, Defined, Duration, Effect, Filter, Op, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Reign, Step, Target};
 use crate::turn::Stop;
 
@@ -18,6 +18,13 @@ use crate::turn::Stop;
 struct Balance {
     zone: Zone,
     valid: Filter,
+}
+
+/// Java: `PowerExchangeEffect`.
+#[derive(Debug)]
+struct ExchangePower {
+    base: bool,
+    duration: Duration,
 }
 
 /// Java: `BlightEffect`.
@@ -87,6 +94,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Blight { who: aim.targets_first("You")?, amount: l.amount(r.get("Num").unwrap_or("1"))? })
         }
         ApiType::TimeTravel => Arc::new(TimeTravel(l.amount(r.get("Amount").unwrap_or("1"))?)),
+        ApiType::ExchangePower => {
+            aim.mark();
+            // Java always takes the targets, and the source if there is only one
+            r.get("Defined");
+            if !aim.targets {
+                return Err("param ExchangePower without targets".to_owned());
+            }
+            let duration = match r.get("Duration") {
+                None => Duration::EndOfTurn,
+                Some("Permanent") => Duration::Permanent,
+                Some(_) => l.duration(r)?,
+            };
+            Arc::new(ExchangePower { base: r.get("BasePower").is_some(), duration })
+        }
         ApiType::BecomesBlocked => Arc::new(BecomesBlocked(aim.who("Self")?)),
         ApiType::ControlPlayer => Arc::new(Reigns {
             who: aim.targets_first("You")?,
@@ -218,6 +239,30 @@ impl Act for TimeTravel {
             }
             g.put_counters(io, puts, ctx.you)?;
         }
+        Ok(())
+    }
+}
+
+impl Act for ExchangePower {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let targets = g.defined_cards(&Defined::Targets, ctx, steps);
+        let (a, b) = match targets[..] {
+            [] => return Ok(()),
+            [only] => (ctx.source.obj, only),
+            [a, b, ..] => (a, b),
+        };
+        if !g.on_battlefield(a) || !g.on_battlefield(b) {
+            return Ok(());
+        }
+        let power = |g: &Game, o: crate::state::Obj| {
+            let now = &g.card(o.id).now;
+            if self.base { now.own_size.0 } else { now.power }
+        };
+        let (of_a, of_b) = (power(g, a), power(g, b));
+        let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
+        let time = g.tick();
+        g.alter_at(time, vec![a], vec![What::SetSize(Some(of_b), None)], until.clone());
+        g.alter_at(time, vec![b], vec![What::SetSize(Some(of_a), None)], until);
         Ok(())
     }
 }

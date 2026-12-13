@@ -891,3 +891,346 @@ fn myriad_knows_whom_a_creature_attacked_that_was_removed_from_combat() {
     assert_eq!(p.life(YOU), 20, "{}", p.log());
     assert_eq!(p.board(ME).iter().filter(|n| **n == "Many Faces").count(), 1, "{}", p.log());
 }
+
+/// Java: `Count$Random` in `AbilityUtils.xCount` draws again for toughness.
+#[test]
+fn a_number_at_random_is_drawn_every_time() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..20 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed);
+        let elephant = p.hand(ME, &["Odd Elephant"])[0];
+        p.moves(ME, &["cast Odd Elephant"]);
+        p.run(1);
+        let now = &p.game.card(elephant).now;
+        assert!((3..=7).contains(&now.power) && (3..=7).contains(&now.toughness), "{}", p.log());
+        seen.insert((now.power, now.toughness));
+    }
+    assert!(seen.len() > 5 && seen.iter().any(|(power, toughness)| power != toughness), "{seen:?}");
+}
+
+/// Java: `TriggerAbilityTriggered`.
+#[test]
+fn an_ability_that_triggers_can_be_countered_unless_its_controller_pays() {
+    for (pays, life) in [("yes", 19), ("no", 20)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Stern Proctor"]);
+        p.hand(ME, &["Welcome Bolt"]);
+        p.moves(ME, &["cast Welcome Bolt", "you", pays]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{pays} {}", p.log());
+    }
+}
+
+#[test]
+fn an_ability_that_triggers_can_be_copied_with_its_targets() {
+    let mut p = with_lands();
+    p.field(ME, &["Echoing Fish"]);
+    p.hand(ME, &["Welcome Bolt"]);
+    p.moves(ME, &["cast Welcome Bolt", "you", "yes", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 18), "{}", p.log());
+}
+
+#[test]
+fn only_the_last_chapter_is_the_last_one() {
+    let mut p = with_lands();
+    p.field(ME, &["Final Page"]);
+    p.hand(ME, &["Short Saga"]);
+    p.moves(ME, &["cast Short Saga"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 27, "{}", p.log());
+}
+
+/// Java: `MakeCardEffect` works out the position again for every card.
+#[test]
+fn cards_that_are_made_each_get_their_own_place_in_a_library() {
+    let mut apart = 0;
+    for seed in 0..10 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed);
+        p.hand(ME, &["Desert Maker"]);
+        p.moves(ME, &["cast Desert Maker"]);
+        p.run(1);
+        let library = &p.game.player(ME).library;
+        let at: Vec<_> = (0..library.len()).filter(|i| p.game.name(library[*i]) == "Grizzly Bears").collect();
+        assert_eq!(at.len(), 3, "{}", p.log());
+        apart += usize::from(at[2] - at[0] > 2);
+    }
+    assert!(apart > 5, "{apart} of 10 are not next to each other");
+}
+
+#[test]
+fn an_exploited_creature_is_measured_as_it_was() {
+    // whose toughness is four, and one that has three
+    let mut p = with_lands();
+    p.field(ME, &["Many Faces"]);
+    let theirs = p.field(YOU, &["Stern Proctor", "Dragon Orator"]);
+    p.hand(ME, &["Grim Profaner"]);
+    p.moves(ME, &["cast Grim Profaner", "yes", "Many Faces"]);
+    p.run(1);
+    let there = |i: usize| p.zone(theirs[i]) == Zone::Battlefield;
+    assert_eq!((there(0), there(1)), (false, true), "{}", p.log());
+}
+
+/// Java: `ChangeTargetsEffect` with `RandomTarget$`, for triggered abilities as well: `MagicStack.add`.
+#[test]
+fn targets_can_be_chosen_again_at_random() {
+    let (mut mine, mut theirs, mut log) = (0, 0, String::new());
+    for seed in 0..12 {
+        let mut p = with_lands();
+        // neighbouring seeds begin alike
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.field(YOU, &["Grip of Doubt"]);
+        p.hand(ME, &["Welcome Bolt"]);
+        p.moves(ME, &["cast Welcome Bolt", "you"]);
+        p.run(1);
+        assert_eq!(p.life(ME) + p.life(YOU), 39, "{}", p.log());
+        log = p.log();
+        mine += 20 - p.life(ME);
+        theirs += 20 - p.life(YOU);
+    }
+    assert!(mine > 1 && theirs > 1, "{mine} {theirs} {log}");
+}
+
+#[test]
+fn one_target_of_an_ability_can_be_drawn_to_something_else() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    let skite = p.field(YOU, &["Lightning Skite"])[0];
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "use Lightning Skite"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(skite).damage), (20, 0), "{}", p.log());
+    assert!(p.log().contains("deals 1 damage to Lightning Skite"), "{}", p.log());
+}
+
+#[test]
+fn something_can_add_to_the_copies_of_a_spell() {
+    for (staff, life) in [(false, 16), (true, 14)] {
+        let mut p = with_lands();
+        if staff {
+            p.field(ME, &["Second Staff"]);
+        }
+        p.field(ME, &["Mountain", "Island", "Island"]);
+        p.hand(ME, &["Shock", "Twincast"]);
+        p.moves(ME, &["cast Shock", "you", "cast Twincast", "you", "you"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+/// Java: `AbilityKey.CardLKI` of `TriggerChangesZone`.
+#[test]
+fn a_permanent_knows_where_it_came_from() {
+    let mut p = with_lands();
+    p.hand(ME, &["Library Homunculus", "Open Library"]);
+    p.put(ME, Zone::Library, &["Library Homunculus"]);
+    p.moves(ME, &["cast Library Homunculus", "cast Open Library", "Library Homunculus"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 24, "{}", p.log());
+}
+
+#[test]
+fn what_enters_counts_what_was_there_before() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Many Faces"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let ooze = p.hand(ME, &["Late Ooze"])[0];
+    p.moves(ME, &["cast Late Ooze"]);
+    p.run(1);
+    assert_eq!(p.game.snap(ooze).counters(&CounterKind::P1P1), 2, "{}", p.log());
+}
+
+#[test]
+fn a_spell_remembers_the_graveyards_from_when_it_was_cast() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Graveyard, &["Shock", "Grizzly Bears", "Shock"]);
+    p.hand(ME, &["Grave Tally"]);
+    p.moves(ME, &["cast Grave Tally"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+}
+
+#[test]
+fn a_permanent_knows_that_evidence_was_collected() {
+    for (collects, life) in [("yes", 22), ("no", 20)] {
+        let mut p = with_lands();
+        p.put(ME, Zone::Graveyard, &["Grizzly Bears"]);
+        p.hand(ME, &["Curious Inspector"]);
+        p.moves(ME, &["cast Curious Inspector", collects, "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn any_number_of_counters_can_be_removed() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let kinds = [(CounterKind::P1P1, 3), (CounterKind::Named("OIL".into()), 2)];
+    p.game.card_mut(bears).counters = kinds.to_vec();
+    p.hand(ME, &["Counter Shadow"]);
+    p.moves(ME, &["cast Counter Shadow", "P1P1", "2", "OIL", "1", "P1P1", "0"]);
+    p.run(1);
+    let left = |kind: &CounterKind| p.game.snap(bears).counters(kind);
+    assert_eq!((left(&kinds[0].0), left(&kinds[1].0)), (1, 1), "{}", p.log());
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+}
+
+#[test]
+fn two_creatures_exchange_their_power() {
+    let mut p = with_lands();
+    let faces = p.field(ME, &["Grizzly Bears"])[0];
+    let monk = p.field(YOU, &["Serene Monk"])[0];
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.moves(YOU, &["Serene Monk blocks Grizzly Bears"]);
+    p.run(1);
+    // two from what had none, and none back
+    assert_eq!((p.zone(faces), p.game.card(monk).now.power), (Zone::Graveyard, 0), "{}", p.log());
+    assert!(p.log().contains("Serene Monk deals 2 damage"), "{}", p.log());
+}
+
+#[test]
+fn everything_of_an_opponent_on_the_stack_can_be_countered() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Deep Silence"]);
+    p.moves(ME, &["cast Shock", "you", "use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "cast Deep Silence"]);
+    p.run(1);
+    assert!(p.life(YOU) >= 19, "{}", p.log());
+    assert!(p.log().contains("is countered"), "{}", p.log());
+}
+
+#[test]
+fn a_color_can_be_chosen_at_random() {
+    let mut p = with_lands();
+    let dragon = p.field(ME, &["Random Dragon"])[0];
+    p.moves(ME, &["use Random Dragon"]);
+    p.run(1);
+    assert_eq!(p.game.card(dragon).rules.colors.count(), 1, "{}", p.log());
+}
+
+/// Java: `MagicStack.addAllTriggeredAbilitiesToStack` takes the triggers about abilities that triggered
+/// last, whoever has them.
+#[test]
+fn triggers_about_triggers_go_on_the_stack_after_them() {
+    let mut p = with_lands();
+    p.field(ME, &["Strict Judge"]);
+    p.field(YOU, &["Strict Judge"]);
+    p.hand(ME, &["Welcome Bolt"]);
+    p.moves(ME, &["cast Welcome Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+    let log = p.log();
+    let first = |what: &str| log.find(what).unwrap_or_else(|| panic!("{what}: {log}"));
+    assert!(first("Welcome Bolt triggers") < first("Strict Judge triggers"), "{log}");
+}
+
+/// Java: `MagicStack.hasFizzled`, for a copy of an ability that never got on the stack for lack of a target.
+#[test]
+fn a_copy_without_the_target_it_needs_does_nothing() {
+    let mut p = with_lands();
+    p.field(YOU, &["Copying Spawn"]);
+    p.hand(ME, &["Spell Catcher"]);
+    p.moves(ME, &["cast Spell Catcher"]);
+    p.run(1);
+    assert!(p.log().contains("you copies Spell Catcher"), "{}", p.log());
+    assert!(p.log().contains("has no legal target left"), "{}", p.log());
+}
+
+/// Java: `CountersRemoveEffect.removeAnyType`, where `Multiset.remove` takes one away and not all of a kind.
+#[test]
+fn a_kind_of_counter_can_be_chosen_again() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bears).counters = vec![(CounterKind::P1P1, 3)];
+    p.hand(ME, &["Counter Shadow"]);
+    // three, then two and one that are not there any more
+    p.moves(ME, &["cast Counter Shadow", "3", "2", "1"]);
+    p.run(1);
+    assert_eq!(p.game.snap(bears).counters(&CounterKind::P1P1), 0, "{}", p.log());
+    assert_eq!(p.life(ME), 26, "{}", p.log());
+}
+
+/// Java: `MakeCardEffect` does not sort the players that `getDefinedPlayers` gives it.
+#[test]
+fn cards_are_made_for_the_first_player_first() {
+    let mut p = with_lands();
+    p.hand(YOU, &["Sand Harbinger"]);
+    p.field(YOU, &["Plains"]);
+    p.moves(YOU, &["cast Sand Harbinger"]);
+    p.run(2);
+    let log = p.log();
+    let first = |what: &str| log.find(what).unwrap_or_else(|| panic!("{what}: {log}"));
+    assert!(first("me makes Plains") < first("you makes Plains"), "{log}");
+}
+
+/// Turns a card face up with mana from this creature only.
+fn face_up_with(agent: &str) -> Position {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Mountain", agent]);
+    let goat = p.hand(ME, &["Battering Craghorn"])[0];
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert_eq!(p.game.card(goat).now.power, 3, "{}", p.log());
+    p
+}
+
+/// Java: `AbilityManaPart.meetsManaRestrictions` with `Static.` and what the special action is for.
+#[test]
+fn mana_can_be_kept_for_special_actions() {
+    let p = face_up_with("Sleeper Agent");
+    assert!(p.log().contains("face up"), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn mana_for_doors_turns_nothing_face_up() {
+    face_up_with("Door Agent");
+}
+
+/// Java: `TargetRestrictions.getAllCandidates` goes through the players in the order of the game, so the same
+/// random number means the same player in whoever's turn it is.
+#[test]
+fn players_are_chosen_at_random_in_the_order_of_the_game() {
+    let target = |seed: u64, who| {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed as i64 * 7_919_000_011);
+        p.field(who, &["Grip of Doubt"]);
+        p.game.active = who;
+        p.hand(who, &["Welcome Bolt"]);
+        p.moves(who, &["cast Welcome Bolt", "you"]);
+        p.run(1);
+        p.life(ME) < p.life(YOU)
+    };
+    for seed in 0..8 {
+        assert_eq!(target(seed, ME), target(seed, YOU), "{seed}");
+    }
+}
+
+/// Java: `SpellAbility.canTargetSpellAbility`, which does not recognize a triggered ability in its wrapper. Every
+/// candidate comes up for some random number: the ability that changes the target, the triggered ability itself,
+/// and what it targets now.
+#[test]
+fn a_triggered_ability_can_become_its_own_target_by_chance() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.field(ME, &["Prodigal Sorcerer"]);
+        p.field(YOU, &["Grip of Doubt"]);
+        p.hand(YOU, &["Restless Skite"]);
+        p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+        p.moves(YOU, &["respond", "cast Restless Skite"]);
+        p.run(1);
+        for line in p.log().lines().filter(|l| l.starts_with("an ability of Restless Skite now targets")) {
+            seen.insert(line.to_owned());
+        }
+    }
+    assert!(seen.iter().any(|l| l.ends_with("an ability of Restless Skite")), "{seen:?}");
+}

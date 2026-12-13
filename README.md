@@ -51,8 +51,8 @@ cargo run --profile checked -- stress 10000        # random decks, checking the 
 tools/check.sh                                     # everything, before a change is done
 ```
 
-Two tools compare with Forge itself. Both need JDK 17 or later and any
-`forge-gui-desktop-*-jar-with-dependencies.jar`, which only supplies libraries. Neither touches the
+Three tools compare with Forge itself. They need JDK 17 or later and any
+`forge-gui-desktop-*-jar-with-dependencies.jar`, which only supplies libraries. None touches the
 Forge checkout or a Forge profile.
 
 - `tools/lockstep.sh FORGE_CHECKOUT FORGE_JAR [GAMES] [SEED] [KNOWN]` lets Forge's AI play random decks of
@@ -60,6 +60,8 @@ Forge checkout or a Forge profile.
   combat have to be equal each time a player gets priority. Where they differ, this engine is wrong.
   With `DECIDES=random` in front, Java plays anything that its rules allow, and not only what its AI likes.
   With `OFFERS=true`, everything that each player could have done is compared as well.
+- `tools/combats.sh FORGE_CHECKOUT FORGE_JAR [BOARDS] [SEED]` compares which attacks and blocks are allowed on
+  random boards. It needs the classes that `tools/lockstep.sh` compiles.
 - `tools/parity.sh FORGE_CHECKOUT FORGE_JAR` compares how both read every card script.
 
 After updating the Forge checkout, refresh the list of effects, triggers and keywords:

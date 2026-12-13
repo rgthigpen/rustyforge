@@ -18,6 +18,7 @@ mod counters;
 pub mod crew;
 pub mod damage;
 pub mod decide;
+mod declare;
 pub mod designations;
 pub mod effects;
 mod events;

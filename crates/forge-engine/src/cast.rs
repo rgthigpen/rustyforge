@@ -647,6 +647,8 @@ impl Game {
         if rules.remembers_battlefield {
             let now = self.battlefield.iter().map(|id| self.snap(*id)).collect();
             self.card_mut(id).battlefield_when_cast = Arc::new(now);
+            let now = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.snap(id)).collect();
+            self.card_mut(id).graveyards_when_cast = Arc::new(now);
         }
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
@@ -720,10 +722,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
-        if rules.remembers_battlefield {
-            let shown = ctx.paid.iter().filter(|(how, _)| *how == Paid::Revealed);
-            self.card_mut(id).revealed_when_cast = shown.map(|(_, c)| Arc::clone(c)).collect();
-        }
+        self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
@@ -818,6 +817,7 @@ impl Game {
             power_up: ability.power_up,
             text: ability.text.clone(),
         });
+        self.number_top();
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
@@ -924,33 +924,59 @@ impl Game {
         }) && self.enough_for_each(effect, ctx)
     }
 
-    /// Whether the parts that each need another target than those before them can all have one.
+    /// Whether targets can be chosen for one part after the other where those of one decide what is left for the
+    /// next. Java: `SpellAbility.setupTargets`, after which a person has to take it back.
     fn enough_for_each(&self, effect: &Effect, ctx: &Ctx) -> bool {
-        fn fill(parts: &[(bool, usize, Vec<Target>)], from: usize, missing: usize, taken: &mut Vec<Target>) -> bool {
-            let [(unique, _, legal), rest @ ..] = parts else { return true };
-            if missing == 0 {
-                return rest.first().is_none_or(|(_, min, _)| fill(rest, 0, *min, taken));
-            }
-            (from..legal.len()).any(|i| {
-                if *unique && taken.contains(&legal[i]) {
-                    return false;
-                }
-                taken.push(legal[i]);
-                let done = fill(parts, i + 1, missing - 1, taken);
-                taken.pop();
-                done
-            })
-        }
-        if !effect.chain().any(|e| e.target.as_ref().is_some_and(|t| t.unique)) {
+        let linked = |t: &TargetSpec| t.unique || depends_on_targets(t);
+        if !effect.chain().any(|e| e.target.as_ref().is_some_and(&linked)) {
             return true;
         }
-        let specs = effect.chain().filter_map(|e| e.target.as_ref()).filter(|t| !depends_on_targets(t));
-        let part = |t: &TargetSpec| {
-            let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
-            (t.unique, min, self.legal_targets(t, ctx, &[]))
-        };
-        let parts: Vec<_> = specs.map(part).collect();
-        parts.first().is_none_or(|(_, min, _)| fill(&parts, 0, *min, &mut Vec::new()))
+        let parts: Vec<_> = effect.chain().filter(|e| e.target.is_some()).map(|e| Arc::new(e.clone())).collect();
+        self.fill_targets(&parts, ctx, &mut Vec::new(), &mut 1000)
+    }
+
+    /// Looks for targets for these parts after those that have some. Gives up after trying `left` of them, and then
+    /// says yes.
+    fn fill_targets(&self, parts: &[Arc<Effect>], ctx: &Ctx, steps: &mut Vec<Step>, left: &mut u32) -> bool {
+        let Some((effect, rest)) = parts.split_first() else { return true };
+        let Some(spec) = &effect.target else { return true };
+        let min = usize::try_from(self.amount(&spec.min, ctx, steps)).unwrap_or(0);
+        let legal = self.legal_targets(spec, ctx, steps);
+        self.fill_part((effect, spec, min, &legal), Vec::new(), rest, ctx, steps, left)
+    }
+
+    fn fill_part(
+        &self,
+        part: (&Arc<Effect>, &TargetSpec, usize, &[Target]),
+        have: Vec<Target>,
+        rest: &[Arc<Effect>],
+        ctx: &Ctx,
+        steps: &mut Vec<Step>,
+        left: &mut u32,
+    ) -> bool {
+        let (effect, spec, min, legal) = part;
+        if have.len() >= min {
+            let controllers = self.controllers(&have);
+            steps.push(Step { effect: Arc::clone(effect), targets: have, controllers, shares: Vec::new() });
+            let done = self.fill_targets(rest, ctx, steps, left);
+            steps.pop();
+            return done;
+        }
+        legal.iter().enumerate().any(|(i, t)| {
+            if *left == 0 {
+                return true;
+            }
+            *left -= 1;
+            self.within_limits(*t, spec, ctx, steps, &have)
+                && self.fill_part(
+                    (effect, spec, min, &legal[i + 1..]),
+                    [&have[..], &[*t]].concat(),
+                    rest,
+                    ctx,
+                    steps,
+                    left,
+                )
+        })
     }
 
     /// Modes that can be chosen now.
@@ -1121,7 +1147,10 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                // Java: `canTargetSpellAbility` keeps an ability from targeting itself, but compares what is in the
+                // wrapper of a triggered ability on the stack with the wrapper, which is never the same
+                let itself = a.item == ctx.item && ctx.kind != AbilityKind::Triggered;
+                let open = !itself && (spec.spells.is_some() || spec.any_ability);
                 let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;

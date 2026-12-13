@@ -795,6 +795,7 @@ impl Game {
         (rule(false), rule(true))
     }
 
+    /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.
     pub(crate) fn has_to_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
     }
@@ -1173,6 +1174,30 @@ impl Game {
                         self.fits(others, &self.snap(*b), ctx) && attacking.iter().any(|a| a != b && starts(a))
                     };
                     out.extend(able.iter().copied().filter(|b| !attacking.contains(b) && follows(b)));
+                },
+            );
+        }
+        out
+    }
+
+    /// Which of the others have to attack if this creature does, and how many rules say so. Java: the same.
+    pub(crate) fn attack_causes(&self, id: CardId, others: &[CardId]) -> Vec<(CardId, usize)> {
+        let mut out: Vec<(CardId, usize)> = Vec::new();
+        if self.knows(|r| matches!(r, Rule::AttackTogether { .. })) {
+            let card = self.snap(id);
+            self.each_law(
+                |r| matches!(r, Rule::AttackTogether { .. }),
+                |rule, ctx| {
+                    let Rule::AttackTogether { card: c, others: f } = rule else { return };
+                    if !self.fits(c, &card, ctx) {
+                        return;
+                    }
+                    for other in others.iter().filter(|o| self.fits(f, &self.snap(**o), ctx)) {
+                        match out.iter_mut().find(|(o, _)| o == other) {
+                            Some((_, n)) => *n += 1,
+                            None => out.push((*other, 1)),
+                        }
+                    }
                 },
             );
         }
