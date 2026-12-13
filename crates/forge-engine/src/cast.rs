@@ -634,6 +634,10 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
+        if rules.remembers_battlefield {
+            let shown = ctx.paid.iter().filter(|(how, _)| *how == Paid::Revealed);
+            self.card_mut(id).revealed_when_cast = shown.map(|(_, c)| Arc::clone(c)).collect();
+        }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem {

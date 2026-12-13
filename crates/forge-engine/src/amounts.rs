@@ -11,7 +11,7 @@ use forge_cards::mana::Colors;
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
 use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
-use crate::state::{Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measured {
@@ -40,6 +40,8 @@ pub enum Measured {
     First,
     /// Different creatures you attacked with this turn.
     Attackers,
+    /// How often this ability was activated this turn.
+    ActivationsOfThis,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +62,8 @@ pub enum Group {
     Devoured(Filter),
     /// Permanents that were there when the source was cast, or those that are there if there were none.
     WhenCast(Filter),
+    /// What its controller had, or revealed for it, when the source was cast.
+    PresentWhenCast(Filter),
     /// Cards that left a zone this turn.
     Left(Zone, Filter),
 }
@@ -143,11 +147,6 @@ impl Lower<'_> {
                     return cards(Group::Entered { to: zone(to)?, from, filter: self.filter(&filter)? }, measure);
                 }
                 if let Some(filter) = what.strip_prefix("ThisTurnActivated_Activated.") {
-                    // mana abilities are not among what is kept, so it has to be about others
-                    let named = |p: &str| matches!(p, "Equip" | "Cycling" | "Loyalty" | "Exhaust" | "PowerUp");
-                    if !filter.split('+').any(named) {
-                        return Ok(None);
-                    }
                     let filter = self.spell_filter(&format!("Activated.{filter}"))?;
                     return Ok(Some(Measured::Activated(Box::new(filter))));
                 }
@@ -390,6 +389,14 @@ impl Game {
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
             }
+            Measured::ActivationsOfThis => {
+                let Some(Root::Activated(this)) = &ctx.root else { return 0 };
+                let same = |s: &&Arc<crate::watched::Spell>| {
+                    s.source.obj == ctx.source.obj
+                        && matches!(&s.item.ctx.root, Some(Root::Activated(a)) if Arc::ptr_eq(a, this))
+                };
+                self.activated_this_turn.iter().filter(same).count() as i32
+            }
             Measured::Activated(f) => {
                 self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
             }
@@ -511,6 +518,14 @@ impl Game {
                     return self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
                 }
                 then.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
+            Group::PresentWhenCast(f) => {
+                let card = self.card(ctx.source.obj.id);
+                if self.known(ctx.source.obj).is_none_or(|s| s.cast.is_none()) {
+                    return Vec::new();
+                }
+                let own = card.battlefield_when_cast.iter().filter(|s| s.controller == ctx.you);
+                own.chain(&card.revealed_when_cast).filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
             Group::Left(zone, f) => {
                 let left = self.moves.iter().filter(|m| m.from == *zone).map(|m| &m.before);

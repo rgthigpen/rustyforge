@@ -562,7 +562,7 @@ impl Game {
             }
             Op::Tap { what } => {
                 let mut tapped = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
-                tapped.retain(|id| self.tap(*id));
+                tapped.retain(|id| self.tap_by(*id, Some(ctx.you)));
                 self.tapped_together(&tapped);
             }
             Op::Untap { what } => {
@@ -577,7 +577,7 @@ impl Game {
                         self.untap(id, None);
                     }
                 } else {
-                    cards.retain(|id| self.tap(*id));
+                    cards.retain(|id| self.tap_by(*id, Some(ctx.you)));
                     self.tapped_together(&cards);
                 }
             }

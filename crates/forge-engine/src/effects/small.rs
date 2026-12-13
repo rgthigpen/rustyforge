@@ -347,7 +347,7 @@ impl Act for TapAndRemember {
         // those that were tapped before as well
         let all: Vec<_> = cards.iter().map(|id| Target::Card(g.obj(*id))).collect();
         g.remember(ctx, all);
-        cards.retain(|id| g.tap(*id));
+        cards.retain(|id| g.tap_by(*id, Some(ctx.you)));
         g.tapped_together(&cards);
         Ok(())
     }

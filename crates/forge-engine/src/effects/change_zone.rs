@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
@@ -15,8 +15,9 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
+use crate::watched::{Flag, Key, Thing};
 
 /// What happens to the cards that are moved, whichever way they were found.
 #[derive(Debug)]
@@ -454,6 +455,10 @@ struct Search {
     total: Option<(Total, Amount)>,
     /// Remembers the player whose library was searched.
     remember_searcher: bool,
+    /// Whether going through a library is called searching it.
+    looks: bool,
+    /// Whether a library that could not be searched is shuffled anyway.
+    shuffles_anyway: bool,
 }
 
 /// What has to be different between the cards found.
@@ -583,7 +588,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
     // only asked about if a search is not possible, and nothing stops searching
-    r.get("ShuffleNonMandatory");
+    let shuffles_anyway = r.get("ShuffleNonMandatory").is_none();
     Ok(Op::Act(Arc::new(Search {
         what,
         choose: choose.is_some(),
@@ -610,6 +615,8 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         different,
         total,
         remember_searcher: r.flag("RememberSearcher")?,
+        looks: r.get("NoLooking").is_none(),
+        shuffles_anyway,
     })))
 }
 
@@ -832,8 +839,20 @@ impl Search {
             None if self.what.is_some() => open.len(),
             None => 1,
         };
-        if self.remember_searcher && self.what.is_none() && from.contains(&Zone::Library) {
-            g.remember(ctx, [Target::Player(p)]);
+        let looks = self.looks && self.what.is_none() && from.contains(&Zone::Library);
+        let top = if looks { g.searchable(decider, p, ctx.you) } else { Some(usize::MAX) };
+        if let Some(n) = top.or(Some(0)).filter(|n| *n < usize::MAX) {
+            let seen: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
+            open.retain(|id| g.card(*id).zone != Zone::Library || seen.contains(id));
+        }
+        if looks && top.is_some() {
+            if self.remember_searcher {
+                g.remember(ctx, [Target::Player(p)]);
+            }
+            let cause = Cause { player: Some(decider), ..Cause::default() }
+                .with(Key::Player, [Thing::Player(decider)])
+                .with(Key::Target, [Thing::Player(p)]);
+            g.happen_watched(TriggerType::SearchedLibrary, cause.flag(Flag::Own, decider == p));
         }
         if !self.each {
             open = self.fitting(g, ctx, &open);
@@ -853,7 +872,10 @@ impl Search {
         };
         let place = self.landing.place(g, io, ctx, steps, decider)?;
         // shuffled before anything goes on top
-        let search = self.what.is_none() && from.contains(&Zone::Library) && self.shuffle != Some(false);
+        let search = self.what.is_none()
+            && from.contains(&Zone::Library)
+            && self.shuffle != Some(false)
+            && (top.is_some() || self.shuffles_anyway);
         if search && place.0 == Zone::Library {
             g.shuffle(io, p);
         }

@@ -26,6 +26,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Cascade",
     "Disturb",
     "Embalm",
+    "Flanking",
     "Flashback",
     "Foretell",
     "Madness",

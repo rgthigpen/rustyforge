@@ -209,6 +209,8 @@ pub struct Card {
     pub effect_of: Option<Arc<Snap>>,
     /// What was on the battlefield just before it was cast, for cards that ask.
     pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
+    /// What was revealed to pay for it, for the same cards.
+    pub revealed_when_cast: Vec<Arc<Snap>>,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -988,6 +990,7 @@ impl Game {
             last: None,
             effect_of: None,
             battlefield_when_cast: Arc::default(),
+            revealed_when_cast: Vec::new(),
             until: Vec::new(),
             made_during: None,
             shield: None,

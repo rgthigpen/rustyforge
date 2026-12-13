@@ -911,7 +911,13 @@ impl Game {
 
     /// The activated ability on top of the stack was just put there by a player.
     pub(crate) fn activated_event(&mut self) {
-        let Some(item) = self.stack.last() else { return };
+        if let Some(item) = self.stack.last().cloned() {
+            self.activated_this(&item);
+        }
+    }
+
+    /// A player has paid for this ability, which need not be on the stack.
+    pub(crate) fn activated_this(&mut self, item: &crate::state::StackItem) {
         // what was sacrificed for it is as it last was
         let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
@@ -1037,13 +1043,13 @@ impl Game {
         }
     }
 
-    pub(crate) fn tapped_event(&mut self, id: CardId) {
+    pub(crate) fn tapped_event(&mut self, id: CardId, by: Option<PlayerId>) {
         let card = self.snap(id);
         let taps = &mut self.card_mut(id).taps_this_turn;
         *taps += 1;
         let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        let cause = cause.flag(Flag::FirstTime, first);
+        let cause = cause.flag(Flag::FirstTime, first).with(Key::Player, by.map(Thing::Player));
         self.happen(Happened::Tapped { card }, cause);
     }
 

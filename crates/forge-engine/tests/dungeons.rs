@@ -669,3 +669,137 @@ fn umbra_armor_saves_a_creature_when_everything_is_destroyed() {
     let at = |id| gone.iter().position(|c| *c == id);
     assert!(at(umbra) < at(other), "{gone:?} {}", p.log());
 }
+
+/// Java: `Player.getSearchableLibrary`.
+#[test]
+fn searching_a_library_can_be_forbidden_or_limited() {
+    // where the bears are in the library, and whether they are found
+    for (shelves, at, found) in [
+        ("Grizzly Bears", 6, true),
+        ("Closed Shelves", 0, false),
+        ("Short Shelves", 6, false),
+        ("Short Shelves", 3, true),
+    ] {
+        let mut p = with_lands();
+        p.field(ME, &["Map Reader"]);
+        p.field(YOU, &[shelves, "Nosy Archivist"]);
+        let bears = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+        let library = &mut p.game.player_mut(ME).library;
+        library.retain(|c| *c != bears);
+        library.insert(at, bears);
+        p.moves(ME, &["use Map Reader", "Grizzly Bears"]);
+        // nothing is drawn in the first turn
+        p.run(1);
+        assert_eq!(p.zone(bears) == Zone::Hand, found, "{shelves} {at} {}", p.log());
+        let searched = shelves != "Closed Shelves";
+        assert_eq!(p.life(YOU), 20 + i32::from(searched), "{shelves} {}", p.log());
+    }
+}
+
+#[test]
+fn a_creature_is_tapped_by_whoever_controls_the_effect() {
+    let mut p = with_lands();
+    p.field(ME, &["Cold Sentry"]);
+    let theirs = p.field(YOU, &["Cold Sentry", "Grizzly Bears"]);
+    p.hand(ME, &["Freeze"]);
+    p.moves(ME, &["cast Freeze", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.game.card(theirs[1]).tapped, "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 20), "{}", p.log());
+    // nobody taps what attacks
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 20), "{}", p.log());
+}
+
+/// The second trigger has an X of its own, which is about the spell: `matchesValidParam` with the cast card.
+#[test]
+fn triggers_know_how_much_mana_was_spent_on_a_spell() {
+    for (card, gained) in [("Great Fall", 0), ("Fitting Golem", 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Big Spender"]);
+        p.hand(ME, &[card]);
+        let cast = format!("cast {card}");
+        p.moves(ME, &[&cast]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 + gained, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_effect_can_depend_on_how_often_its_ability_was_activated() {
+    for (times, there) in [(3, true), (4, false)] {
+        let mut p = with_lands();
+        let whelp = p.field(ME, &["Hot Whelp"])[0];
+        p.moves(ME, &vec!["use Hot Whelp"; times]);
+        p.run(1);
+        assert_eq!(p.zone(whelp) == Zone::Battlefield, there, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_dragon_counts_if_it_was_shown_or_there_when_the_spell_was_cast() {
+    for (field, hand, gained) in [(true, false, 1), (false, true, 1), (false, false, 0)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Dragon Orator"]);
+        if field {
+            p.field(ME, &["Hot Whelp"]);
+        }
+        if hand {
+            p.put(ME, Zone::Hand, &["Hot Whelp"]);
+        }
+        p.moves(ME, &["cast Dragon Orator", "yes"]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 + gained, "{field} {hand} {}", p.log());
+    }
+}
+
+#[test]
+fn each_player_chooses_one_of_their_creatures_and_one_of_the_others() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears", "Big Spender", "Cold Sentry"]);
+    let theirs = p.field(YOU, &["Fitting Golem", "Shy Toad", "Cold Sentry"]);
+    p.hand(ME, &["Mutual Void"]);
+    p.moves(ME, &["cast Mutual Void", "Grizzly Bears", "Fitting Golem"]);
+    p.moves(YOU, &["Fitting Golem", "Big Spender"]);
+    p.run(1);
+    let there =
+        |ids: &[forge_engine::state::CardId]| ids.iter().map(|id| p.zone(*id) == Zone::Battlefield).collect::<Vec<_>>();
+    assert_eq!((there(&mine), there(&theirs)), (vec![false, false, true], vec![false, true, true]), "{}", p.log());
+}
+
+#[test]
+fn a_creature_to_take_can_be_chosen_without_a_target() {
+    let mut p = with_lands();
+    let theirs = p.field(YOU, &["Grizzly Bears", "Shy Toad"]);
+    p.hand(ME, &["Chosen Thief"]);
+    p.moves(ME, &["cast Chosen Thief", "Shy Toad"]);
+    p.run(1);
+    let who: Vec<_> = theirs.iter().map(|id| p.game.card(*id).controller).collect();
+    assert_eq!(who, [YOU, ME], "{}", p.log());
+}
+
+#[test]
+fn flanking_shrinks_blockers_without_it() {
+    for (blocker, dies) in [("Grizzly Bears", true), ("Flanking Knight", false)] {
+        let mut p = with_lands();
+        let knight = p.field(ME, &["Flanking Knight"])[0];
+        let blocks = p.field(YOU, &[blocker])[0];
+        p.moves(ME, &["attack Flanking Knight"]);
+        let block = format!("{blocker} blocks Flanking Knight");
+        p.moves(YOU, &[&block]);
+        p.run(1);
+        assert_eq!(p.zone(blocks), Zone::Graveyard, "{}", p.log());
+        assert_eq!(p.zone(knight) == Zone::Battlefield, dies, "{}", p.log());
+    }
+}
+
+/// Java: `MagicStack.add`, for abilities that do not use the stack as well.
+#[test]
+fn a_mana_ability_is_activated_like_any_other() {
+    let mut p = Position::new();
+    p.field(ME, &["Mana Watcher", "Free Spark"]);
+    p.hand(ME, &["Flanking Knight"]);
+    p.moves(ME, &["cast Flanking Knight"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+}

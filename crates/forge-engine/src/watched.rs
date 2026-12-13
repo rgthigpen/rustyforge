@@ -12,7 +12,7 @@ use forge_cards::TriggerType;
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
-use crate::state::{Cause, Ctx, Game, PlayerId, Snap, StackItem, Target};
+use crate::state::{Cause, Ctx, Game, PlayerId, Root, Snap, StackItem, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,8 +132,12 @@ enum SpellProp {
     /// One of its targets is one of these.
     Targeting(Defined),
     Loyalty,
-    /// Which nothing on the stack is.
     ManaAbility,
+    /// How much mana was spent on it.
+    ManaSpent(Cmp, Amount),
+    /// That much of it was made by such cards.
+    ManaFrom(Filter, Amount),
+    TapCost,
     /// Can only be activated once.
     Exhaust,
     PowerUp,
@@ -152,6 +156,8 @@ pub enum Flag {
     Won,
     /// Cumulative upkeep.
     Paid,
+    /// It was the library of whoever searched it.
+    Own,
 }
 
 /// What a trigger asks of an event.
@@ -173,6 +179,8 @@ pub enum Test {
     },
     Moved(Option<Vec<Zone>>, Option<Vec<Zone>>),
     Spell(Key, SpellFilter),
+    /// The same, but the filter is asked as if it were the spell's own.
+    SpellOnItself(SpellFilter),
     Amount(Cmp, i32),
     Flag(Flag, bool),
     Counter(CounterKind),
@@ -221,6 +229,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::ExcessDamageAll => &[Key::Targets],
         T::TokenCreated => &[Key::Player, Key::Card],
         T::PayCumulativeUpkeep => &[Key::Card],
+        T::SearchedLibrary => &[Key::Player, Key::Target],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
@@ -349,20 +358,6 @@ impl Lower<'_> {
                 }
             }
             T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
-                // mana abilities are not told about, so it has to be clear that it is not about them
-                let without_mana =
-                    |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty") || sa.contains("Exhaust");
-                let walker = r.peek("ValidCard").is_some_and(|c| c.starts_with("Planeswalker."));
-                let abilities = match mode {
-                    T::AbilityCast => true,
-                    T::SpellAbilityCast => {
-                        r.peek("ValidSA").is_none_or(|f| f.contains("Activated") || f.contains("SpellAbility"))
-                    }
-                    _ => false,
-                };
-                if abilities && !walker && !r.peek("ValidSA").is_some_and(without_mana) {
-                    return Err(format!("trigger {mode} of mana abilities"));
-                }
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
             }
@@ -401,6 +396,13 @@ impl Lower<'_> {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 if let Some(paid) = r.get("Paid") {
                     tests.push(Test::Flag(Flag::Paid, paid == "True"));
+                }
+            }
+            T::SearchedLibrary => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                // Java only looks whether it is there
+                if r.get("SearchOwnLibrary").is_some() {
+                    tests.push(Test::Flag(Flag::Own, true));
                 }
             }
             T::DungeonCompleted | T::TakesInitiative | T::LosesGame | T::TurnBegin => {
@@ -477,6 +479,9 @@ impl Lower<'_> {
                 if let Some(f) = r.get("ValidSA") {
                     tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
                 }
+                if let Some(f) = r.get("ValidSAonCard") {
+                    tests.push(Test::SpellOnItself(self.spell_filter(f)?));
+                }
                 if let Some(f) = r.get("TargetsValid") {
                     tests.push(Test::Targets(self.filter(f)?));
                 }
@@ -520,6 +525,9 @@ impl Lower<'_> {
                 }
             }
             T::LifeGained | T::Taps => {
+                if let Some(f) = r.get("ValidPlayer").filter(|_| mode == T::Taps) {
+                    tests.push(Test::Any { key: Key::Player, filter: self.filter(f)?, inverted: false });
+                }
                 if r.flag("FirstTime")? {
                     tests.push(Test::Flag(Flag::FirstTime, true));
                 }
@@ -562,6 +570,7 @@ impl Lower<'_> {
                     "singleTarget" => SpellProp::SingleTarget,
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
+                    "hasTapCost" => SpellProp::TapCost,
                     "Equip" => SpellProp::Tag(Tag::Equip),
                     "Exhaust" => SpellProp::Exhaust,
                     "PowerUp" => SpellProp::PowerUp,
@@ -573,6 +582,15 @@ impl Lower<'_> {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
                     },
+                    _ if name.starts_with("ManaSpent ") => {
+                        let (cmp, n) = self.compare(&name["ManaSpent ".len()..])?;
+                        SpellProp::ManaSpent(cmp, n)
+                    }
+                    _ if name.starts_with("ManaFrom") => {
+                        let (what, n) =
+                            name["ManaFrom".len()..].split_once('_').unwrap_or((&name["ManaFrom".len()..], "1"));
+                        SpellProp::ManaFrom(self.filter(what)?, self.amount(n)?)
+                    }
                     // everything else that is about how it was cast or paid for
                     _ if self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_none()
                         && name != "Other"
@@ -664,6 +682,11 @@ impl Cause {
 }
 
 impl Spell {
+    /// What was spent on it.
+    fn mana(&self) -> &[crate::state::Mana] {
+        if self.kind == SpellKind::Spell { &self.source.spent } else { &self.item.ctx.spent }
+    }
+
     pub(crate) fn of(item: &StackItem, source: Arc<Snap>) -> Self {
         let kind = match (item.spell, &item.trigger) {
             (Some(_), _) => SpellKind::Spell,
@@ -723,7 +746,15 @@ impl Game {
                         s.targets.iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
                     }
                     SpellProp::Loyalty => s.item.loyalty,
-                    SpellProp::ManaAbility => false,
+                    SpellProp::ManaAbility => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.is_mana),
+                    SpellProp::ManaSpent(cmp, n) => cmp.test(s.mana().len() as i32, self.amount(n, ctx, &[])),
+                    SpellProp::ManaFrom(f, n) => {
+                        let found = s.mana().iter().filter(|m| self.matches(f, &m.source, ctx)).count() as i32;
+                        found >= self.amount(n, ctx, &[])
+                    }
+                    SpellProp::TapCost => {
+                        matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.cost.has(&crate::rules::Pay::Tap))
+                    }
                     SpellProp::Exhaust => s.item.exhaust,
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Tag(tag) => s.item.tag == *tag,
@@ -760,6 +791,10 @@ impl Game {
                 Test::Spell(key, f) => cause.under(*key).any(|t| match t {
                     Thing::Spell(s) => self.spell_matches(f, s, ctx),
                     _ => false,
+                }),
+                Test::SpellOnItself(f) => spell(&cause).is_some_and(|s| {
+                    // Java: `matchesValidParam(String, Object, Card)`
+                    self.spell_matches(f, &s, &self.ctx_of(Arc::clone(&s.source)))
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,

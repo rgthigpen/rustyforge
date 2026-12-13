@@ -10,13 +10,15 @@ use crate::decide::Question;
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Defined, Duration, Op, Zone};
+use crate::rules::{AbilityChange, Defined, Duration, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
 struct GainControl {
     on: On,
+    /// One of these is chosen instead, and by whom.
+    choices: Option<(Filter, Option<Defined>)>,
     /// Who gets control; the controller of the effect if this is nobody.
     who: Option<Defined>,
     untap: bool,
@@ -55,6 +57,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         // used for one or the other
         aim.mark();
     }
+    let choices = match r.get("Choices") {
+        None => None,
+        Some(f) => {
+            r.get("ChoiceTitle");
+            let chooser = r.get("Chooser").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            Some((l.filter(f)?, chooser))
+        }
+    };
     let mut lose = Lose::default();
     for how in r.get("LoseControl").into_iter().flat_map(|v| v.split(',')) {
         let at = match how.trim() {
@@ -82,6 +92,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let granted = l.granted(r.get("AddKWs").unwrap_or_default())?;
     Ok(Some(Op::Act(Arc::new(GainControl {
         on,
+        choices,
         who,
         untap: r.flag("Untap")?,
         gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
@@ -104,12 +115,23 @@ impl Act for GainControl {
         }
         let given = self.who.as_ref().map_or_else(Vec::new, |d| g.defined_players(d, ctx, steps));
         let who = given.first().copied().unwrap_or(ctx.you);
-        for o in self.on.cards(&[Zone::Battlefield], g, ctx, steps) {
+        let cards = match &self.choices {
+            None => self.on.cards(&[Zone::Battlefield], g, ctx, steps),
+            Some((f, chooser)) => {
+                let chooser = chooser.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
+                let open = g.find_of(Zone::Battlefield, &None, f, ctx, steps);
+                let open: Vec<_> = open.into_iter().map(|id| Target::Card(g.obj(id))).collect();
+                let min = usize::from(!self.optional);
+                let chosen = g.choose_objects(io, chooser.unwrap_or(ctx.you), source.id, &open, (min, 1))?;
+                chosen.into_iter().filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }).collect()
+            }
+        };
+        for o in cards {
             if !g.on_battlefield(o) || g.player(who).lost {
                 continue;
             }
             let question = || Question::May(format!("get control of {}", g.name(o.id)));
-            if self.optional && !g.ask_yes(io, ctx.you, question(), Some(source.id))? {
+            if self.optional && self.choices.is_none() && !g.ask_yes(io, ctx.you, question(), Some(source.id))? {
                 continue;
             }
             let mut until = Vec::new();

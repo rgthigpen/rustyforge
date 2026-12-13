@@ -33,6 +33,14 @@ pub enum Rule {
         unless: Option<Filter>,
     },
     CantBlock(Option<Filter>),
+    /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
+    /// one by what that player controls.
+    CantSearch {
+        who: Option<Filter>,
+        own: bool,
+    },
+    /// Only that many cards on top of a library are searched.
+    SearchesTop(Option<Filter>, usize),
     CantBlockBy {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
@@ -261,6 +269,21 @@ impl Lower<'_> {
             z => z.map(any_zones).transpose()?,
         };
         let mut out = Vec::new();
+        let modes = if *modes == [M::Continuous] {
+            let who = filter("Affected");
+            out.push(match r.peek("AddKeyword") {
+                Some("CantSearchLibrary") => Rule::CantSearch { who: who?, own: false },
+                Some("Spells and abilities you control can't cause you to search your library.") => {
+                    Rule::CantSearch { who: who?, own: true }
+                }
+                Some("LimitSearchLibrary") => Rule::SearchesTop(who?, 4),
+                _ => return Ok(None),
+            });
+            r.get("AddKeyword");
+            &[]
+        } else {
+            modes
+        };
         for mode in modes {
             let rules = match mode {
                 M::CantAttack => vec![Rule::CantAttack {
@@ -472,6 +495,19 @@ impl Game {
     /// that takes longer.
     pub(crate) fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
         self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
+    }
+
+    /// How many cards of a library `p` gets to see when an effect of `you` says to search it. `None` if that is
+    /// not possible at all. Java: `Player.getSearchableLibrary`.
+    pub(crate) fn searchable(&self, p: PlayerId, whose: PlayerId, you: PlayerId) -> Option<usize> {
+        let cant = self.any_law(None, |rule, ctx| {
+            matches!(rule, Rule::CantSearch { who, own } if self.fits_player(who, p, ctx) && (!own || whose == you))
+        });
+        let top = |rule: &Rule, ctx: &Ctx| match rule {
+            Rule::SearchesTop(who, n) if self.fits_player(who, p, ctx) => Some(*n),
+            _ => None,
+        };
+        (!cant).then(|| self.laws(None, top).unwrap_or(usize::MAX))
     }
 
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules

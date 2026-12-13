@@ -335,10 +335,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
         let f = self.face;
         let (mut missing, mut rules) = (Vec::new(), self.blank());
-        rules.remembers_battlefield = f
-            .svars
-            .iter()
-            .any(|(_, v)| matches!(v, SVar::Expr(e) if e.body.trim_start().starts_with(crate::amounts::LAST_STATE)));
+        rules.remembers_battlefield =
+            f.svars.iter().any(
+                |(_, v)| matches!(v, SVar::Expr(e) if e.body.trim_start().starts_with(crate::amounts::LAST_STATE)),
+            ) || mentions(f, "Count$Presence_");
         for t in &f.types.core {
             use CoreType as T;
             if matches!(t, T::Battle | T::Conspiracy | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
@@ -2135,6 +2135,11 @@ impl<'a> Lower<'a> {
                 out.push(during(phases)?);
             }
             out.extend(r.get("ConditionPlayerTurn").map(|v| your_turn(v != "False")));
+            if let Some(text) = r.get("ConditionActivationLimit") {
+                let (cmp, to) = self.compare(text)?;
+                let value = Amount::Count(Box::new(Count::Measured(Measured::ActivationsOfThis)));
+                out.push(Condition { value, cmp, to });
+            }
             // with two players, whose turn it is if it is not yours
             out.extend(r.get("ConditionOpponentTurn").map(|_| your_turn(false)));
         }
@@ -2177,6 +2182,11 @@ impl<'a> Lower<'a> {
         let cards = |zone, filter: &str| -> Lowered<Count> { Ok(Count::Cards(zone, self.filter(filter)?)) };
         if let Some(m) = milestone(name) {
             return Ok(reached(m));
+        }
+        if let Some(what) = name.strip_prefix("Presence_") {
+            let there = amounts::Group::PresentWhenCast(self.filter(what)?);
+            let value = Amount::Count(Box::new(Count::Measured(Measured::Cards(there, amounts::Measure::Amount))));
+            return Ok(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
         }
         let (value, cmp, to) = match name {
             "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
@@ -3117,6 +3127,17 @@ pub(crate) fn your_turn(yes: bool) -> Condition {
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
 pub(crate) fn list(text: &str) -> String {
     text.replace(';', ",")
+}
+
+/// Whether some parameter of the face begins like this.
+fn mentions(f: &Face, text: &str) -> bool {
+    let has = |p: &Params| p.iter().any(|(_, v)| v.starts_with(text));
+    let in_svar = |v: &SVar| matches!(v, SVar::Ability(a) if has(&a.params));
+    f.abilities.iter().any(|a| has(&a.params))
+        || f.triggers.iter().any(|t| has(&t.params))
+        || f.statics.iter().any(|s| has(&s.params))
+        || f.replacements.iter().any(|r| has(&r.params))
+        || f.svars.iter().any(|(_, v)| in_svar(v))
 }
 
 /// `PaidREPLICATE` and so on, which the keywords about costs use here.

@@ -26,6 +26,8 @@ struct ChooseCard {
     at_random: bool,
     min: Option<Amount>,
     each: Vec<String>,
+    /// As many of their own as of others.
+    own_and_others: bool,
     mandatory: bool,
     forget_others: bool,
     remember: bool,
@@ -134,6 +136,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => Vec::new(),
             };
             let basics = r.get("EachBasicType").is_some();
+            // only decides when others get to see it
+            for key in ["Secretly", "Reveal", "RevealTitle"] {
+                r.get(key);
+            }
             Arc::new(ChooseCard {
                 who,
                 from,
@@ -153,6 +159,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 at_random: r.get("AtRandom").is_some(),
                 min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
                 each,
+                own_and_others: r.get("ControlAndNot").is_some(),
                 mandatory: {
                     // Java only looks for `Mandatory$` here
                     r.get("Optional");
@@ -368,6 +375,15 @@ impl Act for ChooseCard {
                 continue;
             }
             let (min, max) = (least.max(0) as usize, most as usize);
+            if self.own_and_others {
+                let (own, others): (Vec<Target>, Vec<Target>) =
+                    open.into_iter().partition(|t| matches!(t, Target::Card(o) if g.card(o.id).controller == p));
+                for open in [own, others] {
+                    let min = if self.mandatory { min.min(open.len()) } else { 0 };
+                    chosen.extend(g.choose_objects(io, p, source, &open, (min, max))?);
+                }
+                continue;
+            }
             if self.at_random && !open.is_empty() {
                 chosen.extend(g.random_some("ChooseCardEffect", &open, max));
                 continue;

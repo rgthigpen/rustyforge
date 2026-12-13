@@ -11,7 +11,9 @@ use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
 use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
+use crate::state::{
+    AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
+};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -484,7 +486,7 @@ impl Game {
             }
             if self.card(*id).zone == Zone::Graveyard {
                 self.exile_to_pay(io, *id, source)?;
-            } else if self.tap(*id) {
+            } else if self.tap_by(*id, Some(self.card(*id).controller)) {
                 tapped.push(*id);
             }
         }
@@ -551,7 +553,8 @@ impl Game {
         if !self.usable_now(p, u.card, u.ability, ability) {
             return Ok(false);
         }
-        let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
+        let root = Some(Root::Activated(Arc::clone(ability)));
+        let mut ctx = Ctx { you: p, x: u.x, root, ..self.ctx(u.card) };
         let attached = |id: &CardId| self.card(*id).attached_to == Some(u.card);
         ctx.attached = self.battlefield.iter().copied().filter(attached).collect();
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
@@ -562,6 +565,19 @@ impl Game {
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
+        // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
+        self.activated_this(&StackItem {
+            spell: None,
+            lost_card: false,
+            ctx: Ctx { kind: AbilityKind::Activated, ..ctx.clone() },
+            steps: steps.clone(),
+            trigger: None,
+            loyalty: ability.loyalty,
+            tag: ability.tag,
+            exhaust: ability.exhaust,
+            power_up: ability.power_up,
+            text: ability.text.clone(),
+        });
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }
@@ -579,7 +595,7 @@ impl Game {
         };
         match &part.pay {
             Pay::Tap => {
-                if self.tap(id) {
+                if self.tap_by(id, Some(p)) {
                     self.tapped_together(&[id]);
                 }
             }
@@ -624,7 +640,7 @@ impl Game {
                 let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
                 let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
                 note(self, Paid::Tapped, &cards);
-                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap(*id)).collect();
+                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
                 self.tapped_together(&tapped);
             }
             Pay::UntapOthers { .. } => {
@@ -647,7 +663,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 note(self, Paid::Tapped, &cards);
                 for id in &cards {
-                    self.tap(*id);
+                    self.tap_by(*id, Some(p));
                 }
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
@@ -879,10 +895,15 @@ impl Game {
 
     /// True if it was not tapped already.
     pub(crate) fn tap(&mut self, id: CardId) -> bool {
+        self.tap_by(id, None)
+    }
+
+    /// `by` is who does it, if anyone does: nobody taps attackers. Java: `Card.tap`.
+    pub(crate) fn tap_by(&mut self, id: CardId, by: Option<PlayerId>) -> bool {
         let taps = !self.card(id).tapped;
         if taps {
             self.card_mut(id).tapped = true;
-            self.tapped_event(id);
+            self.tapped_event(id, by);
         }
         taps
     }

@@ -372,7 +372,7 @@ impl Act for Tap {
                 if self.remember && !g.card(o.id).tapped {
                     g.remember(ctx, [Target::Card(o)]);
                 }
-                if g.tap(o.id) {
+                if g.tap_by(o.id, Some(ctx.you)) {
                     tapped.push(o.id);
                 }
             }

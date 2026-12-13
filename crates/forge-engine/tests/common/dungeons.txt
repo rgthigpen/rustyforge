@@ -406,3 +406,91 @@ Name:Great Fall
 ManaCost:2
 Types:Sorcery
 A:SP$ DestroyAll | ValidCards$ Permanent.nonLand | SpellDescription$ Destroy all nonland permanents.
+
+Name:Map Reader
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+A:AB$ ChangeZone | Cost$ T | Origin$ Library | Destination$ Hand | ChangeType$ Creature | ChangeNum$ 1 | SpellDescription$ Search your library for a creature card, put it into your hand, then shuffle.
+
+Name:Closed Shelves
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ CantSearchLibrary | Description$ Players can't search libraries.
+
+Name:Short Shelves
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Player.Opponent | AddKeyword$ LimitSearchLibrary | Description$ If an opponent would search a library, that player searches the top four cards of that library instead.
+
+Name:Nosy Archivist
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ SearchedLibrary | ValidPlayer$ Player.Opponent | SearchOwnLibrary$ True | Execute$ TrigGain | TriggerZones$ Battlefield | TriggerDescription$ Whenever an opponent searches their library, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Cold Sentry
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ Taps | ValidCard$ Creature.OppCtrl | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you tap an untapped creature an opponent controls, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Freeze
+ManaCost:1
+Types:Instant
+A:SP$ Tap | ValidTgts$ Creature | SpellDescription$ Tap target creature.
+
+Name:Big Spender
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ SpellCast | ValidActivatingPlayer$ You | ValidSA$ Spell.ManaSpent GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you cast a spell, if at least three mana was spent to cast it, you gain 1 life.
+T:Mode$ SpellCast | ValidActivatingPlayer$ You | ValidSAonCard$ Spell.ManaSpent LTX | TriggerZones$ Battlefield | Execute$ TrigMuch | TriggerDescription$ Whenever you cast a spell, if less mana was spent on it than its mana value, you gain 10 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+SVar:TrigMuch:DB$ GainLife | Defined$ You | LifeAmount$ 10
+SVar:X:Count$CardManaCost
+
+Name:Hot Whelp
+ManaCost:1
+Types:Creature Dragon
+PT:2/2
+A:AB$ Pump | Cost$ 0 | Defined$ Self | NumAtt$ +1 | SubAbility$ DBDelay | SpellDescription$ CARDNAME gets +1/+0 until end of turn. If this ability has been activated four or more times this turn, sacrifice CARDNAME at the beginning of the next end step.
+SVar:DBDelay:DB$ EndOfTurn | Defined$ Self | AtEOT$ Sacrifice | ConditionActivationLimit$ GE4
+
+Name:Dragon Orator
+ManaCost:1
+Types:Creature Bird
+PT:0/4
+S:Mode$ OptionalCost | EffectZone$ All | ValidCard$ Card.Self | ValidSA$ Spell | Cost$ Reveal<1/Dragon> | Description$ As an additional cost to cast this spell, you may reveal a Dragon card from your hand.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | CheckSVar$ Count$Presence_Dragon.1.0 | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, if you revealed a Dragon card or controlled a Dragon as you cast this spell, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Mutual Void
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | Choices$ Creature | Secretly$ True | Amount$ 1 | ControlAndNot$ True | Reveal$ True | SubAbility$ DBDestroy | Mandatory$ True | SpellDescription$ Each player secretly chooses a creature they control and a creature they don't control. Destroy each creature chosen this way.
+SVar:DBDestroy:DB$ DestroyAll | ValidCards$ Creature.ChosenCard
+
+Name:Chosen Thief
+ManaCost:1
+Types:Sorcery
+A:SP$ GainControl | Choices$ Creature.OppCtrl | NewController$ You | SpellDescription$ You gain control of a creature of your choice that an opponent controls.
+
+Name:Flanking Knight
+ManaCost:1
+Types:Creature Human Knight
+PT:2/2
+K:Flanking
+
+Name:Mana Watcher
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityCast | ValidCard$ Artifact.inZoneBattlefield | ValidActivatingPlayer$ You | ValidSA$ Activated.!hasTapCost | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you activate an ability of an artifact without {T} in its cost, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Free Spark
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ 0 | Produced$ R | ActivationLimit$ 1 | SpellDescription$ Add {R}. Activate only once each turn.
