@@ -53,8 +53,7 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
-        let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
-        let split_second = self.stack.iter().any(split);
+        let split_second = self.split_second();
         // something can allow to play the cards of others
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
@@ -109,6 +108,11 @@ impl Game {
     }
 
     /// Every way to play a card that its zone allows `p`, whether or not it could be paid for now.
+    /// Whether a spell on the stack keeps everybody from casting spells and using abilities.
+    pub(crate) fn split_second(&self) -> bool {
+        self.stack.iter().any(|s| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond)))
+    }
+
     /// Java: `Card.getAllPossibleAbilities`.
     fn ways(&self, p: PlayerId, id: CardId) -> Vec<Way> {
         let c = self.card(id);
