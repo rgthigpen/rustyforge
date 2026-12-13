@@ -615,6 +615,15 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            // Java: `Trigger.meetsRequirementsOnTriggeredObjects`, which looks again as the ability resolves
+            Count::Outspent => {
+                let cast = |t: &Thing| if let Thing::Spell(s) = t { Some(s.source.spent.len() as i32) } else { None };
+                let key = crate::watched::Key::SpellAbility;
+                let spent = ctx.cause.as_ref().and_then(|c| c.under(key).find_map(cast));
+                let host = Some(source()).filter(|s| s.types().is(CoreType::Creature));
+                let more = |(n, s): (i32, Arc<Snap>)| n > s.now.power || n > s.now.toughness;
+                i32::from(spent.zip(host).is_some_and(more))
+            }
             Count::CombatsOver => self.combats_over,
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
@@ -784,6 +793,7 @@ impl Game {
                 }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
+                        Target::Card(o) if *d == Defined::TargetedCards => cards.extend(self.targeted(o)),
                         Target::Card(o) => cards.extend(self.known(o)),
                         Target::Player(p) => players.push(p),
                         Target::Ability(a) => cards.extend(self.known(a.source)),
@@ -1203,6 +1213,14 @@ impl Game {
             Defined::PaidWith(how) => {
                 ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
             }
+            // Java keeps what each card became as the cost was paid, which is nothing once it has moved again
+            Defined::Now(d) if matches!(**d, Defined::PaidWith(_)) => {
+                let became = |t| match t {
+                    Target::Card(o) => Target::Card(Obj { stay: o.stay + 1, ..o }),
+                    t => t,
+                };
+                self.defined(d, ctx, steps).into_iter().map(became).collect()
+            }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
@@ -1353,6 +1371,18 @@ impl Game {
         }
     }
 
+    /// A card that was targeted. Java only keeps copies of what leaves the battlefield. Of anything else it has the
+    /// card that is in no zone any more, where nothing says how large it is (`Game.getChangeZoneLKIInfo`).
+    fn targeted(&self, o: Obj) -> Option<Arc<Snap>> {
+        let card = self.known(o)?;
+        if self.is_current(o) || matches!(card.zone, Zone::Battlefield | Zone::Stack) {
+            return Some(card);
+        }
+        let mut then = Snap::clone(&card);
+        (then.now.power, then.now.toughness) = (card.base.power, card.base.toughness);
+        Some(Arc::new(then))
+    }
+
     /// The cards as they were when it happened, if this is about an event, or else as they are.
     pub(crate) fn as_they_were(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         let cause = ctx.cause.as_deref();
@@ -1373,6 +1403,10 @@ impl Game {
                 things.filter_map(card).collect()
             }
             Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
+            Defined::TargetedCards => {
+                let cards = self.defined(d, ctx, steps).into_iter();
+                cards.filter_map(|t| if let Target::Card(o) = t { self.targeted(o) } else { None }).collect()
+            }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
     }

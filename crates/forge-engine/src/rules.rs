@@ -557,6 +557,8 @@ pub enum Count {
     ForAffected(Amount),
     /// 1 if the creature that the event is about has more power or toughness than the source.
     Outgrown,
+    /// 1 if more mana was spent on the spell that triggered this than the source's power or toughness.
+    Outspent,
     /// How often the source has mutated.
     TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
