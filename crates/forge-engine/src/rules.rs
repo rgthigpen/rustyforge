@@ -737,6 +737,8 @@ pub struct Cost {
 pub enum More {
     Generic(Amount),
     Cost(Box<Cost>),
+    /// What each mode costs, by its text.
+    Modes(Vec<(String, Cost)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

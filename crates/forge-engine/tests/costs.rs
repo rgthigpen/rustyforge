@@ -277,6 +277,19 @@ fn each_mode_beyond_the_first_costs_more() {
 }
 
 #[test]
+fn modes_have_prices_of_their_own() {
+    for (mode, paid) in [("2", 1), ("4", 4)] {
+        let mut p = with(&["Mountain"; 5]);
+        p.field(YOU, &["Craw Wurm"]);
+        p.hand(ME, &["Thunder Magic"]);
+        let mode = format!("CARDNAME deals {mode} damage to target creature.");
+        p.moves(ME, &["cast Thunder Magic", &mode]);
+        p.run(1);
+        assert_eq!(tapped(&p, ME), paid, "{}", p.log());
+    }
+}
+
+#[test]
 fn counters_can_come_from_any_permanent() {
     let mut p = with(&["Power Conduit", "Dreadship Reef"]);
     let reef = p.game.battlefield[1];

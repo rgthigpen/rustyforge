@@ -154,6 +154,13 @@ impl Game {
                     Cost { mana: ManaCost { generic, symbols: Vec::new() }, ..Cost::default() }
                 }
                 More::Cost(c) => (**c).clone(),
+                More::Modes(costs) => {
+                    let mut all = Cost::default();
+                    for text in chosen_modes(bill.steps.unwrap_or_default()) {
+                        costs.iter().filter(|(t, _)| t == text).for_each(|(_, c)| all.add(c, true));
+                    }
+                    all
+                }
             };
             out.to_mut().add(&extra, true);
         }
@@ -249,16 +256,7 @@ impl Game {
             }
             Times::Opponents => i32::try_from(self.opponents(bill.payer).len()).unwrap_or(0),
             Times::Targets => i32::try_from(steps.iter().map(|s| s.targets.len()).sum::<usize>()).unwrap_or(0) - 1,
-            Times::Modes => {
-                let modes = steps.iter().find_map(|s| match &s.effect.op {
-                    Op::Charm { modes, .. } => Some(modes),
-                    _ => None,
-                });
-                let chosen = |modes: &Vec<(std::sync::Arc<crate::rules::Effect>, String)>| {
-                    modes.iter().filter(|(m, _)| steps.iter().any(|s| std::sync::Arc::ptr_eq(m, &s.effect))).count()
-                };
-                i32::try_from(modes.map_or(0, chosen)).unwrap_or(0) - 1
-            }
+            Times::Modes => i32::try_from(chosen_modes(steps).len()).unwrap_or(0) - 1,
             Times::Symbols(colors) => {
                 let mana = match bill.of {
                     Of::Spell => self.card(bill.source()).rules.mana_cost.as_ref(),
@@ -393,6 +391,16 @@ pub(crate) struct Helpers {
     pub convoke: Vec<CardId>,
     pub improvise: Vec<CardId>,
     pub water: Vec<CardId>,
+}
+
+/// The texts of the modes that were chosen.
+fn chosen_modes(steps: &[Step]) -> Vec<&str> {
+    let modes = steps.iter().find_map(|s| match &s.effect.op {
+        Op::Charm { modes, .. } => Some(modes),
+        _ => None,
+    });
+    let chosen = |m: &std::sync::Arc<crate::rules::Effect>| steps.iter().any(|s| std::sync::Arc::ptr_eq(m, &s.effect));
+    modes.into_iter().flatten().filter(|(m, _)| chosen(m)).map(|(_, text)| text.as_str()).collect()
 }
 
 /// Whether an amount depends on what is targeted.

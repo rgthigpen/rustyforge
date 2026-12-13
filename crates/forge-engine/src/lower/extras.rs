@@ -10,7 +10,7 @@ use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
 use forge_cards::{CoreType, Keyword};
 
 use super::{Lower, Lowered, Reader, counter_kind};
-use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Enters, Extra, Spent, Tag};
+use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Enters, Extra, More, Spent, Tag};
 
 impl Lower<'_> {
     /// Reads a line as if the card had it, with these SVars besides its own.
@@ -149,6 +149,18 @@ impl Lower<'_> {
                     field()
                 );
                 self.made_up(&text, &[], Tag::Plain, rules)?;
+            }
+            K::Spree | K::Tiered => {
+                let charm = self.face.abilities.iter().find_map(|a| a.params.get("Choices"));
+                let mut costs = Vec::new();
+                for name in charm.unwrap_or_default().split(',') {
+                    let Some(SVar::Ability(a)) = self.face.svars.get(name) else {
+                        return Err(format!("sub-ability {name}"));
+                    };
+                    let text = a.params.get("SpellDescription").unwrap_or(name).to_owned();
+                    costs.push((text, self.extra(a.params.get("ModeCost").unwrap_or("0"))?));
+                }
+                rules.extra_cost.more.push(More::Modes(costs));
             }
             K::Cycling => {
                 let text = format!("AB$ Draw | Cost$ {} Discard<1/CARDNAME> | ActivationZone$ Hand", field());

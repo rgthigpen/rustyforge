@@ -622,6 +622,11 @@ impl<'a> Lower<'a> {
                 unique: r.flag("TargetUnique")?,
             }),
         };
+        // read with the keyword that makes them count
+        let has = |k| self.face.keywords.iter().any(|line| line.keyword == Some(k));
+        if r.get("ModeCost").is_some() && !has(Keyword::Spree) && !has(Keyword::Tiered) {
+            return Err(format!("param {} ModeCost", a.api));
+        }
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
         if let Some(name) = r.get("Condition") {
@@ -943,6 +948,7 @@ impl<'a> Lower<'a> {
                     }
                     cost.mana = Default::default();
                     cost.x = cost.x.or_else(|| rules.extra_cost.x.take());
+                    cost.more.append(&mut rules.extra_cost.more);
                     rules.extra_cost = cost;
                 }
                 r.finish()?;
