@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::layers::Until;
 use crate::poison::{DEADLY, poison};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Target, Winner};
@@ -27,7 +28,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions.
+    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
     EndlessTurn,
 }
 
@@ -36,6 +37,9 @@ const HAND_SIZE: usize = 7;
 /// More spells and abilities than any real turn has. CR 104.4b calls a loop nobody can stop a
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
 pub const LONGEST_TURN: u32 = 2000;
+
+/// Something that doubles every turn soon has more permanents than anyone can deal with.
+pub const MOST_PERMANENTS: usize = 1000;
 
 impl Game {
     /// Plays until someone wins or `max_turns` have passed.
@@ -120,18 +124,24 @@ impl Game {
             card.uses.clear();
         }
 
+        self.end(|u| *u == Until::Turn(p));
         self.phase = Phase::Untap;
         self.do_phasing(p);
         let casts = std::mem::take(&mut self.casts);
         if let Some(last) = self.last_active.replace(p) {
             self.pass_time(casts.iter().filter(|c| **c == last).count());
         }
+        self.refresh();
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
-                let card = self.card_mut(id);
-                (card.tapped, card.settled) = (false, true);
+                if !self.has(id, Kw::StaysTapped) {
+                    self.untap(id);
+                }
+                self.card_mut(id).settled = true;
             }
         }
+
+        self.untapped(p);
 
         self.step(io, Phase::Upkeep)?;
         // the whole first draw step of a two-player game is skipped
@@ -153,6 +163,12 @@ impl Game {
             return Ok(());
         }
         self.phase = phase;
+        let active = self.active;
+        match phase {
+            Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
+            Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
+            _ => {}
+        }
         self.phase_event(phase);
         self.priority(io)
     }
@@ -187,6 +203,7 @@ impl Game {
             self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
         }
         self.combat = None;
+        self.end(|u| *u == Until::EndOfCombat);
         Ok(())
     }
 
@@ -196,7 +213,8 @@ impl Game {
             self.phase = Phase::Cleanup;
             let p = self.active;
             let hand = self.player(p).hand.clone();
-            let extra = hand.len().saturating_sub(HAND_SIZE);
+            let most = self.player(p).max_hand.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(0));
+            let extra = hand.len().saturating_sub(most);
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(&cards);
@@ -206,7 +224,7 @@ impl Game {
                 (card.damage, card.deathtouched) = (0, false);
                 card.marks.must_block.clear();
             }
-            self.lasting.retain(|l| !l.until_end_of_turn);
+            self.end_of_turn();
             let quiet = !self.settle(io)?;
             self.empty_pools();
             if quiet {
@@ -298,6 +316,10 @@ impl Game {
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
             }
+            if self.battlefield.len() > MOST_PERMANENTS {
+                return Err(Stop::Endless);
+            }
+            self.leave_combat();
             if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
                 return Ok(changed);
             }
@@ -326,33 +348,22 @@ impl Game {
             self.remove_losers();
         }
 
-        let (mut dying, mut destroyed, mut fallen) = (Vec::new(), Vec::new(), Vec::new());
-        for id in self.battlefield.clone() {
+        let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
+        for id in self.cards_in(Zone::Battlefield) {
             let c = self.card(id);
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
                     dying.push(id);
-                } else if (c.damage >= c.now.toughness || c.deathtouched) && !self.has(id, Kw::Indestructible) {
+                } else if (c.damage > 0 && c.damage >= c.now.toughness || c.deathtouched)
+                    && !self.has(id, Kw::Indestructible)
+                {
                     destroyed.push(id);
                 }
             }
-            if let Some(enchant) = &c.rules.enchant {
-                let player = c
-                    .marks
-                    .enchants
-                    .is_some_and(|p| !self.player(p).lost && self.player_matches(enchant, p, &self.ctx(id)));
-                let legal = player
-                    || c.attached_to.is_some_and(|to| {
-                        self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
-                    });
-                if !legal {
-                    fallen.push(id);
-                }
-            } else if c.attached_to.is_some_and(|to| !self.card(to).rules.is(CoreType::Creature)) {
-                self.card_mut(id).attached_to = None;
-                changed = true;
-            }
         }
+        dying.extend(self.old_worlds());
+        let (fallen, loose) = self.loose_attachments();
+        changed |= loose;
         self.bless();
         changed |= self.start_engines();
         for id in &destroyed {
@@ -388,6 +399,32 @@ impl Game {
             }
         }
         Ok(changed)
+    }
+
+    /// Remembers since when these are world permanents. What becomes one together counts as
+    /// equally old.
+    pub(crate) fn note_worlds(&mut self, ids: &[CardId]) {
+        let now = self.timestamp;
+        for &id in ids {
+            let c = self.card_mut(id);
+            let world = c.rules.types.supertypes.contains(&Supertype::World);
+            c.world_since = if world { c.world_since.or(Some(now)) } else { None };
+        }
+    }
+
+    /// CR 704.5k: all world permanents but the newest go, and that goes too if there are several.
+    ///
+    /// Java: `GameAction.handleWorldRule`.
+    fn old_worlds(&self) -> Vec<CardId> {
+        let world = |id: &CardId| self.card(*id).rules.types.supertypes.contains(&Supertype::World);
+        let worlds: Vec<_> = self.cards_in(Zone::Battlefield).into_iter().filter(world).collect();
+        if worlds.len() < 2 {
+            return Vec::new();
+        }
+        let since = |id: &CardId| self.card(*id).world_since;
+        let newest = worlds.iter().filter_map(since).max();
+        let tied = worlds.iter().filter(|id| since(id) == newest).count() > 1;
+        worlds.into_iter().filter(|id| tied || since(id) != newest).collect()
     }
 
     fn legend_rule(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {

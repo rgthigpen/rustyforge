@@ -83,7 +83,7 @@ public final class Record {
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
             Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP, Keyword.INFECT,
-            Keyword.WITHER, Keyword.TOXIC);
+            Keyword.BANDING, Keyword.WITHER, Keyword.TOXIC);
 
     public static void main(String[] args) throws Exception {
         Path decks = Path.of(args[0]).toAbsolutePath();
@@ -405,8 +405,11 @@ public final class Record {
         @Override
         public void declareAttackers(Player attacker, Combat combat) {
             super.declareAttackers(attacker, combat);
+            // the second list has the bands of more than one
             out.line("attack", Recorder.who(player), combat.getAttackers().stream()
-                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")));
+                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")),
+                    combat.getAttackingBands().stream().filter(b -> b.getAttackers().size() > 1)
+                    .map(b -> Recorder.ids(b.getAttackers()).replace(',', '+')).collect(Collectors.joining(",")));
         }
 
         @Override
@@ -620,6 +623,13 @@ public final class Record {
                 out.line("modes", sa.getHostCard().getId(), chosen.stream()
                         .map(s -> s.getParamOrDefault("SpellDescription", "").replace('\t', ' ')).collect(Collectors.joining("\t")));
             }
+            return chosen;
+        }
+
+        @Override
+        public String chooseKeywordForPump(List<String> options, SpellAbility sa, String prompt, Card card) {
+            String chosen = super.chooseKeywordForPump(options, sa, prompt, card);
+            out.line("keyword", Recorder.who(player), chosen);
             return chosen;
         }
 

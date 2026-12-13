@@ -10,6 +10,10 @@ use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
+pub use crate::layers::{
+    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+};
+use crate::protection::Guard;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -54,13 +58,16 @@ evergreen! {
     Enlist = "Enlist",
     StartYourEngines = "Start your engines",
     Infect = "Infect",
+    Banding = "Banding",
     Wither = "Wither",
-    Toxic = "Toxic",
     CantBlock = "can't block",
     CantAttack = "can't attack",
     MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
+    MustBeBlocked = "must be blocked if able",
+    Lure = "all creatures able to block it do so",
+    StaysTapped = "doesn't untap during your next untap step",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,12 +84,12 @@ impl KwSet {
         Self(self.0 | 1 << k as u64)
     }
 
-    pub fn without(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     pub fn iter(self) -> impl Iterator<Item = Kw> {
@@ -229,6 +236,7 @@ pub enum Prop {
     Gifted,
     /// A spell with exactly one target.
     SingleTarget,
+    Toxic,
     /// Paired with something, or with the source.
     Paired,
     PairedWithSource,
@@ -310,6 +318,8 @@ pub enum Count {
     LifeLostThisWay,
     /// In a static: the amount with the affected card in place of the source.
     ForAffected(Amount),
+    /// 1 if the creature that the event is about has more power or toughness than the source.
+    Outgrown,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
@@ -515,6 +525,23 @@ pub enum Defined {
     OwnerOf(Box<Defined>),
 }
 
+impl Defined {
+    /// Whether this can only ever be players.
+    pub fn is_player(&self) -> bool {
+        match self {
+            Self::You
+            | Self::Opponents
+            | Self::Players
+            | Self::TriggerPlayer
+            | Self::DefendingPlayer
+            | Self::ControllerOf(_)
+            | Self::OwnerOf(_) => true,
+            Self::Now(d) => d.is_player(),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Condition {
     pub value: Amount,
@@ -573,10 +600,29 @@ pub struct Unless {
     pub switched: bool,
 }
 
+/// How long a change from a spell or ability lasts. `You` is its controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Duration {
     EndOfTurn,
     Permanent,
+    /// Even after the card has moved to another zone.
+    Perpetual,
+    EndOfCombat,
+    /// Until the beginning of the next end step, whose ever it is.
+    NextEndStep,
+    YourNextTurn,
+    YourNextUpkeep,
+    YourNextEndStep,
+    EndOfYourNextTurn,
+    /// As long as the source is on the battlefield.
+    HostLeaves,
+    HostLeavesOrEndOfTurn,
+    /// As long as you control the source.
+    WhileControlled,
+    /// As long as the source is tapped.
+    WhileTapped,
+    /// As long as the source is attached to what it is attached to now.
+    WhileAttached,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -623,13 +669,6 @@ pub enum Op {
         toughness: Amount,
         kws: KwSet,
         duration: Duration,
-    },
-    PumpAll {
-        whose: Option<Defined>,
-        filter: Filter,
-        power: Amount,
-        toughness: Amount,
-        kws: KwSet,
     },
     PutCounters {
         what: Defined,
@@ -798,6 +837,8 @@ pub enum Event {
         explorer: Option<Filter>,
         found: Option<Filter>,
     },
+    /// The source becomes the target of something an opponent controls.
+    TargetedByOpponent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -839,21 +880,12 @@ pub struct Trigger {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Affected {
+    /// Cards, players or both.
     Filter(Filter),
-    Source,
-    /// The source while it matches.
-    SourceIf(Filter),
-    /// The permanent the source is attached to, if the filter matches it.
-    AttachedTo(Filter),
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Modifiers {
-    pub set_power: Option<Amount>,
-    pub set_toughness: Option<Amount>,
-    pub power: Option<Amount>,
-    pub toughness: Option<Amount>,
-    pub kws: KwSet,
+    /// The source, if the filter matches it.
+    Source(Option<Filter>),
+    /// The permanent the source is attached to.
+    AttachedTo(Option<Filter>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -866,8 +898,14 @@ pub enum Static {
     },
     Continuous {
         affected: Affected,
-        modifiers: Modifiers,
+        modifiers: Box<Modifiers>,
         conditions: Vec<Condition>,
+        /// Where the source has to be.
+        zones: Vec<Zone>,
+        /// Where the cards are that a filter can find.
+        affected_zones: Vec<Zone>,
+        /// Defines what the card itself is, wherever it is.
+        cda: bool,
     },
     /// What it costs to attack this player, or anyone.
     AttackCost {
@@ -888,6 +926,8 @@ pub enum Static {
         blocker: Filter,
         conditions: Vec<Condition>,
     },
+    /// Keeps something away from the card that has it.
+    Guard(Guard),
 }
 
 /// Something that happens to a permanent as it enters.
@@ -905,9 +945,6 @@ pub enum Enters {
     Devour(Filter, i32),
 }
 
-/// Triggers and statics.
-pub type Level = (Vec<Arc<Trigger>>, Vec<Arc<Static>>);
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRules {
     pub name: String,
@@ -917,9 +954,11 @@ pub struct CardRules {
     pub types: Arc<TypeLine>,
     pub power: i32,
     pub toughness: i32,
+    /// Whether it has a power and toughness at all.
+    pub sized: bool,
     pub kws: KwSet,
-    /// Poison counters that combat damage to a player comes with.
-    pub toxic: i32,
+    /// Keywords that stand for abilities in the lists below.
+    pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.
@@ -931,14 +970,14 @@ pub struct CardRules {
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub enters: Vec<Enters>,
-    /// What each further level of a Class adds.
-    pub levels: Vec<Level>,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
     pub cant_be_countered: bool,
+    /// Whether a static ability functions somewhere else than on the battlefield.
+    pub works_elsewhere: bool,
     pub oracle: String,
 }
 
@@ -954,14 +993,15 @@ impl CardRules {
 }
 
 impl Event {
-    /// Whether this is about the card itself going to some zone, wherever it comes from. Such an
-    /// ability works in that zone, not on the battlefield.
+    /// Whether this is about the card itself going to some zone, from anywhere or from a zone other
+    /// than the battlefield. Such an ability works in that zone, not on the battlefield.
     pub fn follows_card(&self) -> bool {
         match self {
-            Self::ZoneChange { from, to: Some(to), card } => {
-                // from the battlefield it is noticed there
-                from.as_ref().is_none_or(|from| !from.contains(&Zone::Battlefield))
-                    && !to.contains(&Zone::Battlefield)
+            // "when this leaves your graveyard" is about every zone it can go to
+            Self::ZoneChange { from, to, card } => {
+                from.as_ref().is_none_or(|z| !z.contains(&Zone::Battlefield))
+                    && (from.is_some() || to.is_some())
+                    && to.as_ref().is_none_or(|z| !z.contains(&Zone::Battlefield))
                     && card.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
             }
             _ => false,

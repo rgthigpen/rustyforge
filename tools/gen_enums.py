@@ -88,7 +88,7 @@ print("crate::keyword_enum! {")
 for name, args in constants(GAME / "keyword/Keyword.java", "Keyword"):
     if name == "UNDEFINED":
         continue
-    display, cls = re.match(r'\s*"([^"]*)"\s*,\s*(\w+)\.class', args).groups()
+    display, cls, redundant = re.match(r'\s*"([^"]*)"\s*,\s*(\w+)\.class\s*,\s*(\w+)', args).groups()
     variant = "".join(p.capitalize() for p in name.split("_"))
-    print(f'    {variant}("{display}", {base_class(cls)}),')
+    print(f'    {variant}("{display}", {base_class(cls)}, {redundant}),')
 print("}")

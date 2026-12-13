@@ -541,3 +541,13 @@ fn a_bearer_that_is_phased_out_can_be_replaced() {
     assert_eq!(p.zone(dog), Zone::Battlefield);
     assert!(!p.game.card(dog).marks.ring_bearer, "{}", p.log());
 }
+
+#[test]
+fn speed_grows_only_once_even_if_life_is_lost_twice() {
+    let mut p = Position::new();
+    p.field(ME, &["Point the Way", "Grizzly Bears", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["attack Grizzly Bears", "main2", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.player(ME).standing.speed), (16, 2));
+}

@@ -1,6 +1,6 @@
 //! Counters on players, and damage that takes the form of counters.
 
-use crate::rules::CounterKind;
+use crate::rules::{CardRules, CounterKind};
 use crate::state::{Game, PlayerId, Target};
 
 pub(crate) fn poison() -> CounterKind {
@@ -13,6 +13,13 @@ pub(crate) fn rad() -> CounterKind {
 
 /// Poison counters that make a player lose.
 pub(crate) const DEADLY: i32 = 10;
+
+impl CardRules {
+    /// Poison counters that combat damage to a player comes with. Java: `getKeywordMagnitude`.
+    pub(crate) fn toxic(&self) -> i32 {
+        self.named.iter().filter_map(|n| n.name.strip_prefix("Toxic:")?.parse::<i32>().ok()).sum()
+    }
+}
 
 impl Game {
     pub(crate) fn count_on(&self, t: Target, kind: &CounterKind) -> i32 {

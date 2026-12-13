@@ -3,7 +3,6 @@
 
 use std::sync::{Arc, OnceLock};
 
-use forge_cards::Supertype;
 use forge_cards::compile::compile;
 use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
@@ -86,7 +85,7 @@ fn rules(script: &str, extra: Option<(&str, Arc<dyn Act>)>) -> Arc<CardRules> {
     let (card, _) = compile(&raw, &types, |_| None);
     let face = card.face(0).expect("a face");
     let none = |name: &str| Err(format!("token {name}"));
-    let l = Lower { face, types: &types, tokens: &none, trigger: None, in_effect: true };
+    let l = Lower { face, types: &types, tokens: &none, trigger: None, in_effect: true, giving: 0 };
     let mut rules = l.face().unwrap_or_else(|m| panic!("{}: {m:?}", face.name));
     rules.triggers.extend(extra.map(|(line, act)| {
         let trigger = l.overridden(line, simple(Op::Act(act)));
@@ -104,9 +103,29 @@ fn ring(level: usize) -> Arc<CardRules> {
     Arc::clone(&levels[level.clamp(1, levels.len()) - 1])
 }
 
-fn monarch() -> Arc<CardRules> {
-    static RULES: OnceLock<Arc<CardRules>> = OnceLock::new();
-    Arc::clone(RULES.get_or_init(|| rules(MONARCH, None)))
+/// Made once each: an ability that triggers once each turn has to stay the same one.
+fn fixed(kind: Fixed) -> Arc<CardRules> {
+    static RULES: OnceLock<[Arc<CardRules>; 5]> = OnceLock::new();
+    let all = RULES.get_or_init(|| {
+        [
+            rules(MONARCH, None),
+            rules(BLESSING, None),
+            rules(SPEED, Some((FASTER, named::faster()))),
+            rules(MAX_SPEED, None),
+            rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
+        ]
+    });
+    Arc::clone(&all[kind as usize])
+}
+
+/// In the order of the list above.
+#[derive(Clone, Copy)]
+enum Fixed {
+    Monarch,
+    Blessing,
+    Speed,
+    MaxSpeed,
+    Radiation,
 }
 
 impl Game {
@@ -142,7 +161,7 @@ impl Game {
         if let Some(previous) = self.monarch {
             self.lose_designation(previous, Kind::Monarch);
         }
-        self.designate(p, Kind::Monarch, monarch());
+        self.designate(p, Kind::Monarch, fixed(Fixed::Monarch));
         self.monarch = Some(p);
         self.say(|g| format!("{} becomes the monarch", g.player(p).name));
         self.deed_event(Deed::BecomeMonarch, p, &[], 0);
@@ -164,17 +183,6 @@ impl Game {
         self.designate(p, Kind::Ring, ring(level));
     }
 
-    /// Ring-bearers are legendary. Part of [`Game::refresh`].
-    pub(crate) fn mark_ring_bearers(&mut self) {
-        for id in self.battlefield.clone() {
-            let card = self.card_mut(id);
-            if card.marks.ring_bearer && !card.rules.types.supertypes.contains(&Supertype::Legendary) {
-                let rules = Arc::make_mut(&mut card.rules);
-                Arc::make_mut(&mut rules.types).supertypes.push(Supertype::Legendary);
-            }
-        }
-    }
-
     /// Players with ten permanents, one of them with ascend, get the city's blessing.
     pub(crate) fn bless(&mut self) {
         for p in self.alive() {
@@ -189,7 +197,7 @@ impl Game {
     pub(crate) fn try_bless(&mut self, p: PlayerId) {
         let permanents = self.battlefield.iter().filter(|id| self.card(**id).controller == p).count();
         if permanents >= 10 && !self.player(p).standing.blessed {
-            self.designate(p, Kind::Blessing, rules(BLESSING, None));
+            self.designate(p, Kind::Blessing, fixed(Fixed::Blessing));
             self.player_mut(p).standing.blessed = true;
             self.say(|g| format!("{} gets the city's blessing", g.player(p).name));
             self.refresh();
@@ -201,7 +209,7 @@ impl Game {
         let has = self.count_on(Target::Player(p), &rad()) > 0;
         let there = self.player(p).standing.tokens.iter().any(|(k, _)| *k == Kind::Radiation);
         if has && !there {
-            self.designate(p, Kind::Radiation, rules(RADIATION, Some((IRRADIATED, named::irradiate()))));
+            self.designate(p, Kind::Radiation, fixed(Fixed::Radiation));
         } else if there && !has {
             self.lose_designation(p, Kind::Radiation);
             self.player_mut(p).standing.tokens.retain(|(k, _)| *k != Kind::Radiation);
@@ -239,9 +247,8 @@ impl Game {
         }
         self.player_mut(p).standing.speed = new;
         self.say(|g| format!("{} has speed {new}", g.player(p).name));
-        let name = if new == MAX { MAX_SPEED } else { SPEED };
-        let trigger = (new < MAX).then(|| (FASTER, named::faster()));
-        self.designate(p, Kind::Speed, rules(name, trigger));
+        let kind = if new == MAX { Fixed::MaxSpeed } else { Fixed::Speed };
+        self.designate(p, Kind::Speed, fixed(kind));
     }
 
     /// CR 704.5z. True if somebody's engines started.
@@ -270,9 +277,9 @@ mod tests {
 
     #[test]
     fn scripts_are_playable() {
-        assert_eq!(monarch().triggers.len(), 2);
+        let triggers = |k| fixed(k).triggers.len();
+        use Fixed::{Blessing, MaxSpeed, Monarch, Radiation, Speed};
+        assert_eq!([Monarch, Blessing, Speed, MaxSpeed, Radiation].map(triggers), [2, 0, 1, 0, 1]);
         assert_eq!([1, 2, 3, 4, 9].map(|n| ring(n).triggers.len()), [0, 1, 2, 3, 3]);
-        assert!(rules(BLESSING, None).triggers.is_empty());
-        assert_eq!(rules(SPEED, Some((FASTER, named::faster()))).triggers.len(), 1);
     }
 }

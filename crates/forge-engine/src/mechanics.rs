@@ -13,14 +13,12 @@ use forge_cards::{CoreType, Keyword, TriggerType};
 
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
-use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Op, Trigger};
+use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Gained, Op, Trigger};
 use crate::state::{CardId, Game, Obj, PlayerId};
 
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
-    /// Chosen instead of a counter by riot.
-    pub haste: bool,
     pub tributed: bool,
     pub ring_bearer: bool,
     /// Levels a Class has reached beyond the first.
@@ -142,8 +140,7 @@ impl Lower<'_> {
         read.trigger(face.triggers.first().ok_or("trigger line")?)
     }
 
-    /// `Class:2:1 G:AddTrigger$ A | AddStaticAbility$ B & C`. The abilities of a level are those of the
-    /// card from then on, so each level has complete rules of its own.
+    /// `Class:2:1 G:AddTrigger$ A | AddStaticAbility$ B & C`
     pub(crate) fn class_level(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
         let mut fields = details.splitn(3, ':');
         let mut field = || fields.next().unwrap_or_default();
@@ -152,18 +149,18 @@ impl Lower<'_> {
         let (params, _) = Params::parse(field());
         let r = Reader::new("Class", &params);
         let names = |key: &str| r.get(key).into_iter().flat_map(|l| l.split(" & ")).map(str::trim).collect::<Vec<_>>();
-        let (mut triggers, mut statics) = (Vec::new(), Vec::new());
+        let mut gain = Gained::default();
         for name in names("AddTrigger") {
             let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };
-            triggers.push(Arc::new(self.trigger(t)?));
+            gain.triggers.push(Arc::new(self.trigger(t)?));
         }
         for name in names("AddStaticAbility") {
             let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
-            statics.push(Arc::new(self.static_ability(s)?));
+            gain.statics.push(Arc::new(self.static_ability(s)?));
         }
         r.finish()?;
-        rules.levels.push((triggers, statics));
-        let up = activated(self.cost(&cost)?, simple(Op::Act(named::level_up(level))), format!("Level {level}"));
+        let effect = simple(Op::Act(named::level_up(level, gain)));
+        let up = activated(self.cost(&cost)?, effect, format!("Level {level}"));
         let reached = Amount::Count(Box::new(Count::LevelsGained));
         let before = Condition { value: reached, cmp: Cmp::Eq, to: Amount::Fixed(level - 2) };
         rules.activated.push(Arc::new(Activated { sorcery_speed: true, conditions: vec![before], ..up }));
@@ -189,21 +186,6 @@ impl Game {
         let parted = |id: &CardId| self.card(*id).marks.paired.is_some() && self.pair_of(*id).is_none();
         for id in self.battlefield.iter().copied().filter(parted).collect::<Vec<_>>() {
             self.card_mut(id).marks.paired = None;
-        }
-    }
-
-    /// Gives Classes the abilities of the levels they have reached. Part of [`Game::refresh`].
-    pub(crate) fn apply_levels(&mut self) {
-        for id in self.battlefield.clone() {
-            let card = self.card_mut(id);
-            let n = usize::try_from(card.marks.levels_gained).unwrap_or(0);
-            if n > 0 {
-                let rules = Arc::make_mut(&mut card.rules);
-                for (triggers, statics) in rules.levels.clone().into_iter().take(n) {
-                    rules.triggers.extend(triggers);
-                    rules.statics.extend(statics);
-                }
-            }
         }
     }
 }

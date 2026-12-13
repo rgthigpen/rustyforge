@@ -7,11 +7,12 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::layers::{Until, What};
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
 use crate::rules::{
-    CardRules, CounterKind, Deed, Defined, Duration, Enters, Event, Filter, KwSet, Op, Phase, Trigger, Use, Zone,
+    AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
 };
 use crate::state::{CardId, Ctx, Game, Moved, PendingTrigger, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -77,7 +78,7 @@ impl Act for Enlisted {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let helper = ctx.cause.as_ref().and_then(|c| c.card.clone());
         let power = helper.map_or(0, |c| g.known(c.obj).unwrap_or(c).now.power);
-        g.change(vec![ctx.source.obj], power, 0, KwSet::EMPTY, Duration::EndOfTurn);
+        g.alter(vec![ctx.source.obj], vec![What::Size(power, 0)], vec![Until::EndOfTurn]);
         Ok(())
     }
 }
@@ -96,7 +97,7 @@ impl Act for Equipped {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let id = g.create(Arc::clone(&self.token), ctx.you, Zone::Nowhere, true);
         g.move_cards_with(&[id], Zone::Battlefield, Arrival::default());
-        if g.on_battlefield(ctx.source.obj) && g.card(id).zone == Zone::Battlefield {
+        if g.on_battlefield(ctx.source.obj) && g.can_attach(ctx.source.obj.id, id, false) {
             let time = g.tick();
             let card = g.card_mut(ctx.source.obj.id);
             (card.attached_to, card.timestamp) = (Some(id), time);
@@ -138,7 +139,7 @@ impl Act for Melee {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         // how many players were attacked is part of the event
         let n = ctx.cause.as_ref().map_or(0, |c| c.amount);
-        g.change(vec![ctx.source.obj], n, n, KwSet::EMPTY, Duration::EndOfTurn);
+        g.alter(vec![ctx.source.obj], vec![What::Size(n, n)], vec![Until::EndOfTurn]);
         Ok(())
     }
 }
@@ -238,20 +239,25 @@ impl Game {
 
 /// Java: `ClassLevelUpEffect`. It does nothing if the Class already is at that level or beyond.
 #[derive(Debug)]
-struct LevelUp(i32);
+struct LevelUp {
+    to: i32,
+    gain: Arc<AbilityChange>,
+}
 
-pub(crate) fn level_up(to: i32) -> Arc<dyn Act> {
-    Arc::new(LevelUp(to))
+pub(crate) fn level_up(to: i32, gain: Gained) -> Arc<dyn Act> {
+    Arc::new(LevelUp { to, gain: Arc::new(AbilityChange { gain, ..AbilityChange::default() }) })
 }
 
 impl Act for LevelUp {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
-        if g.on_battlefield(o) && g.card(o.id).marks.levels_gained == self.0 - 2 {
+        if g.on_battlefield(o) && g.card(o.id).marks.levels_gained == self.to - 2 {
             g.card_mut(o.id).marks.levels_gained += 1;
+            // the abilities of a level are those of the card from then on
+            g.alter(vec![o], vec![What::Abilities(Arc::clone(&self.gain))], Vec::new());
             g.refresh();
             let card = g.snap(o.id);
-            g.deed_event(Deed::GainLevel(self.0), card.controller, &[Arc::clone(&card)], 0);
+            g.deed_event(Deed::GainLevel(self.to), card.controller, &[Arc::clone(&card)], 0);
         }
         Ok(())
     }
@@ -434,7 +440,7 @@ impl Game {
                         )? {
                             counters(1);
                         } else {
-                            marks.haste = true;
+                            how.haste.push(id);
                         }
                     }
                     Enters::Tribute(n) => {
