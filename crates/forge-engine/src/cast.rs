@@ -956,7 +956,7 @@ impl Game {
         for zone in &spec.zones {
             out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
-        if spec.spells.is_some() {
+        if spec.spells.is_some() || spec.any_ability {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
@@ -1098,12 +1098,13 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let Some(item) = item.filter(|_| a.item != ctx.item && spec.spells.is_some()) else { return false };
+                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;
                 }
                 let mut host = self.known(a.source).unwrap_or_else(|| Arc::clone(&item.ctx.source));
-                if host.effect && !host.rules.name.starts_with("Emblem") {
+                if (host.effect || self.is_designation(a.source.id)) && !host.rules.name.starts_with("Emblem") {
                     match &self.card(a.source.id).effect_of {
                         Some(from) => host = self.known(from.obj).unwrap_or_else(|| Arc::clone(from)),
                         // it could be the monarch, which anything can target that does not ask for a source
@@ -1320,7 +1321,7 @@ impl Game {
                     left
                 } else {
                     let choices = (1..=left - others).map(Choice::Number).collect();
-                    let question = Question::Share(self.target_name(*t));
+                    let question = Question::Share { name: self.target_name(*t), of: *t };
                     1 + self.ask(io, p, question, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
                 };
                 shares.push(share);

@@ -1043,6 +1043,9 @@ pub struct TargetSpec {
     pub radiance: bool,
     /// What is targeted are spells and abilities like this.
     pub spells: Option<SpellFilter>,
+    /// Abilities on the stack can be targeted too, by what their card is. Java: `SpellAbility.canTargetSpellAbility`
+    /// only leaves them out if the script says `TargetType$ Spell`, although the card may say "spell".
+    pub any_ability: bool,
     pub limits: Vec<TargetLimit>,
 }
 

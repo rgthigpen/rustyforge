@@ -24,14 +24,14 @@ use crate::watched::{Flag, Key, Thing};
 #[derive(Debug)]
 struct Landing {
     to: Zone,
-    /// Whether the cards were looked for (Java: hidden origin).
-    found: bool,
     /// Where in a library: 0 for the top, -1 for the bottom.
     position: Amount,
     tapped: bool,
     control: Option<Defined>,
     counters: Vec<CounterKind>,
     counter_amount: Amount,
+    /// Whether the cards come from a zone that nobody can simply point at.
+    hidden: bool,
     attach_to: Option<Host>,
     attacking: bool,
     /// Only cards that can enter with the other face up, and that way.
@@ -193,7 +193,6 @@ impl Landing {
             }
         };
         Ok(Self {
-            found: false,
             at_end: at_end::lower(r)?,
             to: zone(r.need("Destination")?)?,
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
@@ -208,6 +207,7 @@ impl Landing {
                 Some(kinds) => kinds.split(',').map(counter_kind).collect::<Lowered<_>>()?,
             },
             counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
+            hidden: false,
             attach_to: match r.get("AttachedTo") {
                 None => None,
                 Some(text) => Some(match l.defined(text) {
@@ -286,6 +286,12 @@ impl Landing {
         Ok(if first { usual } else { (other.to, other.position) })
     }
 
+    /// Whether the counters are only put on the cards once they are remembered, so that how many there are can
+    /// depend on that. Java: `ChangeZoneEffect.changeHiddenOriginResolve`, where it goes to exile.
+    fn counts_later(&self, to: Zone) -> bool {
+        self.hidden && to == Zone::Exile && !self.counters.is_empty()
+    }
+
     /// Moves the cards, and returns what each was and is now.
     fn land(
         &self,
@@ -296,15 +302,17 @@ impl Landing {
         (to, position): (Zone, i32),
         ids: &[CardId],
     ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
-        // `changeHiddenOriginResolve` remembers what it exiled before it counts how many counters that gets
-        let later = self.found && to == Zone::Exile;
         let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let amount = g.amount(&self.counter_amount, ctx, steps);
         let how = Arrival {
             controller: control,
             tapped: self.tapped,
             position,
-            counters: self.counters.iter().filter(|_| !later).map(|k| (k.clone(), amount)).collect(),
+            counters: if self.counts_later(to) {
+                Vec::new()
+            } else {
+                self.counters.iter().map(|k| (k.clone(), amount)).collect()
+            },
             exiled_with: g.exiling(ctx, to),
             spell_goes_on: !self.ends_spell,
             face: match (self.transformed, self.face_down) {
@@ -622,7 +630,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             different.push(what);
         }
     }
-    let landing = Landing { ends_spell: false, found: true, ..Landing::read(l, r)? };
+    let landing = Landing { ends_spell: false, hidden: true, ..Landing::read(l, r)? };
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
@@ -829,10 +837,10 @@ impl Act for Search {
             let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
             for (old, _, new) in &moved {
                 self.landing.memory.note(g, ctx, *old, *new);
-                if place.0 == Zone::Exile && g.is_current(*new) {
-                    let n = g.amount(&self.landing.counter_amount, ctx, steps);
+                if self.landing.counts_later(place.0) && g.card(new.id).zone == Zone::Exile {
+                    let amount = g.amount(&self.landing.counter_amount, ctx, steps);
                     for kind in &self.landing.counters {
-                        g.add_counters(io, ctx.you, new.id, kind, n)?;
+                        g.add_counters(io, ctx.you, new.id, kind, amount)?;
                     }
                 }
             }
