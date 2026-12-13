@@ -456,7 +456,7 @@ pub(crate) fn bestowed(front: &CardRules, l: Lower<'_>) -> Lowered<CardRules> {
     types.core.retain(|t| *t != CoreType::Creature);
     types.subtypes = vec!["Aura".to_owned()];
     let mut rules = CardRules { types: Arc::new(types), face: Face::Bestowed, ways: Vec::new(), ..front.clone() };
-    rules.set_enchant(l.filter("Creature")?)?;
+    rules.set_enchant(l.filter("Creature")?);
     Ok(rules)
 }
 
@@ -594,7 +594,7 @@ impl Game {
                 Alt::Plotted => c.plotted && later,
                 Alt::Mayhem => c.how == Some(Moved::Discarded) && !later,
                 Alt::Sneak => self.phase == Phase::DeclareBlockers,
-                Alt::Surge => self.cast_this_turn.contains(&p),
+                Alt::Surge => self.casts.contains(&p),
                 Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
                 _ => true,
             }

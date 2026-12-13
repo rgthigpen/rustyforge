@@ -730,10 +730,10 @@ fn night_falls_when_nobody_casts_anything() {
     let mut p = Position::new();
     let wolf = p.field(ME, &["Tavern Ruffian"])[0];
     p.run(1);
-    assert_eq!(p.game.day, Some(true));
+    assert_eq!(p.game.night, Some(false));
     assert_eq!(p.game.name(wolf), "Tavern Ruffian");
     p.run(1);
-    assert_eq!(p.game.day, Some(false));
+    assert_eq!(p.game.night, Some(true));
     assert_eq!((p.game.name(wolf), p.game.card(wolf).now.power), ("Tavern Smasher", 6));
 }
 

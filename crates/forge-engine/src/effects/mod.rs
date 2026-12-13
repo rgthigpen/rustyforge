@@ -8,7 +8,7 @@ use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Alt, Amount, Deed, Defined, Face, Op, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, Deed, Defined, Effect, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -19,12 +19,19 @@ mod cascade;
 mod change_zone;
 mod copy;
 mod dig;
+mod earthbend;
 mod fight;
 mod gain_control;
+mod lessen;
 mod make_card;
 mod manifest;
+pub(crate) mod named;
+mod phasing;
 pub(crate) mod play;
+mod poison;
+mod protect;
 mod pump;
+mod retarget;
 mod reveal;
 pub(crate) mod set_state;
 
@@ -60,6 +67,13 @@ const FAMILIES: &[Family] = &[
     pump::lower,
     reveal::lower,
     set_state::lower,
+    poison::lower,
+    named::lower,
+    phasing::lower,
+    lessen::lower,
+    retarget::lower,
+    protect::lower,
+    earthbend::lower,
 ];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
@@ -122,9 +136,13 @@ impl Game {
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
-            let tapped = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
-            self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, tapped, ..Arrival::default() });
-            if tapped {
+            let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
+            let mut how = Arrival { attach_to, tapped: sneaks, ..Arrival::default() };
+            let player = item.steps.first().and_then(|s| s.targets.first());
+            how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
+            self.choose_entry(io, &[id], &mut how)?;
+            self.move_cards_with(&[id], Zone::Battlefield, how);
+            if sneaks {
                 self.join_attack(id, item.ctx.source.obj);
             }
             self.settle_in(id, item.ctx.you);
@@ -136,6 +154,14 @@ impl Game {
         }
 
         item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
+        if item.spell.is_some() && item.ctx.source.now.kws.has(crate::rules::Kw::Ascend) {
+            self.try_bless(item.ctx.you);
+        }
+        if let Some(gift) = item.spell.and_then(|id| self.card(id).rules.gift.clone())
+            && item.ctx.source.marks.gift.is_some()
+        {
+            self.run_now(io, &gift, item.ctx.clone())?;
+        }
         self.run_steps(io, &mut item)?;
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
@@ -143,6 +169,19 @@ impl Game {
             self.leave_stack(io, id, Zone::Graveyard, false)?;
         }
         Ok(())
+    }
+
+    /// Does something without the stack, such as from an opening hand.
+    pub(crate) fn run_now(&mut self, io: Io<'_, '_>, effect: &Arc<Effect>, ctx: Ctx) -> Result<(), Stop> {
+        let step = |e: &Effect| Step {
+            effect: Arc::new(e.clone()),
+            targets: Vec::new(),
+            controllers: Vec::new(),
+            shares: Vec::new(),
+        };
+        let steps = effect.chain().map(step).collect();
+        let mut item = StackItem { spell: None, lost_card: false, ctx, steps, trigger: None, text: String::new() };
+        self.run_steps(io, &mut item)
     }
 
     fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
@@ -308,7 +347,9 @@ impl Game {
                 for p in self.defined_players(owner, ctx, steps) {
                     let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), p, Zone::Nowhere, true)).collect();
                     self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
-                    self.move_cards_with(&made, Zone::Battlefield, Arrival { tapped: *tapped, ..Arrival::default() });
+                    let mut how = Arrival { tapped: *tapped, ..Arrival::default() };
+                    self.choose_entry(io, &made, &mut how)?;
+                    self.move_cards_with(&made, Zone::Battlefield, how);
                 }
             }
             Op::Act(act) => act.run(self, io, ctx, steps)?,
@@ -356,12 +397,16 @@ impl Game {
             None => g.card(id).rules.enchant.clone(),
         };
         let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to, how.face)).collect();
+        let mut how = how;
         if to != Zone::Battlefield || here.iter().all(|id| enchants(self, *id, &how).is_none()) {
+            if to == Zone::Battlefield {
+                self.choose_entry(io, &here, &mut how)?;
+            }
             self.move_cards_with(&here, to, how);
             return Ok(ids.iter().map(|id| self.obj(*id)).collect());
         }
         // what each Aura is attached to is settled before any of them is there
-        let (mut entering, mut how) = (Vec::new(), how);
+        let mut entering = Vec::new();
         for id in here {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
@@ -376,6 +421,15 @@ impl Game {
                         && !self.guarded_from_attachment(*h, id, false)
                 };
                 let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+                let players: Vec<_> =
+                    self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
+                if !players.is_empty() && !creature {
+                    let choices = players.iter().copied().map(Choice::Player).collect();
+                    let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+                    how.enchants.extend(picked.first().map(|i| (id, players[*i])));
+                    entering.push(id);
+                    continue;
+                }
                 if hosts.is_empty() && !self.cards_in(Zone::Graveyard).iter().any(fits) {
                     continue;
                 }
@@ -385,6 +439,7 @@ impl Game {
             }
             entering.push(id);
         }
+        self.choose_entry(io, &entering, &mut how)?;
         self.move_cards_with(&entering, to, how);
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
     }

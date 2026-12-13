@@ -6,13 +6,13 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
-use crate::chars::{mana_value, same_creature_type};
+use crate::chars::{mana_value, same_creature_type, shares};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Prop, Static,
-    TargetLimit, TargetSpec, Way, Whose, Zone,
+    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Prop, Shared,
+    Static, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Ctx, Game, PlayerId, Root, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -31,6 +31,8 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
+        let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
+        let split_second = self.stack.iter().any(split);
         let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
         for id in own.chain(others).copied() {
@@ -40,7 +42,7 @@ impl Game {
                     if self.sorcery_time(p) && self.has_land_play(p) {
                         out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
                     }
-                } else if self.can_cast(p, id, way) {
+                } else if !split_second && self.can_cast(p, id, way) {
                     out.push(if usual { Choice::Cast(id) } else { Choice::CastAs(id, way) });
                 }
             }
@@ -58,7 +60,11 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
                     let mana = matches!(a.effect.op, Op::Mana(_));
                     // these are normally used while paying
-                    if a.zone == zone && (!mana || offer_mana) && self.can_activate(p, id, i, a) {
+                    if a.zone == zone
+                        && (!mana || offer_mana)
+                        && (mana || !split_second)
+                        && self.can_activate(p, id, i, a)
+                    {
                         out.push(if mana { Choice::MakeMana(id, i) } else { Choice::Activate(id, i) });
                     }
                 }
@@ -192,11 +198,15 @@ impl Game {
                 return false;
             }
         }
-        let rules = &ctx.source.rules;
+        let rules = Arc::clone(&ctx.source.rules);
         // paying the kicker can change how many targets are needed, and X which
+        let mut promised = ctx.clone();
+        Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
+        let ways = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
             let cost = spell_cost(&listed.rules, way, kicked, terms.as_ref());
-            self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
+            let can = |ctx: &Ctx| self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() });
+            ways.iter().any(can)
         })
     }
 
@@ -273,6 +283,28 @@ impl Game {
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
+    /// Cards in hand whose text this spell gains, with what that costs. Java: `AbilityUtils.addSpliceEffects`.
+    fn choose_splices(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        id: CardId,
+        spell: &Arc<Snap>,
+    ) -> Result<Vec<(Arc<Effect>, Cost)>, Stop> {
+        let fits = |c: &CardId| {
+            let splice = self.card(*c).rules.splice.as_ref();
+            *c != id && splice.is_some_and(|(onto, _)| self.matches(onto, spell, &self.ctx(*c)))
+        };
+        let choices: Vec<_> = self.player(p).hand.iter().copied().filter(fits).map(Choice::Card).collect();
+        let n = choices.len();
+        let chosen = self.ask_cards(io, p, Question::Splice, Some(id), choices, 0, n)?;
+        let of = |c: CardId| {
+            let rules = &self.card(c).rules;
+            Some((rules.spell.clone()?, rules.splice.as_ref()?.1.clone()))
+        };
+        Ok(chosen.into_iter().filter_map(of).collect())
+    }
+
     pub(crate) fn cast(
         &mut self,
         io: Io<'_, '_>,
@@ -287,11 +319,22 @@ impl Game {
         let face = self.face_cast(id, way);
         let source = self.as_face(id, face);
         let rules = Arc::clone(&source.rules);
-        let mut ctx = Ctx { you: p, ..self.ctx_of(source) };
+        let mut ctx = Ctx { you: p, ..self.ctx_of(Arc::clone(&source)) };
         if rules.kicker.is_some() && self.can_pay(&spell_cost(&listed, way, true, terms), 0, p, &ctx) {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
-        let cost = spell_cost(&listed, way, ctx.kicked, terms);
+        let mut gift = None;
+        if rules.gift.is_some() {
+            let others = self.opponents(p);
+            let choices = others.iter().copied().map(Choice::Player).collect();
+            gift = self.ask(io, p, Question::Gift, Some(id), choices, 0, 1)?.first().map(|i| others[*i]);
+        }
+        let spliced = self.choose_splices(io, p, id, &source)?;
+        let mut cost = spell_cost(&listed, way, ctx.kicked, terms);
+        for (_, more) in &spliced {
+            cost.mana.generic += more.mana.generic;
+            cost.mana.symbols.extend(&more.mana.symbols);
+        }
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         let from = self.card(id).zone;
         self.move_cards_with(&[id], Zone::Stack, Arrival { face: Some(face), ..Arrival::default() });
@@ -300,15 +343,25 @@ impl Game {
         let alt = terms.and_then(|t| t.alt).or(way.alt.map(|i| listed.ways[i].alt));
         card.cast = Some(Cast { way, alt, from, by: p });
         card.exile_after = terms.is_some_and(|t| t.exile);
+        card.marks.gift = gift;
         ctx.source = self.snap(id);
 
-        let steps = match spell_of(&listed, &rules, way) {
-            Some(effect) => match self.choose_steps(io, p, &effect, &ctx)? {
+        let spell = spell_of(&listed, &rules, way);
+        let mut steps = match &spell {
+            Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
                 Some(steps) => steps,
                 None => return Ok(false),
             },
             None => Vec::new(),
         };
+        // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
+        // taking away every effect that follows
+        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
+        for (effect, _) in spliced.iter().filter(|_| !modal) {
+            if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
+                return Ok(false);
+            }
+        }
         if !self.pay(io, &cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
@@ -461,6 +514,15 @@ impl Game {
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
             TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::SameCardType => others.iter().all(|c| shares(Shared::CardType, c, &card)),
+            TargetLimit::TypeOf(d, kinds) => self.defined_cards(d, ctx, steps).iter().all(|o| {
+                let other = self.snap(o.id);
+                if kinds.is_empty() {
+                    shares(Shared::CardType, &other, &card)
+                } else {
+                    kinds.iter().any(|t| card.types().is(*t) && other.types().is(*t))
+                }
+            }),
             TargetLimit::SameCreatureType => others.iter().all(|c| same_creature_type(c, &card)),
             TargetLimit::TotalManaValue(n) => {
                 others.iter().map(|c| mana_value(c)).sum::<i32>() + mana_value(&card) <= self.amount(n, ctx, steps)

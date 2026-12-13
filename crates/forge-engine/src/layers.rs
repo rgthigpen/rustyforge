@@ -7,9 +7,9 @@
 
 use std::sync::{Arc, LazyLock};
 
-use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
+use forge_cards::{CoreType, Supertype};
 
 use crate::lower::{activated, simple};
 use crate::rules::{
@@ -432,7 +432,7 @@ impl Card {
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
-        if !self.changes.iter().any(|a| matters(&a.what)) {
+        if !self.marks.ring_bearer && !self.changes.iter().any(|a| matters(&a.what)) {
             return Arc::clone(base);
         }
         let mut rules = CardRules::clone(base);
@@ -460,6 +460,10 @@ impl Card {
                 rules.activated.retain(|a| !LAND_MANA.iter().any(|(_, mana)| Arc::ptr_eq(a, mana)));
             }
             rules.add_land_mana();
+        }
+        // the first thing that the Ring does. Java: `Player.setRingLevel`
+        if self.marks.ring_bearer && !rules.types.supertypes.contains(&Supertype::Legendary) {
+            Arc::make_mut(&mut rules.types).supertypes.push(Supertype::Legendary);
         }
         for a in self.in_order() {
             if let What::Abilities(change) = &a.what {
@@ -550,6 +554,7 @@ impl Game {
                 break;
             }
         }
+        self.part_pairs();
         self.follow_the_sun();
     }
 
@@ -959,6 +964,8 @@ impl Game {
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
             (c.side, c.settled) = (c.controller, false);
+            // it stops being the Ring-bearer until it is chosen again
+            c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has
             self.battlefield.retain(|b| *b != id);
             self.battlefield.push(id);

@@ -220,8 +220,19 @@ impl Agent for Simple {
             }
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
-            Question::Block(id) => block(g, d, *id),
-            Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::DiscardInstead => vec![0],
+            Question::Block(id) => {
+                let answer = block(g, d, *id);
+                // some creatures have to block
+                if answer.is_empty() && d.min > 0 { vec![0] } else { answer }
+            }
+            Question::Kick
+            | Question::Gift
+            | Question::PayAttack(_)
+            | Question::Enlist(_)
+            | Question::May(_)
+            | Question::PayUnless(_)
+            | Question::PayTrigger(_)
+            | Question::DiscardInstead => vec![0],
             // what its own text does is better
             Question::ExileInstead => vec![1],
             Question::X | Question::DrawUpTo => sorted(true, 1),

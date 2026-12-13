@@ -234,7 +234,10 @@ impl Game {
         if bound.is_empty() {
             return;
         }
-        let day = *self.day.get_or_insert_with(|| bound.iter().any(|id| self.cards[id.0 as usize].rules.daybound));
+        if self.night.is_none() {
+            self.set_night(!bound.iter().any(|id| self.card(*id).rules.daybound));
+        }
+        let day = self.night == Some(false);
         for id in bound {
             let back = self.card(id).face == Face::Backside;
             let rules = &self.card(id).rules;
@@ -247,18 +250,6 @@ impl Game {
     fn is_bound(&self, id: CardId) -> bool {
         let rules = &self.card(id).rules;
         rules.daybound || rules.nightbound
-    }
-
-    /// Java: `Untap.doDayTime`.
-    pub(crate) fn day_or_night(&mut self) {
-        let Some(previous) = self.previous else { return };
-        let cast = self.cast_last_turn.iter().filter(|p| **p == previous).count();
-        match self.day {
-            Some(true) if cast == 0 => self.day = Some(false),
-            Some(false) if cast > 1 => self.day = Some(true),
-            _ => {}
-        }
-        self.refresh();
     }
 
     /// Puts a spell somewhere else than on the battlefield when it is done or countered. Java: the
