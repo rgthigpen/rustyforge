@@ -223,6 +223,8 @@ pub struct Card {
     pub uses_ever: Vec<(AbilityRef, u32)>,
     /// Modes chosen for its abilities: of which, what, and in which turn.
     pub modes_chosen: Vec<(usize, String, u32)>,
+    /// Those chosen in the last combat of its controller, and since then in another.
+    pub combat_modes: [Vec<(usize, String)>; 2],
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
     pub marks: Marks,
@@ -283,6 +285,9 @@ pub enum Moved {
     Surveilled,
     /// Exiled as a cost.
     Paid,
+    /// A spell that did what it does, or one that had no legal target.
+    Resolved,
+    Fizzled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -617,6 +622,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What this part itself targets, for filters.
+    pub this: Vec<Target>,
     /// What the part before targets, while the targets of the next one are looked for.
     pub parent: Vec<Target>,
     /// Numbers effects have given a name, such as the result of a die.
@@ -895,6 +902,8 @@ pub struct Game {
     pub extra_phases: Vec<(Phase, Phase)>,
     /// Only the cleanup step is left of this turn.
     pub turn_over: bool,
+    /// The same for the combat phase.
+    pub combat_over: bool,
     /// The damage that is about to be dealt can't be prevented.
     pub no_prevention: bool,
     /// A number for the spell or ability that is resolving, if any.
@@ -1007,6 +1016,7 @@ impl Game {
             open_batch: None,
             extra_turns: Vec::new(),
             turn_over: false,
+            combat_over: false,
             no_prevention: false,
             extra_phases: Vec::new(),
             resolving: None,
@@ -1183,6 +1193,7 @@ impl Game {
             how: None,
             uses: Vec::new(),
             modes_chosen: Vec::new(),
+            combat_modes: Default::default(),
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,

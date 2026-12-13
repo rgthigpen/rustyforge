@@ -220,10 +220,14 @@ impl Game {
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
+        // Java: `PhaseHandler.endCombatPhaseByEffect`. What comes after it does not begin, but is just there
+        let mut quiet = false;
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
-            if self.replace(io, begins)?.is_some() {
+            if std::mem::take(&mut quiet) {
+                self.priority(io)?;
+            } else if self.replace(io, begins)?.is_some() {
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
                 }
@@ -238,9 +242,12 @@ impl Game {
             if self.winner.is_some() || phase == Phase::Cleanup {
                 return Ok(());
             }
+            if std::mem::take(&mut self.combat_over) {
+                (phase, quiet) = (Phase::EndCombat, true);
+            }
             if std::mem::take(&mut self.turn_over) {
                 self.extra_phases.clear();
-                phase = Phase::Cleanup;
+                (phase, quiet) = (Phase::Cleanup, false);
                 continue;
             }
             let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
@@ -310,7 +317,11 @@ impl Game {
             }
             Phase::CombatDamage if *attacked => {
                 for first_strike in [true, false] {
-                    if self.winner.is_none() && !self.turn_over && self.combat_damage(io, first_strike)? {
+                    if self.winner.is_none()
+                        && !self.turn_over
+                        && !self.combat_over
+                        && self.combat_damage(io, first_strike)?
+                    {
                         self.priority(io)?;
                     }
                 }
@@ -319,7 +330,12 @@ impl Game {
             Phase::EndCombat => {
                 self.step(io, phase)?;
                 for id in self.battlefield.clone() {
-                    self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
+                    let card = self.card_mut(id);
+                    card.marks.must_block.retain(|(_, this_combat)| !this_combat);
+                    // Java: `Card.onEndOfCombat`
+                    if card.controller == p {
+                        card.combat_modes = [std::mem::take(&mut card.combat_modes[1]), Vec::new()];
+                    }
                 }
                 self.end(|u| *u == Until::EndOfCombat);
                 self.combat = None;
@@ -541,7 +557,7 @@ impl Game {
                         return Err(Stop::Endless);
                     }
                     self.resolve_top(io)?;
-                    if self.turn_over {
+                    if self.turn_over || self.combat_over {
                         self.empty_pools(io)?;
                         return Ok(());
                     }

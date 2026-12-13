@@ -173,7 +173,14 @@ impl<'a> Lower<'a> {
         // limits for players are no keywords here
         let shared = r.get("SharedKeywordsZone").is_some();
         let keywords = r.get("AddKeyword").filter(|k| !shared && !k.starts_with("UntapAdjust:"));
-        let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
+        // Java gives one for each mana value among those cards
+        let each_value = "Protection from EachCMCAmongDefined";
+        let values = r.get("KeywordDefined").map(|d| format!("Protection:Card.SharesCMCWith Valid {d}"));
+        let keywords = keywords.map(|text| match &values {
+            Some(values) => text.replace(each_value, values),
+            None => text.to_owned(),
+        });
+        let granted = keywords.map(|text| self.granted(&text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
             return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
@@ -514,6 +521,7 @@ pub(crate) fn lost_keywords(text: Option<&str>) -> Lowered<(KwSet, Vec<String>)>
         match (evergreen(name), KeywordLine::split(name).0) {
             (Some(flag), _) => flags = flags.with(flag),
             (None, Some(_)) => {}
+            (None, None) if crate::protection::prevention(name).is_some() => {}
             (None, None) => return Err(format!("removed keyword {name}")),
         }
         names.push(name.to_owned());

@@ -6,6 +6,7 @@ use forge_cards::ApiType;
 
 use super::effect::End;
 use super::{Act, Io, effect_rules};
+use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader, phases, simple};
@@ -114,6 +115,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             aim.mark();
             Arc::new(EndTurn)
         }
+        ApiType::EndCombatPhase => {
+            aim.mark();
+            Arc::new(EndCombat { optional: r.get("Optional").is_some() })
+        }
         ApiType::WinsGame => Arc::new(Over { who: aim.who("You")?, wins: true }),
         ApiType::LosesGame => Arc::new(Over { who: aim.who("You")?, wins: false }),
         _ => return Ok(None),
@@ -148,8 +153,34 @@ impl Act for ExtraTurns {
 #[derive(Debug)]
 struct EndTurn;
 
-impl Act for EndTurn {
+/// Java: `EndCombatPhaseEffect`.
+#[derive(Debug)]
+struct EndCombat {
+    optional: bool,
+}
+
+impl Act for EndCombat {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let question = || Question::May("end the combat phase".to_owned());
+        if g.combat.is_none() || self.optional && !g.ask_yes(io, ctx.you, question(), Some(ctx.source.obj.id))? {
+            return Ok(());
+        }
+        g.exile_stack(io, ctx)?;
+        g.state_actions(io)?;
+        g.end(|u| *u == Until::EndOfCombat);
+        if g.combat.take().is_some() {
+            g.combats_over += 1;
+        }
+        g.state_actions(io)?;
+        g.combat_over = true;
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Everything on the stack is exiled, with the spell or ability that does this, and nothing triggers.
+    fn exile_stack(&mut self, io: Io<'_, '_>, ctx: &Ctx) -> Result<(), Stop> {
+        let g = self;
         g.waiting.clear();
         // everything on the stack, with the spell that does this
         let mut spells: Vec<_> = std::mem::take(&mut g.stack).into_iter().filter_map(|s| s.spell).collect();
@@ -161,6 +192,13 @@ impl Act for EndTurn {
             g.leave_stack(io, id, Zone::Exile, true, &Arrival::default())?;
         }
         g.pending.clear();
+        Ok(())
+    }
+}
+
+impl Act for EndTurn {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        g.exile_stack(io, ctx)?;
         g.end(|u| *u == Until::EndOfCombat);
         g.combats_over += i32::from(g.combat.take().is_some());
         g.state_actions(io)?;

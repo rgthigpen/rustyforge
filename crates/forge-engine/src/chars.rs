@@ -35,6 +35,7 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             parent: Vec::new(),
+            this: Vec::new(),
             vars: Vec::new(),
             paid: Vec::new(),
             spent: Arc::default(),
@@ -1108,6 +1109,7 @@ impl Game {
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }
+            Defined::ThisTargets => ctx.this.clone(),
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);

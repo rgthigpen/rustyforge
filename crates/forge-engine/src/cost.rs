@@ -342,6 +342,10 @@ impl Game {
     fn times(&self, id: CardId, times: &Times, cost: &Cost, bill: &Bill<'_>) -> i32 {
         let steps = bill.steps.unwrap_or_default();
         match times {
+            // what its player has named for a spell
+            Times::Fixed(a) if id == bill.source() => {
+                self.amount(a, &Ctx { extras: bill.ctx.extras, ..self.ctx(id) }, &[])
+            }
             Times::Fixed(a) => self.amount(a, &self.ctx(id), &[]),
             Times::Relative(a) => {
                 let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();

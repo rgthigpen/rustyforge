@@ -455,6 +455,10 @@ impl Game {
                 ..Cause::default()
             }
             .with(Key::Cause, self.doing());
+            let now = self.card(new.id).how;
+            let cause = cause
+                .flag(Flag::Resolved, now == Some(Moved::Resolved))
+                .flag(Flag::Fizzled, now == Some(Moved::Fizzled));
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= left && to == Zone::Graveyard && creature;
             let after = self.snap(new.id);
@@ -699,6 +703,7 @@ impl Game {
         card.counters = kept;
         card.uses.clear();
         card.modes_chosen.clear();
+        card.combat_modes = Default::default();
         card.uses_ever.clear();
         // what it remembers and has imprinted goes along. Java: `CardCopyService.copyCard`
         card.chosen = *how.chosen;
@@ -1055,7 +1060,10 @@ impl Game {
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         // how many spells that makes this turn, for storm
         let amount = i32::try_from(self.cast_this_turn.len()).unwrap_or(i32::MAX);
-        let cause = Cause { x: Some(card.x_paid), amount, ..cause }.with(Key::SpellAbility, spell);
+        let all: Vec<_> = self.cast_this_turn.iter().cloned().map(Thing::Card).collect();
+        let cause = Cause { x: Some(card.x_paid), amount, ..cause }
+            .with(Key::SpellAbility, spell)
+            .with(Key::CurrentCastSpells, all);
         let both = cause.clone().with(Key::Activator, [Thing::Player(player)]);
         self.happen_watched(TriggerType::SpellAbilityCast, both.with(Key::Card, [Thing::Card(Arc::clone(&card))]));
         self.cascade(id);
@@ -1166,9 +1174,13 @@ impl Game {
             && let Some((_, text)) = modes.iter().find(|(e, _)| Arc::ptr_eq(e, &mode.effect))
         {
             let chosen = (ability_id(&charm.effect), text.clone(), self.turn);
-            let source = item.ctx.source.obj;
+            let (source, fights) = (item.ctx.source.obj, self.combat.is_some());
             if self.is_current(source) {
-                self.card_mut(source.id).modes_chosen.push(chosen);
+                let card = self.card_mut(source.id);
+                if fights {
+                    card.combat_modes[1].push((chosen.0, chosen.1.clone()));
+                }
+                card.modes_chosen.push(chosen);
             }
         }
         let Some(item) = self.stack.last() else { return };
@@ -1238,13 +1250,14 @@ impl Game {
         }
     }
 
-    pub(crate) fn tapped_event(&mut self, id: CardId, by: Option<PlayerId>) {
+    pub(crate) fn tapped_event(&mut self, id: CardId, by: Option<PlayerId>, attacks: bool) {
         let card = self.snap(id);
         let taps = &mut self.card_mut(id).taps_this_turn;
         *taps += 1;
         let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        let cause = cause.flag(Flag::FirstTime, first).with(Key::Player, by.map(Thing::Player));
+        let cause =
+            cause.flag(Flag::FirstTime, first).flag(Flag::Attacks, attacks).with(Key::Player, by.map(Thing::Player));
         self.happen(Happened::Tapped { card }, cause);
     }
 
@@ -1443,6 +1456,7 @@ impl Game {
             more_targets: attackers.iter().skip(1).cloned().collect(),
             ..Cause::default()
         };
+        let cause = cause.with(Key::Attackers, attackers.iter().cloned().map(Thing::Card));
         self.happen(Happened::Blocks { blocker, attackers }, cause);
     }
 

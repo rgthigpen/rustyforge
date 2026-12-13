@@ -147,7 +147,7 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::AddMana(_) => true,
+            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::Choose(_) | Pay::AddMana(_) => true,
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
             Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             // Java: `CostSacrifice.canPay` wants every one of them to go
@@ -769,6 +769,10 @@ impl Game {
                 let mask = picked.iter().fold(0, |mask, i| mask | 1 << i);
                 self.card_mut(id).chosen.colors = (mask != 0).then_some(Colors(mask));
             }
+            Pay::Choose(effect) => {
+                let ctx = Ctx { you: p, ..self.ctx(id) };
+                self.run_now(io, effect, ctx)?;
+            }
             Pay::Forage => {
                 let (foods, grave) = (self.foods(p), self.player(p).graveyard.clone());
                 let names = ["exile three cards", "sacrifice a Food"];
@@ -1026,7 +1030,17 @@ impl Game {
         let taps = !self.card(id).tapped;
         if taps {
             self.card_mut(id).tapped = true;
-            self.tapped_event(id, by);
+            self.tapped_event(id, by, false);
+        }
+        taps
+    }
+
+    /// A creature is tapped because it attacks, which nobody does.
+    pub(crate) fn tap_to_attack(&mut self, id: CardId) -> bool {
+        let taps = !self.card(id).tapped;
+        if taps {
+            self.card_mut(id).tapped = true;
+            self.tapped_event(id, None, true);
         }
         taps
     }

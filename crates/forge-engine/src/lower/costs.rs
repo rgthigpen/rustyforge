@@ -79,12 +79,16 @@ impl Lower<'_> {
             None => {}
             Some("X") => cost.announces = true,
             Some(name) if self.x_names.contains(&name) => {}
+            // see `CardRules::announced`
+            Some(names) if names.split(',').all(|name| self.announced().contains(&name)) => {}
             Some(_) => return Err(format!("param {} Announce", r.what())),
         }
         if let Some(n) = r.get("XMin") {
             cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
         }
-        cost.x_max = r.get("XMax").map(|n| self.amount(n)).transpose()?;
+        // a trigger names how often its cost is paid, which is its X
+        let most = r.get("XMax").or_else(|| r.get("AnnounceMax").filter(|_| self.announced().is_empty()));
+        cost.x_max = most.map(|n| self.amount(n)).transpose()?;
         if let Some(color) = r.get("XColor") {
             let one = |s: &ManaSymbol| s.colors().count() == 1;
             cost.x_kind = Some(
@@ -345,6 +349,9 @@ impl Lower<'_> {
             CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
             CostKind::ChooseColor => Pay::ChooseColor,
+            CostKind::ChooseCreatureType => {
+                Pay::Choose(self.scripted_effect(ApiType::ChooseType, "Defined$ You | Type$ Creature")?)
+            }
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() <= 4 => {
@@ -658,6 +665,10 @@ impl Lower<'_> {
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
+                "MayPlaySource" => {
+                    let (not, prop) = self.prop("CastSa Spell.MayPlaySource")?;
+                    return Ok((negated != not, SaProp::Card(prop)));
+                }
                 _ if name.starts_with("cmc") && base == SaBase::Spell => {
                     let (cmp, to) = self.compare(&name[3..])?;
                     SaProp::ManaValue(cmp, to)

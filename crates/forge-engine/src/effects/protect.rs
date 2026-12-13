@@ -3,15 +3,18 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
+use forge_cards::mana::Colors;
 
 use super::pump::On;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Duration, Op, Zone};
+use crate::rules::{AbilityChange, Defined, Duration, Op, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
+
+const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
 
 /// Java: `ProtectEffect` and `ProtectAllEffect`.
 #[derive(Debug)]
@@ -20,6 +23,8 @@ struct Protect {
     gain: Vec<(String, Arc<AbilityChange>)>,
     /// Only one of them.
     choice: bool,
+    /// Those of the colors that the targets have.
+    targeted: bool,
     /// The controller of the first creature chooses.
     theirs: bool,
     duration: Duration,
@@ -32,10 +37,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     let gains = r.need("Gains")?;
+    if gains == "TargetedCardColor" {
+        aim.mark();
+    }
     let choice = gains == "Choice";
     let list = if choice { r.need("Choices")? } else { gains };
     let names = list.split(',').flat_map(|name| match name {
-        "AnyColor" => vec!["white", "blue", "black", "red", "green"],
+        "AnyColor" | "TargetedCardColor" => COLORS.to_vec(),
+        "CardType" => forge_cards::CoreType::ALL.iter().map(|t| t.name()).collect(),
         name => vec![name],
     });
     let each = |name: &str| {
@@ -49,6 +58,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         on,
         gain: names.map(each).collect::<Lowered<_>>()?,
         choice,
+        targeted: gains == "TargetedCardColor",
         theirs: match r.get("Choser") {
             None => false,
             Some("Controller") if api == ApiType::Protection => true,
@@ -68,6 +78,12 @@ impl Act for Protect {
             let choices = self.gain.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
             let picked = g.ask(io, chooser, Question::Protection, Some(ctx.source.obj.id), choices, 1, 1)?;
             gain = picked.into_iter().map(|i| gain[i].clone()).collect();
+        }
+        if self.targeted {
+            let targets = g.as_they_were(&Defined::AllTargets, ctx, steps);
+            let colors = targets.iter().fold(Colors::NONE, |all, c| all.union(c.rules.colors));
+            let has = |name: &str| Colors::from_name(name).is_some_and(|c| colors.intersects(c));
+            gain = self.gain.iter().filter(|(name, _)| has(name)).map(|(_, g)| Arc::clone(g)).collect();
         }
         cards.retain(|o| g.on_battlefield(*o));
         if let Some(until) = g.until(self.duration, ctx) {

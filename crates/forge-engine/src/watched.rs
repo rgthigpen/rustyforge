@@ -33,6 +33,8 @@ pub enum Key {
     Targets,
     Attacked,
     AttackedTarget,
+    /// The spells cast this turn until then, with the one that triggers.
+    CurrentCastSpells,
     Attacker,
     Attackers,
     AttackingPlayer,
@@ -62,6 +64,7 @@ impl Key {
             "Target" => Self::Target,
             "Targets" => Self::Targets,
             "AttackedTarget" => Self::AttackedTarget,
+            "CurrentCastSpells" => Self::CurrentCastSpells,
             "Attacker" => Self::Attacker,
             "Attackers" => Self::Attackers,
             "AttackingPlayer" => Self::AttackingPlayer,
@@ -193,6 +196,11 @@ pub enum Flag {
     Own,
     /// A land was played, which is no effect.
     LandPlay,
+    /// A spell reached the graveyard after it did what it does, or without a legal target.
+    Resolved,
+    Fizzled,
+    /// It is tapped because it attacks.
+    Attacks,
 }
 
 /// What a trigger can ask about a die.
@@ -829,6 +837,9 @@ impl Lower<'_> {
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
             };
+        }
+        if mode == TriggerType::SpellCast && text == "TriggeredCurrentCastSpells" {
+            return Some(Ok(Defined::Event(Key::CurrentCastSpells)));
         }
         if text == "TriggeredSourceSAController"
             && matches!(mode, TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce)

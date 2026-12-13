@@ -22,8 +22,8 @@ use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Trigger,
-    Way, What, Zone,
+    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Extra, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop,
+    Trigger, Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wanted};
@@ -926,6 +926,10 @@ impl Follower {
                         .into_iter()
                         .collect(),
                 )
+            }
+            Question::Times(Extra::Announced(_)) => {
+                let i = self.find("announce", |r| Some(r.id(2)) == source)?;
+                number(self.records[i].get(4).parse().ok()?)
             }
             Question::Extra(extra) | Question::Times(extra) => {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
