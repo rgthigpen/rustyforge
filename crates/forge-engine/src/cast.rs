@@ -15,8 +15,8 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, Whose,
-    Zone,
+    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, What,
+    Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -307,14 +307,6 @@ impl Game {
             || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Offering | Alt::Sneak));
         let instant =
             rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.with_flash(p, &source);
-        // CR 205.4e
-        let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);
-        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
-            return false;
-        }
-        if self.cant_cast(p, &source, self.sorcery_time(p)) {
-            return false;
-        }
         if !self.can_be_cast_now(p, &source) {
             return false;
         }
@@ -375,6 +367,13 @@ impl Game {
     /// Whether some X allows both paying the cost and choosing targets.
     /// "Cast this spell only if ..."
     pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+        // CR 205.4e
+        let legendary = !spell.rules.is_permanent() && spell.rules.types.supertypes.contains(&Supertype::Legendary);
+        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id))
+            || self.cant_cast(p, spell, self.sorcery_time(p))
+        {
+            return false;
+        }
         spell.rules.cast_only.is_empty()
             || self.all_hold(&spell.rules.cast_only, &Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) })
     }
@@ -473,7 +472,11 @@ impl Game {
             .with(Key::Card, [Thing::Card(self.snap(id))])
             .with(Key::Player, [Thing::Player(p)])
             .with(Key::Allowing, way.allowed_by().map(|id| Thing::Card(self.snap(id))));
+        // Java: `Player.playLand`. This triggers at once, and that the land has moved only afterwards
+        let held = std::mem::take(&mut self.waiting);
         self.happen_watched(TriggerType::LandPlayed, cause);
+        self.run_waiting(io)?;
+        self.waiting.splice(0..0, held);
         self.moves_event();
         Ok(())
     }
@@ -1273,6 +1276,18 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 }
 
 /// What casting a spell costs without anything optional. `rules` are those of the face the card shows.
+/// CR 118.8c: nobody has to cast a spell if that costs a card of a certain kind from a hidden zone. Java:
+/// `PlayEffect`.
+pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
+    let certain = |what: &What| match what {
+        What::Cards(f) => *f != Filter::any_card(),
+        What::Random => false,
+        What::Source | What::This(_) | What::Hand => true,
+    };
+    let parts = plain_cost(rules, way, Some(terms)).parts;
+    parts.iter().any(|p| matches!(&p.pay, Pay::Discard(what) | Pay::Reveal(_, what) if certain(what)))
+}
+
 fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
     if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays.is_more()) {
         return plain_cost(rules, Way { alt: None, ..way }, terms).and(&added.cost);

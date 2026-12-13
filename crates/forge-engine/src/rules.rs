@@ -227,6 +227,11 @@ impl Cmp {
 }
 
 impl Filter {
+    /// `Card`
+    pub fn any_card() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: Vec::new() }])
+    }
+
     /// `Card.Self`
     pub fn itself() -> Self {
         Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }])
