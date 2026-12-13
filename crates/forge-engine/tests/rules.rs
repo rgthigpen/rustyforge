@@ -379,6 +379,35 @@ fn a_copied_spell_can_aim_elsewhere() {
 }
 
 #[test]
+fn a_copy_can_keep_a_target_that_is_gone() {
+    for (keeps, life) in [("yes", 20), ("no", 18)] {
+        let mut p = with_lands();
+        let bear = p.field(YOU, &["Grizzly Bears"])[0];
+        p.field(ME, &["Mountain"]);
+        p.field(YOU, &["Mountain"]);
+        p.hand(ME, &["Shock", "Reverberate"]);
+        p.hand(YOU, &["Lightning Bolt"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears", "cast Reverberate", keeps]);
+        p.moves(YOU, &["cast Lightning Bolt", "Grizzly Bears"]);
+        if keeps == "no" {
+            p.moves(ME, &["you"]);
+        }
+        p.run(1);
+        assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, life), "{}", p.log());
+    }
+}
+
+#[test]
+fn what_the_first_of_several_players_sacrifices_does_not_notice_it() {
+    // Java looks for what triggered after the last of them, and starts anew with each one
+    let mut p = Position::new();
+    let both = [p.field(ME, &["Jund Sojourners", "Possessed Portal"])[0], p.field(YOU, &["Jund Sojourners"])[0]];
+    p.run(1);
+    assert_eq!(both.map(|id| p.zone(id)), [Zone::Graveyard; 2], "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 20), "{}", p.log());
+}
+
+#[test]
 fn proliferate_adds_one_of_each_kind() {
     let mut p = with_lands();
     let jace = p.field(ME, &["Jace Beleren"])[0];
@@ -2214,7 +2243,8 @@ fn demonstrate_gives_an_opponent_a_copy_too() {
     let wurm = p.put(YOU, Zone::Graveyard, &["Craw Wurm"])[0];
     p.hand(ME, &["Healing Technique"]);
     p.moves(ME, &["cast Healing Technique", "Shock", "yes", "Grizzly Bears"]);
-    p.moves(YOU, &["Craw Wurm"]);
+    // a card of mine is no target for them
+    p.moves(YOU, &["no", "Craw Wurm"]);
     p.run(1);
     assert_eq!([shock, bear, wurm].map(|c| p.zone(c)), [Zone::Hand; 3], "{}", p.log());
     assert_eq!((p.life(ME), p.life(YOU)), (23, 26), "{}", p.log());
@@ -2332,6 +2362,20 @@ fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
     p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "cast Lightning Bolt", "you"]);
     p.run(1);
     assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_suspended_creature_has_no_haste() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest", "Island"]);
+    let warrior = p.put(ME, Zone::Exile, &["Keldon Halberdier"])[0];
+    p.game.card_mut(warrior).counters.push((CounterKind::Named("TIME".into()), 1));
+    p.hand(ME, &["Double Major"]);
+    p.moves(ME, &["cast Keldon Halberdier", "cast Double Major", "Keldon Halberdier"]);
+    p.run(1);
+    let both = p.game.battlefield.iter().copied().filter(|id| p.game.name(*id) == "Keldon Halberdier");
+    let hasty: Vec<_> = both.map(|id| (id == warrior, p.game.card(id).now.kws.has(Kw::Haste))).collect();
+    assert!(hasty.len() == 2 && hasty.iter().all(|(original, haste)| original == haste), "{hasty:?} {}", p.log());
 }
 
 #[test]

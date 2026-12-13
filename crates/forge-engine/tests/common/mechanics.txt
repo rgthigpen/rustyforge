@@ -399,3 +399,250 @@ PT:2/2
 K:Backup:1:BackupAbility
 SVar:BackupAbility:DB$ Pump | KW$ Lifelink
 K:Lifelink
+
+Name:Toxic Deluge
+ManaCost:2 B
+Types:Sorcery
+A:SP$ PumpAll | Cost$ 2 B PayLife<X> | ValidCards$ Creature | NumAtt$ -X | NumDef$ -X | SpellDescription$ All creatures get -X/-X until end of turn.
+SVar:X:Count$xPaid
+
+Name:Edge of Autumn
+ManaCost:1 G
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Land.Basic | ChangeTypeDesc$ basic land | Tapped$ True | ChangeNum$ 1 | ConditionPresent$ Land.YouCtrl | ConditionCompare$ LE4 | ConditionDescription$ If you control four or fewer lands, | SpellDescription$ If you control four or fewer lands, search your library for a basic land card, put it onto the battlefield tapped, then shuffle.
+K:Cycling:Sac<1/Land>
+
+Name:Dwalin, Weaponmaster
+ManaCost:1 RW
+Types:Legendary Creature Dwarf Warrior
+PT:2/1
+K:First Strike
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPutCounterAll | TriggerDescription$ Whenever NICKNAME enters or attacks, put a hone counter on each Equipment you control. (Each hone counter on an Equipment grants +1/+0 to equipped creature.)
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigPutCounterAll | Secondary$ True | TriggerZones$ Battlefield | TriggerDescription$ Whenever NICKNAME enters or attacks, put a hone counter on each Equipment you control. (Each hone counter on an Equipment grants +1/+0 to equipped creature.)
+SVar:TrigPutCounterAll:DB$ PutCounterAll | ValidCards$ Equipment.YouCtrl | CounterType$ HONE | CounterNum$ 1
+
+Name:Cobbled Wings
+ManaCost:2
+Types:Artifact Equipment
+K:Equip:1
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Flying | Description$ Equipped creature has flying.
+
+Name:Icy Prison
+ManaCost:U U
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigExile | TriggerDescription$ When CARDNAME enters, exile target creature.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | ValidTgts$ Creature | IsCurse$ True
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigReturn | TriggerDescription$ When CARDNAME leaves the battlefield, return the exiled card to the battlefield under its owner's control.
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Exile | Destination$ Battlefield | Defined$ ExiledWith
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigSac | TriggerDescription$ At the beginning of your upkeep, sacrifice CARDNAME unless any player pays {3}.
+SVar:TrigSac:DB$ Sacrifice | UnlessCost$ 3 | UnlessPayer$ Player
+SVar:Y:Count$Valid Land.YouCtrl
+
+Name:Wrath of Sod
+ManaCost:2 W G
+Types:Sorcery
+A:SP$ PutCounterAll | ValidCards$ Creature | CounterType$ MANABOND | CounterNum$ 1 | SpellDescription$ Put a manabond counter on all creatures. (They lose all other abilities and become lands with "{T}: Add one mana of this card's color.")
+
+Name:Assemble from Parts
+ManaCost:B
+Types:Instant
+A:SP$ Animate | TgtZone$ Graveyard | ValidTgts$ Creature.YouOwn | TgtPrompt$ Select target creature card in your graveyard | Abilities$ ABShuffle | Duration$ Perpetual | StackDescription$ REP Target creature card in your graveyard_{c:Targeted} | SpellDescription$ Target creature card in your graveyard perpetually gains "{1}{B}{B}, Exile this card from your graveyard: Shuffle it into your library. Create a token that's a copy of it, except it's a 4/4 black Zombie in addition to its other types. Activate only as a sorcery."
+SVar:ABShuffle:AB$ ChangeZone | Cost$ 1 B B ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard | Origin$ All | Destination$ Library | Shuffle$ True | Defined$ Self | SubAbility$ DBCopy | SorcerySpeed$ True | StackDescription$ Shuffle CARDNAME into your library. | SpellDescription$ Shuffle it into your library.
+SVar:DBCopy:DB$ CopyPermanent | Defined$ Self | SetPower$ 4 | SetToughness$ 4 | AddTypes$ Zombie | SetColor$ Black | StackDescription$ Create a token that's a copy of it, except it's a 4/4 black Zombie in addition to its other types. | SpellDescription$ Create a token that's a copy of it, except it's a 4/4 black Zombie in addition to its other types. Activate only as a sorcery.
+
+Name:Sidisi, Regent of the Mire
+ManaCost:1 B
+Types:Legendary Creature Zombie Snake Warlock
+PT:1/3
+A:AB$ ChangeZone | Cost$ T Sac<1/Creature.Other+cmcEQX/a creature you control with mana value X other than NICKNAME> | Origin$ Graveyard | Destination$ Battlefield | TgtPrompt$ Choose target creature card with mana value X plus 1 in your graveyard | ValidTgts$ Creature.YouOwn | SorcerySpeed$ True | SpellDescription$ Return target creature card with mana value X plus 1 from your graveyard to the battlefield. Activate only as a sorcery.
+SVar:X:Targeted$CardManaCost/Minus.1
+
+Name:Evermind
+ManaCost:no cost
+Colors:blue
+Types:Instant Arcane
+K:Splice:Arcane:1 U
+A:SP$ Draw | SpellDescription$ Draw a card.
+
+Name:Barbed Wire
+ManaCost:3
+Types:Artifact
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player | TriggerZones$ Battlefield | Execute$ TrigDamage | TriggerDescription$ At the beginning of each player's upkeep, CARDNAME deals 1 damage to that player.
+SVar:TrigDamage:DB$ DealDamage | Defined$ TriggeredPlayer | NumDmg$ 1
+A:AB$ Effect | Cost$ 2 | RememberObjects$ Self | ReplacementEffects$ DBPrevent | ForgetOnMoved$ Battlefield | SpellDescription$ Prevent the next 1 damage that would be dealt by CARDNAME this turn. | StackDescription$ SpellDescription
+SVar:DBPrevent:Event$ DamageDone | ActiveZones$ Command | ValidSource$ Card.IsRemembered | ReplaceWith$ DBReplace | PreventionEffect$ True | Description$ Prevent the next 1 damage that would be dealt by EFFECTSOURCE this turn.
+SVar:DBReplace:DB$ ReplaceDamage | Amount$ ShieldAmount
+SVar:ShieldAmount:Number$1
+
+Name:Ulamog's Despoiler
+ManaCost:6
+Types:Creature Eldrazi Processor
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Static$ True | Execute$ TrigPutCounters | TriggerDescription$ As CARDNAME enters, you may put two cards your opponents own from exile into their owners' graveyards. If you do, CARDNAME enters with four +1/+1 counters on it.
+SVar:TrigPutCounters:AB$ PutCounter | Cost$ ExiledMoveToGrave<2/Card.OppOwn/card an opponent owns> | Defined$ Self | CounterType$ P1P1 | CounterNum$ 4
+
+Name:Sungrass Egg
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ 2 T Sac<1/CARDNAME> | Produced$ G W | SubAbility$ DBDraw | SpellDescription$ Add {G}{W}. Draw a card.
+SVar:DBDraw:DB$ Draw
+
+Name:Forgotten Creation
+ManaCost:3 U
+Types:Creature Zombie Horror
+PT:3/3
+K:Skulk
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ TrigDiscard | OptionalDecider$ You | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, you may discard all the cards in your hand. If you do, draw that many cards.
+SVar:TrigDiscard:AB$ Draw | Cost$ Discard<1/Hand> | NumCards$ X
+SVar:X:Discarded$Amount
+
+Name:Act on Impulse
+ManaCost:2 R
+Types:Sorcery
+A:SP$ Dig | Defined$ You | DigNum$ 3 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect | SpellDescription$ Exile the top three cards of your library. Until end of turn, you may play cards exiled this way.
+SVar:DBEffect:DB$ Effect | RememberObjects$ RememberedCard | StaticAbilities$ Play | SubAbility$ DBCleanup | ForgetOnMoved$ Exile
+SVar:Play:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ You may play remembered card.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Healing Grace
+ManaCost:W
+Types:Instant
+A:SP$ ChooseSource | Choices$ Card,Emblem | SubAbility$ DBEffect | StackDescription$ SpellDescription | SpellDescription$ Prevent the next 3 damage that would be dealt to any target this turn by a source of your choice. You gain 3 life.
+SVar:DBEffect:DB$ Effect | ValidTgts$ Any | TgtPrompt$ Select any target to prevent damage to | ReplacementEffects$ GraceDamage | ForgetOnMoved$ Battlefield | RememberObjects$ Targeted | SubAbility$ DBGainLife
+SVar:GraceDamage:Event$ DamageDone | ValidTarget$ Card.IsRemembered,Player.IsRemembered | ValidSource$ Card.ChosenCardStrict,Emblem.ChosenCard | ReplaceWith$ GraceDmg | PreventionEffect$ True | Description$ Prevent the next 3 damage that would be dealt to any target this turn by a source of your choice.
+SVar:GraceDmg:DB$ ReplaceDamage | Amount$ ShieldAmount
+SVar:DBGainLife:DB$ GainLife | LifeAmount$ 3
+SVar:ShieldAmount:Number$3
+
+Name:Devouring Rage
+ManaCost:4 R
+Types:Instant Arcane
+A:SP$ Pump | Cost$ 4 R Sac<X/Spirit> | ValidTgts$ Creature | NumAtt$ +Z | SpellDescription$ Target creature gets +3/+0 until end of turn. For each Spirit sacrificed this way, that creature gets an additional +3/+0 until end of turn.
+SVar:Z:SVar$Y/Thrice
+SVar:Y:Sacrificed$Amount/Plus.1
+SVar:X:Count$xPaid
+
+Name:Sami, Wildcat Captain
+ManaCost:4 R W
+Types:Legendary Creature Human Artificer Rogue
+PT:4/4
+K:Double Strike
+K:Vigilance
+S:Mode$ Continuous | Affected$ Card.wasCastByYou | AffectedZone$ Stack | AddKeyword$ Affinity:Artifact | Description$ Spells you cast have affinity for artifacts. (They cost {1} less to cast for each artifact you control.)
+
+Name:Jhessian Zombies
+ManaCost:4 U B
+Types:Creature Zombie
+PT:2/4
+K:Fear
+K:TypeCycling:Swamp:2
+K:TypeCycling:Island:2
+
+Name:Witch Engine
+ManaCost:5 B
+Types:Creature Horror
+PT:4/4
+K:Landwalk:Swamp
+A:AB$ Mana | Cost$ T | Produced$ B | Amount$ 4 | SubAbility$ ChangeControl | SpellDescription$ Add {B}{B}{B}{B}.
+SVar:ChangeControl:DB$ GainControl | Defined$ Self | ValidTgts$ Opponent | SubAbility$ RemCombat | SpellDescription$ Target opponent gains control of CARDNAME.
+SVar:RemCombat:DB$ RemoveFromCombat | Defined$ Self
+
+Name:Serrated Biskelion
+ManaCost:3
+Types:Artifact Creature Construct
+PT:2/2
+A:AB$ PutCounter | Cost$ T | Defined$ Self & Targeted | ValidTgts$ Creature | CounterType$ M1M1 | IsCurse$ True | SpellDescription$ Put a -1/-1 counter on target creature and a -1/-1 counter on CARDNAME.
+
+Name:Krasis Incubation
+ManaCost:2 G U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Curse
+S:Mode$ CantAttack,CantBlock,CantBeActivated | ValidCard$ Creature.EnchantedBy | Description$ Enchanted creature can't attack or block and its activated abilities can't be activated.
+A:AB$ PutCounter | Cost$ 1 G U Return<1/CARDNAME> | Defined$ AttachedBy Returned | CounterType$ P1P1 | CounterNum$ 2 | SpellDescription$ Put two +1/+1 counters on enchanted creature.
+
+Name:Savage Summoning
+ManaCost:G
+Types:Instant
+R:Event$ Counter | ValidCard$ Card.Self | ValidSA$ Spell | Layer$ CantHappen | Description$ This spell can't be countered.
+A:SP$ Effect | StaticAbilities$ STFlash | Triggers$ SpellCastTrig | SpellDescription$ The next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.
+SVar:STFlash:Mode$ CastWithFlash | ValidCard$ Card.Creature | ValidSA$ Spell | Caster$ You
+SVar:SpellCastTrig:Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | Execute$ SavageSummon | OneOff$ True | Static$ True | TriggerDescription$ The next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.
+SVar:SavageSummon:DB$ Effect | ReplacementEffects$ AntiMagic,ETBCounters | RememberObjects$ TriggeredCard | ForgetOnMoved$ Stack
+SVar:AntiMagic:Event$ Counter | ValidCard$ Card.IsRemembered | ValidSA$ Spell | Layer$ CantHappen | Description$ That spell can't be countered.
+SVar:ETBCounters:Event$ Moved | Origin$ Stack | Destination$ Battlefield | ValidCard$ Card.IsRemembered | ReplaceWith$ ETBAddExtraCounter | ReplacementResult$ Updated | Description$ That creature enters with an additional +1/+1 counters on it.
+SVar:ETBAddExtraCounter:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Vengeful Strangler
+ManaCost:1 B
+Types:Creature Human Rogue
+PT:2/1
+S:Mode$ CantBlock | ValidCard$ Card.Self | Description$ CARDNAME can't block.
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ When CARDNAME dies, return it to the battlefield transformed under your control attached to target creature or planeswalker an opponent controls.
+SVar:TrigChoose:DB$ TargetOnly | ValidTgts$ Creature.OppCtrl,Planeswalker.OppCtrl | TgtPrompt$ Select target creature or planeswalker an opponent controls | IsCurse$ True | SubAbility$ DBChange
+SVar:DBChange:DB$ ChangeZone | Defined$ TriggeredNewCardLKICopy | Origin$ Graveyard | Destination$ Battlefield | AttachedTo$ ParentTarget | Transformed$ True | GainControl$ True | AILogic$ Curse
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Strangling Grasp
+ManaCost:no cost
+Colors:black
+Types:Enchantment Aura
+K:Enchant:Creature.OppCtrl,Planeswalker.OppCtrl:creature or planeswalker an opponent controls
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigSac | TriggerDescription$ At the beginning of your upkeep, enchanted permanent's controller sacrifices a nonland permanent and loses 1 life.
+SVar:TrigSac:DB$ Sacrifice | Defined$ Player.controlsPermanent.EnchantedBy | SacValid$ Permanent.nonLand | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 1 | Defined$ Player.controlsPermanent.EnchantedBy
+
+Name:U.S.S. Defiant, Mirror Migrant
+ManaCost:2
+Types:Legendary Artifact Spacecraft
+K:Flash
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPhaseOut | TriggerDescription$ When NICKNAME enters, it and up to one target creature you control phase out. (Treat them and anything attached to them as though they don't exist until your next turn.)
+SVar:TrigPhaseOut:DB$ Phases | ValidTgts$ Creature.YouCtrl | ValidTgtsDesc$ creature you control | TargetMin$ 0 | TargetMax$ 1 | Defined$ Self & Targeted
+K:Station
+S:Mode$ Continuous | AffectedDefined$ Self | Station$ 8 | AddType$ Creature | SetPower$ 5 | SetToughness$ 5 | AddKeyword$ Flying | Description$ STATION 8+ Flying [5/5]
+
+Name:Galadriel's Dismissal
+ManaCost:W
+Types:Instant
+K:Kicker:2 W
+A:SP$ Phases | ValidTgts$ Creature | TargetMin$ X | TargetMax$ X | IsCurse$ True | SubAbility$ DBPhaseOutAll | SpellDescription$ Target creature phases out. If this spell was kicked, each creature target player controls phases out instead. (Treat phased-out creatures and anything attached to them as though they don't exist until their controller's next turn.)
+SVar:DBPhaseOutAll:DB$ Phases | ValidTgts$ Player | TargetMin$ Y | TargetMax$ Y | AllValid$ Creature.TargetedPlayerCtrl | Condition$ Kicked
+SVar:X:Count$Kicked.0.1
+SVar:Y:Count$Kicked.1.0
+
+Name:Angel of Condemnation
+ManaCost:2 W W
+Types:Creature Angel
+PT:3/3
+K:Flying
+K:Vigilance
+A:AB$ ChangeZone | Cost$ 2 W T | ValidTgts$ Creature.Other | TgtPrompt$ Select another target creature | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | SubAbility$ DelTrig | SpellDescription$ Exile another target creature. Return that card to the battlefield under its owner's control at the beginning of the next end step.
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ TrigBounce | RememberObjects$ RememberedLKI | TriggerDescription$ Return that card to the battlefield under its owner's control at the beginning of the next end step. | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:TrigBounce:DB$ ChangeZone | Origin$ Exile | Destination$ Battlefield | Defined$ DelayTriggerRememberedLKI
+A:AB$ ChangeZone | Cost$ 2 W T Exert<1/CARDNAME> | Origin$ Battlefield | Destination$ Exile | ValidTgts$ Creature.Other | TgtPrompt$ Select another target creature | Duration$ UntilHostLeavesPlay | SpellDescription$ Exile another target creature until CARDNAME leaves the battlefield. (An exerted creature won't untap during your next untap step.)
+
+Name:Summon: Brynhildr
+ManaCost:1 R
+Types:Enchantment Creature Saga Knight
+PT:2/1
+K:Chapter:3:DBChain,DBGestaltMode,DBGestaltMode
+SVar:DBChain:DB$ Dig | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect | SpellDescription$ Chain — Exile the top card of your library. During any turn you put a lore counter on this Saga, you may play that card.
+SVar:DBEffect:DB$ Effect | StaticAbilities$ MayPlay | RememberObjects$ Remembered | ForgetOnMoved$ Exile | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:MayPlay:Mode$ Continuous | Affected$ Card.IsRemembered | CheckSVar$ X | AffectedZone$ Exile | MayPlay$ True | Description$ During any turn you put a lore counter on this Saga, you may play that card.
+SVar:DBGestaltMode:DB$ DelayedTrigger | Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | ThisTurn$ True | Execute$ GrantHaste | SpellDescription$ Gestalt Mode — When you next cast a creature spell this turn, it gains haste until end of turn.
+SVar:GrantHaste:DB$ Animate | Defined$ TriggeredCardLKICopy | Keywords$ Haste
+SVar:X:Count$CountersAddedThisTurn LORE You Card.EffectSource
+
+Name:Assault Suit
+ManaCost:4
+Types:Artifact Equipment
+K:Equip:3
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Haste | AddPower$ 2 | AddToughness$ 2 | Description$ Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed.
+S:Mode$ CantSacrifice | ValidCard$ Creature.EquippedBy
+S:Mode$ CantAttack | ValidCard$ Creature.EquippedBy | Target$ You,Planeswalker.YouCtrl
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Opponent | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigGainControl | TriggerDescription$ At the beginning of each opponent's upkeep, you may have that player gain control of equipped creature until end of turn. If you do, untap it.
+SVar:TrigGainControl:DB$ GainControl | Defined$ Equipped | NewController$ TriggeredPlayer | LoseControl$ EOT | RememberControlled$ True | SubAbility$ DBUntap
+SVar:DBUntap:DB$ Untap | Defined$ Equipped | ConditionDefined$ Remembered | ConditionPresent$ Creature | ConditionCompare$ GE1 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

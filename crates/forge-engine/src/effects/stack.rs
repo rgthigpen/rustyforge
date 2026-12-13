@@ -189,6 +189,13 @@ impl Game {
             for i in 0..steps.len() {
                 let Some(spec) = steps[i].effect.target.clone() else { continue };
                 let effect = Arc::clone(&steps[i].effect);
+                let old = steps[i].targets.clone();
+                if old.iter().any(|t| !self.is_legal(*t, &spec, &ctx, &steps[..i], &[])) {
+                    let part = steps[..i].iter().filter(|s| s.effect.target.is_some()).count();
+                    if self.ask_yes(io, you, Question::KeepTargets { old, part }, Some(ctx.source.obj.id))? {
+                        continue;
+                    }
+                }
                 // with nothing else to aim at, it keeps its targets
                 if let Some((targets, shares)) = self.choose_targets(io, you, &effect, &spec, &ctx, &steps[..i])? {
                     steps[i].controllers = self.controllers(&targets);

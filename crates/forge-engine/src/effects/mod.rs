@@ -224,21 +224,8 @@ impl Game {
             if t.recheck && !self.all_hold(&t.conditions, &item.ctx) || self.resolved_too_often(&t, &item.ctx) {
                 return Ok(false);
             }
-            if let Some(decider) = &t.optional {
-                let Some(&p) = self.defined_players(decider, &item.ctx, &[]).first() else { return Ok(false) };
-                if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))? {
-                    return Ok(false);
-                }
-            }
-            if let Some(cost) = &t.cost {
-                if cost.asks_x() {
-                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
-                }
-                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
-                // the effect can be about what was given up
-                item.ctx.paid = receipt.cards;
-                self.refresh();
+            if !self.is_wanted(io, &t, &mut item.ctx, &item.steps)? {
+                return Ok(false);
             }
         }
 
@@ -250,7 +237,8 @@ impl Game {
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
             let by = item.ctx.source.cast.is_some_and(|c| !c.copied).then_some((By::Cast, item.ctx.you));
-            let mut how = Arrival { attach_to, tapped: sneaks, by, ..Arrival::default() };
+            let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
+            let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;
@@ -286,6 +274,32 @@ impl Game {
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.resolving_item = None;
         Ok(false)
+    }
+
+    /// Asks whether to use a triggered ability, if that is optional, and lets its controller pay for it.
+    pub(crate) fn is_wanted(
+        &mut self,
+        io: Io<'_, '_>,
+        t: &crate::rules::Trigger,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<bool, Stop> {
+        if let Some(decider) = &t.optional {
+            let Some(&p) = self.defined_players(decider, ctx, &[]).first() else { return Ok(false) };
+            if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(ctx.source.obj.id))? {
+                return Ok(false);
+            }
+        }
+        let Some(cost) = &t.cost else { return Ok(true) };
+        if cost.asks_x() {
+            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
+        }
+        let bill = Bill { ctx, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
+        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+        // the effect can be about what was given up
+        ctx.paid = receipt.cards;
+        self.refresh();
+        Ok(true)
     }
 
     /// A triggered ability that does not use the stack. Java: `TriggerHandler.runSingleTriggerInternal`
@@ -378,9 +392,10 @@ impl Game {
                 for p in self.defined_players(&unless.payer, ctx, steps) {
                     let own = ctx.clone();
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
-                    if !paid && self.can_pay(&unless.cost, &bill) {
-                        let question = Question::PayUnless(text.to_owned());
-                        paid = self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
+                    // the others may pay as well, for nothing
+                    if self.can_pay(&unless.cost, &bill) {
+                        let question = Question::PayUnless { text: text.to_owned(), paid };
+                        paid |= self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
                             && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
                 }
@@ -402,9 +417,11 @@ impl Game {
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
             }
+            crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
+                self.forget_departed();
                 self.moves_event();
             }
             self.refresh();
@@ -490,9 +507,15 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                let objects = self.with_counters(what, ctx, steps).into_iter();
-                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
-                let puts = cards.map(|t| (t, kind.clone(), n));
+                // Java: `getDefinedEntities`. With several names the same card can be there twice
+                let objects: Vec<_> = match what {
+                    Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
+                    what => {
+                        let objects = self.with_counters(what, ctx, steps).into_iter();
+                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
+                    }
+                };
+                let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
@@ -565,9 +588,7 @@ impl Game {
                     && self.can_attach(ctx.source.obj.id, host, false)
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
-                    let time = self.tick();
-                    let card = self.card_mut(ctx.source.obj.id);
-                    (card.attached_to, card.timestamp) = (Some(host), time);
+                    self.set_host(ctx.source.obj.id, host);
                 }
             }
             Op::Mana(made) => {

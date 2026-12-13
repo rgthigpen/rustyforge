@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -87,8 +88,10 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
  * Plays Forge's AI against itself and writes down everything needed to replay the games elsewhere:
  * the whole state each time a player gets priority, and every choice in between.
  *
- * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS. Records every game i with i % PARTS == PART. It uses the decks DECKS/i-0.dck and DECKS/i-1.dck and
- * is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a scratch folder.
+ * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS. Records every game i with i % PARTS == PART. It uses the decks
+ * DECKS/i-0.dck and DECKS/i-1.dck and is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a
+ * scratch folder. The property decides is ai for players of Forge's AI, random for {@link RandomPlayer}s, or mixed for
+ * every other one of them.
  *
  * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
  * The reader is crates/forge-cli/src/lockstep.rs.
@@ -108,6 +111,7 @@ public final class Record {
         long seed = Long.parseLong(args[3]);
         int part = Integer.parseInt(args[4]);
         int parts = Integer.parseInt(args[5]);
+        String decides = System.getProperty("decides", "ai");
         Files.createDirectories(out);
 
         GuiBase.setInterface(new GuiDesktop());
@@ -127,7 +131,7 @@ public final class Record {
             Path file = out.resolve(i + ".txt");
             final int n = i;
             Recorder recorder = new Recorder();
-            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n));
+            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n, decides));
             String end = "done";
             try {
                 job.get(60, TimeUnit.SECONDS);
@@ -135,6 +139,11 @@ public final class Record {
                 failed++;
                 Throwable cause = e.getCause() == null ? e : e.getCause();
                 end = "failed " + cause;
+                if (e instanceof ExecutionException) {
+                    // Java itself broke in the middle of something, which nobody can follow
+                    cause.printStackTrace(System.out);
+                    recorder.forget(recorder.asked);
+                }
                 job.cancel(true);
                 if (recorder.game != null) {
                     recorder.game.setGameOver(GameEndReason.Draw);
@@ -180,13 +189,16 @@ public final class Record {
         return deck;
     }
 
-    private static void play(Recorder recorder, List<Deck> decks, long seed) {
+    private static void play(Recorder recorder, List<Deck> decks, long seed, String decides) {
         MyRandom.setRandom(new Random(seed));
         GameRules rules = new GameRules(GameType.Constructed);
         rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
         List<RegisteredPlayer> players = new ArrayList<>();
         for (int i = 0; i < decks.size(); i++) {
-            players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder)));
+            // in mixed games they take turns at being the random one
+            boolean random = decides.equals("random") || decides.equals("mixed") && (seed + i) % 2 == 0;
+            Random dice = random ? new Random(seed * 31 + i) : null;
+            players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder, dice)));
         }
         Match match = new Match(rules, players, "Lockstep");
         Game game = match.createGame();
@@ -199,16 +211,19 @@ public final class Record {
 
     private static final class RecordingPlayer extends LobbyPlayerAi {
         private final Recorder recorder;
+        /** Set for a {@link RandomPlayer}. */
+        private final Random dice;
 
-        RecordingPlayer(String name, Recorder recorder) {
+        RecordingPlayer(String name, Recorder recorder, Random dice) {
             super(name, null);
             this.recorder = recorder;
+            this.dice = dice;
         }
 
         @Override
         public Player createIngamePlayer(Game game, int id) {
             Player p = new Player(getName(), game, id);
-            p.setFirstController(new RecordingController(game, p, this, recorder));
+            p.setFirstController(new RecordingController(game, p, this, recorder, dice));
             return p;
         }
     }
@@ -218,11 +233,48 @@ public final class Record {
         final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
         volatile Game game;
         private boolean started;
+        /** Where the last state starts that somebody had priority in. */
+        private int asked;
         /** Mana that was seen in a pool. Mana that is given back is the same object again. */
         private final Set<Mana> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         void line(Object... fields) {
             lines.add(Arrays.stream(fields).map(String::valueOf).collect(Collectors.joining("\t")));
+        }
+
+        /** The lines of {@link #state}, without writing them down. */
+        List<String> snapshot() {
+            int mark = lines.size();
+            state();
+            List<String> state = new ArrayList<>(lines.subList(mark, lines.size()));
+            forget(mark);
+            return state;
+        }
+
+        private static final Set<String> LATER = Set.of("Buyback", "Entwine", "MayFlash");
+
+        /**
+         * Says how the last spell was really cast. A person decides about buyback, entwine and the like only after
+         * picking the spell, and the AI before that.
+         */
+        void correct(int card) {
+            String way = null;
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String[] f = lines.get(i).split("\t", -1);
+                if (f[0].equals("stack") && f[1].equals("spell") && f[2].equals(String.valueOf(card))) {
+                    way = f[10];
+                } else if (f[0].equals("act")) {
+                    if (LATER.contains(String.valueOf(way)) && f[3].equals(String.valueOf(card)) && f[8].equals("-")) {
+                        f[8] = way;
+                        lines.set(i, String.join("\t", f));
+                    }
+                    return;
+                }
+            }
+        }
+
+        void forget(int mark) {
+            lines.subList(mark, lines.size()).clear();
         }
 
         static String who(Player p) {
@@ -274,7 +326,6 @@ public final class Record {
         public void priority(GameEventPlayerPriority e) {
             if (!started) {
                 started = true;
-                line("writes", "effects");
                 for (Player p : game.getPlayers()) {
                     for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
                         for (Card c : p.getCardsIn(z)) {
@@ -287,10 +338,16 @@ public final class Record {
                     }
                 }
                 line("writes", "effects");
+                for (Player p : game.getPlayers()) {
+                    if (p.getController() instanceof RandomPlayer r && r.isRandom()) {
+                        line("random", who(p));
+                    }
+                }
             }
             if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
                 game.setGameOver(GameEndReason.Draw);
             }
+            asked = lines.size();
             state();
         }
 
@@ -435,7 +492,9 @@ public final class Record {
             if (!sa.isTrigger()) {
                 return "-";
             }
-            return sa.getTriggeringObjects().values().stream().filter(o -> o instanceof Card || o instanceof Player)
+            // what a delayed one remembers tells it apart from others of the same card
+            return java.util.stream.Stream.concat(sa.getTriggeringObjects().values().stream(), sa.getTrigger().getTriggerRemembered().stream())
+                    .filter(o -> o instanceof Card || o instanceof Player)
                     .map(o -> target((GameObject) o)).distinct().collect(Collectors.joining(","));
         }
 
@@ -489,9 +548,10 @@ public final class Record {
 
         @Subscribe
         public void mana(GameEventManaPool e) {
+            Player p = game.getPlayer(e.player().getId());
             if (e.mode() == EventValueChangeType.Added) {
-                made(game.getPlayer(e.player().getId()));
-                line("mana", game.getPlayer(e.player().getId()).getName(), e.colors().stream()
+                made(p);
+                line("mana", who(p), e.colors().stream()
                         .map(c -> String.valueOf(forge.card.mana.ManaAtom.getIndexOfFirstManaType(forge.card.mana.ManaAtom.fromName(c.getName()))))
                         .collect(Collectors.joining(",")));
             }
@@ -526,12 +586,12 @@ public final class Record {
         }
     }
 
-    /** Forge's AI, writing down what it decides. */
-    private static final class RecordingController extends PlayerControllerAi {
+    /** A player, writing down what it decides. */
+    private static final class RecordingController extends RandomPlayer {
         private final Recorder out;
 
-        RecordingController(Game game, Player p, LobbyPlayer lp, Recorder out) {
-            super(game, p, lp);
+        RecordingController(Game game, Player p, LobbyPlayer lp, Recorder out, Random dice) {
+            super(game, p, lp, dice);
             this.out = out;
         }
 
@@ -648,7 +708,23 @@ public final class Record {
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
                     sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
                     sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-");
-            return super.playChosenSpellAbility(sa);
+            if (!isRandom()) {
+                return super.playChosenSpellAbility(sa);
+            }
+            // what could not be finished never happened, if Java managed to take everything back, and the player is
+            // asked again in the same state
+            List<String> before = out.snapshot();
+            boolean done = playLikeAPerson(sa);
+            if (!done) {
+                boolean same = before.equals(out.snapshot());
+                out.forget(out.asked);
+                if (!same) {
+                    throw new IllegalStateException("taking back " + sa + " left something behind");
+                }
+            } else if (sa.isSpell()) {
+                out.correct(sa.getHostCard().getId());
+            }
+            return done;
         }
 
         @Override
@@ -781,6 +857,25 @@ public final class Record {
             if (picked != null) {
                 picks(sa, "unless", picked);
             }
+            return picked;
+        }
+
+        @Override
+        public List<Card> chooseCardsForZoneChange(ZoneType destination, List<ZoneType> origin, SpellAbility sa, CardCollection fetchList, int min,
+                int max, DelayedReveal delayedReveal, String selectPrompt, Player decider) {
+            List<Card> picked = super.chooseCardsForZoneChange(destination, origin, sa, fetchList, min, max, delayedReveal, selectPrompt, decider);
+            if (picked != null && !fetchList.isEmpty()) {
+                picks(sa, "all", picked);
+            }
+            return picked;
+        }
+
+        /** The new targets of a spell, or {@code -} if they stay as they are. */
+        @Override
+        public forge.game.spellability.TargetChoices chooseNewTargetsFor(SpellAbility sa, java.util.function.Predicate<GameObject> filter, boolean optional) {
+            forge.game.spellability.TargetChoices picked = super.chooseNewTargetsFor(sa, filter, optional);
+            out.line("retarget", Recorder.who(player), sa.getHostCard().getId(), picked == null ? "-"
+                    : picked.stream().map(Recorder::target).collect(Collectors.joining(",")));
             return picked;
         }
 

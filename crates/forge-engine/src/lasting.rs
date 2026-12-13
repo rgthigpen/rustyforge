@@ -100,6 +100,7 @@ impl Game {
     /// At the end of a turn, "until the end of your next turn" starts to count.
     pub(crate) fn end_of_turn(&mut self) {
         let active = self.active;
+        self.ignoring.clear();
         self.end(|u| matches!(u, Until::EndOfTurn) || *u == Until::EndOfTurnOf { player: active, armed: true });
         for u in self.everything_lasting() {
             match u {

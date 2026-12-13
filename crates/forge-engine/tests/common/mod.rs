@@ -14,12 +14,12 @@ use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nAvatar\nLhurgoyf\nDjinn\nElder\nFungus\nBeholder\nMerfolk\nArtificer\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nAvatar\nLhurgoyf\nDjinn\nElder\nFungus\nBeholder\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nDog\nEldrazi\nGargoyle\nAdvisor\nNoble\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 7] = [
+const CARDS: [&str; 8] = [
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
@@ -27,6 +27,7 @@ const CARDS: [&str; 7] = [
     include_str!("lasting.txt"),
     include_str!("layers.txt"),
     include_str!("mechanics.txt"),
+    include_str!("seldom.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);

@@ -217,10 +217,12 @@ impl Game {
             self.reduce_life(io, p, lost[usize::from(p.0)], true)?;
         }
         for (p, n, by) in poisoned {
-            self.add_player_counters(io, p, &crate::poison::poison(), n, by)?;
+            // in combat no effect does it. Java: `cause` is null
+            self.put_counters_by(io, vec![(Target::Player(p), crate::poison::poison(), n)], (by, !combat))?;
         }
         for (by, id, n) in withered {
-            self.add_counters(io, by, id, &CounterKind::M1M1, n)?;
+            let puts = vec![(Target::Card(self.obj(id)), CounterKind::M1M1, n)];
+            self.put_counters_by(io, puts, (by, !combat))?;
         }
         self.damaged_once_events(&dealt, combat);
         if combat {

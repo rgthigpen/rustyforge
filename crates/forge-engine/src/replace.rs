@@ -44,8 +44,8 @@ pub enum Occasion {
         not_to: Option<Vec<Zone>>,
         fizzled: Option<bool>,
         discarded: Option<bool>,
-        /// Who can be behind it in which way.
-        by: Option<Vec<(By, Filter)>>,
+        /// Who can be behind it in which way. Nobody means that the source allowed it.
+        by: Option<Vec<(By, Option<Filter>)>>,
     },
     /// `shield` is for regeneration.
     Destroyed {
@@ -86,6 +86,8 @@ pub enum Occasion {
         on_card: Option<Filter>,
         kind: Option<CounterKind>,
         by: Option<Filter>,
+        /// Only if an effect does it, and not a cost or a special action.
+        effect: bool,
     },
     TokensMade {
         player: Option<Filter>,
@@ -241,6 +243,8 @@ pub enum What {
         damage: bool,
     },
     Counters {
+        /// An effect does it, and not a cost or a special action.
+        effect: bool,
         by: PlayerId,
         list: Vec<(CounterKind, i32)>,
     },
@@ -336,7 +340,9 @@ impl Game {
 
     /// Whether something says that this can't happen.
     pub(crate) fn cant_happen(&self, event: &Attempt) -> bool {
-        !self.replacers(event, Layer::CantHappen).is_empty()
+        let never = self.replacers(event, Layer::CantHappen);
+        never.iter().for_each(|(_, r)| crate::seen::worked(&**r));
+        !never.is_empty()
     }
 
     fn replace_in(&mut self, io: Io<'_, '_>, event: &mut Attempt, layer: Layer) -> Result<Option<Outcome>, Stop> {
@@ -486,7 +492,12 @@ impl Game {
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
                     && by.as_ref().is_none_or(|l| {
-                        how.by.is_some_and(|(by, p)| l.iter().any(|(b, f)| *b == by && self.player_matches(f, p, ctx)))
+                        how.by.is_some_and(|(by, p)| {
+                            let allowed = how.thanks_to == Some(ctx.source.obj.id);
+                            let fits =
+                                |f: &Option<Filter>| f.as_ref().map_or(allowed, |f| self.player_matches(f, p, ctx));
+                            l.iter().any(|(b, f)| *b == by && fits(f))
+                        })
                     })
                     && (*there != Zone::Battlefield || r.only_for_itself() || !itself)
             }
@@ -529,9 +540,10 @@ impl Game {
                     && damage.is_none_or(|d| d == *is)
                     && result.is_none_or(|(cmp, n)| cmp.test(self.player(p).life - amount, n))
             }
-            (Occasion::CountersPut { on_card, kind, by }, what) => {
+            (Occasion::CountersPut { on_card, kind, by, effect }, what) => {
                 let (who, list) = match what {
-                    What::Counters { by, list } => (*by, list),
+                    What::Counters { effect: false, .. } if *effect => return false,
+                    What::Counters { by, list, .. } => (*by, list),
                     // counters a permanent enters with count too, but not for what enters with it
                     What::Move { to: Zone::Battlefield, how, .. } if event.affected != Target::Card(ctx.source.obj) => {
                         (event.card.as_ref().map_or(ctx.you, |c| c.controller), &how.counters)
@@ -590,6 +602,7 @@ impl Game {
             d.prevented = if r.always { d.amount } else { 0 };
             return Ok(None);
         }
+        crate::seen::worked(&**r);
         self.say(|_| format!("{}: {}", host.rules.name, r.text));
         let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
         let ctx = self.run_now(io, effect, Ctx { before_event: true, ..ctx })?;
@@ -657,18 +670,21 @@ impl Lower<'_> {
     }
 
     /// `ValidCause` of a move, as far as [`Arrival::by`] knows it.
-    fn moved_by(self, text: &str, r: &Reader<'_>) -> Lowered<Vec<(By, Filter)>> {
+    fn moved_by(self, text: &str, r: &Reader<'_>) -> Lowered<Vec<(By, Option<Filter>)>> {
         let discarded = r.get("Discard").is_some() && r.get("EffectOnly").is_some();
         let cause = |text: &str| {
-            Ok(match text {
-                "SpellAbility.OppCtrl" if discarded => (By::Effect, self.filter("Opponent")?),
-                "LandAbility.YouCtrl" => (By::Land, self.filter("You")?),
-                "LandAbility.OppCtrl" => (By::Land, self.filter("Opponent")?),
-                "Spell.wasCast+Permanent+CastSa Spell.OppCtrl" => (By::Cast, self.filter("Opponent")?),
+            let (how, who) = match text {
+                "SpellAbility.OppCtrl" if discarded => (By::Effect, "Opponent"),
+                "LandAbility.YouCtrl" => (By::Land, "You"),
+                "LandAbility.OppCtrl" => (By::Land, "Opponent"),
+                "Spell.wasCast+Permanent+CastSa Spell.OppCtrl" => (By::Cast, "Opponent"),
+                "LandAbility.MayPlaySource" => return Ok(vec![(By::Land, None)]),
+                "SpellAbility.MayPlaySource" => return Ok(vec![(By::Land, None), (By::Cast, None)]),
                 _ => return Err(format!("value Moved ValidCause$ {text}")),
-            })
+            };
+            Ok(vec![(how, Some(self.filter(who)?))])
         };
-        text.split(',').map(cause).collect()
+        Ok(text.split(',').map(cause).collect::<Lowered<Vec<_>>>()?.concat())
     }
 
     /// An `R:` line, or an SVar like it.
@@ -724,8 +740,13 @@ impl Lower<'_> {
                 on_card: filter("ValidCard")?,
                 kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
                 by: filter("ValidSource")?,
+                effect: r.flag("EffectOnly")?,
             },
-            T::CreateToken => Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? },
+            T::CreateToken => {
+                // only effects can
+                r.flag("EffectOnly")?;
+                Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? }
+            }
             T::BeginPhase => {
                 layer = Layer::Control;
                 let phases = phases(r.need("Phase")?)?;

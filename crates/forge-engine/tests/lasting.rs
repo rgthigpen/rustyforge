@@ -589,3 +589,278 @@ fn a_trigger_knows_what_was_sacrificed_for_it() {
     // 4 from the attack and 2 from the bears
     assert_eq!(p.life(YOU), 14, "{}", p.log());
 }
+
+// --- limits on combat and targets ---
+
+/// `GlobalAttackRestrictions` and `StaticAbilityBlockRestrict`.
+#[test]
+fn only_one_creature_attacks_and_one_blocks() {
+    let mut p = with_lands();
+    p.field(ME, &["Silent Arbiter", "Grizzly Bears", "Craw Wurm"]);
+    p.moves(ME, &["attack Grizzly Bears", "attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+
+    for (defenders, blocks) in [(&["Silent Arbiter", "Craw Wurm"], 1), (&["Grizzly Bears", "Craw Wurm"], 2)] {
+        let mut p = with_lands();
+        p.field(ME, &["Taunting Elf"]);
+        p.field(YOU, defenders);
+        p.moves(ME, &["attack Taunting Elf"]);
+        p.run(1);
+        assert_eq!(p.log().matches("blocks Taunting Elf").count(), blocks, "{}", p.log());
+    }
+}
+
+#[test]
+fn crawlspace_only_limits_attacks_on_its_controller() {
+    for (owner, life) in [(YOU, 16), (ME, 14)] {
+        let mut p = with_lands();
+        p.field(owner, &["Crawlspace"]);
+        p.field(ME, &["Grizzly Bears", "Grizzly Bears", "Grizzly Bears"]);
+        p.moves(ME, &["attack Grizzly Bears", "attack Grizzly Bears", "attack Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_new_creature_attacks_as_though_it_had_haste() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest"]);
+    p.field(ME, &["Forest"]);
+    p.hand(ME, &["Grizzly Bears", "Instill Energy"]);
+    p.moves(ME, &["cast Grizzly Bears", "cast Instill Energy", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// `StaticAbilityMustTarget`.
+#[test]
+fn opponents_have_to_target_a_flagbearer() {
+    for (owner, dies) in [(YOU, "Standard Bearer"), (ME, "Grizzly Bears")] {
+        let mut p = with_lands();
+        p.field(owner, &["Standard Bearer"]);
+        p.field(YOU, &["Grizzly Bears"]);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+        p.run(1);
+        let left = [p.board(ME), p.board(YOU)].concat();
+        assert!(!left.contains(&dies), "{}", p.log());
+    }
+}
+
+// --- becoming attached and unattached ---
+
+#[test]
+fn an_aura_becomes_attached_when_it_enters() {
+    let mut p = with_lands();
+    p.field(ME, &["Bramble Elemental", "Grizzly Bears"]);
+    p.hand(ME, &["Rancor", "Rancor"]);
+    p.field(ME, &["Forest"]);
+    p.moves(ME, &["cast Rancor", "Bramble Elemental", "cast Rancor", "Grizzly Bears"]);
+    p.run(1);
+    let tokens = p.board(ME).iter().filter(|n| n.starts_with("Elemental")).count();
+    assert_eq!(tokens, 2, "{}", p.log());
+}
+
+/// `Card.unattachFromEntity`: moving on, and leaving the battlefield.
+#[test]
+fn grafted_wargear_takes_what_it_leaves_with_it() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(ME, &["Grafted Wargear"]);
+    p.moves(ME, &["use Grafted Wargear", "Grizzly Bears", "use Grafted Wargear", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(wurm)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+}
+
+// --- turns ---
+
+#[test]
+fn final_fortune_loses_the_game_in_the_extra_turn() {
+    let mut p = with_lands();
+    p.hand(ME, &["Final Fortune"]);
+    p.moves(ME, &["cast Final Fortune"]);
+    assert_eq!(p.run(2), Outcome::Finished(Some(YOU)), "{}", p.log());
+}
+
+#[test]
+fn sundial_of_the_infinite_skips_the_losing_end_step() {
+    let mut p = with_lands();
+    p.field(ME, &["Sundial of the Infinite"]);
+    p.hand(ME, &["Final Fortune"]);
+    // it loses at the end step of the second turn, which never comes
+    p.moves(ME, &["cast Final Fortune", "end", "main1", "main2", "use Sundial of the Infinite"]);
+    p.run(3);
+    assert!(!p.log().contains("loses the game"), "{}", p.log());
+}
+
+#[test]
+fn taunt_makes_creatures_attack_in_the_next_turn_only() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Taunt"]);
+    p.moves(ME, &["cast Taunt", "you"]);
+    p.run(4);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+}
+
+/// `StaticAbilityMustAttack.getAttackRequirements` and `mustAttackSpecific`.
+#[test]
+fn some_attack_because_others_do_or_because_somebody_has_to() {
+    let mut p = with_lands();
+    p.field(ME, &["Ekundu Cyclops", "Grizzly Bears"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(3);
+    // both in the first turn and neither in the next one
+    assert_eq!(p.life(YOU), 15, "{}", p.log());
+
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.field(YOU, &["Seeker of Slaanesh"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn phasing_in_triggers() {
+    let mut p = with_lands();
+    let efreet = p.field(ME, &["Shimmering Efreet"])[0];
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["Grizzly Bears"]);
+    p.run(3);
+    // it is gone in the first turn, and back in the next one of its controller
+    assert_eq!((p.zone(efreet), p.zone(bears)), (Zone::Battlefield, Zone::PhasedOut), "{}", p.log());
+}
+
+/// `GameEntityCounterTable.replaceCounterEffect`: what is paid is not an effect.
+#[test]
+fn doubling_season_leaves_costs_alone() {
+    let mut p = with_lands();
+    p.field(ME, &["Doubling Season"]);
+    let stone = p.field(ME, &["Counted Stone"])[0];
+    p.moves(ME, &["use Counted Stone"]);
+    p.run(1);
+    let mut counters: Vec<_> = p.game.card(stone).counters.iter().map(|(k, n)| (format!("{k:?}"), *n)).collect();
+    counters.sort();
+    assert_eq!(counters.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [1, 2], "{counters:?}\n{}", p.log());
+}
+
+/// `StaticAbilityContinuous.buildIgnoreEffectAbility`.
+#[test]
+fn a_curse_can_be_ignored_for_a_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(YOU, &["Volrath's Curse"]);
+    let curse = "special Ignore Volrath's Curse";
+    p.moves(YOU, &["cast Volrath's Curse", "Craw Wurm"]);
+    // in the third turn it is paid for, and in the fifth it is not
+    p.moves(ME, &["end", "main1", curse, "Plains", "attack Craw Wurm"]);
+    p.run(5);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    assert_eq!(p.board(ME).len(), 11, "{}", p.log());
+}
+
+/// `ChangeTargetsEffect` tells what the spell targets now.
+#[test]
+fn ward_notices_a_spell_that_is_redirected() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Warded Bear"])[0];
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Deflection"]);
+    p.moves(ME, &["cast Shock", "you", "no"]);
+    p.moves(YOU, &["respond", "cast Deflection", "Warded Bear"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Battlefield, 20), "{}", p.log());
+    assert!(p.log().contains("Shock is countered"), "{}", p.log());
+}
+
+/// `SpellAbilityProperty`, `MayPlaySource`.
+#[test]
+fn what_kaldring_lets_be_played_enters_tapped() {
+    for (card, how) in [("Snowy Forest", "play Snowy Forest"), ("Snowy Relic", "cast Snowy Relic")] {
+        let mut p = with_lands();
+        p.field(ME, &["Kaldring, the Rimestaff"]);
+        let old = p.put(ME, Zone::Graveyard, &[card])[0];
+        p.moves(ME, &["use Kaldring, the Rimestaff", how]);
+        p.run(1);
+        assert_eq!((p.zone(old), p.game.card(old).tapped), (Zone::Battlefield, true), "{}", p.log());
+        assert!(p.game.cards_in(Zone::Command).is_empty());
+    }
+}
+
+/// `Untap.doUntap`: only the untap step of its controller is closed to it.
+#[test]
+fn staying_tapped_does_not_stop_others_from_untapping_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Drumbellower"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Heavy Spell"]);
+    p.moves(ME, &["attack Grizzly Bears", "cast Heavy Spell", "Grizzly Bears"]);
+    p.run(2);
+    assert!(!p.game.card(bears).tapped, "{}", p.log());
+}
+
+/// `GameAction.dealDamageAndTriggerLifelink`: combat damage has no cause, so no effect puts those counters.
+#[test]
+fn doubling_season_leaves_combat_damage_alone() {
+    let mut p = with_lands();
+    p.field(YOU, &["Doubling Season"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["Wither Bear"]);
+    p.moves(ME, &["attack Wither Bear"]);
+    p.moves(YOU, &["Craw Wurm blocks Wither Bear"]);
+    p.run(1);
+    let counters: Vec<_> = p.game.card(wurm).counters.iter().map(|(_, n)| *n).collect();
+    assert_eq!(counters, [2], "{}", p.log());
+}
+
+#[test]
+fn a_metamorphic_alteration_lasts_as_long_as_it_is_attached() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Metamorphic Alteration"]);
+    p.moves(ME, &["cast Metamorphic Alteration", "Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.game.name(bears), p.game.card(bears).now.power), ("Craw Wurm", 6), "{}", p.log());
+}
+
+#[test]
+fn only_one_creature_attacks_a_planeswalker_of_tomik() {
+    for (tomik, left) in [(&["Tomik, Orzhov Lawmage"][..], 1), (&[][..], 2)] {
+        let mut p = with_lands();
+        let jace = p.field(YOU, &["Jace Beleren"])[0];
+        p.game.card_mut(jace).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
+        p.field(YOU, tomik);
+        p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
+        let mut agents = [attacker(jace), attacker(jace)].map(|a| Box::new(a) as Box<dyn forge_engine::Agent>);
+        p.game.resume(&mut agents, p.game.turn + 1).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.log().matches("Grizzly Bears attacks Jace Beleren").count(), left, "{}", p.log());
+    }
+}
+
+/// Attacks this planeswalker with everything, and does nothing else.
+fn attacker(whom: forge_engine::state::CardId) -> impl forge_engine::Agent {
+    struct Attacker(forge_engine::state::CardId);
+    impl forge_engine::Agent for Attacker {
+        fn decide(&mut self, _: &forge_engine::Game, d: &forge_engine::Decision) -> Vec<usize> {
+            let at = |c: &forge_engine::Choice| matches!(c, forge_engine::Choice::Attack(_, forge_engine::state::Target::Card(o)) if o.id == self.0);
+            let all: Vec<_> = (0..d.choices.len()).filter(|i| at(&d.choices[*i])).collect();
+            if all.is_empty() { (0..d.min).collect() } else { all }
+        }
+    }
+    Attacker(whom)
+}
+
+#[test]
+fn a_king_of_the_oathbreakers_notices_what_phases_in() {
+    let mut p = with_lands();
+    let king = p.field(ME, &["King of the Oathbreakers"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "King of the Oathbreakers"]);
+    p.run(3);
+    assert_eq!((p.zone(king), p.game.card(king).damage), (Zone::Battlefield, 0), "{}", p.log());
+    assert!(p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}

@@ -426,7 +426,14 @@ impl Game {
         self.player_mut(p).lands_played += 1;
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
-        let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
+        let by = Some((By::Land, p));
+        let how = Arrival {
+            face: Some(way.face),
+            controller: Some(p),
+            by,
+            thanks_to: way.allowed_by(),
+            ..Arrival::default()
+        };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
         // Java: after `playChosenSpellAbility` in `PhaseHandler`
         let card = self.snap(id);
@@ -952,7 +959,27 @@ impl Game {
         ctx: &Ctx,
     ) -> Result<Option<Vec<Step>>, Stop> {
         let mut steps = Vec::new();
-        Ok(self.add_steps(io, p, effect, ctx, &mut steps)?.then_some(steps))
+        let chosen = self.add_steps(io, p, effect, ctx, &mut steps)?;
+        Ok((chosen && self.targets_what_it_must(&steps, ctx)).then_some(steps))
+    }
+
+    /// Java: `StaticAbilityMustTarget.meetsMustTargetRestriction`, where one part of a spell that targets such
+    /// a card, or that cannot, is enough for all of them.
+    fn targets_what_it_must(&self, steps: &[Step], ctx: &Ctx) -> bool {
+        let wanted = self.must_target(ctx);
+        let is = |t: &Target, f: &Filter| {
+            let Target::Card(o) = t else { return false };
+            self.on_battlefield(*o) && self.matches(f, &self.snap(o.id), ctx)
+        };
+        let mut parts = steps.iter().enumerate().filter(|(_, s)| s.effect.target.is_some()).peekable();
+        parts.peek().is_none()
+            || wanted.iter().all(|f| {
+                parts.clone().any(|(i, s)| {
+                    let Some(spec) = &s.effect.target else { return false };
+                    s.targets.iter().any(|t| is(t, f))
+                        || !self.legal_targets(spec, ctx, &steps[..i]).iter().any(|t| is(t, f))
+                })
+            })
     }
 
     fn add_steps(
@@ -1035,7 +1062,7 @@ impl Game {
                 }
             }
         };
-        let legal = self.legal_targets(spec, ctx, steps);
+        let mut legal = self.legal_targets(spec, ctx, steps);
         // how many there can be may depend on what was targeted before
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
@@ -1047,6 +1074,15 @@ impl Game {
         }
         if legal.len() < min || max < min {
             return Ok(None);
+        }
+        // with one target in all there is no other way to target what has to be
+        let only = max == 1 && steps.iter().all(|s| s.effect.target.is_none());
+        let last = std::iter::successors(effect.next.as_ref(), |e| e.next.as_ref()).all(|e| e.target.is_none());
+        for f in self.must_target(ctx).into_iter().filter(|_| only && last) {
+            let is = |t: &Target| matches!(t, Target::Card(o) if self.on_battlefield(*o) && self.matches(&f, &self.snap(o.id), ctx));
+            if legal.iter().any(is) {
+                legal.retain(is);
+            }
         }
         let choices = |legal: &[Target]| {
             let choice = |t: &Target| match t {

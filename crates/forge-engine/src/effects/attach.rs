@@ -41,8 +41,8 @@ struct Unattach(Defined);
 impl Act for Unattach {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.0, ctx, steps) {
-            if g.on_battlefield(o) && g.card(o.id).attached_to.is_some() {
-                g.detach(o.id);
+            if g.on_battlefield(o) {
+                g.unattach(o.id);
             }
         }
         g.refresh();
@@ -116,9 +116,7 @@ impl Game {
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
     pub(crate) fn attach(&mut self, id: CardId, host: CardId) {
         if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
-            let time = self.tick();
-            let card = self.card_mut(id);
-            (card.attached_to, card.timestamp) = (Some(host), time);
+            self.set_host(id, host);
         }
     }
 }
