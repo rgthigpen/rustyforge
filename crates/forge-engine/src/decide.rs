@@ -60,7 +60,8 @@ pub enum Choice {
     MakeMana(CardId, usize),
     Card(CardId),
     Player(PlayerId),
-    Attack(CardId, PlayerId),
+    /// The attacker, and the player or planeswalker it attacks.
+    Attack(CardId, Target),
     Number(i32),
     Text(String),
     Mode(String),

@@ -4,6 +4,7 @@ pub mod agents;
 mod cast;
 mod chars;
 mod combat;
+mod counters;
 pub mod decide;
 pub mod effects;
 mod events;
@@ -13,6 +14,7 @@ mod pay;
 pub mod rng;
 pub mod rules;
 pub mod state;
+pub mod triggers;
 mod turn;
 
 pub use decide::{Agent, Choice, Decision, ManaSource, Question};

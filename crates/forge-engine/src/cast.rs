@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::CoreType;
+use forge_cards::{CoreType, TriggerType};
 use forge_cards::mana::ManaSymbol;
 
 use crate::decide::{Agent, Choice, Question};
@@ -124,7 +124,9 @@ impl Game {
     pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId) {
         self.player_mut(p).lands_played += 1;
         self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
-        self.move_cards(&[id], Zone::Battlefield);
+        let card = self.snap(id);
+        self.not_batched(|g| g.move_cards(&[id], Zone::Battlefield));
+        self.card_event(TriggerType::LandPlayed, card, Some(p));
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
@@ -136,7 +138,7 @@ impl Game {
         }
         let cost = self.spell_cost(id, ctx.kicked);
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
-        self.move_cards(&[id], Zone::Stack);
+        self.not_batched(|g| g.move_cards(&[id], Zone::Stack));
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
         ctx.source = self.snap(id);
@@ -156,6 +158,8 @@ impl Game {
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
         self.cast_event(id, p);
+        self.targets_event();
+        self.moves_event();
         Ok(true)
     }
 
@@ -176,6 +180,12 @@ impl Game {
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        if ability.discard_source {
+            let card = self.snap(id);
+            self.card_event(TriggerType::Cycled, card, Some(p));
+        }
+        self.targets_event();
+        self.moves_event();
         Ok(true)
     }
 

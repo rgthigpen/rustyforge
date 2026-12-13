@@ -89,18 +89,26 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| p.lands_played = 0);
+        for p in &mut self.players {
+            p.lands_played = 0;
+            (p.drawn_this_turn, p.drawn_this_step) = (0, 0);
+            (p.life_gained_this_turn, p.life_lost_this_turn) = (0, 0);
+        }
+        self.cast_this_turn.clear();
         self.creature_died = false;
         self.resolved = 0;
         for card in &mut self.cards {
             card.uses.clear();
+            card.targeted_by.clear();
+            card.got_counters.clear();
+            card.attacks_this_turn = 0;
         }
 
         self.phase = Phase::Untap;
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
-                let card = self.card_mut(id);
-                (card.tapped, card.settled) = (false, true);
+                self.untap(id);
+                self.card_mut(id).settled = true;
             }
         }
 
@@ -168,6 +176,7 @@ impl Game {
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(&cards);
+            self.moves_event();
             for id in self.battlefield.clone() {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
@@ -324,6 +333,7 @@ impl Game {
             changed = true;
         }
         changed |= self.legend_rule(io)?;
+        self.moves_event();
 
         // CR 704.5d: tokens outside the battlefield stop existing
         for i in 0..self.cards.len() {
@@ -341,8 +351,8 @@ impl Game {
             let snap = self.snap(id);
             let n = snap.counters(&CounterKind::P1P1).min(snap.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.add_counters(id, &CounterKind::P1P1, -n);
-                self.add_counters(id, &CounterKind::M1M1, -n);
+                self.remove_counters(id, &CounterKind::P1P1, n);
+                self.remove_counters(id, &CounterKind::M1M1, n);
                 changed = true;
             }
         }

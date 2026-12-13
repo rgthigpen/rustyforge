@@ -49,14 +49,14 @@ impl Game {
             .copied()
             .filter(|id| self.card(*id).controller == p && self.can_attack(*id))
             .collect();
-        let defenders = self.opponents(p);
+        let defenders = self.defenders(p);
         let Some(&first) = defenders.first() else { return Ok(()) };
         let options: Vec<_> = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d))).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
 
-        let mut attacks: Vec<(CardId, PlayerId)> = Vec::new();
+        let mut attacks: Vec<(CardId, Target)> = Vec::new();
         for i in picked {
             if attacks.iter().all(|(id, _)| *id != options[i].0) {
                 attacks.push(options[i]);
@@ -67,7 +67,6 @@ impl Game {
                 attacks.push((id, first));
             }
         }
-        let alone = attacks.len() == 1;
         let made = attacks.iter().map(|(id, defender)| Attack {
             attacker: self.obj(*id),
             defender: *defender,
@@ -80,11 +79,30 @@ impl Game {
                 self.tap(*id);
             }
         }
-        for (id, defender) in attacks {
-            self.say(|g| format!("{} attacks {}", g.name(id), g.player(defender).name));
-            self.attack_event(id, defender, alone);
+        self.attackers_event(&attacks);
+        for (id, defender) in &attacks {
+            self.say(|g| format!("{} attacks {}", g.name(*id), g.target_name(*defender)));
+            let others: Vec<_> = attacks.iter().map(|(o, _)| *o).filter(|o| o != id).collect();
+            let card = self.card_mut(*id);
+            card.attacks_this_turn += 1;
+            let first = card.attacks_this_turn == 1;
+            self.attack_event(*id, *defender, &others, first);
         }
         Ok(())
+    }
+
+    /// Opponents and their planeswalkers.
+    fn defenders(&self, p: PlayerId) -> Vec<Target> {
+        let mut out = Vec::new();
+        for q in self.opponents(p) {
+            out.push(Target::Player(q));
+            let walkers = self.battlefield.iter().copied().filter(|id| {
+                let c = self.card(*id);
+                c.controller == q && c.rules.is(CoreType::Planeswalker)
+            });
+            out.extend(walkers.map(|id| Target::Card(self.obj(id))));
+        }
+        out
     }
 
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -97,7 +115,7 @@ impl Game {
                 let open: Vec<_> = (0..combat.attacks.len())
                     .filter(|i| {
                         let a = &combat.attacks[*i];
-                        a.defender == p && self.on_battlefield(a.attacker) && self.can_block(id, a.attacker.id)
+                        self.defending_player(a.defender) == Some(p) && self.on_battlefield(a.attacker) && self.can_block(id, a.attacker.id)
                     })
                     .collect();
                 if open.is_empty() {
@@ -120,12 +138,16 @@ impl Game {
             a.blocked = !a.blockers.is_empty();
         }
         self.combat = Some(combat.clone());
+        for a in combat.attacks.iter().filter(|a| !a.blocked) {
+            self.unblocked_event(a.attacker.id, a.defender);
+        }
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
                 self.block_event(b.id, a.attacker.id);
             }
-            self.blocked_event(a.attacker.id, a.defender);
+            let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();
+            self.blocked_event(a.attacker.id, a.defender, &blockers);
         }
         Ok(())
     }
@@ -180,7 +202,7 @@ impl Game {
         let source = self.snap(a.attacker.id);
         let mut left = source.now.power;
         let trample = source.now.kws.has(Kw::Trample);
-        let player = Target::Player(a.defender);
+        let player = a.defender;
         if left <= 0 {
             return Ok(Vec::new());
         }

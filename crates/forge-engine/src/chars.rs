@@ -5,11 +5,13 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
+use crate::counters::counter_keywords;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
 };
-use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
+use crate::triggers::Thing;
+use crate::state::{CardId, Chars, Chosen,  Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -39,7 +41,8 @@ impl Game {
         for &id in &ids {
             let c = self.card_mut(id);
             c.rules = Arc::clone(&c.printed);
-            c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
+            let kws = c.rules.kws.union(counter_keywords(&c.counters));
+            c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws };
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
@@ -272,6 +275,14 @@ impl Game {
         })
     }
 
+    /// Whether a player, or a card as it last was, matches.
+    pub(crate) fn target_matches(&self, f: &Filter, t: Target, ctx: &Ctx) -> bool {
+        match t {
+            Target::Player(p) => self.player_matches(f, p, ctx),
+            Target::Card(o) => self.known(o).is_some_and(|s| self.matches(f, &s, ctx)),
+        }
+    }
+
     /// Matching cards, only those of certain players if `whose` is given.
     pub(crate) fn find_of(
         &self,
@@ -372,6 +383,19 @@ impl Game {
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::Matching(d, f) => {
+                let mut seen: Vec<Target> = Vec::new();
+                let things = self.defined(d, ctx, steps).into_iter().filter(|t| {
+                    let new = !seen.contains(t);
+                    seen.push(*t);
+                    new
+                });
+                len(&things.filter(|t| self.target_matches(f, *t, ctx)).collect::<Vec<_>>())
+            }
+            Count::TypesAmong(zone, f) => {
+                let found: Vec<_> = self.find(*zone, f, ctx).iter().map(|id| self.snap(*id)).collect();
+                len(&CoreType::ALL.iter().filter(|t| found.iter().any(|c| c.types().is(**t))).collect::<Vec<_>>())
+            }
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
@@ -384,6 +408,30 @@ impl Game {
     pub(crate) fn memory(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
         if self.is_current(source) { self.card(source.id).remembered.clone() } else { ctx.source.remembered.clone() }
+    }
+
+    /// What was chosen for the source, kept in the same place.
+    pub(crate) fn chosen<'a>(&'a self, ctx: &'a Ctx) -> &'a Chosen {
+        let source = ctx.source.obj;
+        if self.is_current(source) { &self.card(source.id).chosen } else { &ctx.source.chosen }
+    }
+
+    pub(crate) fn chosen_mut<'a>(&'a mut self, ctx: &'a mut Ctx) -> &'a mut Chosen {
+        let source = ctx.source.obj;
+        if self.is_current(source) {
+            &mut self.card_mut(source.id).chosen
+        } else {
+            &mut Arc::make_mut(&mut ctx.source).chosen
+        }
+    }
+
+    pub(crate) fn forget(&mut self, ctx: &mut Ctx, what: Target) {
+        let same = |r: &Target| match (r, &what) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => a == b,
+        };
+        self.card_mut(ctx.source.obj.id).remembered.retain(|r| !same(r));
+        Arc::make_mut(&mut ctx.source).remembered.retain(|r| !same(r));
     }
 
     /// A card stays remembered wherever it goes.
@@ -492,6 +540,39 @@ impl Game {
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
+            Defined::Event(key) => {
+                let things = cause.into_iter().flat_map(|c| c.under(*key));
+                let target = |t: &Thing| match t {
+                    Thing::Card(s) => Some(Target::Card(s.obj)),
+                    Thing::Player(p) => Some(Target::Player(*p)),
+                    Thing::Spell(_) => None,
+                };
+                things.filter_map(target).collect()
+            }
+            Defined::ActivePlayer => players(vec![self.active]),
+            Defined::ChosenCards => {
+                self.chosen(ctx).cards.iter().map(|id| Target::Card(self.obj(*id))).collect()
+            }
+            Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
+            Defined::Only(d, f) => {
+                let mut all = self.defined(d, ctx, steps);
+                all.retain(|t| self.target_matches(f, *t, ctx));
+                all
+            }
+            Defined::Cards(zone, f) => {
+                self.find(*zone, f, ctx).into_iter().map(|id| Target::Card(self.obj(id))).collect()
+            }
+            Defined::Several(list) => list.iter().flat_map(|d| self.defined(d, ctx, steps)).collect(),
+            Defined::ControllerOf(d) | Defined::OwnerOf(d) if matches!(**d, Defined::Event(_)) => {
+                let Defined::Event(key) = **d else { return Vec::new() };
+                let controller = matches!(d_kind, Defined::ControllerOf(_));
+                let player = |t: &Thing| match t {
+                    Thing::Card(s) => Some(if controller { s.controller } else { s.owner }),
+                    Thing::Spell(s) => Some(if controller { s.you } else { s.source.owner }),
+                    Thing::Player(_) => None,
+                };
+                players(cause.into_iter().flat_map(|c| c.under(key)).filter_map(player).collect())
+            }
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
                 let cards: Vec<_> = match &**d {
                     // these are judged as they were when it happened

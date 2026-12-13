@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_engine::rules::{Amount, Cmp, CounterKind, Kw, Phase, Prop, Zone};
+use forge_engine::rules::{Amount, Cmp, Kw, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
@@ -252,7 +252,7 @@ impl Follower {
         field("damage", r.get(7), &c.damage.to_string());
         let size = if creature { format!("{}/{}", c.now.power, c.now.toughness) } else { "-".to_owned() };
         field("size", r.get(8), &size);
-        let mut counters: Vec<_> = c.counters.iter().map(|(k, n)| format!("{}={n}", counter_name(k))).collect();
+        let mut counters: Vec<_> = c.counters.iter().map(|(k, n)| format!("{}={n}", k.name())).collect();
         counters.sort_unstable();
         let counters = if counters.is_empty() { "-".to_owned() } else { counters.join(",") };
         field("counters", r.get(9), &counters);
@@ -391,7 +391,13 @@ impl Follower {
                 let attacks = self.next("attack", |_| true)?.get(2).to_owned();
                 let picked = attacks.split(',').filter(|a| !a.is_empty()).map(|a| {
                     let (id, defender) = a.split_once('>')?;
-                    let wanted = Choice::Attack(*self.ids.get(&id.parse().ok()?)?, player(defender)?);
+                    let wanted = Choice::Attack(
+                        *self.ids.get(&id.parse().ok()?)?,
+                        match self.target(defender)? {
+                            Target::Card(o) => Target::Card(g.obj(o.id)),
+                            t => t,
+                        },
+                    );
                     d.choices.iter().position(|c| *c == wanted)
                 });
                 picked.collect()
@@ -610,14 +616,6 @@ fn plain(t: Target) -> Target {
 /// Forge writes `CARDNAME` where the engine already has the name.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
     here == java.replace("CARDNAME", g.name(card))
-}
-
-fn counter_name(k: &CounterKind) -> String {
-    match k {
-        CounterKind::P1P1 => "P1P1".to_owned(),
-        CounterKind::M1M1 => "M1M1".to_owned(),
-        CounterKind::Named(n) => n.to_string(),
-    }
 }
 
 /// One player's end of a shared [`Follower`].

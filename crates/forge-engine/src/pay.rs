@@ -251,7 +251,7 @@ impl Game {
             self.lose_life(p, n);
         }
         if let Some((kind, n)) = &cost.remove_counters {
-            self.add_counters(id, kind, -n);
+            self.remove_counters(id, kind, *n);
         }
         if let Some((n, _)) = &cost.discard {
             let choices = choose(self.discardable(cost, p, ctx));
@@ -275,11 +275,14 @@ impl Game {
         Ok(true)
     }
 
-    pub(crate) fn tap(&mut self, id: CardId) {
-        if !self.card(id).tapped {
+    /// True if it was not tapped already.
+    pub(crate) fn tap(&mut self, id: CardId) -> bool {
+        let taps = !self.card(id).tapped;
+        if taps {
             self.card_mut(id).tapped = true;
             self.tapped_event(id);
         }
+        taps
     }
 
     pub(crate) fn target_card(&self, t: Target) -> Option<CardId> {

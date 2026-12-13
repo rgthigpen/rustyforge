@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::TypeLine;
-use forge_cards::{CoreType, Supertype};
+use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::effects::Act;
+use crate::triggers::{Key, Test};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -109,7 +110,27 @@ pub enum Phase {
 pub enum CounterKind {
     P1P1,
     M1M1,
+    Loyalty,
+    Lore,
+    Stun,
+    /// Gives the permanent this keyword.
+    Keyword(Kw),
     Named(Arc<str>),
+}
+
+impl CounterKind {
+    /// As Forge writes it.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::P1P1 => "P1P1",
+            Self::M1M1 => "M1M1",
+            Self::Loyalty => "LOYALTY",
+            Self::Lore => "LORE",
+            Self::Stun => "STUN",
+            Self::Keyword(k) => k.name(),
+            Self::Named(n) => n,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +248,10 @@ pub enum Count {
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
     Remembered,
+    /// How many of these match.
+    Matching(Defined, Filter),
+    /// Card types among matching cards.
+    TypesAmong(Zone, Filter),
     LifeLostThisWay,
     /// In a static: the amount with the affected card in place of the source.
     ForAffected(Amount),
@@ -272,6 +297,15 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// What the event has under this name.
+    Event(Key),
+    ActivePlayer,
+    ChosenCards,
+    ChosenPlayer,
+    /// Those that match a filter.
+    Only(Box<Defined>, Filter),
+    Cards(Zone, Filter),
+    Several(Vec<Defined>),
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -531,17 +565,50 @@ pub enum Event {
     Sacrificed { card: Option<Filter>, player: Option<Filter> },
     Tapped { card: Filter },
     Discarded { card: Option<Filter>, player: Option<Filter> },
+    /// Cards that one effect moved together.
+    Moves { from: Option<Vec<Zone>>, to: Option<Vec<Zone>> },
+    /// Described by [`Trigger::tests`] alone.
+    Watched(TriggerType),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
-    pub optional: bool,
-    /// Checked when the event happens and again on resolution.
+    /// Who may decide that it does nothing.
+    pub optional: Option<Defined>,
+    /// Checked when the event happens and, with `recheck`, again on resolution.
     pub conditions: Vec<Condition>,
+    pub recheck: bool,
     pub per_turn: Option<u32>,
+    pub tests: Vec<Test>,
+    /// Where the card has to be, if that matters.
+    pub zones: Option<Vec<Zone>>,
+    /// Paid when it resolves, or nothing happens.
+    pub cost: Option<Cost>,
     pub text: String,
+}
+
+impl Trigger {
+    pub fn new(event: Event, effect: Arc<Effect>, text: &str) -> Self {
+        Self {
+            event,
+            effect,
+            optional: None,
+            conditions: Vec::new(),
+            recheck: true,
+            per_turn: None,
+            tests: Vec::new(),
+            zones: Some(vec![Zone::Battlefield]),
+            cost: None,
+            text: text.to_owned(),
+        }
+    }
+
+    /// Whether it does anything while its card is in this zone.
+    pub fn works_in(&self, zone: Zone) -> bool {
+        self.zones.as_ref().is_none_or(|z| z.contains(&zone))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -630,7 +697,7 @@ impl Event {
     pub fn looks_back(&self) -> bool {
         match self {
             Self::Sacrificed { .. } => true,
-            Self::ZoneChange { from, to, .. } => {
+            Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)
                     || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])

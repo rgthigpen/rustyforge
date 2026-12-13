@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
+use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::triggers::{Flag, Key, Thing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -62,10 +64,28 @@ pub struct Card {
     pub kicked: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
+    /// What was chosen for its abilities. Lasts as long.
+    pub chosen: Chosen,
+    /// Players whose spells or abilities targeted it this turn.
+    pub targeted_by: Vec<PlayerId>,
+    pub attacks_this_turn: u32,
+    /// Kinds of counters put on it this turn.
+    pub got_counters: Vec<CounterKind>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+}
+
+/// Choices that other abilities of a card refer to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chosen {
+    pub cards: Vec<CardId>,
+    pub player: Option<PlayerId>,
+    pub types: Option<String>,
+    pub colors: Option<Colors>,
+    pub number: Option<i32>,
+    pub names: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +116,7 @@ pub struct Snap {
     pub x_paid: i32,
     pub kicked: bool,
     pub remembered: Vec<Target>,
+    pub chosen: Chosen,
     pub uses: Vec<(AbilityRef, u32)>,
 }
 
@@ -122,7 +143,12 @@ pub struct Player {
     pub pool: [i32; 6],
     pub lands_played: u32,
     pub drew_from_empty: bool,
+    pub drawn_this_turn: i32,
+    pub drawn_this_step: i32,
+    pub life_gained_this_turn: i32,
+    pub life_lost_this_turn: i32,
     pub lost: bool,
+    pub counters: Vec<(CounterKind, i32)>,
 }
 
 /// What an ability remembers about the event that triggered it.
@@ -136,6 +162,15 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// What the event is about, by the names Java has for it. See [`crate::triggers`].
+    pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
+    pub flags: Vec<Flag>,
+    pub combat: bool,
+    pub counter: Option<CounterKind>,
+    /// Cards that moved together: where from, where to, before and after.
+    pub moves: Vec<(Zone, Zone, Arc<Snap>, Arc<Snap>)>,
+    /// Every counter put on something by one effect.
+    pub counters: Vec<(Target, CounterKind, i32)>,
 }
 
 /// Who and what an effect, filter or amount is evaluated for.
@@ -182,7 +217,8 @@ impl PendingTrigger {
     pub(crate) fn as_choice(&self) -> crate::Choice {
         let cause = self.ctx.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
-        let about = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        let others = cause.into_iter().flat_map(|c| c.singles());
+        let about = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
 }
@@ -200,7 +236,8 @@ pub struct Lasting {
 #[derive(Clone, Debug)]
 pub struct Attack {
     pub attacker: Obj,
-    pub defender: PlayerId,
+    /// A player or a planeswalker.
+    pub defender: Target,
     pub blocked: bool,
     /// In the order damage is assigned.
     pub blockers: Vec<Obj>,
@@ -210,6 +247,14 @@ pub struct Attack {
 pub struct Combat {
     pub attacks: Vec<Attack>,
     pub dealt_first_strike: Vec<Obj>,
+}
+
+/// Cards that moved because of one effect, for triggers that only look at it as a whole.
+#[derive(Clone, Debug, Default)]
+pub struct Batch {
+    pub moves: Vec<(Zone, Zone, Arc<Snap>, Obj)>,
+    /// The battlefield before the first of them left it.
+    pub before: Vec<Arc<Snap>>,
 }
 
 /// How a game ended. `None` is a draw.
@@ -231,6 +276,10 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// Spells as they were when they were cast this turn.
+    pub cast_this_turn: Vec<Arc<Snap>>,
+    /// Cards that moved during the current effect.
+    pub batch: Batch,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -256,6 +305,8 @@ impl Game {
             pending: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            cast_this_turn: Vec::new(),
+            batch: Batch::default(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
@@ -294,6 +345,10 @@ impl Game {
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),
+            chosen: Chosen::default(),
+            targeted_by: Vec::new(),
+            attacks_this_turn: 0,
+            got_counters: Vec::new(),
             uses: Vec::new(),
             last: None,
         });
@@ -397,6 +452,7 @@ impl Game {
             x_paid: c.x_paid,
             kicked: c.kicked,
             remembered: c.remembered.clone(),
+            chosen: c.chosen.clone(),
             uses: c.uses.clone(),
         })
     }

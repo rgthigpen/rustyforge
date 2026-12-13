@@ -7,8 +7,8 @@ use forge_cards::ApiType;
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Filter, KwSet, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 mod fight;
@@ -61,19 +61,28 @@ impl Game {
         if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.move_cards(&[id], Zone::Graveyard);
+                self.not_batched(|g| g.move_cards(&[id], Zone::Graveyard));
             }
             return Ok(());
         }
 
-        if let Some(t) = &item.trigger {
-            if !self.all_hold(&t.conditions, &item.ctx) {
+        if let Some(t) = item.trigger.clone() {
+            if t.recheck && !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(());
             }
-            if t.optional
-                && !self.ask_yes(io, item.ctx.you, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))?
-            {
-                return Ok(());
+            if let Some(decider) = &t.optional {
+                let Some(&p) = self.defined_players(decider, &item.ctx, &[]).first() else { return Ok(()) };
+                if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))? {
+                    return Ok(());
+                }
+            }
+            if let Some(cost) = &t.cost {
+                let (you, x) = (item.ctx.you, item.ctx.x);
+                if !self.can_pay(cost, x, you, &item.ctx) || !self.pay(io, cost, x, you, &item.ctx)? {
+                    return Ok(());
+                }
+                self.moves_event();
+                self.refresh();
             }
         }
 
@@ -83,34 +92,63 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
+            self.moves_event();
             return Ok(());
         }
 
         item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
-        self.run_steps(io, &mut item)?;
+        self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.move_cards(&[id], Zone::Graveyard);
+            self.not_batched(|g| g.move_cards(&[id], Zone::Graveyard));
         }
         Ok(())
     }
 
-    fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
-        for i in 0..item.steps.len() {
+    /// Carries out an effect that another one contains, and what follows it. Such effects have no
+    /// targets of their own; what they call targeted are those of the effects around them.
+    pub(crate) fn run_nested(
+        &mut self,
+        io: Io<'_, '_>,
+        effect: &Arc<Effect>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<(), Stop> {
+        let mut all = steps.to_vec();
+        let mut next = Some(effect);
+        while let Some(e) = next {
+            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new() });
+            next = e.next.as_ref();
+        }
+        self.refresh();
+        self.run_steps(io, ctx, &all, steps.len(), "")
+    }
+
+    /// Carries out the steps after the first `from`.
+    fn run_steps(
+        &mut self,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        all: &[Step],
+        from: usize,
+        text: &str,
+    ) -> Result<(), Stop> {
+        for i in from..all.len() {
             self.departed.clear();
-            let steps = &item.steps[..=i];
+            let steps = &all[..=i];
             let effect = Arc::clone(&steps[i].effect);
-            if !self.all_hold_in(&effect.conditions, &item.ctx, steps) {
+            if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
-                for p in self.defined_players(&unless.payer, &item.ctx, steps) {
-                    if !paid && self.can_pay(&unless.cost, item.ctx.x, p, &item.ctx) {
-                        let question = Question::PayUnless(item.text.clone());
-                        paid = self.ask_yes(io, p, question, Some(item.ctx.source.obj.id))?
-                            && self.pay(io, &unless.cost, item.ctx.x, p, &item.ctx)?;
+                for p in self.defined_players(&unless.payer, ctx, steps) {
+                    if !paid && self.can_pay(&unless.cost, ctx.x, p, ctx) {
+                        let question = Question::PayUnless(text.to_owned());
+                        paid = self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
+                            && self.pay(io, &unless.cost, ctx.x, p, ctx)?;
+                        self.moves_event();
                     }
                 }
                 if paid != unless.switched {
@@ -119,9 +157,10 @@ impl Game {
             }
             if effect.remember_targets {
                 let targets = steps[i].targets.clone();
-                self.remember(&mut item.ctx, targets);
+                self.remember(ctx, targets);
             }
-            self.run(io, &effect.op, &mut item.ctx, steps)?;
+            self.run(io, &effect.op, ctx, steps)?;
+            self.moves_event();
             self.refresh();
         }
         Ok(())
@@ -233,15 +272,15 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                for o in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.add_counters(o, kind, n);
-                }
+                let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
+                let puts = cards.into_iter().map(|id| (Target::Card(self.obj(id)), kind.clone(), n));
+                self.put_counters(puts.collect(), ctx.you);
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
                 let n = amount(self, n);
-                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
-                    self.add_counters(id, kind, n);
-                }
+                let cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
+                let puts = cards.into_iter().map(|id| (Target::Card(self.obj(id)), kind.clone(), n));
+                self.put_counters(puts.collect(), ctx.you);
             }
             Op::Destroy { what } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
@@ -273,22 +312,22 @@ impl Game {
                 }
             }
             Op::Tap { what } => {
-                for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.tap(id);
-                }
+                let mut tapped = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
+                tapped.retain(|id| self.tap(*id));
+                self.tapped_together(&tapped);
             }
             Op::Untap { what } => {
                 for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.card_mut(id).tapped = false;
+                    self.untap(id);
                 }
             }
             Op::TapAll { whose, filter, untap } => {
-                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
-                    if *untap {
-                        self.card_mut(id).tapped = false;
-                    } else {
-                        self.tap(id);
-                    }
+                let mut cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
+                if *untap {
+                    cards.into_iter().for_each(|id| drop(self.untap(id)));
+                } else {
+                    cards.retain(|id| self.tap(*id));
+                    self.tapped_together(&cards);
                 }
             }
             Op::Token { token, amount: n, owner, tapped } => {
