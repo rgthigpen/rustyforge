@@ -489,6 +489,24 @@ public final class Record {
         }
 
         @Override
+        public CardCollectionView choosePermanentsToSacrifice(SpellAbility sa, int min, int max, CardCollectionView validTargets, String message) {
+            CardCollectionView picked = super.choosePermanentsToSacrifice(sa, min, max, validTargets, message);
+            if (picked != null && !validTargets.isEmpty()) {
+                out.line("sacrifice", Recorder.who(player), sa.getHostCard().getId(), Recorder.ids(picked));
+            }
+            return picked;
+        }
+
+        /** A triggered ability with a cost does nothing unless it can be paid, and then it is. */
+        @Override
+        public void playSpellAbilityNoStack(SpellAbility sa, boolean canSetupTargets) {
+            if (sa.isTrigger() && sa.getPayCosts() != null && !sa.getPayCosts().getCostParts().isEmpty()) {
+                out.line("cost", Recorder.who(player), sa.getHostCard().getId(), forge.ai.ComputerUtilCost.canPayCost(sa, player, true) ? "yes" : "no");
+            }
+            super.playSpellAbilityNoStack(sa, canSetupTargets);
+        }
+
+        @Override
         public CardCollectionView chooseCardsToRevealFromHand(int min, int max, CardCollectionView valid) {
             CardCollectionView picked = super.chooseCardsToRevealFromHand(min, max, valid);
             if (picked != null) {

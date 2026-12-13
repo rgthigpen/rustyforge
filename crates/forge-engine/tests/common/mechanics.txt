@@ -1,0 +1,90 @@
+Name:Zhur-Taa Goblin
+ManaCost:R G
+Types:Creature Goblin Berserker
+PT:2/2
+K:Riot
+
+Name:Fanatic of Xenagos
+ManaCost:1 R G
+Types:Creature Centaur Warrior
+PT:3/3
+K:Trample
+K:Tribute:1
+SVar:TrigNotTribute:DB$ Pump | Defined$ Self | NumAtt$ +1 | NumDef$ +1 | KW$ Haste | SpellDescription$ When CARDNAME enters, if tribute wasn't paid, it gets +1/+1 and gains haste until end of turn.
+
+Name:Gorger Wurm
+ManaCost:3 R G
+Types:Creature Wurm
+PT:5/5
+K:Devour:1
+
+Name:Sidisi's Faithful
+ManaCost:U
+Types:Creature Snake Wizard
+PT:0/4
+K:Exploit
+T:Mode$ Exploited | ValidCard$ Creature | ValidSource$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigChangeZone | TriggerDescription$ When CARDNAME exploits a creature, return target creature to its owner's hand.
+SVar:TrigChangeZone:DB$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand
+
+Name:Syndic of Tithes
+ManaCost:1 W
+Types:Creature Human Cleric
+PT:2/2
+K:Extort
+
+Name:Aquastrand Spider
+ManaCost:1 G
+Types:Creature Spider Mutant
+PT:0/0
+K:Graft:2
+A:AB$ Pump | Cost$ G | ValidTgts$ Creature.counters_GE1_P1P1 | TgtPrompt$ Select target creature with a +1/+1 counter | KW$ Reach | SpellDescription$ Target creature with a +1/+1 counter on it gains reach until end of turn. (It can block creatures with flying.)
+
+Name:Glistener Elf
+ManaCost:G
+Types:Creature Phyrexian Elf Warrior
+PT:1/1
+K:Infect
+
+Name:Pestilent Syphoner
+ManaCost:1 B
+Types:Creature Phyrexian Insect
+PT:1/1
+K:Flying
+K:Toxic:1
+
+Name:Boggart Ram-Gang
+ManaCost:RG RG RG
+Types:Creature Goblin Warrior
+PT:3/3
+K:Haste
+K:Wither
+
+Name:Barbed Batterfist
+ManaCost:1 R
+Types:Artifact Equipment
+K:For Mirrodin
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 1 | AddToughness$ -1 | Description$ Equipped creature gets +1/-1.
+K:Equip:1
+
+Name:Rebel Token
+ManaCost:no cost
+Colors:red
+Types:Creature Rebel
+PT:2/2
+
+Name:Wings of the Guard
+ManaCost:1 W
+Types:Creature Bird
+PT:1/1
+K:Flying
+K:Melee
+
+Name:Termagant Swarm
+ManaCost:X G
+Types:Creature Tyranid
+PT:0/0
+K:Ravenous
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Death Frenzy — When CARDNAME dies, create a number of 1/1 green Tyranid creature tokens equal to CARDNAME's power.
+SVar:TrigToken:DB$ Token | TokenScript$ g_1_1_tyranid | TokenAmount$ Y
+SVar:X:Count$xPaid
+SVar:Y:TriggeredCard$CardPower

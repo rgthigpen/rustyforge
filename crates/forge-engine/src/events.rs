@@ -22,6 +22,9 @@ pub(crate) struct Arrival {
     pub counters: Vec<(CounterKind, i32)>,
     pub how: Option<Moved>,
     pub exiled_with: Option<Obj>,
+    /// What was chosen for each of several cards.
+    pub own_counters: Vec<(CardId, CounterKind, i32)>,
+    pub marks: Vec<(CardId, crate::mechanics::Marks)>,
 }
 
 enum Happened<'a> {
@@ -38,6 +41,7 @@ enum Happened<'a> {
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
     Did { deed: Deed, player: PlayerId, cards: &'a [Arc<Snap>], first: bool },
+    Exploited { by: &'a Snap, card: &'a Snap },
     Explored { explorer: &'a Snap, found: Option<&'a Snap> },
 }
 
@@ -104,9 +108,13 @@ impl Game {
                             counters.push((kind.clone(), self.amount(n, &ctx, &[])));
                         }
                     }
+                    // settled before it began to move
+                    Enters::Riot | Enters::Tribute(_) | Enters::Devour(..) => {}
                 }
             }
         }
+        let own = how.own_counters.iter().filter(|(id, ..)| *id == old.obj.id);
+        counters.extend(own.map(|(_, kind, n)| (kind.clone(), *n)));
         (tapped, counters)
     }
 
@@ -152,6 +160,7 @@ impl Game {
         card.exiled_with = how.exiled_with;
         card.came_from = Some(old.zone);
         card.how = how.how;
+        card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
         }
@@ -320,6 +329,7 @@ impl Game {
                     && (!is_first || *first)
                     && f.as_ref().is_none_or(|f| cards.iter().any(|c| self.matches(f, c, ctx)))
             }
+            (Event::Exploited { by: f, card: g }, Happened::Exploited { by, card: c }) => card(f, by) && card(g, c),
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.is_some_and(|c| self.matches(g, c, ctx)))
             }
@@ -349,11 +359,15 @@ impl Game {
 
     pub(crate) fn attack_event(&mut self, id: CardId, defender: PlayerId, alone: bool) {
         let card = self.snap(id);
+        let mut attacked: Vec<_> = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender).collect();
+        attacked.sort_unstable();
+        attacked.dedup();
         let cause = Cause {
             card: Some(Arc::clone(&card)),
             target: Some(Target::Player(defender)),
             defender: Some(defender),
             player: Some(card.controller),
+            amount: attacked.len() as i32,
             ..Cause::default()
         };
         self.happen(&Happened::Attacks { card: &card, alone }, &cause);
@@ -381,6 +395,16 @@ impl Game {
         let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
         let cause = Cause { player: Some(player), amount: n, ..Cause::default() };
         self.happen(&Happened::Did { deed, player, cards, first }, &cause);
+    }
+
+    pub(crate) fn exploit_event(&mut self, by: &Arc<Snap>, card: &Arc<Snap>) {
+        let cause = Cause {
+            card: Some(Arc::clone(by)),
+            target: Some(Target::Card(card.obj)),
+            target_snap: Some(Arc::clone(card)),
+            ..Cause::default()
+        };
+        self.happen(&Happened::Exploited { by, card }, &cause);
     }
 
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<&Snap>) {

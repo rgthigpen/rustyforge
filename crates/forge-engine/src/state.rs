@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use forge_cards::types::TypeLine;
 
+use crate::mechanics::Marks;
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
 
@@ -73,6 +74,7 @@ pub struct Card {
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+    pub marks: Marks,
 }
 
 /// A special way of reaching a graveyard, which some cards ask about.
@@ -116,6 +118,7 @@ pub struct Snap {
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
+    pub marks: Marks,
 }
 
 impl Snap {
@@ -354,6 +357,7 @@ impl Game {
             how: None,
             uses: Vec::new(),
             last: None,
+            marks: Marks::default(),
         });
         id
     }
@@ -460,6 +464,7 @@ impl Game {
             came_from: c.came_from,
             how: c.how,
             uses: c.uses.clone(),
+            marks: c.marks.clone(),
         })
     }
 

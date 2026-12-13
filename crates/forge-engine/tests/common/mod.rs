@@ -17,7 +17,7 @@ const TYPES: &str =
     "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: &str = include_str!("cards.txt");
+const CARDS: &str = concat!(include_str!("cards.txt"), "\n\n", include_str!("mechanics.txt"));
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
@@ -37,6 +37,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
+            "r_2_2_rebel" => "Rebel Token",
             other => panic!("no test token {other}"),
         }))
     };

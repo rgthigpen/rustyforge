@@ -9,6 +9,7 @@ pub mod effects;
 mod events;
 pub mod library;
 pub mod lower;
+pub mod mechanics;
 mod pay;
 mod poison;
 pub mod rng;

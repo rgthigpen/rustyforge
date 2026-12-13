@@ -16,6 +16,7 @@ mod change_zone;
 mod dig;
 mod fight;
 mod make_card;
+pub(crate) mod named;
 mod poison;
 mod reveal;
 
@@ -92,7 +93,9 @@ impl Game {
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
-            self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
+            let mut how = Arrival { attach_to, ..Arrival::default() };
+            self.choose_entry(io, &[id], &mut how)?;
+            self.move_cards_with(&[id], Zone::Battlefield, how);
             return Ok(());
         }
 
@@ -272,7 +275,9 @@ impl Game {
                 for p in self.defined_players(owner, ctx, steps) {
                     let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), p, Zone::Nowhere, true)).collect();
                     self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
-                    self.move_cards_with(&made, Zone::Battlefield, Arrival { tapped: *tapped, ..Arrival::default() });
+                    let mut how = Arrival { tapped: *tapped, ..Arrival::default() };
+                    self.choose_entry(io, &made, &mut how)?;
+                    self.move_cards_with(&made, Zone::Battlefield, how);
                 }
             }
             Op::Act(act) => act.run(self, io, ctx, steps)?,
@@ -315,12 +320,16 @@ impl Game {
     /// it is. With only something in a graveyard it enters, and then does not stay.
     pub(crate) fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
         let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to)).collect();
+        let mut how = how;
+        if to == Zone::Battlefield {
+            self.choose_entry(io, &here, &mut how)?;
+        }
         if to != Zone::Battlefield || here.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
             self.move_cards_with(&here, to, how);
             return Ok(ids.iter().map(|id| self.obj(*id)).collect());
         }
         // what each Aura is attached to is settled before any of them is there
-        let (mut entering, mut how) = (Vec::new(), how);
+        let mut entering = Vec::new();
         for id in here {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = self.card(id).rules.enchant.clone().filter(|_| !attached) {
@@ -385,7 +394,7 @@ impl Game {
         cards.into_iter().filter(|o| self.on_battlefield(*o)).map(|o| o.id).collect()
     }
 
-    fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
+    pub(crate) fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
         let until_end_of_turn = duration == Duration::EndOfTurn;
         self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
     }

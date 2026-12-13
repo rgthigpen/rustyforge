@@ -176,11 +176,11 @@ impl Aim<'_, '_> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Lower<'a> {
-    face: &'a Face,
-    types: &'a TypeLists,
-    tokens: Tokens<'a>,
+    pub(crate) face: &'a Face,
+    pub(crate) types: &'a TypeLists,
+    pub(crate) tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
-    trigger: Option<TriggerType>,
+    pub(crate) trigger: Option<TriggerType>,
 }
 
 impl<'a> Lower<'a> {
@@ -731,6 +731,7 @@ impl<'a> Lower<'a> {
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
+            "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
             "enchanted" => return yes(Prop::Enchanted),
@@ -1458,6 +1459,7 @@ impl<'a> Lower<'a> {
                     first: deed == Deed::Surveil && r.flag("FirstTime")?,
                 }
             }
+            T::Exploited => Event::Exploited { by: filter("ValidSource")?, card: filter("ValidCard")? },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
@@ -1660,6 +1662,7 @@ impl<'a> Lower<'a> {
                     text: "Prowess".to_owned(),
                 }));
             }
+            _ if self.mechanic(k, rules)? => {}
             _ => return Err(format!("keyword {keyword}")),
         }
         Ok(())

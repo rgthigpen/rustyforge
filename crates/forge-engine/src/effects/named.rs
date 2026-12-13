@@ -1,0 +1,209 @@
+//! What the triggers of named mechanics do, and what is chosen while such a permanent enters.
+
+use std::sync::Arc;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question};
+use crate::events::Arrival;
+use crate::lower::{Lower, Lowered};
+use crate::rules::{CardRules, CounterKind, Duration, Enters, Filter, KwSet, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `SacrificeEffect` for the keyword exploit.
+#[derive(Debug)]
+struct Exploit {
+    creature: Filter,
+}
+
+pub(crate) fn exploit(l: Lower<'_>) -> Lowered<Arc<dyn Act>> {
+    Ok(Arc::new(Exploit { creature: l.filter("Creature")? }))
+}
+
+impl Act for Exploit {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let gone = g.may_sacrifice(io, ctx.you, &self.creature, 1, ctx)?;
+        let host = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        for card in gone {
+            g.exploit_event(&host, &card);
+        }
+        Ok(())
+    }
+}
+
+/// Java: the `LoseLife` and `GainLife` that extort makes, with a cost paid on resolution.
+#[derive(Debug)]
+struct Extort;
+
+pub(crate) fn extort() -> Arc<dyn Act> {
+    Arc::new(Extort)
+}
+
+impl Act for Extort {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let mana = forge_cards::mana::ManaCost::parse("WB").map_err(|_| Stop::Broken("extort cost".to_owned()))?;
+        let cost = crate::rules::Cost { mana, ..Default::default() };
+        let you = ctx.you;
+        if !g.can_pay(&cost, 0, you, ctx)
+            || !g.ask_yes(
+                io,
+                you,
+                Question::PayTrigger("Extort: each opponent loses 1 life and you gain that much".to_owned()),
+                Some(ctx.source.obj.id),
+            )?
+            || !g.pay(io, &cost, 0, you, ctx)?
+        {
+            return Ok(());
+        }
+        let opponents = g.opponents(you);
+        for p in &opponents {
+            g.lose_life(*p, 1);
+        }
+        g.gain_life(you, opponents.len() as i32);
+        Ok(())
+    }
+}
+
+/// Makes a token and attaches the source to it.
+#[derive(Debug)]
+struct Equipped {
+    token: Arc<CardRules>,
+}
+
+pub(crate) fn equipped(l: Lower<'_>, token: &str) -> Lowered<Arc<dyn Act>> {
+    Ok(Arc::new(Equipped { token: (l.tokens)(token)? }))
+}
+
+impl Act for Equipped {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let id = g.create(Arc::clone(&self.token), ctx.you, Zone::Nowhere, true);
+        g.move_cards_with(&[id], Zone::Battlefield, Arrival::default());
+        if g.on_battlefield(ctx.source.obj) && g.card(id).zone == Zone::Battlefield {
+            let time = g.tick();
+            let card = g.card_mut(ctx.source.obj.id);
+            (card.attached_to, card.timestamp) = (Some(id), time);
+        }
+        Ok(())
+    }
+}
+
+/// Java: `CountersMoveEffect` for the keyword graft.
+#[derive(Debug)]
+struct Graft;
+
+pub(crate) fn graft() -> Arc<dyn Act> {
+    Arc::new(Graft)
+}
+
+impl Act for Graft {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let Some(to) = ctx.cause.as_ref().and_then(|c| c.moved) else { return Ok(()) };
+        let from = ctx.source.obj;
+        let has = g.on_battlefield(from) && g.count_on(Target::Card(from), &CounterKind::P1P1) > 0;
+        if has && g.on_battlefield(to) {
+            g.add_counters(from.id, &CounterKind::P1P1, -1);
+            g.add_counters(to.id, &CounterKind::P1P1, 1);
+        }
+        Ok(())
+    }
+}
+
+/// Java: the `Pump` that melee makes, for each opponent attacked.
+#[derive(Debug)]
+struct Melee;
+
+pub(crate) fn melee() -> Arc<dyn Act> {
+    Arc::new(Melee)
+}
+
+impl Act for Melee {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        // how many players were attacked is part of the event
+        let n = ctx.cause.as_ref().map_or(0, |c| c.amount);
+        g.change(vec![ctx.source.obj], n, n, KwSet::EMPTY, Duration::EndOfTurn);
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Asks whether to sacrifice, then what. Returns what was sacrificed, as it was.
+    fn may_sacrifice(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        filter: &Filter,
+        most: usize,
+        ctx: &Ctx,
+    ) -> Result<Vec<Arc<crate::state::Snap>>, Stop> {
+        let source = Some(ctx.source.obj.id);
+        let mut own = self.find(Zone::Battlefield, filter, ctx);
+        own.retain(|id| self.card(*id).controller == p);
+        let question = Question::May("Sacrifice".to_owned());
+        // with nothing to sacrifice there is only one answer
+        let answers = if own.is_empty() { vec![Choice::No] } else { vec![Choice::Yes, Choice::No] };
+        let picked = self.ask(io, p, question, source, answers.clone(), 1, 1)?;
+        if answers[picked[0]] == Choice::No {
+            return Ok(Vec::new());
+        }
+        let most = most.min(own.len());
+        let choices = own.into_iter().map(Choice::Card).collect();
+        let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, 0, most)?;
+        let chosen = self.in_graveyard_order(io, &chosen);
+        let before = chosen.iter().map(|id| self.snap(*id)).collect();
+        self.sacrifice(&chosen);
+        Ok(before)
+    }
+
+    /// Settles what is chosen while these cards enter, before they do. Java does this in their
+    /// replacement effects, when they are still where they came from.
+    pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
+        for &id in ids {
+            let rules = Arc::clone(&self.card(id).printed);
+            let mut marks = crate::mechanics::Marks::default();
+            let old = self.snap(id);
+            let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+            let ctx = Ctx { you, ..self.ctx_of(old) };
+            let mut counters = |n: i32| how.own_counters.push((id, CounterKind::P1P1, n));
+            for e in &rules.enters {
+                match e {
+                    Enters::Tapped(_) | Enters::Counters(..) => {}
+                    Enters::Riot => {
+                        // a counter is the price for not getting haste
+                        if self.ask_yes(
+                            io,
+                            you,
+                            Question::PayUnless("Riot: haste unless you put a +1/+1 counter on it".to_owned()),
+                            Some(id),
+                        )? {
+                            counters(1);
+                        } else {
+                            marks.haste = true;
+                        }
+                    }
+                    Enters::Tribute(n) => {
+                        let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
+                        let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
+                        let Some(Choice::Player(p)) = picked.first().map(|i| &choices[*i]) else { continue };
+                        if self.ask_yes(
+                            io,
+                            *p,
+                            Question::May("Tribute: let it enter with more +1/+1 counters".to_owned()),
+                            Some(id),
+                        )? {
+                            counters(*n);
+                            marks.tributed = true;
+                        }
+                    }
+                    Enters::Devour(filter, n) => {
+                        let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
+                        counters(gone.len() as i32 * n);
+                    }
+                }
+            }
+            if marks != crate::mechanics::Marks::default() {
+                how.marks.push((id, marks));
+            }
+        }
+        Ok(())
+    }
+}

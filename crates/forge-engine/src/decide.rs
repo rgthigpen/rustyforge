@@ -36,6 +36,8 @@ pub enum Question {
     /// Whether to use a "may" ability.
     May(String),
     PayUnless(String),
+    /// Whether to pay for what a triggered ability does, if that has a cost.
+    PayTrigger(String),
     Discard,
     Sacrifice,
     Find(String),

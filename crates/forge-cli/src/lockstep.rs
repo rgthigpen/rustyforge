@@ -431,6 +431,11 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
+            Question::PayTrigger(_) => {
+                let r = self.next("cost", |r| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source)?;
+                yes_no(r.get(3) == "yes")
+            }
+            Question::Sacrifice if let Some(answer) = self.sacrificed(d) => Some(answer),
             Question::Discard | Question::Find(_) => match self.picked(d) {
                 Some(answer) => answer,
                 None => self.moved(g, d),
@@ -551,6 +556,14 @@ impl Follower {
             }
         }
         found.then_some(Some(out))
+    }
+
+    /// What was chosen to be sacrificed. Older recordings only have what moved.
+    fn sacrificed(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let source = d.source.and_then(|id| self.java(id));
+        let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
+        let ids = self.next("sacrifice", same)?.get(3).to_owned();
+        list(&ids).map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
     }
 
     /// What an Aura or Equipment was attached to.
@@ -930,6 +943,12 @@ impl Agent for Seat {
         match d.question {
             Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
                 f.picked(d);
+            }
+            Question::Sacrifice => {
+                f.sacrificed(d);
+            }
+            Question::May(_) => {
+                f.next("confirm", |r| !r.get(2).starts_with("unless"));
             }
             Question::AttachTo => {
                 f.picked_host(d);

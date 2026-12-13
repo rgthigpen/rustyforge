@@ -153,6 +153,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
+        Question::PayTrigger(text) => format!("Pay for this? {text}"),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),

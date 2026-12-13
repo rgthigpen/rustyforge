@@ -41,6 +41,9 @@ impl Game {
             let c = self.card_mut(id);
             c.rules = Arc::clone(&c.printed);
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
+            if c.marks.haste {
+                c.now.kws = c.now.kws.with(Kw::Haste);
+            }
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
@@ -226,6 +229,7 @@ impl Game {
             | Prop::HasCardsIn(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
+            Prop::Tributed => card.marks.tributed,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),

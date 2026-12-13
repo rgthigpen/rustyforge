@@ -220,7 +220,11 @@ impl Agent for Simple {
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
             Question::Block(id) => block(g, d, *id),
-            Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::DiscardInstead => vec![0],
+            Question::Kick
+            | Question::May(_)
+            | Question::PayUnless(_)
+            | Question::PayTrigger(_)
+            | Question::DiscardInstead => vec![0],
             Question::X | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),

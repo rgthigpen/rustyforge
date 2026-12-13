@@ -210,6 +210,7 @@ pub enum Prop {
     About(Defined, Filter),
     /// A player who had a permanent card put into their graveyard this turn.
     Descended,
+    Tributed,
     /// A player with at least so many poison counters.
     HasPoison(i32),
     ExiledWithSource,
@@ -742,6 +743,10 @@ pub enum Event {
         card: Option<Filter>,
         first: bool,
     },
+    Exploited {
+        by: Option<Filter>,
+        card: Option<Filter>,
+    },
     Explored {
         explorer: Option<Filter>,
         found: Option<Filter>,
@@ -814,6 +819,12 @@ pub enum Static {
 pub enum Enters {
     Tapped(Vec<Condition>),
     Counters(CounterKind, Amount, Vec<Condition>),
+    /// A counter or haste.
+    Riot,
+    /// So many counters if an opponent likes.
+    Tribute(i32),
+    /// So many counters for each of these sacrificed.
+    Devour(Filter, i32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -869,7 +880,7 @@ impl Event {
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {
-            Self::Sacrificed { .. } => true,
+            Self::Sacrificed { .. } | Self::Exploited { .. } => true,
             Self::ZoneChange { from, to, .. } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)
