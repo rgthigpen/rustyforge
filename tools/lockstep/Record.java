@@ -80,7 +80,8 @@ public final class Record {
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
-            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP);
+            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP,
+            Keyword.BANDING, Keyword.WITHER);
 
     public static void main(String[] args) throws Exception {
         Path decks = Path.of(args[0]).toAbsolutePath();

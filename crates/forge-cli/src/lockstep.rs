@@ -261,7 +261,7 @@ impl Follower {
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
-        let own = |k: &Kw| k.name().starts_with(char::is_uppercase) && !matches!(k, Kw::Banding | Kw::Wither);
+        let own = |k: &Kw| k.name().starts_with(char::is_uppercase);
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         // Forge calls it that even if it is only hexproof from something
         here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
