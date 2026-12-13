@@ -128,6 +128,7 @@ impl Game {
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
+        self.gone_memory.clear();
         for card in &mut self.cards {
             card.uses.clear();
         }

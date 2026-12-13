@@ -374,6 +374,8 @@ pub struct Game {
     pub frozen: bool,
     /// Uses this turn of triggers whose source is gone.
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
+    /// What cards that have left remember and have imprinted since. All their abilities share it.
+    pub gone_memory: Vec<(Obj, Vec<Target>, Vec<Target>)>,
     /// The cards that are moving at the same time right now.
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
@@ -426,6 +428,7 @@ impl Game {
             delayed: Vec::new(),
             frozen: false,
             gone_uses: Vec::new(),
+            gone_memory: Vec::new(),
             open_batch: None,
             extra_turns: Vec::new(),
             extra_phases: Vec::new(),

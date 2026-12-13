@@ -664,7 +664,11 @@ impl Game {
     /// What the source remembers. It is kept on the card itself, or on its last known copy.
     pub(crate) fn memory(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
-        if self.is_current(source) { self.card(source.id).remembered.clone() } else { ctx.source.remembered.clone() }
+        if self.is_current(source) {
+            return self.card(source.id).remembered.clone();
+        }
+        let gone = self.gone_memory.iter().find(|(o, ..)| *o == source);
+        gone.map_or(&ctx.source.remembered, |(_, remembered, _)| remembered).clone()
     }
 
     /// A card stays remembered wherever it goes.
@@ -675,7 +679,11 @@ impl Game {
     /// What the source has imprinted. Kept like its memory.
     pub(crate) fn imprinted(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
-        if self.is_current(source) { self.card(source.id).imprinted.clone() } else { ctx.source.imprinted.clone() }
+        if self.is_current(source) {
+            return self.card(source.id).imprinted.clone();
+        }
+        let gone = self.gone_memory.iter().find(|(o, ..)| *o == source);
+        gone.map_or(&ctx.source.imprinted, |(.., imprinted)| imprinted).clone()
     }
 
     /// Changes both kinds of memory of the source, wherever it is kept.
@@ -685,20 +693,20 @@ impl Game {
             let card = self.card_mut(source.id);
             change(&mut card.remembered, &mut card.imprinted);
         } else {
+            let (mut remembered, mut imprinted) = (self.memory(ctx), self.imprinted(ctx));
+            change(&mut remembered, &mut imprinted);
+            // the copy is for what still happens in later turns
             let snap = Arc::make_mut(&mut ctx.source);
-            change(&mut snap.remembered, &mut snap.imprinted);
+            (snap.remembered, snap.imprinted) = (remembered.clone(), imprinted.clone());
+            self.gone_memory.retain(|(o, ..)| *o != source);
+            self.gone_memory.push((source, remembered, imprinted));
         }
     }
 
     pub(crate) fn remember(&mut self, ctx: &mut Ctx, new: impl IntoIterator<Item = Target>) {
         for t in new {
             if !self.remembers(ctx, t) {
-                let source = ctx.source.obj;
-                if self.is_current(source) {
-                    self.card_mut(source.id).remembered.push(t);
-                } else {
-                    Arc::make_mut(&mut ctx.source).remembered.push(t);
-                }
+                self.change_memory(ctx, |remembered, _| remembered.push(t));
             }
         }
     }
