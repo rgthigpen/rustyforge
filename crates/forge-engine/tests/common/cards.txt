@@ -599,3 +599,11 @@ Name:Mist Lesson
 ManaCost:R
 Types:Sorcery
 A:SP$ Play | ValidZone$ Graveyard | Valid$ Card.YouOwn | Controller$ You | WithoutManaCost$ True | ValidSA$ Instant.cmcLE4,Sorcery.cmcLE4 | Optional$ True | Amount$ 1 | ReplaceGraveyard$ Exile | SpellDescription$ You may cast an instant or sorcery spell from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.
+
+Name:Narcomoeba
+ManaCost:1 U
+Types:Creature Illusion
+PT:1/1
+K:Flying
+T:Mode$ ChangesZone | Origin$ Library | Destination$ Graveyard | ValidCard$ Card.Self | OptionalDecider$ You | Execute$ TrigChange | TriggerDescription$ When CARDNAME is put into your graveyard from your library, you may put it onto the battlefield.
+SVar:TrigChange:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCardLKICopy
