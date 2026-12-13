@@ -241,12 +241,12 @@ impl Follower {
     /// equip has resolved and one has to be chosen.
     fn left_equipment(&self, g: &Game, start: usize, end: usize) -> bool {
         self.records[start..end].iter().filter(|r| r.kind() == "permanent" && r.get(10) == "-").any(|r| {
-            let Some(host) = self.ids.get(&r.id(1)).and_then(|id| g.card(*id).attached_to) else { return false };
-            let host = g.card(host);
+            let Some(id) = self.ids.get(&r.id(1)).and_then(|id| g.card(*id).attached_to) else { return false };
+            let host = g.card(id);
             let equipped = |r: &Record| r.kind() == "onstack" && r.get(1) == "ability";
             let before = self.records[..start].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
             host.tapped
-                && !host.exerted_by.is_empty()
+                && (!host.exerted_by.is_empty() || g.has(id, Kw::StaysTapped))
                 && self.records[before..start].iter().any(|s| equipped(s) && s.id(2) == r.id(1))
         })
     }
