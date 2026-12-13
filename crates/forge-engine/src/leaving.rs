@@ -98,7 +98,7 @@ impl Game {
         let hosted: Vec<_> =
             self.battlefield.iter().copied().filter(|o| self.card(*o).attached_to == Some(id)).collect();
         for other in hosted {
-            self.detach(other);
+            self.detach(other, Arc::clone(&old));
         }
         let card = self.card_mut(id);
         card.zone = Zone::Nowhere;
@@ -132,8 +132,8 @@ impl Game {
             card.remembered.retain(other);
             card.imprinted.retain(other);
         }
-        let now = Arc::clone(&old);
-        let happened = Happened::Moved { from: Zone::Battlefield, to: Zone::Nowhere, card: old, now };
+        let after = Arc::clone(&old);
+        let happened = Happened::Moved { from: Zone::Battlefield, to: Zone::Nowhere, card: old, after };
         self.happen_later(happened, cause, Arc::clone(field));
         self.watch_leaving(obj, new, Zone::Nowhere);
     }

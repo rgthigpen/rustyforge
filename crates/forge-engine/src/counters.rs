@@ -2,7 +2,6 @@
 
 use std::sync::{Arc, LazyLock};
 
-use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{CoreType, TriggerType};
 
@@ -13,7 +12,7 @@ use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
     AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Defined, Filter, Gained, Kinds, KwSet,
-    Losing, Op, Produced, Prop,
+    Like, Losing, Op, Produced, Prop, Valid,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -23,7 +22,7 @@ use crate::watched::{Flag, Key, Thing};
 pub(crate) type Puts = Vec<(Target, CounterKind, i32)>;
 
 /// What a kind of counter makes of what it is on, apart from its size. Java: `Card.createCounterStatic`.
-fn effects_of(kind: &CounterKind, colors: Colors) -> Vec<What> {
+fn effects_of(kind: &CounterKind) -> Vec<What> {
     match kind {
         CounterKind::Keyword(k) => {
             vec![What::Abilities(Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(*k))))]
@@ -33,10 +32,7 @@ fn effects_of(kind: &CounterKind, colors: Colors) -> Vec<What> {
             let mut types = TypeChange::new(&TypeLists::default());
             (types.clear.core, types.clear.subtypes) = (true, true);
             types.add.core.push(CoreType::Land);
-            let gain = Gained {
-                activated: (colors.0 != 0).then(|| Arc::clone(&BONDED[usize::from(colors.0)])).into_iter().collect(),
-                ..Gained::default()
-            };
+            let gain = Gained { activated: vec![Arc::clone(&BONDED)], ..Gained::default() };
             let abilities = AbilityChange { lose: Losing::All, gain, ..AbilityChange::default() };
             vec![What::Types(Arc::new(types)), What::Abilities(Arc::new(abilities))]
         }
@@ -44,15 +40,12 @@ fn effects_of(kind: &CounterKind, colors: Colors) -> Vec<What> {
     }
 }
 
-/// Mana abilities for every combination of colours.
-static BONDED: LazyLock<Vec<Arc<Activated>>> = LazyLock::new(|| {
-    let ability = |kinds| {
-        let mana =
-            Op::Mana(Produced { kinds: Kinds::One(kinds), amount: Amount::Fixed(1), who: Defined::You, spec: None });
-        let text = "Add one mana of any of this card's colors.".to_owned();
-        Arc::new(activated(Cost::tap(), simple(mana), text))
-    };
-    (0..32).map(ability).collect()
+/// Mana of any color that the card has by then.
+static BONDED: LazyLock<Arc<Activated>> = LazyLock::new(|| {
+    let kinds = Kinds::Like(Like::ColorOf(Valid::Defined(Defined::Source)));
+    let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1), each: None, who: Defined::You, spec: None });
+    let text = "Add one mana of any of this card's colors.".to_owned();
+    Arc::new(Activated { is_mana: true, ..activated(Cost::tap(), simple(mana), text) })
 });
 
 /// What a shield counter does about damage and about being destroyed by an effect. Java:
@@ -108,10 +101,10 @@ impl Game {
             if self.card(id).counters.is_empty() {
                 continue;
             }
-            let (times, colors) = (self.card(id).counter_times.clone(), self.card(id).base().colors);
+            let times = self.card(id).counter_times.clone();
             for (kind, n) in self.card(id).counters.clone() {
                 let since = times.iter().find(|(k, _)| *k == kind).map_or(0, |(_, t)| *t);
-                for what in effects_of(&kind, colors) {
+                for what in effects_of(&kind) {
                     self.card_mut(id).change(since, what);
                 }
                 let equipment = self.card(id).base().types.has_subtype("Equipment");
@@ -163,6 +156,16 @@ impl Game {
     /// Puts all counters of one effect, which some abilities look at together. Java:
     /// `GameEntityCounterTable.replaceCounterEffect`.
     pub(crate) fn put_counters(&mut self, io: Io<'_, '_>, puts: Puts, by: PlayerId) -> Result<(), Stop> {
+        self.put_counters_by(io, puts, (by, true))
+    }
+
+    /// The same, where `by` also says whether that is an effect, and not a cost, a special action or a rule.
+    pub(crate) fn put_counters_by(
+        &mut self,
+        io: Io<'_, '_>,
+        puts: Puts,
+        (by, effect): (PlayerId, bool),
+    ) -> Result<(), Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
             let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
@@ -174,7 +177,7 @@ impl Game {
         let mut together: Puts = Vec::new();
         for (t, list) in wanted {
             let card = if let Target::Card(o) = t { Some(self.snap(o.id)) } else { None };
-            let what = replace::What::Counters { by, list };
+            let what = replace::What::Counters { by, effect, list };
             let mut event = Attempt { what, affected: t, card, outcome: None, counting: None };
             if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
                 && let replace::What::Counters { list, .. } = event.what

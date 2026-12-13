@@ -114,7 +114,23 @@ pub(crate) fn prevention(text: &str) -> Option<Guard> {
 
 impl Gained {
     /// These abilities as `giver` gives them, if it matters who does.
-    pub(crate) fn given_by(&self, giver: CardId) -> Option<Self> {
+    pub(crate) fn given_by(&self, giver: crate::state::Obj) -> Option<Self> {
+        let gives =
+            |g: &Self| g.activated.iter().any(|a| a.giver.is_some()) || g.triggers.iter().any(|t| t.giver.is_some());
+        if gives(self) {
+            let mut own = self.clone();
+            for a in own.activated.iter_mut().filter(|a| a.giver.is_some()) {
+                Arc::make_mut(a).given_by(giver);
+            }
+            for t in own.triggers.iter_mut().filter(|t| t.giver.is_some()) {
+                Arc::make_mut(t).given_by(giver);
+            }
+            return Some(own.with_giver(giver.id).unwrap_or(own));
+        }
+        self.with_giver(giver.id)
+    }
+
+    fn with_giver(&self, giver: CardId) -> Option<Self> {
         let chosen = |p: &(bool, Prop)| matches!(p.1, Prop::ChosenColor(_) | Prop::ChosenType | Prop::ChosenCard(_));
         let wants = |s: &Arc<Static>| match &**s {
             Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }) => true,

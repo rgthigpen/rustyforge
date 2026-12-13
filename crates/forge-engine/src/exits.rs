@@ -101,7 +101,7 @@ impl Game {
             out.push(Exit::Exile.instead_of(grave, text));
         }
         // together with another cost
-        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+        let jumps = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Graveyard && c.way.permit.is_none())
             && alt != Some(Alt::Retrace)
             && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
         match alt {
@@ -126,7 +126,10 @@ impl Game {
         if alt == Some(Alt::Buyback) {
             out.push(Exit::Buyback.instead_of(grave, "Buyback"));
         }
-        if rules.rebound && card.cast.is_some_and(|c| c.from == Zone::Hand) && card.owner == card.controller {
+        if rules.rebound
+            && card.cast.is_some_and(|c| !c.copied && c.from == Zone::Hand)
+            && card.owner == card.controller
+        {
             out.push(Exit::Rebound.instead_of(grave, "Rebound"));
         }
         out

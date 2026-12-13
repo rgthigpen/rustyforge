@@ -100,6 +100,7 @@ impl Game {
     /// At the end of a turn, "until the end of your next turn" starts to count.
     pub(crate) fn end_of_turn(&mut self) {
         let active = self.active;
+        self.ignoring.clear();
         self.end(|u| matches!(u, Until::EndOfTurn) || *u == Until::EndOfTurnOf { player: active, armed: true });
         for u in self.everything_lasting() {
             match u {
@@ -190,8 +191,9 @@ impl Game {
         let rules = if name == rules.name { rules } else { Arc::new(CardRules { name, ..CardRules::clone(&rules) }) };
         let id = self.create(rules, you, Zone::Command, false);
         let (time, turn, made_during) = (self.tick(), self.turn, self.resolving);
+        let made_by = self.resolving_item.clone();
         let card = self.card_mut(id);
-        card.effect_of = Some(Arc::clone(from));
+        (card.effect_of, card.made_by) = (Some(Arc::clone(from)), made_by);
         card.until = until;
         (card.timestamp, card.entered_turn, card.made_during) = (time, turn, made_during);
         self.player_mut(you).command.push(id);

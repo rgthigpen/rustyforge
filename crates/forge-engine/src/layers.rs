@@ -15,8 +15,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet,
-    Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Extra, Face, Filter, Kinds, Kw,
+    KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -73,6 +73,8 @@ pub struct Casting {
     pub miracle: Vec<Cost>,
     pub enchant: Option<Filter>,
     pub pays_with: PaysWith,
+    /// What can be paid in addition.
+    pub optional: Vec<(Extra, Cost)>,
 }
 
 impl Casting {
@@ -92,6 +94,7 @@ impl Casting {
             miracle: take(&mut rules.miracle),
             enchant: rules.enchant.take(),
             pays_with: take(&mut rules.pays_with),
+            optional: take(&mut rules.optional),
         }
     }
 
@@ -117,6 +120,7 @@ impl Casting {
             miracle,
             enchant,
             pays_with,
+            optional,
         } = self;
         rules.ways.extend(ways.iter().cloned());
         rules.when_cast.extend(when_cast.iter().cloned());
@@ -135,6 +139,7 @@ impl Casting {
             rules.enchant.clone_from(enchant);
         }
         rules.pays_with = rules.pays_with.and(*pays_with);
+        rules.optional.extend(optional.iter().cloned());
     }
 
     fn take_from(&self, rules: &mut CardRules) {
@@ -151,6 +156,7 @@ impl Casting {
             miracle,
             enchant,
             pays_with,
+            optional,
         } = self;
         rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
         rules.when_cast.retain(|t| !when_cast.iter().any(|lost| Arc::ptr_eq(t, lost)));
@@ -177,6 +183,11 @@ impl Casting {
             rules.enchant = None;
         }
         rules.pays_with = rules.pays_with.without(*pays_with);
+        for lost in optional {
+            if let Some(i) = rules.optional.iter().position(|have| have == lost) {
+                rules.optional.remove(i);
+            }
+        }
     }
 }
 
@@ -432,8 +443,15 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
         ("Forest", Colors::GREEN),
     ]
     .map(|(name, color)| {
-        let made = Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
-        let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+        let made = Produced {
+            kinds: Kinds::One(color.0),
+            amount: Amount::Fixed(1),
+            each: None,
+            who: Defined::You,
+            spec: None,
+        };
+        let symbol = ["W", "U", "B", "R", "G"][color.0.trailing_zeros() as usize];
+        let ability = activated(Cost::tap(), simple(Op::Mana(made)), format!("Add {{{symbol}}}."));
         (name, Arc::new(Activated { is_mana: true, ..ability }))
     })
 });
@@ -558,11 +576,12 @@ impl Card {
     /// Haste from the way it was cast or came back.
     fn is_quick(&self) -> bool {
         self.unearthed
-            || match self.cast.and_then(|cast| cast.alt) {
+            || self.cast.is_some_and(|cast| match cast.alt {
                 Some(Alt::Dash | Alt::Blitz) => true,
-                Some(Alt::Suspended) => !self.changed_sides && self.base().is(CoreType::Creature),
+                // what suspend plays gets it, and a copy is not that
+                Some(Alt::Suspended) => !cast.copied && !self.changed_sides && self.base().is(CoreType::Creature),
                 _ => false,
-            }
+            })
     }
 
     /// Changes in the order in which they count.
@@ -685,7 +704,13 @@ impl Card {
         let base = self.base();
         let (mut power, mut toughness) = (base.power, base.toughness);
         let (mut more, mut switched) = ((0, 0), false);
+        let mut lone = power;
         for a in self.in_order() {
+            match a.what {
+                What::SetSize(Some(p), _) if a.order == 0 => lone = p,
+                What::Size(p, _) if a.order == 0 => lone += p,
+                _ => {}
+            }
             match a.what {
                 What::SetSize(p, t) => (power, toughness) = (p.unwrap_or(power), t.unwrap_or(toughness)),
                 What::Size(p, t) => more = (more.0 + p, more.1 + t),
@@ -702,7 +727,9 @@ impl Card {
         for (kind, n) in &self.counters {
             let (p, t) = kind.size();
             more = (more.0 + p * n, more.1 + t * n);
+            lone += p * n;
         }
+        self.now.lone_power = lone;
         (power, toughness) = (power + more.0, toughness + more.1);
         (self.now.power, self.now.toughness) = if switched { (toughness, power) } else { (power, toughness) };
     }
@@ -817,6 +844,9 @@ impl Game {
                     live[next].affects = Some(self.affected_cards(&live[next]));
                 }
                 let affects = live[next].affects.clone().unwrap_or_default();
+                if !affects.is_empty() {
+                    crate::seen::worked(&*live[next].ability);
+                }
                 self.apply_to_players(&live[next], layer);
                 self.apply_static(&live[next], layer, &affects);
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
@@ -850,7 +880,7 @@ impl Game {
         let mut live: Vec<Live> = Vec::new();
         for (i, c) in self.cards.iter().enumerate() {
             let counts = c.zone == Zone::Battlefield || c.altered || c.rules.works_elsewhere;
-            if counts && c.zone != Zone::Nowhere && !c.rules.statics.is_empty() {
+            if counts && c.zone != Zone::Nowhere && !(c.rules.statics.is_empty() && c.counters.is_empty()) {
                 live.extend(self.statics_of(CardId(i as u32)));
             }
         }
@@ -925,6 +955,9 @@ impl Game {
         let ctx = self.ctx(l.host);
         let players: Vec<_> =
             self.player_ids().filter(|p| !self.player(*p).lost && self.player_matches(f, *p, &ctx)).collect();
+        if !players.is_empty() {
+            crate::seen::worked(&*l.ability);
+        }
         for p in players {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
@@ -1001,10 +1034,7 @@ impl Game {
                         Arc::new(change)
                     }
                     None => match &m.abilities {
-                        Some(change) => match change.gain.given_by(l.host) {
-                            Some(gain) => Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) }),
-                            None => Arc::clone(change),
-                        },
+                        Some(change) => self.given_by(change, self.obj(l.host)),
                         None if m.shared.is_some() => Arc::default(),
                         None => return,
                     },
@@ -1278,6 +1308,17 @@ impl Game {
         self.lasting.extend(rest);
     }
 
+    /// What `giver` gives, with itself in it where that matters. The same each time.
+    fn given_by(&mut self, change: &Arc<AbilityChange>, giver: Obj) -> Arc<AbilityChange> {
+        if let Some((.., own)) = self.given.iter().find(|(c, o, _)| Arc::ptr_eq(c, change) && *o == giver) {
+            return Arc::clone(own);
+        }
+        let Some(gain) = change.gain.given_by(giver) else { return Arc::clone(change) };
+        let own = Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) });
+        self.given.push((Arc::clone(change), giver, Arc::clone(&own)));
+        own
+    }
+
     /// What a card that is about to be cast would be on the stack, if something gives spells abilities.
     /// `spell` is how it would look otherwise.
     pub(crate) fn rules_on_stack(&self, id: CardId, spell: &Snap) -> Option<Arc<CardRules>> {
@@ -1424,6 +1465,6 @@ fn reads(layer: Layer, f: &Filter) -> bool {
 impl Chars {
     pub(crate) fn of(rules: &CardRules) -> Self {
         let (power, toughness) = (rules.power, rules.toughness);
-        Self { power, toughness, own_size: (power, toughness), kws: rules.kws, ..Self::default() }
+        Self { power, toughness, own_size: (power, toughness), lone_power: power, kws: rules.kws, ..Self::default() }
     }
 }

@@ -203,6 +203,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
         for (p, c) in game.player_ids().zip(cards) {
             game.add_commanders(p, c.commanders);
         }
+        // decks run out long before 600 turns, so a game that gets there has found some loop
         // random play reaches odd states, simple play reaches long games
         let agent = |i: i64| -> Box<dyn Agent> {
             match (seed.rem_euclid(3), i % 2) {
@@ -212,7 +213,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
             }
         };
         let mut agents: Vec<_> = (0..format.players as i64).map(agent).collect();
-        let result = game.play(&mut agents, 60);
+        let result = game.play(&mut agents, 600);
         game.log.iter().flatten().for_each(|l| println!("{l}"));
         result
     };

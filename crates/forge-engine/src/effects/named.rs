@@ -102,9 +102,7 @@ impl Act for Equipped {
         let id = g.create(Arc::clone(&self.token), ctx.you, Zone::Nowhere, true);
         g.move_cards_with(io, &[id], Zone::Battlefield, &Arrival::default())?;
         if g.on_battlefield(ctx.source.obj) && g.can_attach(ctx.source.obj.id, id, false) {
-            let time = g.tick();
-            let card = g.card_mut(ctx.source.obj.id);
-            (card.attached_to, card.timestamp) = (Some(id), time);
+            g.set_host(ctx.source.obj.id, id);
         }
         Ok(())
     }
@@ -447,13 +445,19 @@ impl Game {
                         if self.ask_yes(
                             io,
                             you,
-                            Question::PayUnless("Riot: haste unless you put a +1/+1 counter on it".to_owned()),
+                            Question::PayUnless {
+                                text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
+                                paid: false,
+                            },
                             Some(id),
                         )? {
                             counters(1);
                         } else {
                             how.haste.push(id);
                         }
+                    }
+                    Enters::Protector(opponent) => {
+                        marks.protector = self.choose_protector(io, you, id, *opponent)?;
                     }
                     Enters::Tribute(n) => {
                         let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
@@ -492,6 +496,21 @@ impl Game {
             }
             if marks != Marks::default() {
                 how.marks.push((id, marks));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Java: `UnattachEffect`.
+#[derive(Debug)]
+pub(crate) struct Unattach(pub Defined);
+
+impl Act for Unattach {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            if g.on_battlefield(o) {
+                g.unattach(o.id);
             }
         }
         Ok(())

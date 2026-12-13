@@ -67,16 +67,22 @@ impl TypeLists {
     pub fn parse(text: &str) -> Self {
         let mut all: HashMap<String, Kinds> = HashMap::new();
         let mut section = Kinds::default();
-        let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+        // editions add to headings that are there already
+        let (mut sections, mut at): (Vec<(String, Vec<String>)>, usize) = (Vec::new(), 0);
         for line in text.lines().map(crate::text::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(name) = line.strip_prefix('[') {
                 let name = name.trim_end_matches(']');
                 section = Kinds::section(name);
-                sections.push((name.to_owned(), Vec::new()));
+                at = sections.iter().position(|(h, _)| h == name).unwrap_or(sections.len());
+                if at == sections.len() {
+                    sections.push((name.to_owned(), Vec::new()));
+                }
                 continue;
             }
             let name = line.split(':').next().unwrap_or(line).to_owned();
-            if let Some((_, names)) = sections.last_mut() {
+            if let Some((_, names)) = sections.get_mut(at)
+                && !names.contains(&name)
+            {
                 names.push(name.clone());
             }
             let kinds = all.entry(name).or_default();
@@ -305,7 +311,8 @@ mod tests {
 
     #[test]
     fn multiword_subtypes_stay_whole() {
-        let lists = TypeLists::parse("[PlanarTypes]\nBolas's Meditation Realm\nAlara\n");
+        let lists = TypeLists::parse("[PlanarTypes]\nBolas's Meditation Realm\nAlara\n[PlanarTypes]\nAlara\nFiora\n");
+        assert_eq!(lists.section("PlanarTypes"), ["Bolas's Meditation Realm", "Alara", "Fiora"]);
         let line = TypeLine::parse("Plane Bolas's Meditation Realm", &lists);
         assert_eq!(line.core, [CoreType::Plane]);
         assert_eq!(line.subtypes, ["Bolas's Meditation Realm"]);

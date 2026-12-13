@@ -34,6 +34,8 @@ pub struct Marks {
     pub suspected: bool,
     pub solved: bool,
     pub harnessed: bool,
+    /// Who protects this battle.
+    pub protector: Option<PlayerId>,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// Attackers it has to block if able, and whether only in this combat.
@@ -176,7 +178,7 @@ impl Lower<'_> {
     }
 
     /// A trigger made from one line and the effect it has.
-    fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
+    pub(crate) fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
         let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:{effect}"));
         let (card, _) = compile(&raw, self.types, |_| None);
         let mut face: Face = card.face(0).cloned().ok_or("trigger line")?;

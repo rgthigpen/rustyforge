@@ -32,11 +32,13 @@ pub struct Arrival {
     pub position: i32,
     /// Counters it enters with.
     pub counters: Vec<(CounterKind, i32)>,
-    pub chosen: Chosen,
+    pub chosen: Box<Chosen>,
     pub how: Option<Moved>,
     /// What moves it, where something asks for that: playing a land, a spell that was cast, or an effect
     /// that makes its owner discard it.
     pub by: Option<(By, PlayerId)>,
+    /// The card that let the land be played or the spell be cast.
+    pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
@@ -76,8 +78,8 @@ pub enum Happened {
         to: Zone,
         /// As it was, if it left the battlefield.
         card: Arc<Snap>,
-        /// As it is now.
-        now: Arc<Snap>,
+        /// How the card is where it went.
+        after: Arc<Snap>,
     },
     Attacks {
         card: Arc<Snap>,
@@ -134,6 +136,17 @@ pub enum Happened {
         card: Arc<Snap>,
     },
     TurnedUp {
+        card: Arc<Snap>,
+    },
+    Attached {
+        what: Arc<Snap>,
+        to: Arc<Snap>,
+    },
+    Unattached {
+        what: Arc<Snap>,
+        from: Arc<Snap>,
+    },
+    PhasedIn {
         card: Arc<Snap>,
     },
     Plotted {
@@ -262,6 +275,9 @@ impl Event {
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
                 | (Self::Transformed { .. }, Happened::Transformed { .. })
                 | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
+                | (Self::Attached { .. }, Happened::Attached { .. })
+                | (Self::PhasedIn { .. }, Happened::PhasedIn { .. })
+                | (Self::Unattached { .. }, Happened::Unattached { .. })
                 | (Self::Plotted { .. }, Happened::Plotted { .. })
                 | (Self::Mutated { .. }, Happened::Mutated { .. })
                 | (Self::Unlocked { .. }, Happened::Unlocked { .. })
@@ -301,6 +317,8 @@ pub struct Table {
     pub moves: Vec<(Zone, Zone, Arc<Snap>, Obj)>,
     /// The battlefield before the first of them left it.
     pub before: Arc<Vec<Arc<Snap>>>,
+    /// What was on the battlefield before any of them moved.
+    pub there: Vec<Obj>,
 }
 
 impl Game {
@@ -384,8 +402,12 @@ impl Game {
         if !arrived.is_empty() {
             self.note_worlds(&arrived);
         }
+        let hosts: Vec<_> = arrived.iter().filter_map(|id| Some((*id, self.card(*id).attached_to?))).collect();
         if self.table.before.is_empty() {
             self.table.before = Arc::clone(&batch.field);
+        }
+        if self.table.moves.is_empty() {
+            self.table.there.clone_from(&batch.there);
         }
         for (old, new, to) in batch.moved.iter().filter(|(old, _, to)| old.zone != *to) {
             self.table.moves.push((old.zone, *to, Arc::clone(old), *new));
@@ -417,12 +439,12 @@ impl Game {
             };
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= left && to == Zone::Graveyard && creature;
+            let after = self.snap(new.id);
             if old.zone != to {
-                let after = self.snap(new.id);
+                let after = Arc::clone(&after);
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
-            let now = self.snap(new.id);
-            let event = Happened::Moved { from: old.zone, to, card, now };
+            let event = Happened::Moved { from: old.zone, to, card, after };
             self.happen_together(event, cause, Arc::clone(&batch.field), Arc::clone(&newcomers));
             // it went to its owner's side
             if left && old.controller != old.owner {
@@ -436,6 +458,9 @@ impl Game {
             if to == Zone::Exile && old.rules.madness.is_some() && self.card(new.id).how == Some(Moved::Discarded) {
                 self.offer_madness(new.id);
             }
+        }
+        for (id, host) in hosts {
+            self.attached_event(id, host);
         }
     }
 
@@ -572,14 +597,17 @@ impl Game {
             self.departed.push(Arc::clone(old));
             self.unprepare(id);
             self.host_left(old.obj);
+        }
+        if matches!(old.zone, Zone::Battlefield | Zone::Graveyard) {
             let phased = self.cards_in(Zone::PhasedOut);
             for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {
-                    self.detach(other);
+                    self.detach(other, Arc::clone(old));
                 }
             }
         }
 
+        let host = self.card(id).attached_to.filter(|_| old.zone == Zone::Battlefield).map(|host| self.snap(host));
         let (time, turn) = (self.tick(), self.turn);
         let card = self.card_mut(id);
         let before = card.last.replace(Arc::clone(old));
@@ -601,7 +629,7 @@ impl Game {
         card.modes_chosen.clear();
         card.uses_ever.clear();
         // what it remembers and has imprinted goes along. Java: `CardCopyService.copyCard`
-        card.chosen = how.chosen;
+        card.chosen = *how.chosen;
         card.targeted_by.clear();
         (card.attacks_this_turn, card.taps_this_turn) = (0, 0);
         (card.monstrous, card.renowned) = (false, false);
@@ -627,7 +655,7 @@ impl Game {
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.seen_by.clear();
-        card.haunting = None;
+        (card.haunting, card.encoded_on) = (None, None);
         (card.must_attack, card.changed_sides) = (None, false);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {
@@ -677,6 +705,9 @@ impl Game {
         for (kind, n) in &counters {
             self.raise_counters(id, kind, *n);
         }
+        if let Some(host) = host {
+            self.unattached_event(id, host);
+        }
         let new = self.obj(id);
         if let Some(effect) = how.effect.filter(|_| to == Zone::Battlefield) {
             self.card_mut(effect).remembered.push(Target::Card(new));
@@ -709,6 +740,17 @@ impl Game {
         let resolved = self.abilities_resolved.iter();
         let times = resolved.filter(|(o, id, p)| *o == ctx.source.obj && *id == this && *p == ctx.you).count();
         trigger.resolves_per_turn.is_some_and(|n| times >= n as usize)
+    }
+
+    /// Once the cards of an effect have moved, Java lists anew what can trigger, with only this battlefield to
+    /// look back at (`CardZoneTable.triggerChangesZoneAll`). It does not settle first what earlier effects have
+    /// triggered. If each player in turn sacrifices something, what the first one sacrificed has lost its own
+    /// abilities about that by the time they are looked for.
+    pub(crate) fn forget_departed(&mut self) {
+        if self.holding_moves == 0 && !self.table.moves.is_empty() {
+            let there = &self.table.there;
+            self.departed.retain(|gone| there.contains(&gone.obj));
+        }
     }
 
     /// Everything that moved since the last time did so together.
@@ -760,13 +802,14 @@ impl Game {
         let card = |f: &Option<_>, c: &Snap| f.as_ref().is_none_or(|f| self.matches(f, c, ctx));
         let player = |f: &Option<_>, p: PlayerId| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
         match (event, happened) {
-            (Event::ZoneChange { from, to, card: f }, Happened::Moved { from: was, to: there, card, now }) => {
+            (Event::ZoneChange { from, to, card: f }, Happened::Moved { from: was, to: now, card, after }) => {
                 // Java: `TriggerChangesZone.performTest` only looks back if that is the one place it is about
-                let back = from.as_ref().is_some_and(|z| z[..] == [Zone::Battlefield]) || *there == Zone::Nowhere;
+                let looks_back =
+                    from.as_deref() == Some(&[Zone::Battlefield]) || matches!(now, Zone::Battlefield | Zone::Nowhere);
                 from.as_ref().is_none_or(|z| z.contains(was))
-                    && to.as_ref().is_none_or(|z| z.contains(there))
-                    && was != there
-                    && self.matches(f, if back { card } else { now }, ctx)
+                    && to.as_ref().is_none_or(|z| z.contains(now))
+                    && was != now
+                    && self.matches(f, if looks_back { card } else { after }, ctx)
             }
             (Event::RememberedLeft { from, to_any }, Happened::Moved { from: was, to: now, card, .. }) => {
                 let elsewhere = was != now && from.contains(was);
@@ -839,6 +882,15 @@ impl Game {
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.as_ref().is_some_and(|c| self.matches(g, c, ctx)))
             }
+            (Event::Attached { what: f, to: host, seen_from_it }, Happened::Attached { what, to }) => {
+                card(f, what)
+                    && card(host, to)
+                    && seen_from_it.as_ref().is_none_or(|f| self.matches(f, to, &self.ctx_of(Arc::clone(what))))
+            }
+            (Event::PhasedIn { card: f }, Happened::PhasedIn { card: c }) => card(f, c),
+            (Event::Unattached { what: f, from: host }, Happened::Unattached { what, from }) => {
+                card(f, what) && card(host, from)
+            }
             (Event::Moves { .. }, Happened::Moves) => true,
             (Event::Watched(mode), Happened::Watched(now)) => mode == now,
             (Event::Tapped { card: f }, Happened::Tapped { card })
@@ -892,7 +944,9 @@ impl Game {
         self.cast_this_turn.push(Arc::clone(&card));
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
-        let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
+        // how many spells that makes this turn, for storm
+        let amount = i32::try_from(self.cast_this_turn.len()).unwrap_or(i32::MAX);
+        let cause = Cause { x: Some(card.x_paid), amount, ..cause }.with(Key::SpellAbility, spell);
         self.cascade(id);
         for trigger in self.card(id).rules.when_cast.clone() {
             let ctx = self.ctx(id);
@@ -959,13 +1013,25 @@ impl Game {
             }
         }
         let Some(item) = self.stack.last() else { return };
-        let spell = Arc::new(Spell::of(item, self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source))));
-        let mut seen = Vec::new();
-        for t in spell.targets.clone() {
-            if seen.contains(&t) {
-                continue;
+        let you = item.ctx.you;
+        let mut seen: Vec<Target> = Vec::new();
+        for t in item.steps.iter().flat_map(|s| &s.targets) {
+            if !seen.contains(t) {
+                seen.push(*t);
             }
-            seen.push(t);
+        }
+        self.became_targets(self.stack.len() - 1, &seen);
+        if seen.iter().any(|t| self.is_crime(you, *t)) {
+            self.player_mut(you).crimes += 1;
+            self.player_event(TriggerType::CommitCrime, you, 0, None);
+        }
+    }
+
+    /// These are targeted now by what is at this place on the stack, and were not before.
+    pub(crate) fn became_targets(&mut self, at: usize, targets: &[Target]) {
+        let item = &self.stack[at];
+        let spell = Arc::new(Spell::of(item, self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source))));
+        for &t in targets {
             let cause = Cause { player: Some(spell.you), ..Cause::default() }
                 .with(Key::SourceSA, [Thing::Spell(Arc::clone(&spell))])
                 .with(Key::Source, [Thing::Card(Arc::clone(&spell.source))])
@@ -980,16 +1046,12 @@ impl Game {
             let cause = cause.flag(Flag::FirstTime, first).flag(Flag::Valiant, valiant);
             self.happen_watched(TriggerType::BecomesTarget, cause);
         }
-        if !seen.is_empty() {
+        if !targets.is_empty() {
             let cause = Cause { player: Some(spell.you), ..Cause::default() }
                 .with(Key::SourceSA, [Thing::Spell(Arc::clone(&spell))])
                 .with(Key::Source, [Thing::Card(Arc::clone(&spell.source))])
-                .with(Key::Targets, seen.iter().filter_map(|t| self.as_thing(*t)));
+                .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)));
             self.happen_watched(TriggerType::BecomesTargetOnce, cause);
-        }
-        if seen.iter().any(|t| self.is_crime(spell.you, *t)) {
-            self.player_mut(spell.you).crimes += 1;
-            self.player_event(TriggerType::CommitCrime, spell.you, 0, None);
         }
     }
 
@@ -1044,7 +1106,7 @@ impl Game {
 
     pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
         let Event::TappedForMana { card: f, player, made: wanted } = e else { return false };
-        wanted & made != 0
+        wanted.unwrap_or_else(|| self.chosen_colors(ctx).0) & made != 0
             && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
             && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }
@@ -1060,7 +1122,7 @@ impl Game {
         let event = Happened::TappedForMana { card, player: ctx.you, made, attached: ctx.attached.clone() };
         for mut t in self.triggers_at_once(&event, &cause) {
             t.ctx.choose = std::mem::take(&mut ctx.choose);
-            let after = self.run_now(io, &t.trigger.effect, t.ctx)?;
+            let after = self.trigger_now(io, &t.trigger, t.ctx)?;
             ctx.choose = after.choose;
         }
         self.happen(event, cause);
@@ -1088,6 +1150,48 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(Happened::TurnedUp { card }, cause);
+    }
+
+    pub(crate) fn phased_in_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen_later(Happened::PhasedIn { card }, cause, Arc::default());
+    }
+
+    /// Puts an Aura or Equipment on something else. Java: the second half of `Card.attachToEntity`.
+    pub(crate) fn set_host(&mut self, id: CardId, host: CardId) {
+        if let Some(old) = self.card(id).attached_to {
+            self.unattached_event(id, self.snap(old));
+        }
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.attached_to, card.timestamp) = (Some(host), time);
+        self.attached_event(id, host);
+    }
+
+    fn attached_event(&mut self, id: CardId, host: CardId) {
+        let (what, to) = (self.snap(id), self.snap(host));
+        let cause = Cause {
+            card: Some(Arc::clone(&what)),
+            target: Some(Target::Card(to.obj)),
+            target_snap: Some(Arc::clone(&to)),
+            player: Some(what.controller),
+            ..Cause::default()
+        };
+        self.happen_later(Happened::Attached { what, to }, cause, Arc::default());
+    }
+
+    /// It was attached to this until now, which may have left.
+    pub(crate) fn unattached_event(&mut self, id: CardId, from: Arc<Snap>) {
+        let what = self.snap(id);
+        let cause = Cause {
+            card: Some(Arc::clone(&what)),
+            target: Some(Target::Card(from.obj)),
+            target_snap: Some(Arc::clone(&from)),
+            player: Some(what.controller),
+            ..Cause::default()
+        };
+        self.happen_later(Happened::Unattached { what, from }, cause, Arc::default());
     }
 
     pub(crate) fn changed_sides_event(&mut self, id: CardId, from: PlayerId) {
@@ -1124,7 +1228,8 @@ impl Game {
             target_snap: self.target_snap(defender),
             defender: player,
             player: Some(card.controller),
-            amount: attacked.len() as i32,
+            // Java: `TriggeredPlayersDefenders`, which leaves out planeswalkers and battles
+            amount: attacked.iter().filter(|t| matches!(t, Target::Player(_))).count() as i32,
             ..Cause::default()
         };
         let cause = cause.with(Key::Attacked, self.as_thing(defender)).with(Key::OtherAttackers, others_here);
@@ -1220,11 +1325,13 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
-    /// The player attacked, or the one whose planeswalker is.
+    /// The player attacked, or the one whose planeswalker is or who protects the battle.
     pub(crate) fn defending_player(&self, defender: Target) -> Option<PlayerId> {
         match defender {
             Target::Player(p) => Some(p),
-            Target::Card(o) => self.known(o).map(|s| s.controller),
+            Target::Card(o) => self
+                .known(o)
+                .and_then(|s| if s.types().is(CoreType::Battle) { s.marks.protector } else { Some(s.controller) }),
         }
     }
 

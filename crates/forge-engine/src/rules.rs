@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
-use forge_cards::types::TypeLine;
+use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::amounts::Measured;
@@ -20,7 +20,7 @@ pub use crate::layers::{
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
-use crate::state::{CardId, Paid};
+use crate::state::{CardId, Obj, Paid};
 use crate::statics::Law;
 use crate::watched::{Key, Test};
 
@@ -68,10 +68,10 @@ evergreen! {
     StartYourEngines = "Start your engines",
     Infect = "Infect",
     Banding = "Banding",
+    Reconfigure = "can be taken off again",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
-    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
     MayStayTapped = "may stay tapped",
@@ -151,6 +151,7 @@ pub enum CounterKind {
     P1P1,
     M1M1,
     Loyalty,
+    Defense,
     Lore,
     Stun,
     /// Gives the permanent this keyword.
@@ -186,6 +187,7 @@ impl CounterKind {
             Self::P1P1 => "P1P1",
             Self::M1M1 => "M1M1",
             Self::Loyalty => "LOYALTY",
+            Self::Defense => "DEFENSE",
             Self::Lore => "LORE",
             Self::Stun => "STUN",
             Self::Keyword(k) => k.name(),
@@ -262,6 +264,10 @@ pub enum Prop {
     Other,
     /// The source haunts it.
     Haunted,
+    /// A battle that one of these players protects, or an opponent.
+    ProtectedBy(Option<Box<Defined>>),
+    /// The source is encoded on it.
+    Encoded,
     /// In exile with suspend and a time counter.
     Suspended,
     /// Owned by the owner of the source.
@@ -361,6 +367,10 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// It can make mana of one of these kinds.
+    Makes(u8),
+    /// It has an activated ability that makes mana, or one that does not.
+    ActivatedForMana(bool),
     Saddled,
     Suspected,
     Solved,
@@ -387,6 +397,8 @@ pub enum Prop {
     ExiledWithEffectSource,
     /// As a spell.
     CastThisTurn,
+    /// It is the spell that the source is or was.
+    SameCast,
     /// An Aura that can enchant just this.
     Enchants(Filter),
     /// By the script name of the keyword.
@@ -442,6 +454,10 @@ pub enum Amount {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Count {
+    /// Unspent mana of yours of these kinds.
+    Unspent(u8),
+    /// Counters that were removed to pay for this.
+    CountersPaid,
     /// X as chosen when the spell or ability was put on the stack.
     XPaid,
     Cards(Zone, Filter),
@@ -530,7 +546,9 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
-    /// Of the card that is played, with the face that it has outside the stack.
+    /// Of the spell that is cast, as it is cast.
+    SpellManaValue,
+    /// Of the card that is played, with the face that is played.
     PlayedManaValue,
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
@@ -667,6 +685,8 @@ pub enum Trait {
     /// The mana spent to cast it.
     ManaSpent,
     /// Symbols of any of these colors in its mana cost.
+    /// Such symbols of the color that was chosen.
+    ChosenSymbols,
     Symbols(Colors),
     /// How often it was cast from the command zone as a commander.
     CommanderCasts,
@@ -864,6 +884,8 @@ pub enum Defined {
     TriggerCard,
     /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
     NewTriggerCard,
+    /// The card that gives the ability, or the source itself.
+    OriginalHost,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1026,6 +1048,8 @@ pub enum Duration {
 pub struct Produced {
     pub kinds: Kinds,
     pub amount: Amount,
+    /// Each choice is this much mana of that kind.
+    pub each: Option<Amount>,
     pub who: Defined,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
@@ -1045,6 +1069,14 @@ pub enum Kinds {
     Identity,
     /// All of it one kind that other cards have or could make.
     Like(Like),
+    /// The chosen color, or one of these kinds. `each` is chosen separately.
+    Chosen { or: u8, each: bool },
+    /// One of each color among these cards.
+    ColorsOf(Valid),
+    /// As much of each kind as the player has already.
+    Again,
+    /// What the colored symbols in the mana costs of these cards ask for, and maybe the generic mana.
+    Symbols { of: Defined, generic: bool },
 }
 
 /// Java: `ManaReflected`.
@@ -1077,6 +1109,8 @@ pub struct ManaSpec {
     pub counters: Option<(Filter, CounterKind, Amount)>,
     /// What a matching spell it is spent on gains.
     pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    /// Triggers on the spell it is spent on being cast.
+    pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
 }
@@ -1104,6 +1138,8 @@ pub enum SaBase {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
     ManaAbility,
+    /// Its cost has {T}.
+    Taps,
     Tag(Tag),
     Kicked,
     Paid(Extra),
@@ -1325,6 +1361,15 @@ pub struct Cost {
     pub more: Vec<More>,
     /// Everything that is not mana, in the order it is paid.
     pub parts: Vec<Part>,
+    /// Nobody is asked whether to pay it.
+    pub mandatory: bool,
+    /// More mana, as many times as the player chooses. That number is X.
+    pub times_x: Option<ManaCost>,
+    /// The largest X, if there is one, and the kind of mana that X has to be paid with.
+    pub x_max: Option<Amount>,
+    pub x_kind: Option<ManaSymbol>,
+    /// The mana cost of this card as well, with so much less generic mana.
+    pub mana_of: Option<(Defined, i32)>,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1347,6 +1392,8 @@ pub struct Part {
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Source,
+    /// The card that gives this ability to its source, see [`GIVER`].
+    This(CardId),
     /// The whole hand.
     Hand,
     Random,
@@ -1389,6 +1436,8 @@ pub enum Pay {
     /// Sacrifice or tap this one, which was chosen before anything was paid.
     SacrificeThis(CardId),
     TapThis(CardId),
+    /// Take this one off what it is attached to.
+    UnattachThis(CardId),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1417,6 +1466,8 @@ pub enum Pay {
     /// It does not untap in its controller's next untap step.
     Exert(What),
     ChooseColor,
+    /// Takes an Equipment off what it is attached to.
+    Unattach(What),
 }
 
 impl Pay {
@@ -1430,8 +1481,12 @@ impl Pay {
         match self {
             Self::Tap => -1,
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
+            // beheld and then exiled
+            Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
             Self::TapOthers { .. }
             | Self::TapThis(_)
+            | Self::Unattach(_)
+            | Self::UnattachThis(_)
             | Self::GainLife(..)
             | Self::Reveal(..)
             | Self::Forage
@@ -1505,11 +1560,16 @@ impl Cost {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
         self.announces
             || self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
+            || self.times_x.is_some()
             || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
     pub fn is_free(&self) -> bool {
-        self.parts.is_empty() && self.mana.generic <= 0 && self.mana.symbols.is_empty()
+        self.parts.is_empty()
+            && self.mana.generic <= 0
+            && self.mana.symbols.is_empty()
+            && self.times_x.is_none()
+            && self.mana_of.is_none()
     }
 
     /// Both costs together (Java: `Cost.add`). Only parts with a fixed amount can be merged into one.
@@ -1531,6 +1591,11 @@ impl Cost {
         if self.x.is_none() {
             self.x.clone_from(&other.x);
         }
+        self.mandatory |= other.mandatory;
+        self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
+        self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
+        self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
+        self.x_kind = self.x_kind.or(other.x_kind);
         for part in &other.parts {
             let merges = match part.pay {
                 Pay::PutCounters(..) => true,
@@ -1565,11 +1630,38 @@ pub enum Tag {
     Station,
 }
 
+/// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.
+pub const GIVER: Obj = Obj { id: CardId(u32::MAX), stay: 0 };
+
+impl Cost {
+    fn given_by(&mut self, giver: CardId) {
+        for part in &mut self.parts {
+            if let Pay::SacrificeThis(id)
+            | Pay::TapThis(id)
+            | Pay::UnattachThis(id)
+            | Pay::Exile { what: What::This(id), .. } = &mut part.pay
+                && *id == GIVER.id
+            {
+                *id = giver;
+            }
+        }
+    }
+}
+
+impl Activated {
+    pub(crate) fn given_by(&mut self, giver: Obj) {
+        self.giver = Some(giver);
+        self.cost.given_by(giver.id);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
     /// Happens as soon as it is paid for instead of using the stack.
     pub immediate: bool,
     pub cost: Cost,
+    /// The card that gives it, if it says something about that one. [`GIVER`] until it is given.
+    pub giver: Option<Obj>,
     pub effect: Arc<Effect>,
     pub zone: Zone,
     /// Another zone that it can be activated from.
@@ -1683,6 +1775,20 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    /// An Aura or Equipment becomes attached to something.
+    Attached {
+        what: Option<Filter>,
+        to: Option<Filter>,
+        /// What it is attached to, as seen from what is attached.
+        seen_from_it: Option<Filter>,
+    },
+    Unattached {
+        what: Option<Filter>,
+        from: Option<Filter>,
+    },
+    PhasedIn {
+        card: Option<Filter>,
+    },
     Plotted {
         card: Filter,
     },
@@ -1736,11 +1842,11 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
     },
-    /// `made` are the kinds of mana that count.
+    /// `made` are the kinds of mana that count, or nothing if it has to be of the chosen color.
     TappedForMana {
         card: Option<Filter>,
         player: Option<Filter>,
-        made: u8,
+        made: Option<u8>,
     },
 }
 
@@ -1784,6 +1890,8 @@ pub struct Trigger {
     /// Checked when the event happens and, with `recheck`, again on resolution.
     pub conditions: Vec<Condition>,
     pub recheck: bool,
+    /// The phases in which it triggers. It can resolve in another one.
+    pub phases: Option<Vec<Phase>>,
     pub per_turn: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
@@ -1809,9 +1917,16 @@ pub struct Trigger {
     pub mixed_up: Option<Arc<Trigger>>,
     /// Whether an Aura that has it is looked for in the graveyard. Java goes by the words of the script.
     pub finds_aura: bool,
+    /// As for [`Activated::giver`].
+    pub giver: Option<Obj>,
 }
 
 impl Trigger {
+    pub(crate) fn given_by(&mut self, giver: Obj) {
+        self.giver = Some(giver);
+        self.cost.iter_mut().for_each(|c| c.given_by(giver.id));
+    }
+
     /// What Java has of this in a copy of the card. See [`Trigger::mixed_up`].
     pub(crate) fn in_copies(this: &Arc<Self>) -> Arc<Self> {
         let Some(top) = &this.mixed_up else { return Arc::clone(this) };
@@ -1829,6 +1944,7 @@ impl Trigger {
             controller: None,
             conditions: Vec::new(),
             recheck: true,
+            phases: None,
             per_turn: None,
             resolves_per_turn: None,
             tests: Vec::new(),
@@ -1841,6 +1957,7 @@ impl Trigger {
             immediate: false,
             mixed_up: None,
             finds_aura: false,
+            giver: None,
         }
     }
 
@@ -1940,7 +2057,7 @@ pub struct PriceChange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// Pay this as well, this many times.
-    More(Cost, Times),
+    More(Box<Cost>, Times),
     Less {
         by: Times,
         /// The mana taken off each time. Generic if there is none.
@@ -2099,6 +2216,8 @@ pub enum Special {
     /// Open the other door of a Room.
     UnlockLeft,
     UnlockRight,
+    /// The controller of an enchanted creature pays to ignore what the Aura does this turn.
+    Ignore,
 }
 
 /// How the cost of an [`AltCast`] combines with what the spell costs anyway.
@@ -2223,6 +2342,16 @@ pub struct Way {
     pub permit: Option<Permit>,
 }
 
+impl Way {
+    /// The card whose static ability allows it.
+    pub fn allowed_by(self) -> Option<CardId> {
+        match self.permit {
+            Some(Permit::Static(id, _)) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// Something that is settled before a permanent begins to enter, or that only a few cards do. The rest
 /// are replacement effects.
 #[derive(Clone, Debug, PartialEq)]
@@ -2234,6 +2363,8 @@ pub enum Enters {
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
     Amplify(i32),
+    /// An opponent has to protect it, or else its controller does.
+    Protector(bool),
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.
@@ -2253,6 +2384,8 @@ pub struct CardRules {
     /// Whether it has a power and toughness at all.
     pub sized: bool,
     pub kws: KwSet,
+    /// With reconfigure: how it stops being a creature while it is attached.
+    pub no_creature: Option<Arc<TypeChange>>,
     /// Keywords that are more than a yes or no, such as those for abilities in the lists below.
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
@@ -2382,6 +2515,9 @@ impl Event {
             },
             Self::Transformed { .. } => "Transformed",
             Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Attached { .. } => "Attached",
+            Self::PhasedIn { .. } => "PhaseIn",
+            Self::Unattached { .. } => "Unattached",
             Self::Plotted { .. } => "BecomesPlotted",
             Self::Mutated { .. } => "Mutates",
             Self::Unlocked { .. } => "UnlockDoor",

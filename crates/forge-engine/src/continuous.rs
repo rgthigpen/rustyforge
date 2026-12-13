@@ -10,7 +10,7 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
-    CopiedAbilities, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays,
+    CopiedAbilities, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays,
     SharedKeywords, Static, UntapLimit, Zone,
 };
 
@@ -24,6 +24,12 @@ pub(crate) struct Granted {
     pub hidden: KwSet,
     /// How often power and toughness trade places.
     pub switches: usize,
+}
+
+/// Whether an ability says something about the card that gives it.
+fn asks_for_giver<T: std::fmt::Debug>(ability: &T) -> bool {
+    let text = format!("{ability:?}");
+    text.contains("OriginalHost") || text.contains(&format!("{:?}", GIVER.id))
 }
 
 impl<'a> Lower<'a> {
@@ -128,15 +134,6 @@ impl<'a> Lower<'a> {
             return Err("param Continuous size of cards in other zones".to_owned());
         }
         check_players(&affected, &modifiers)?;
-        // what a card gets only in some zones could have to go along when it is cast
-        let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());
-        let everywhere = r.get("AffectedZone") == Some("All");
-        if !everywhere
-            && affected_zones[..] != [Zone::Battlefield]
-            && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
-        {
-            return Err(format!("trigger for cards in {}", r.get("AffectedZone").unwrap_or_default()));
-        }
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 
@@ -269,7 +266,11 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_ability(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Ability(a)) if a.kind == AbilityKind::Activated => {
-                gain.add(self.gained(|l, rules| l.ability(a, rules))?);
+                let mut gained = self.gained(|l, rules| l.ability(a, rules))?;
+                for a in gained.activated.iter_mut().filter(asks_for_giver) {
+                    Arc::make_mut(a).giver = Some(GIVER);
+                }
+                gain.add(gained);
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -279,7 +280,9 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Trigger(t)) => {
-                gain.triggers.push(Arc::new(self.giving()?.trigger(t)?));
+                let mut trigger = self.giving()?.trigger(t)?;
+                trigger.giver = asks_for_giver(&trigger).then_some(GIVER);
+                gain.triggers.push(Arc::new(trigger));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -402,12 +405,15 @@ impl Gained {
         if let Some(plot) = &mut gain.casting.plot {
             plot.own_mana = true;
         }
+        for (_, cost) in &mut gain.casting.optional {
+            cost.own_mana = true;
+        }
         if let Some((cost, _)) = &mut gain.casting.mummy {
             cost.own_mana = true;
             return true;
         }
         let others = gain.casting.madness.is_some() || !gain.casting.miracle.is_empty();
-        !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty())
+        !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty() || !gain.casting.optional.is_empty())
     }
 
     pub(crate) fn add(&mut self, more: Self) {
