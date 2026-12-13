@@ -11,10 +11,11 @@ use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Happened;
 use crate::rules::{
-    ANY_COLOR, Activated, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay,
-    Produced, Valid, What, Zone,
+    ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Kinds, Like, ManaSpec, Op, Part,
+    Pay, Produced, Static, Valid, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
+use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 use forge_cards::mana::{Colors, ManaSymbol};
 
@@ -151,8 +152,21 @@ impl Mana {
 impl Game {
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
-        self.takes_mana_from(&mana.source, bill)
-            && mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
+        mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
+            && self.takes_mana_from(&mana.source, bill)
+    }
+
+    /// Java: `SpellAbility.allowsPayingWithShard`.
+    fn takes_mana_from(&self, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
+        let card = &bill.ctx.source;
+        !bill.is_spell()
+            || card.rules.statics.iter().all(|s| match &**s {
+                Static::Law(Law { rule: Rule::ManaFrom { source: f, others, other_cost }, .. }) => {
+                    *other_cost && card.cast.is_none_or(|c| c.alt != Some(Alt::AltCost))
+                        || self.matches(f, source, bill.ctx) != *others
+                }
+                _ => true,
+            })
     }
 
     fn spec_allows(&self, spec: &ManaSpec, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
@@ -427,7 +441,7 @@ impl Game {
         let this = AbilityRef::activated(&self.card(id).rules, index);
         let used = self.uses(id, this);
         let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == this);
-        if a.sorcery_speed && !self.sorcery_time(p)
+        if a.sorcery_speed && !self.sorcery_time(p) && !self.used_as_instant(p, id, a)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0
@@ -849,7 +863,7 @@ fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bo
         .symbols
         .iter()
         .filter(|s| !s.is_phyrexian() && s.mana_value() == 1 && !s.is_snow())
-        .map(|s| s.kinds() | owed.paid_by(s.kinds()))
+        .map(|s| owed.spend_as.paying(s.kinds()))
         .collect();
     let fewest = owed.generic + owed.symbols.iter().filter(|s| !s.is_phyrexian()).count() as i32;
     if total < fewest {
@@ -914,7 +928,7 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
             _ => Or::Nothing,
         };
         let named = if s.is_snow() { 63 } else { s.kinds() };
-        needs.push(Need { stage, kinds: owed.paid_by(named), named, snow: s.is_snow(), or });
+        needs.push(Need { stage, kinds: owed.spend_as.paying(named), named, snow: s.is_snow(), or });
     }
 }
 

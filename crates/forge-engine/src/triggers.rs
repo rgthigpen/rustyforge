@@ -233,6 +233,8 @@ impl Game {
                 continue;
             }
             let source = then.filter(|_| looks_back).unwrap_or(now);
+            // Java looks back at copies of the cards
+            let trigger = &if looks_back { Trigger::in_copies(trigger) } else { Arc::clone(trigger) };
             let mut ctx = self.ctx_of(Arc::clone(source));
             ctx.kind = AbilityKind::Triggered;
             // the event itself may ask about its cause
@@ -268,6 +270,22 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
+                // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
+                // card of a merged permanent.
+                if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)
+                    && from.as_deref() != Some(&[Zone::Battlefield])
+                {
+                    for part in self.other_parts(card.obj) {
+                        let cause = ctx.cause.as_deref().cloned().unwrap_or_default();
+                        let cause = Cause { card: Some(self.snap(part.id)), moved: Some(part), ..cause };
+                        out.push(PendingTrigger {
+                            trigger: Arc::clone(trigger),
+                            ctx: Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() },
+                            ability: Some(ability),
+                            ask_first: false,
+                        });
+                    }
+                }
                 for _ in 0..times {
                     out.push(PendingTrigger {
                         trigger: Arc::clone(trigger),

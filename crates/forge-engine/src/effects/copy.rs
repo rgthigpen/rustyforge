@@ -15,7 +15,8 @@ use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Gained, KwSet, Op, Static, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Gained, KwSet, Op, Static,
+    Trigger, Zone,
 };
 use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -171,7 +172,7 @@ impl Except {
 fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
-        _ if shown == Face::FaceDown => false,
+        _ if shown.is_down() => false,
         Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Prepare | Layout::Split => true,
         Layout::Transform | Layout::Modal => token,
         _ => false,
@@ -181,6 +182,7 @@ fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
         rules =
             CardRules { face: Face::Original, faces: Vec::new(), layout: Layout::Single, mana_value: None, ..rules };
     }
+    rules.triggers.iter_mut().for_each(|t| *t = Trigger::in_copies(t));
     if !g.is_current(s.obj) {
         let change = |rules: &mut CardRules| {
             (rules.power, rules.toughness) = s.now.own_size;

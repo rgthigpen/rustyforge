@@ -36,11 +36,13 @@ mod entering;
 mod fight;
 mod gain_control;
 mod gone;
+pub(crate) mod haunt;
 mod lessen;
 mod life;
 mod make_card;
 mod mana_change;
 mod manifest;
+pub(crate) mod merge;
 pub(crate) mod named;
 mod phasing;
 pub(crate) mod play;
@@ -121,6 +123,7 @@ const FAMILIES: &[Family] = &[
     life::lower,
     make_card::lower,
     manifest::lower,
+    merge::lower,
     play::lower,
     pump::lower,
     fight::lower,
@@ -218,9 +221,11 @@ impl Game {
             }
         }
         let lost = chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty());
-        let bestowed = item.spell.filter(|id| self.card(*id).face == Face::Bestowed);
-        if let (true, Some(id)) = (lost, bestowed) {
-            // CR 702.103e: without anything to enchant it is a creature after all
+        let mutates = |id: CardId| self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Mutate));
+        let mutating = item.spell.is_some_and(mutates);
+        let alone = item.spell.filter(|id| self.card(*id).face == Face::Bestowed || mutates(*id));
+        if let (true, Some(id)) = (lost, alone) {
+            // CR 702.103e, 702.140b: without anything to enchant or mutate it is a creature after all
             self.show_face(id, Face::Original);
             item.steps.clear();
         } else if lost {
@@ -239,6 +244,7 @@ impl Game {
 
         if let Some(id) = item.spell
             && self.card(id).rules.is_permanent()
+            && !(mutating && !lost)
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));

@@ -278,6 +278,7 @@ impl Game {
         if n <= 0 {
             return 0;
         }
+        let suspended = self.is_suspended(id);
         self.raise_counters(id, kind, -n);
         let cause = |g: &Self, amount: i32| {
             Cause { amount, counter: Some(kind.clone()), ..Cause::default() }.with(Key::Card, g.as_thing(t))
@@ -285,6 +286,10 @@ impl Game {
         for left in (had - n..had).rev() {
             let one = cause(self, left);
             self.happen_watched(TriggerType::CounterRemoved, one);
+        }
+        // whatever took the last one
+        if suspended && !self.is_suspended(id) {
+            self.play_suspended(id);
         }
         let once = cause(self, n);
         self.happen_watched(TriggerType::CounterRemovedOnce, once);

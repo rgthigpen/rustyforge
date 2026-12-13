@@ -15,12 +15,12 @@ use crate::crew::Ridden;
 use crate::effects::Act;
 use crate::filters::Fact;
 pub use crate::layers::{
-    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
 use crate::state::{CardId, Paid};
-use crate::statics::{Law, SpentAs};
+use crate::statics::Law;
 use crate::watched::{Key, Test};
 
 macro_rules! evergreen {
@@ -252,6 +252,12 @@ pub enum Prop {
     /// The source, and it has not been anywhere else since.
     Strictly,
     Other,
+    /// The source haunts it.
+    Haunted,
+    /// In exile with suspend and a time counter.
+    Suspended,
+    /// Owned by the owner of the source.
+    SharesOwner,
     YouControl,
     YouDontControl,
     YouOwn,
@@ -330,6 +336,8 @@ pub enum Prop {
     /// It has a keyword that starts like this, and that is more than a yes or no.
     Keyword(&'static str),
     CastFor(Alt),
+    /// The source let it be cast. Java: `Spell.MayPlaySource`.
+    CastThanksToSource,
     ControlledBy(Whose),
     OwnedBy(Whose),
     /// Attached to something that matches, or that this refers to.
@@ -368,6 +376,14 @@ pub enum Prop {
     /// A player with at least so many poison counters.
     HasPoison(i32),
     ExiledWithSource,
+    /// By the card that made the effect.
+    ExiledWithEffectSource,
+    /// As a spell.
+    CastThisTurn,
+    /// An Aura that can enchant just this.
+    Enchants(Filter),
+    /// By the script name of the keyword.
+    Landwalk(String),
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
     ActivePlayer,
@@ -485,6 +501,8 @@ pub enum Count {
     ForAffected(Amount),
     /// 1 if the creature that the event is about has more power or toughness than the source.
     Outgrown,
+    /// How often the source has mutated.
+    TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     /// How many combat phases of this turn are over.
@@ -500,6 +518,8 @@ pub enum Count {
     SpentOnThis(Spent),
     /// One of two amounts, depending on whether the first is at least that much.
     AtLeast(Amount, i32, Amount, Amount),
+    /// Whether it is one of your main phases.
+    OwnMain,
     Energy(Defined),
     /// Different card types in the graveyard.
     TypesInGraveyard(Defined),
@@ -507,6 +527,8 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
+    /// Of the card that is played, with the face that it has outside the stack.
+    PlayedManaValue,
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
     /// Whether a gift was promised.
@@ -670,7 +692,6 @@ pub enum OfCards {
 
 /// Something extra that can be paid while casting a spell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum Extra {
     Kicker,
     SecondKicker,
@@ -683,12 +704,17 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
-    /// Offered by other cards: these make it cost one mana of a color less.
-    LessWhite,
-    LessBlue,
-    LessBlack,
-    LessRed,
-    LessGreen,
+    /// The cost of another card, to pay one mana of this color less.
+    Reduce(Pip),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pip {
+    W,
+    U,
+    B,
+    R,
+    G,
 }
 
 impl Extra {
@@ -705,11 +731,27 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
-            Self::LessWhite => "ReduceW",
-            Self::LessBlue => "ReduceU",
-            Self::LessBlack => "ReduceB",
-            Self::LessRed => "ReduceR",
-            Self::LessGreen => "ReduceG",
+            Self::Reduce(Pip::W) => "ReduceW",
+            Self::Reduce(Pip::U) => "ReduceU",
+            Self::Reduce(Pip::B) => "ReduceB",
+            Self::Reduce(Pip::R) => "ReduceR",
+            Self::Reduce(Pip::G) => "ReduceG",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Kicker => 0,
+            Self::SecondKicker => 1,
+            Self::Multikicker => 2,
+            Self::Bargain => 3,
+            Self::Generic => 4,
+            Self::Replicate => 5,
+            Self::Squad => 6,
+            Self::Offspring => 7,
+            Self::Conspire => 8,
+            Self::Casualty => 9,
+            Self::Reduce(pip) => 10 + pip as usize,
         }
     }
 
@@ -721,15 +763,15 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 17]);
+pub struct Extras([u8; 15]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
-        i32::from(self.0[e as usize])
+        i32::from(self.0[e.index()])
     }
 
     pub fn with(mut self, e: Extra, n: i32) -> Self {
-        self.0[e as usize] = u8::try_from(n).unwrap_or(u8::MAX);
+        self.0[e.index()] = u8::try_from(n).unwrap_or(u8::MAX);
         self
     }
 
@@ -811,8 +853,8 @@ pub enum Defined {
     /// What gives the source this ability, such as an Equipment, or else the source itself.
     Giver,
     TriggerCard,
-    /// The same, even if it has entered the battlefield since then. In Java it is still the same object.
-    TriggerNewCard,
+    /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
+    NewTriggerCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1084,6 +1126,71 @@ pub enum SaProp {
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
 
+/// Kinds of mana that can be spent as though they were others. Java: `ManaConversionMatrix`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpendAs {
+    /// What each kind counts as, itself included.
+    also: [u8; 6],
+    /// The only thing that it can count as.
+    only: [u8; 6],
+}
+
+impl Default for SpendAs {
+    fn default() -> Self {
+        Self { also: std::array::from_fn(|kind| 1 << kind), only: [63; 6] }
+    }
+}
+
+impl SpendAs {
+    /// Java: `AbilityUtils.applyManaColorConversion`.
+    pub fn read(text: &str) -> Option<Self> {
+        let mut out = Self::default();
+        for pair in text.split(' ') {
+            let (from, to, more) = match pair.split_once("->") {
+                Some((from, to)) => (from, to, true),
+                None => pair.split_once("<-").map(|(from, to)| (from, to, false))?,
+            };
+            let (from, to) = (mana_named(from)?, mana_named(to)?);
+            for kind in (0..6).filter(|kind| from & (1 << kind) != 0) {
+                if more {
+                    out.also[kind] |= to;
+                } else {
+                    out.only[kind] &= to;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Both at once. Java: `applyCardMatrix`.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            also: std::array::from_fn(|kind| self.also[kind] | other.also[kind]),
+            only: std::array::from_fn(|kind| self.only[kind] & other.only[kind]),
+        }
+    }
+
+    /// The kinds that can pay for a symbol that asks for one of these.
+    pub fn paying(&self, wanted: u8) -> u8 {
+        (0..6).filter(|kind| self.also[*kind] & self.only[*kind] & wanted != 0).fold(0, |set, kind| set | 1 << kind)
+    }
+}
+
+/// Java: `ManaAtom.fromConversion`.
+fn mana_named(text: &str) -> Option<u8> {
+    Some(match text {
+        "AnyColor" => ANY_COLOR,
+        "AnyType" => ANY_COLOR | COLORLESS_MANA,
+        "White" => 1,
+        "Blue" => 2,
+        "Black" => 4,
+        "Red" => 8,
+        "Green" => 16,
+        "C" | "Colorless" => COLORLESS_MANA,
+        _ => (ANY_COLOR | COLORLESS_MANA) ^ mana_named(text.strip_prefix("non")?)?,
+    })
+}
+
 /// As the least number of modes of a [`Op::Charm`]: every mode that is possible.
 pub const ALL_MODES: i32 = i32::MAX;
 
@@ -1209,8 +1316,14 @@ pub struct Cost {
     pub x: Option<Amount>,
     /// The smallest X that may be chosen.
     pub x_min: i32,
+    /// X is chosen although neither the mana nor an amount has one.
+    pub announces: bool,
     /// How much of the generic mana can be paid by tapping artifacts and creatures instead.
     pub waterbend: Option<Amount>,
+    /// What mana can be spent for it as though it were other mana.
+    pub spend_as: Option<SpendAs>,
+    /// The mana cost of the card too, which can be a different one for every card that gets this.
+    pub own_mana: bool,
     /// What the spell or ability itself takes off: generic mana, or this mana that many times.
     pub less: Vec<(Amount, Option<ManaCost>)>,
     /// What the spell or ability itself adds.
@@ -1226,18 +1339,6 @@ pub struct Cost {
     pub x_kind: Option<ManaSymbol>,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
-    /// X is announced, and only other parts of the cost depend on it.
-    pub announced: bool,
-    /// Something has to be sacrificed that makes it cost less.
-    pub offer: Option<Offer>,
-}
-
-/// Java: `CostAdjustment.adjustCostByOffering` and `adjustCostByEmerge`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Offer {
-    pub what: Filter,
-    /// Takes off the mana cost of what is sacrificed, and not just its mana value as generic mana.
-    pub mana: bool,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1301,6 +1402,9 @@ pub enum Pay {
     Sacrifice(What),
     /// Everything that matches.
     SacrificeAll(Filter),
+    /// Sacrifice or tap this one, which was chosen before anything was paid.
+    SacrificeThis(CardId),
+    TapThis(CardId),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1345,8 +1449,13 @@ impl Pay {
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
             // beheld and then exiled
             Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
-            Self::Unattach(_) => 5,
-            Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) | Self::Forage | Self::Exert(_) => 5,
+            Self::TapOthers { .. }
+            | Self::TapThis(_)
+            | Self::Unattach(_)
+            | Self::GainLife(..)
+            | Self::Reveal(..)
+            | Self::Forage
+            | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
@@ -1354,6 +1463,7 @@ impl Pay {
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
             | Self::SacrificeAll(_)
+            | Self::SacrificeThis(_)
             | Self::Exile { .. }
             | Self::ExiledToGraveyard(_)
             | Self::Evidence => 15,
@@ -1413,9 +1523,9 @@ impl Cost {
     /// Whether a player has to choose X for this.
     pub fn asks_x(&self) -> bool {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
-        self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
+        self.announces
+            || self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
             || self.times_x.is_some()
-            || self.announced
             || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
@@ -1425,7 +1535,6 @@ impl Cost {
             && self.mana.symbols.is_empty()
             && self.times_x.is_none()
             && self.mana_of.is_none()
-            && self.offer.is_none()
     }
 
     /// Both costs together (Java: `Cost.add`). Only parts with a fixed amount can be merged into one.
@@ -1433,6 +1542,12 @@ impl Cost {
         self.mana.generic += other.mana.generic;
         self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
         self.x_min = self.x_min.max(other.x_min);
+        self.announces |= other.announces;
+        self.own_mana |= other.own_mana;
+        self.spend_as = match (self.spend_as, other.spend_as) {
+            (Some(a), Some(b)) => Some(a.and(b)),
+            (a, b) => a.or(b),
+        };
         if other.waterbend.is_some() {
             self.waterbend.clone_from(&other.waterbend);
         }
@@ -1444,10 +1559,8 @@ impl Cost {
         self.mandatory |= other.mandatory;
         self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
         self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
-        self.announced |= other.announced;
         self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
         self.x_kind = self.x_kind.or(other.x_kind);
-        self.offer = self.offer.take().or_else(|| other.offer.clone());
         for part in &other.parts {
             let merges = match part.pay {
                 Pay::PutCounters(..) => true,
@@ -1596,6 +1709,12 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    Plotted {
+        card: Filter,
+    },
+    Mutated {
+        card: Filter,
+    },
     /// A door of a Room opens, a particular one if `door` is set.
     Unlocked {
         card: Option<Filter>,
@@ -1707,11 +1826,25 @@ pub struct Trigger {
     pub once: bool,
     /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
     pub immediate: bool,
+    /// For a trigger of a mutated permanent: the one of the card on top whose effect has the same name.
+    ///
+    /// Java: `CardState.copyFrom` looks effects up by that name, and only finds those of the card on top. So
+    /// whatever uses a copy, such as last known information, gets the wrong one: if Cubwarden is on top of
+    /// Museum Nightwatch, the trigger that says that it makes a Detective makes two Cats.
+    pub mixed_up: Option<Arc<Trigger>>,
     /// Whether an Aura that has it is looked for in the graveyard. Java goes by the words of the script.
     pub finds_aura: bool,
 }
 
 impl Trigger {
+    /// What Java has of this in a copy of the card. See [`Trigger::mixed_up`].
+    pub(crate) fn in_copies(this: &Arc<Self>) -> Arc<Self> {
+        let Some(top) = &this.mixed_up else { return Arc::clone(this) };
+        let (effect, cost) = (Arc::clone(&top.effect), top.cost.clone());
+        let optional = this.optional.clone().or_else(|| cost.as_ref().map(|_| Defined::You));
+        Arc::new(Self { effect, cost, optional, mixed_up: None, ..Self::clone(this) })
+    }
+
     /// An ability of a permanent that triggers every time.
     pub fn new(event: Event, effect: Arc<Effect>, text: impl Into<String>) -> Self {
         Self {
@@ -1731,6 +1864,7 @@ impl Trigger {
             text: text.into(),
             once: false,
             immediate: false,
+            mixed_up: None,
             finds_aura: false,
         }
     }
@@ -1756,11 +1890,11 @@ pub enum Static {
     /// Something that is forbidden, allowed or required.
     Law(Law),
     MayPlay(Box<MayPlay>),
-    /// Shows hidden cards to its controller, or to everyone.
+    /// Shows hidden cards.
     Look {
         affected: Filter,
         zones: Vec<Zone>,
-        everyone: bool,
+        to: Viewer,
         conditions: Vec<Condition>,
     },
     Continuous {
@@ -1813,10 +1947,10 @@ pub struct PriceChange {
     pub card: Option<Filter>,
     pub sa: Vec<SaFilter>,
     pub activator: Option<Filter>,
-    /// Only for the first such spell that a player casts each turn.
-    pub first: bool,
     /// Only spells, or only activated abilities.
     pub base: SaBase,
+    /// Only the first such spell that a player casts each turn.
+    pub first: bool,
     /// Where the card has to be. A spell is judged by where it is cast from.
     pub from: Option<Vec<Zone>>,
     /// Something it has to target, or must not target if this is false.
@@ -1870,6 +2004,26 @@ pub struct PaysWith {
     pub assist: bool,
 }
 
+impl PaysWith {
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            convoke: self.convoke || other.convoke,
+            improvise: self.improvise || other.improvise,
+            delve: self.delve || other.delve,
+            assist: self.assist || other.assist,
+        }
+    }
+
+    pub(crate) fn without(self, lost: Self) -> Self {
+        Self {
+            convoke: self.convoke && !lost.convoke,
+            improvise: self.improvise && !lost.improvise,
+            delve: self.delve && !lost.delve,
+            assist: self.assist && !lost.assist,
+        }
+    }
+}
+
 /// Which face of a card counts. Java: `CardStateName`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Face {
@@ -1879,6 +2033,8 @@ pub enum Face {
     /// The back of a double-faced card.
     Backside,
     Flipped,
+    /// What two cards become together.
+    Meld,
     LeftSplit,
     RightSplit,
     /// The other spell on the card: an Adventure or Omen.
@@ -1886,12 +2042,20 @@ pub enum Face {
     PreparedSpell,
     /// A 2/2 creature without anything else.
     FaceDown,
+    /// The same with ward {2}.
+    Cloaked,
     /// A Room with both doors locked.
     EmptyRoom,
     /// The front as an Aura. Java has no such state, but changes the types of the card.
     Bestowed,
     /// The front with other numbers and colours.
     Prototype,
+}
+
+impl Face {
+    pub fn is_down(self) -> bool {
+        matches!(self, Self::FaceDown | Self::Cloaked)
+    }
 }
 
 /// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
@@ -1903,27 +2067,37 @@ pub enum Alt {
     FaceDown,
     /// A static ability of the card itself offers another cost.
     AltCost,
+    /// Not an alternative cost in Java, but a second spell with a cost of its own.
+    Cleave,
+    Awaken,
+    BeamMeUp,
     Bestow,
     Blitz,
     Buyback,
     Dash,
     Disturb,
+    Emerge,
     Entwine,
     Escape,
     Evoke,
     Flashback,
     Foretold,
+    Freerunning,
+    Harmonize,
+    Impending,
     JumpStart,
     Madness,
     Mayhem,
     MTMtE,
+    Mutate,
     /// As if it had flash, for more.
     MayFlash,
+    /// Java: an `OptionalCost`.
     Offering,
-    Emerge,
     Overload,
     Plotted,
     Prototype,
+    Prowl,
     Retrace,
     Sneak,
     Spectacle,
@@ -1957,6 +2131,15 @@ pub enum Pays {
     WithExtras,
     /// On top of everything else. Java: an `OptionalCost`.
     Adds,
+    /// On top of everything else too, but as an alternative cost, which excludes others.
+    Same,
+}
+
+impl Pays {
+    /// Whether the mana cost and everything else has to be paid too.
+    pub(crate) fn is_more(self) -> bool {
+        matches!(self, Self::Adds | Self::Same)
+    }
 }
 
 /// A way to cast a card that its rules list.
@@ -1970,6 +2153,8 @@ pub struct AltCast {
     pub face: Option<Face>,
     /// What it does instead when cast like this.
     pub instead: Option<Arc<Effect>>,
+    /// One of these has to be sacrificed, or can be tapped, to pay less.
+    pub with_help: Option<Filter>,
     pub conditions: Vec<Condition>,
 }
 
@@ -2004,8 +2189,11 @@ pub struct MayPlay {
     pub affected: Filter,
     /// Where those cards have to be.
     pub zones: Vec<Zone>,
-    /// Where the card with this ability has to be.
-    pub active: Zone,
+    pub who: Permitted,
+    /// Where the card with this ability has to be. `None` if that does not matter.
+    pub active: Option<Zone>,
+    /// Only when a sorcery could not be cast.
+    pub untimely: bool,
     /// Whether it allows more than playing for another cost from where it is possible anyway.
     pub elsewhere: bool,
     pub conditions: Vec<Condition>,
@@ -2016,15 +2204,34 @@ pub struct MayPlay {
     /// Paid in addition.
     pub raise: Option<Cost>,
     pub flash: bool,
+    /// What mana can be spent as though it were other mana.
+    pub spend_as: Option<SpendAs>,
     /// What the spell has to be.
     pub spell: Option<Filter>,
     pub exile: bool,
-    /// Whether it also shows those cards, and if so whether to everyone.
-    pub look: Option<bool>,
+    /// Who may look at those cards as well.
+    pub look: Option<Viewer>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
-    /// What the mana spent on it can be spent as.
-    pub spent_as: Option<SpentAs>,
+}
+
+/// Who gets to see hidden cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    You,
+    Everyone,
+    /// Whoever controls the permanent that made the effect.
+    ControllerOfSource,
+}
+
+/// Who may play cards because of a [`MayPlay`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permitted {
+    You,
+    Anyone,
+    Owner,
+    /// Whoever has the turn.
+    Active,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -2046,6 +2253,8 @@ pub enum Enters {
     Riot,
     /// It becomes day if it is neither day nor night.
     Day,
+    /// So many counters for each card in hand with one of its creature types that is revealed.
+    Amplify(i32),
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.
@@ -2087,16 +2296,21 @@ pub struct CardRules {
     pub foretell: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
-    pub miracle: Option<Cost>,
+    /// One for each time it has miracle.
+    pub miracle: Vec<Cost>,
     pub rebound: bool,
+    /// Abilities of the spell itself that trigger when it is cast.
+    pub when_cast: Vec<Arc<Trigger>>,
     /// How many times it has cascade.
     pub cascade: u32,
     /// What it costs to make a token of it from the graveyard.
     pub mummy: Option<(Cost, Mummy)>,
     /// The mana cost, power and toughness of its smaller version.
     pub prototype: Option<(ManaCost, i32, i32)>,
-    /// Time counters and cost.
+    /// Time counters and cost, if it can be suspended from hand.
     pub suspend: Option<(Amount, Cost)>,
+    /// Whether it has suspend, wherever that comes from.
+    pub has_suspend: bool,
     /// Exiled instead of going to a graveyard.
     pub exiled_instead: bool,
     pub daybound: bool,
@@ -2132,8 +2346,8 @@ pub struct CardRules {
 impl CardRules {
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
-        if face == Face::FaceDown {
-            return Some(&crate::faces::FACE_DOWN);
+        if face.is_down() {
+            return Some(if face == Face::Cloaked { &crate::faces::CLOAKED } else { &crate::faces::FACE_DOWN });
         }
         if face == Face::EmptyRoom {
             return Some(&crate::faces::EMPTY_ROOM);
@@ -2188,6 +2402,8 @@ impl Event {
             },
             Self::Transformed { .. } => "Transformed",
             Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Plotted { .. } => "BecomesPlotted",
+            Self::Mutated { .. } => "Mutates",
             Self::Unlocked { .. } => "UnlockDoor",
             Self::FullyUnlocked { .. } => "FullyUnlock",
             Self::Used { how: Use::Exploit, .. } => "Exploited",

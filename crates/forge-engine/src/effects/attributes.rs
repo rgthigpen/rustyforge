@@ -1,15 +1,17 @@
-//! What permanents become: prepared, saddled, suspected, ... Java: `AlterAttributeEffect`.
+//! What permanents become: prepared, saddled, suspected, ..., and cards in exile: plotted. Java:
+//! `AlterAttributeEffect`.
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
 use forge_cards::ability::Ability;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::crew::Attribute;
 use crate::decide::Question;
+use crate::layers::{AbilityChange, Casting, Gained, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Face, Op, Zone};
+use crate::rules::{Alt, Defined, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -26,6 +28,9 @@ struct Alter {
 pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::AlterAttribute {
         return Ok(None);
+    }
+    if r.get("Attributes") == Some("Plotted") && r.get("Activate").is_none() {
+        return Ok(Some(Op::Act(Arc::new(Plot(aim.who("Self")?)))));
     }
     let attribute = match r.need("Attributes")? {
         "Prepared" => Attribute::Prepared,
@@ -54,6 +59,29 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 pub(crate) fn is_enters_prepared(a: &Ability) -> bool {
     let params = a.params.iter().filter(|(k, _)| !k.contains("Desc"));
     a.api == ApiType::AlterAttribute && params.eq([("DB", "AlterAttribute"), ("Attributes", "Prepared")])
+}
+
+#[derive(Debug)]
+struct Plot(Defined);
+
+impl Act for Plot {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            if !g.is_current(o) {
+                continue;
+            }
+            g.make_plotted(o.id);
+            // a card without plot can be cast like this as well
+            let rules = &g.card(o.id).rules;
+            if !rules.is(CoreType::Land) && !rules.ways.iter().any(|way| way.alt == Alt::Plotted) {
+                let casting = Casting { ways: vec![Arc::new(crate::ways::plotted())], ..Casting::default() };
+                let gain = Gained { casting, ..Gained::default() };
+                let change = AbilityChange { gain, ..AbilityChange::default() };
+                g.alter(vec![o], vec![What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Act for Alter {

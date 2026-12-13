@@ -38,9 +38,10 @@ enum Use {
 
 fn use_of(pay: &Pay) -> Option<Use> {
     match pay {
-        Pay::TapOthers { .. } => Some(Use::Tapped),
+        Pay::TapOthers { .. } | Pay::TapThis(_) => Some(Use::Tapped),
         Pay::Sacrifice(_)
         | Pay::SacrificeAll(_)
+        | Pay::SacrificeThis(_)
         | Pay::Return(_)
         | Pay::Exile { .. }
         | Pay::ToLibrary { .. }
@@ -71,9 +72,6 @@ impl Game {
     // --- whether it can be paid ---
 
     pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
-        if cost.offer.is_some() && bill.ctx.offered.is_none() {
-            return !self.sacrifice_offers(cost, bill).is_empty();
-        }
         let cost = self.raised(cost, bill);
         let steps = bill.steps.unwrap_or_default();
         if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
@@ -236,6 +234,8 @@ impl Game {
                 let on = |id: &CardId| self.card(*id).attached_to.is_some() && self.card(*id).zone == Zone::Battlefield;
                 what.filter(on).into_iter().collect()
             }
+            Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
+            Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
             Pay::Sacrifice(What::Cards(f))
             | Pay::SacrificeAll(f)
@@ -325,7 +325,7 @@ impl Game {
     }
 
     fn plan_mana(&self, cost: &Cost, owed: &Owed, bill: &Bill<'_>, all: bool) -> Option<Plan> {
-        let mut avoid: Vec<_> = bill.ctx.offered.iter().map(|id| (*id, true)).collect();
+        let mut avoid = Vec::new();
         if cost.uses_up_source() || cost.has(&Pay::Tap) {
             avoid.push((bill.source(), true));
         }
@@ -400,10 +400,6 @@ impl Game {
         bill: &Bill<'_>,
         spend: Option<&Spend>,
     ) -> Result<Option<Receipt>, Stop> {
-        let offers = self.sacrifice_offers(cost, bill);
-        if !offers.is_empty() || cost.offer.is_some() && bill.ctx.offered.is_none() {
-            return self.pay_with_offer(io, cost, bill, offers);
-        }
         let cost = self.raised(cost, bill).into_owned();
         if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(&cost, bill) {
             return Ok(None);
@@ -420,10 +416,6 @@ impl Game {
         if !self.pay_mana(io, &cost, bill, spend, &mut receipt)? {
             return Ok(None);
         }
-        if let Some(id) = bill.ctx.offered.filter(|_| cost.offer.is_some()) {
-            receipt.cards.push((Paid::Sacrificed, self.snap(id)));
-            self.sacrifice(io, &[id])?;
-        }
         for part in rest {
             self.between_parts(bill);
             if !self.pay_part(io, part, bill, &mut receipt)? {
@@ -432,33 +424,6 @@ impl Game {
             self.part_is_paid(bill);
         }
         Ok(Some(receipt))
-    }
-
-    /// What can be sacrificed so that it costs less, if that still has to be decided.
-    fn sacrifice_offers(&self, cost: &Cost, bill: &Bill<'_>) -> Vec<CardId> {
-        let Some(offer) = cost.offer.as_ref().filter(|_| bill.ctx.offered.is_none()) else { return Vec::new() };
-        let what = Part { pay: Pay::Sacrifice(What::Cards(offer.what.clone())), amount: Amount::Fixed(1) };
-        let mut cards = self.payable_with(&what, bill);
-        cards.retain(|id| {
-            let ctx = Ctx { offered: Some(*id), ..bill.ctx.clone() };
-            self.can_pay(cost, &bill.with(&ctx))
-        });
-        cards
-    }
-
-    /// Java: `CostAdjustment.adjustCostByOffering` and `adjustCostByEmerge`.
-    fn pay_with_offer(
-        &mut self,
-        io: Io<'_, '_>,
-        cost: &Cost,
-        bill: &Bill<'_>,
-        offers: Vec<CardId>,
-    ) -> Result<Option<Receipt>, Stop> {
-        let choices = offers.into_iter().map(Choice::Card).collect();
-        let picked = self.ask_cards(io, bill.payer, Question::Sacrifice, Some(bill.source()), choices, 1, 1)?;
-        let Some(id) = picked.first().copied() else { return Ok(None) };
-        let ctx = Ctx { offered: Some(id), ..bill.ctx.clone() };
-        self.pay(io, cost, &bill.with(&ctx), None)
     }
 
     /// What one part of a cost moves has moved together. Java: `CostPartWithList.handleChangeZoneTrigger`.
@@ -719,7 +684,14 @@ impl Game {
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
             }
-            Pay::SacrificeAll(_) => {
+            Pay::TapThis(_) => {
+                let cards = self.payable_with(part, bill);
+                note(self, Paid::Tapped, &cards);
+                for id in &cards {
+                    self.tap(*id);
+                }
+            }
+            Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
@@ -1018,7 +990,7 @@ impl Game {
         let picked = self.ask(io, bill.payer, Question::Assist, source, choices, 0, 1)?;
         let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(true) };
         let theirs = Bill { payer: helper, of: Of::Effect, ..*bill };
-        let only = |generic| Owed { generic, symbols: Vec::new(), as_kinds: None };
+        let only = |generic| Owed { generic, ..Owed::default() };
         let can = |n: &i32| self.plan(&Cost::default(), &only(*n), &theirs, &[]).is_some();
         let choices = std::iter::once(0).chain((1..=owed.generic).take_while(can)).map(Choice::Number).collect();
         let n = self.ask(io, helper, Question::Help, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);

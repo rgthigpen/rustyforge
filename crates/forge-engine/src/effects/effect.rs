@@ -149,7 +149,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
 fn in_command_zone(mut s: Static) -> Lowered<Static> {
     match &mut s {
         Static::Law(law) => law.zones = Some(vec![Zone::Command]),
-        Static::MayPlay(m) => m.active = Zone::Command,
+        Static::MayPlay(m) => m.active = Some(Zone::Command),
         Static::Price(p) => p.zones = vec![Zone::Command],
         // read with that zone already
         Static::Continuous { zones, .. } if zones[..] == [Zone::Command] => {}

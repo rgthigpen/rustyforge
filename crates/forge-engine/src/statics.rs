@@ -4,16 +4,16 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
+use forge_cards::mana::ManaCost;
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    ANY_COLOR, Activated, Amount, COLORLESS_MANA, CardRules, Condition, Cost, CounterKind, Defined, Extra, Face,
-    Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
+    Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs, Static,
+    Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
-use forge_cards::mana::Colors;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Law {
@@ -74,10 +74,13 @@ pub enum Rule {
     CantPlayLand {
         card: Option<Filter>,
         who: Option<Filter>,
+        from: Option<Vec<Zone>>,
     },
     CastWithFlash {
         card: Option<Filter>,
         who: Option<Filter>,
+        /// Activated abilities instead of spells.
+        abilities: Vec<SaFilter>,
     },
     CantActivate {
         card: Option<Filter>,
@@ -141,27 +144,6 @@ pub enum Rule {
     NoLegendRule(Option<Filter>),
     CantLoseLife(Option<Filter>),
     CantPayLife(Option<Filter>),
-    /// Mana can or must be spent as though it were other mana.
-    SpentAs {
-        who: Option<Filter>,
-        card: Option<Filter>,
-        /// For one of these, unless there are none.
-        abilities: Vec<SaFilter>,
-        how: Vec<SpentAs>,
-    },
-    /// These spells can also be cast for this in addition, which makes them cost less.
-    OffersExtra {
-        card: Option<Filter>,
-        spells: Vec<SaFilter>,
-        who: Option<Filter>,
-        extra: Extra,
-        cost: Box<Cost>,
-    },
-    /// This spell can only be paid for with mana from sources like this, or unlike this.
-    ManaFrom {
-        source: Filter,
-        unlike: bool,
-    },
     CantRegenerate(Option<Filter>),
     CantCrew(Option<Filter>),
     CantBeSuspected(Option<Filter>),
@@ -171,44 +153,32 @@ pub enum Rule {
         abilities: Vec<SaFilter>,
         value: TapPower,
     },
+    /// Something that can be paid in addition while casting one of these.
+    OffersExtra {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        extra: Extra,
+        cost: Box<Cost>,
+    },
+    /// Only mana from such cards can be spent to cast the card itself, or only from others.
+    ManaFrom {
+        source: Filter,
+        others: bool,
+        /// Only if it is cast for its other cost.
+        other_cost: bool,
+    },
+    /// Mana can be spent as though it were other mana.
+    SpendAs {
+        player: Option<Filter>,
+        card: Option<Filter>,
+        abilities: Vec<SaFilter>,
+        how: SpendAs,
+    },
     CantPreventDamage {
         source: Option<Filter>,
         to: Option<Filter>,
         combat: Option<bool>,
     },
-}
-
-/// Mana of the kinds `from` can also be spent as the kinds `to`, or only as those.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpentAs {
-    pub from: u8,
-    pub to: u8,
-    pub only: bool,
-}
-
-impl SpentAs {
-    /// `AnyType->AnyColor`, `nonWhite<-C`, ... Java: `AbilityUtils.applyManaColorConversion`.
-    pub(crate) fn parse(text: &str) -> Option<Vec<Self>> {
-        const ANY: u8 = ANY_COLOR | COLORLESS_MANA;
-        let kinds = |text: &str| match text {
-            "AnyColor" => Some(ANY_COLOR),
-            "AnyType" => Some(ANY),
-            _ => {
-                let (not, name) = text.strip_prefix("non").map_or((false, text), |t| (true, t));
-                let word = Colors::from_name(name).filter(|c| c.count() == 1).map(|c| c.0);
-                let set = word.or_else(|| crate::lower::mana_kinds(name))?;
-                Some(if not { set ^ ANY } else { set })
-            }
-        };
-        let one = |pair: &str| {
-            let (from, to, only) = match pair.split_once("->") {
-                Some((from, to)) => (from, to, false),
-                None => pair.split_once("<-").map(|(from, to)| (from, to, true))?,
-            };
-            Some(Self { from: kinds(from)?, to: kinds(to)?, only })
-        };
-        text.split(' ').map(one).collect()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -366,13 +336,19 @@ impl Lower<'_> {
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
-                    if r.get("ValidSA").is_some_and(|v| v != "Spell") {
-                        return Err("param CastWithFlash ValidSA".to_owned());
-                    }
-                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")? }]
+                    let abilities = match r.get("ValidSA") {
+                        None | Some("Spell") => Vec::new(),
+                        Some(f) if f.starts_with("Activated.") => vec![self.sa_filter(f)?],
+                        Some(_) => return Err("param CastWithFlash ValidSA".to_owned()),
+                    };
+                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")?, abilities }]
                 }
                 M::CantPlayLand => {
-                    vec![Rule::CantPlayLand { card: filter("ValidCard")?, who: filter("Player")? }]
+                    vec![Rule::CantPlayLand {
+                        card: filter("ValidCard")?,
+                        who: filter("Player")?,
+                        from: zones("Origin")?,
+                    }]
                 }
                 M::CantBeActivated => vec![Rule::CantActivate {
                     card: filter("ValidCard")?,
@@ -412,41 +388,6 @@ impl Lower<'_> {
                     Rule::CantLoseLife(filter("ValidPlayer")?),
                     Rule::CantPayLife(filter("ValidPlayer")?),
                 ],
-                M::ManaConvert => vec![Rule::SpentAs {
-                    who: filter("ValidPlayer")?,
-                    card: filter("ValidCard")?,
-                    abilities: match r.get("ValidSA") {
-                        None => Vec::new(),
-                        Some(list) => list.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?,
-                    },
-                    how: {
-                        let text = r.need("ManaConversion")?;
-                        SpentAs::parse(text).ok_or_else(|| r.bad("ManaConversion", text))?
-                    },
-                }],
-                // a card's own extra cost is read with its other costs
-                M::OptionalCost if r.get("ReduceColor").is_some() => vec![Rule::OffersExtra {
-                    card: filter("ValidCard")?,
-                    spells: r
-                        .get("ValidSA")
-                        .map_or(Ok(Vec::new()), |v| v.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>())?,
-                    who: filter("Activator")?,
-                    extra: {
-                        let color = r.need("ReduceColor")?;
-                        let known = crate::cost::LESS_COLOR.iter().find(|(_, c)| *c == color);
-                        known.ok_or_else(|| r.bad("ReduceColor", color))?.0
-                    },
-                    cost: Box::new(self.extra(r.need("Cost")?)?),
-                }],
-                M::ManaRestriction => {
-                    if r.get("EffectZone") != Some("All") {
-                        return Err("param ManaRestriction EffectZone".to_owned());
-                    }
-                    vec![Rule::ManaFrom {
-                        source: self.filter(r.need("ValidSource")?)?,
-                        unlike: r.flag("InvertValidSource")?,
-                    }]
-                }
                 M::CantCrew => vec![Rule::CantCrew(filter("ValidCard")?)],
                 M::CantBeSuspected => vec![Rule::CantBeSuspected(filter("ValidCard")?)],
                 M::TapPowerValue => vec![Rule::TapPower {
@@ -455,6 +396,45 @@ impl Lower<'_> {
                     value: match r.need("Value")? {
                         "Toughness" => TapPower::Toughness,
                         n => TapPower::More(self.amount(n)?),
+                    },
+                }],
+                M::OptionalCost => {
+                    let extra = match r.get("ReduceColor") {
+                        Some("W") => Extra::Reduce(Pip::W),
+                        Some("U") => Extra::Reduce(Pip::U),
+                        Some("B") => Extra::Reduce(Pip::B),
+                        Some("R") => Extra::Reduce(Pip::R),
+                        Some("G") => Extra::Reduce(Pip::G),
+                        _ => return Err("static OptionalCost for other cards".to_owned()),
+                    };
+                    if r.get("ValidSA") != Some("Spell") {
+                        return Err("static OptionalCost for other cards".to_owned());
+                    }
+                    let mut cost = self.extra(r.need("Cost")?)?;
+                    let pip = ManaCost::parse(r.need("ReduceColor")?).map_err(|e| r.bad("ReduceColor", &e))?;
+                    cost.less.push((Amount::Fixed(1), Some(pip)));
+                    vec![Rule::OffersExtra {
+                        card: filter("ValidCard")?,
+                        player: filter("Activator")?,
+                        extra,
+                        cost: Box::new(cost),
+                    }]
+                }
+                M::ManaRestriction => vec![Rule::ManaFrom {
+                    source: self.filter(r.need("ValidSource")?)?,
+                    others: r.flag("InvertValidSource")?,
+                    other_cost: false,
+                }],
+                M::ManaConvert => vec![Rule::SpendAs {
+                    player: filter("ValidPlayer")?,
+                    card: filter("ValidCard")?,
+                    abilities: match r.get("ValidSA") {
+                        None => Vec::new(),
+                        Some(list) => list.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?,
+                    },
+                    how: {
+                        let how = r.need("ManaConversion")?;
+                        SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how))?
                     },
                 }],
                 M::CantRegenerate => vec![Rule::CantRegenerate(filter("ValidCard")?)],
@@ -485,7 +465,7 @@ impl Law {
 impl Game {
     /// Whether any card has a rule of this kind. Most games have few, so this is asked before anything
     /// that takes longer.
-    fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
+    pub(crate) fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
         self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
     }
 
@@ -826,7 +806,27 @@ impl Game {
             return false;
         }
         self.any_law(Some(card.obj.id), |rule, ctx| match rule {
-            Rule::CastWithFlash { card: c, who } => self.fits(c, card, ctx) && self.fits_player(who, p, ctx),
+            Rule::CastWithFlash { card: c, who, abilities } => {
+                abilities.is_empty() && self.fits(c, card, ctx) && self.fits_player(who, p, ctx)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether this ability can be used whenever an instant could be cast.
+    pub(crate) fn used_as_instant(&self, p: PlayerId, id: CardId, a: &Activated) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CastWithFlash { abilities, .. } if !abilities.is_empty())) {
+            return false;
+        }
+        let card = self.snap(id);
+        let own = Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) };
+        let bill = Bill { ctx: &own, payer: p, of: Of::Ability(a), steps: None };
+        self.any_law(Some(id), |rule, ctx| match rule {
+            Rule::CastWithFlash { card: c, who, abilities } => {
+                abilities.iter().any(|f| self.sa_matches(f, &bill, ctx))
+                    && self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+            }
             _ => false,
         })
     }
@@ -888,82 +888,12 @@ impl Game {
         }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPlayLand { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
+            Rule::CantPlayLand { card: c, who, from } => {
+                self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+                    && from.as_ref().is_none_or(|zones| zones.contains(&card.zone))
+            }
             _ => false,
-        })
-    }
-
-    /// What each kind of mana can be spent as to pay for this, if anything changes that.
-    pub(crate) fn mana_spent_as(&self, bill: &Bill<'_>) -> Option<[u8; 6]> {
-        let mut changes: Vec<SpentAs> = Vec::new();
-        if bill.is_spell()
-            && let Some(m) = self.may_play(self.card_of(bill).cast.and_then(|c| c.way.permit))
-        {
-            changes.extend(m.spent_as);
-        }
-        let known = |r: &Rule| matches!(r, Rule::SpentAs { .. });
-        if self.knows(known) {
-            let card = self.card_of(bill);
-            let effect = matches!(bill.of, Of::Effect | Of::Upkeep);
-            self.each_law(known, |rule, ctx| {
-                let Rule::SpentAs { who, card: f, abilities, how } = rule else { return };
-                let fits = abilities.is_empty() || !effect && abilities.iter().any(|f| self.sa_matches(f, bill, ctx));
-                if fits && self.fits_player(who, bill.payer, ctx) && self.fits(f, &card, ctx) {
-                    changes.extend(how);
-                }
-            });
-        }
-        if changes.is_empty() {
-            return None;
-        }
-        let uses = |k: usize| {
-            let about = changes.iter().filter(|c| c.from & (1 << k) != 0);
-            let (only, more): (Vec<&SpentAs>, Vec<&SpentAs>) = about.partition(|c| c.only);
-            more.iter().fold(1 << k, |set, c| set | c.to) & only.iter().fold(63, |set, c| set & c.to)
-        };
-        Some(std::array::from_fn(uses))
-    }
-
-    /// The rules of a spell that is about to be cast, with what other cards offer to pay in addition.
-    pub(crate) fn with_offers(&self, rules: Arc<CardRules>, spell: &Arc<Snap>, p: PlayerId) -> Arc<CardRules> {
-        let known = |r: &Rule| matches!(r, Rule::OffersExtra { .. });
-        if !self.knows(known) {
-            return rules;
-        }
-        let own = Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) };
-        let bill = Bill { ctx: &own, payer: p, of: Of::Spell, steps: None };
-        let mut more = Vec::new();
-        self.each_law(known, |rule, ctx| {
-            let Rule::OffersExtra { card, spells, who, extra, cost } = rule else { return };
-            if self.fits(card, spell, ctx)
-                && self.fits_player(who, p, ctx)
-                && (spells.is_empty() || spells.iter().any(|f| self.sa_matches(f, &bill, ctx)))
-                // several can offer the same, and then each can be paid
-                && !more.iter().any(|(e, c)| e == extra && *c != **cost)
-            {
-                more.push((*extra, (**cost).clone()));
-            }
-        });
-        if more.is_empty() {
-            return rules;
-        }
-        let mut rules = Arc::unwrap_or_clone(rules);
-        rules.optional.splice(0..0, more);
-        Arc::new(rules)
-    }
-
-    /// Whether mana from this source can be spent on this at all. Only the spell itself limits that.
-    pub(crate) fn takes_mana_from(&self, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
-        if !bill.is_spell() {
-            return true;
-        }
-        let spell = self.card_of(bill);
-        spell.rules.statics.iter().all(|s| match &**s {
-            Static::Law(Law { rule: Rule::ManaFrom { source: f, unlike }, conditions, .. }) => {
-                let ctx = self.ctx_of(Arc::clone(&spell));
-                !self.all_hold(conditions, &ctx) || self.matches(f, source, &ctx) != *unlike
-            }
-            _ => true,
         })
     }
 

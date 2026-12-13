@@ -7,12 +7,13 @@
 use std::sync::Arc;
 
 use forge_cards::Keyword;
+use forge_cards::ability::{AbilityKind, SVar};
 use forge_cards::compile::compile;
 use forge_cards::keyword::KeywordLine;
 use forge_cards::script::RawCard;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Activated, CardRules, Tag};
+use crate::rules::{Activated, CardRules, Effect, Tag};
 
 const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";
 const DIES: &str = "Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard";
@@ -108,6 +109,26 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "Mode$ AttackerBlockedByCreature | ValidCard$ Card.Self | ValidBlocker$ Creature.withoutFlanking \
              | TriggerZones$ Battlefield",
             "DB$ Pump | Defined$ TriggeredBlockerLKICopy | NumAtt$ -1 | NumDef$ -1",
+        ),
+        K::Prismatic => "S:Mode$ ManaConvert | EffectZone$ Stack | ValidPlayer$ You | ValidCard$ Card.Self \
+                         | ValidSA$ Spell | ManaConversion$ AnyType->AnyColor"
+            .to_owned(),
+        K::Hideaway => format!(
+            "T:{ENTERS} | Execute$ KwEffect\n\
+             SVar:KwEffect:DB$ Dig | Defined$ You | DigNum$ {n} | DestinationZone$ Exile | ExileFaceDown$ True \
+             | RememberChanged$ True | RestRandomOrder$ True | SubAbility$ KwLook\n\
+             SVar:KwLook:DB$ Effect | StaticAbilities$ KwStatic | ForgetOnMoved$ Exile | RememberObjects$ Remembered \
+             | Duration$ Permanent | SubAbility$ KwCleanup\n\
+             SVar:KwStatic:Mode$ Continuous | Affected$ Card.IsRemembered | MayLookAt$ EffectSourceController \
+             | EffectZone$ Command | AffectedZone$ Exile\n\
+             SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True"
+        ),
+        K::Impending => format!(
+            "K:etbCounter:TIME:{n}:PresentDefined$ Self | IsPresent$ Card.impended\n\
+             T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield \
+             | IsPresent$ Card.Self+impended+counters_GE1_TIME | Execute$ KwEffect\n\
+             S:Mode$ Continuous | Affected$ Card.Self+impended+counters_GE1_TIME | RemoveType$ Creature\n\
+             SVar:KwEffect:DB$ RemoveCounter | Defined$ Self | CounterType$ TIME | CounterNum$ 1"
         ),
         K::Ingest => trigger(
             HITS_PLAYER,
@@ -232,10 +253,49 @@ impl Lower<'_> {
             }
             rules.triggers.push(Arc::new(trigger));
         }
+        for s in &face.statics {
+            rules.statics.extend(l.static_ability(s).map_err(blamed)?.into_iter().map(Arc::new));
+        }
         for r in &face.replacements {
             rules.replacements.push(Arc::new(l.replacement(r).map_err(blamed)?));
         }
         Ok(true)
+    }
+
+    /// The effect in `KwEffect` of some script lines.
+    pub(crate) fn effect_of_lines(self, lines: &str) -> Lowered<Arc<Effect>> {
+        let (raw, _) = RawCard::parse(&format!("Name:Effect\n{lines}"));
+        let (card, _) = compile(&raw, self.types, |_| None);
+        let Some(mut face) = card.face(0).cloned() else { return Err("keyword without an effect".to_owned()) };
+        for (name, value) in self.face.svars.iter() {
+            if face.svars.get(name).is_none() {
+                face.svars.insert(name, value.clone());
+            }
+        }
+        face.name.clone_from(&self.face.name);
+        match face.svars.get("KwEffect") {
+            Some(SVar::Ability(a)) => self.with_face(&face).effect(a),
+            _ => Err("keyword without an effect".to_owned()),
+        }
+    }
+
+    /// What an instant or sorcery with paradigm does after everything else.
+    pub(crate) fn paradigm(self) -> Lowered<Arc<Effect>> {
+        self.effect_of_lines(&format!(
+            "SVar:KwEffect:DB$ ChangeZone | Defined$ Self | Origin$ Stack | Destination$ Exile | SubAbility$ KwAgain\n\
+             SVar:KwAgain:DB$ Effect | Triggers$ KwTrigger | Duration$ Permanent | Unique$ True | Name$ {}' Paradigm\n\
+             SVar:KwTrigger:Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | OptionalDecider$ You | Execute$ KwCopy \
+             | TriggerDescription$ Paradigm\n\
+             SVar:KwCopy:DB$ Play | Defined$ EffectSource | ValidSA$ Spell | ZoneRegardless$ True \
+             | WithoutManaCost$ True | Optional$ True | CopyCard$ True",
+            self.script().name
+        ))
+    }
+
+    /// What the card does as a spell, for keywords that come before it in the script.
+    pub(crate) fn own_spell(self) -> Option<Arc<Effect>> {
+        let spell = self.face.abilities.iter().find(|a| a.kind == AbilityKind::Spell)?;
+        self.effect(spell).ok()
     }
 }
 
@@ -254,7 +314,8 @@ mod tests {
             let (card, problems) = compile(&raw, &TypeLists::default(), |_| None);
             assert!(problems.is_empty(), "{k}: {problems:?}");
             let face = card.face(0).unwrap();
-            assert!(!face.triggers.is_empty() || !face.abilities.is_empty() || !face.replacements.is_empty(), "{k}");
+            let nothing = face.triggers.is_empty() && face.abilities.is_empty() && face.replacements.is_empty();
+            assert!(!nothing || !face.statics.is_empty(), "{k}");
         }
     }
 }
