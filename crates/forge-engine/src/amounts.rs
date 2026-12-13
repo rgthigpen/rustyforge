@@ -12,7 +12,7 @@ use crate::annals::{Past, PlayerPastStat};
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
 use crate::rules::{Amount, Cmp, CounterKind, Defined, Filter, Prop, Zone};
-use crate::state::{Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
 use crate::tallies::{Odd, Tally};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +26,10 @@ pub enum Measured {
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
     Party,
     StartingLife,
+    /// How often something like this dealt damage to something like that this turn.
+    DamageTimes(Filter, Filter),
+    /// Abilities like this that players activated this turn.
+    Activated(Box<crate::watched::SpellFilter>),
     /// Turns you have begun.
     Turns,
     /// Counters put on such cards this turn by such players.
@@ -50,6 +54,8 @@ pub enum Measured {
     MoreDevotion,
     /// Whether blocks were declared in this combat.
     BlocksDeclared,
+    /// How often this ability was activated this turn.
+    ActivationsOfThis,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +70,14 @@ pub enum Group {
         filter: Filter,
     },
     Cast(Filter),
+    /// Creatures that you attacked with this turn, as often as they did.
+    Attacked(Filter),
+    /// What the source has devoured.
+    Devoured(Filter),
+    /// Permanents that were there when the source was cast, or those that are there if there were none.
+    WhenCast(Filter),
+    /// What its controller had, or revealed for it, when the source was cast.
+    PresentWhenCast(Filter),
     /// Cards that left a zone this turn.
     Left(Zone, Filter),
 }
@@ -133,9 +147,13 @@ pub enum PlayerStat {
     Sacrificed(Option<Filter>),
     Attackers,
     OpponentsAttacked,
+    OpponentsAttackedInCombat,
     Is(Prop),
     Past(PlayerPastStat),
 }
+
+/// Java: `AbilityUtils.xCount`. Only looked for on cards whose script has it somewhere.
+pub(crate) const LAST_STATE: &str = "LastStateBattlefieldWithFallback ";
 
 impl Lower<'_> {
     /// `None` if this is not one of these amounts.
@@ -163,6 +181,19 @@ impl Lower<'_> {
                     };
                     return cards(Group::Entered { to: zone(to)?, from, filter: self.filter(&filter)? }, measure);
                 }
+                if let Some(filter) = what.strip_prefix("ThisTurnActivated_Activated.") {
+                    let filter = self.spell_filter(&format!("Activated.{filter}"))?;
+                    return Ok(Some(Measured::Activated(Box::new(filter))));
+                }
+                if let Some(filter) = what.strip_prefix("CreaturesAttackedThisTurn ") {
+                    return cards(Group::Attacked(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix("Devoured ") {
+                    return cards(Group::Devoured(self.filter(filter)?), measure);
+                }
+                if let Some(filter) = what.strip_prefix(LAST_STATE) {
+                    return cards(Group::WhenCast(self.filter(filter)?), measure);
+                }
                 if let Some(filter) = what.strip_prefix("ThisTurnCast_") {
                     return cards(Group::Cast(self.filter(filter)?), measure);
                 }
@@ -172,6 +203,14 @@ impl Lower<'_> {
                     if let Some(filter) = what.strip_prefix(word) {
                         return cards(Group::Left(from, self.filter(filter)?), measure);
                     }
+                }
+                if let Some(filter) = what.strip_prefix("ValidSelf ") {
+                    let itself = Defined::Where(Box::new(Defined::Source), self.filter(filter)?);
+                    return cards(Group::Of(itself), measure);
+                }
+                if let Some(rest) = what.strip_prefix("NumDamageThisTurn ") {
+                    let (from, to) = rest.split_once(' ').ok_or_else(missing)?;
+                    return Ok(Some(Measured::DamageTimes(self.filter(from)?, self.filter(to)?)));
                 }
                 if let Some(rest) = what.strip_prefix("Valid") {
                     let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
@@ -216,6 +255,8 @@ impl Lower<'_> {
                 }
             }
             "Targeted" => cards(Group::Of(Defined::TargetedCards), body),
+            // the spell may be gone already
+            "SpellTargeted" if body == "CardManaCostLKI" => cards(Group::Of(Defined::TargetedCards), "CardManaCost"),
             "ParentTargeted" => cards(of("ParentTarget")?, body),
             "Remembered" => cards(Group::Of(Defined::Remembered), body),
             "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),
@@ -381,6 +422,7 @@ impl Lower<'_> {
                 "CardsDiscardedThisTurn" => PlayerStat::Discarded,
                 "AttackersDeclared" => PlayerStat::Attackers,
                 "OpponentsAttackedThisTurn" => PlayerStat::OpponentsAttacked,
+                "OpponentsAttackedThisCombat" => PlayerStat::OpponentsAttackedInCombat,
                 _ => return None,
             })
         };
@@ -417,6 +459,22 @@ impl Game {
                 let cards = self.group_of(group, ctx, steps);
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
+            }
+            Measured::ActivationsOfThis => {
+                let Some(Root::Activated(this)) = &ctx.root else { return 0 };
+                let same = |s: &&Arc<crate::watched::Spell>| {
+                    s.source.obj == ctx.source.obj
+                        && matches!(&s.item.ctx.root, Some(Root::Activated(a)) if Arc::ptr_eq(a, this))
+                };
+                self.activated_this_turn.iter().filter(same).count() as i32
+            }
+            Measured::Activated(f) => {
+                self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
+            }
+            Measured::DamageTimes(from, to) => {
+                let by = |o: &crate::state::Obj| self.known(*o).is_some_and(|s| self.matches(from, &s, ctx));
+                let hits = self.damage_this_turn.iter();
+                hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx)).count() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {
@@ -517,6 +575,33 @@ impl Game {
                 let cards = moves.map(|m| if m.to == Zone::Battlefield { &m.after } else { &m.before });
                 cards.filter(|s| self.matches(filter, s, ctx)).cloned().collect()
             }
+            Group::Attacked(f) => {
+                let own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == ctx.you);
+                own.map(|(s, _)| s).filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
+            Group::Devoured(f) => {
+                let gone = self.card(ctx.source.obj.id).marks.devoured.iter();
+                gone.filter_map(|o| self.known(*o)).filter(|s| self.matches(f, s, ctx)).collect()
+            }
+            Group::WhenCast(f) => {
+                let source = ctx.source.obj;
+                if self.known(source).is_none_or(|s| s.cast.is_none()) {
+                    return Vec::new();
+                }
+                let then = &self.card(source.id).battlefield_when_cast;
+                if then.is_empty() {
+                    return self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
+                }
+                then.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
+            Group::PresentWhenCast(f) => {
+                let card = self.card(ctx.source.obj.id);
+                if self.known(ctx.source.obj).is_none_or(|s| s.cast.is_none()) {
+                    return Vec::new();
+                }
+                let own = card.battlefield_when_cast.iter().filter(|s| s.controller == ctx.you);
+                own.chain(&card.revealed_when_cast).filter(|s| self.matches(f, s, ctx)).cloned().collect()
+            }
             Group::Left(zone, f) => {
                 let left = self.moves.iter().filter(|m| m.from == *zone).map(|m| &m.before);
                 left.filter(|s| self.matches(f, s, ctx)).cloned().collect()
@@ -605,6 +690,10 @@ impl Game {
                 size(me.sacrificed_this_turn.iter().filter(fits).count())
             }
             PlayerStat::Attackers => size(self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p).count()),
+            PlayerStat::OpponentsAttackedInCombat => {
+                let attacked = self.combat.iter().filter(|_| self.active == p).flat_map(|c| &c.attacked);
+                size(attacked.collect::<std::collections::BTreeSet<_>>().len())
+            }
             PlayerStat::OpponentsAttacked => {
                 let own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p);
                 let mut players: Vec<_> =

@@ -79,8 +79,6 @@ pub struct Annals {
     pub most_sources: i32,
     /// Cards that changed zones in the turn before.
     pub moves: Vec<MoveNote>,
-    /// Each creature that blocked this turn, with what it blocked.
-    pub blocks: Vec<(Arc<Snap>, Arc<Snap>)>,
     /// What has dealt damage, and whether that was combat damage.
     pub dealers: Vec<(Obj, bool)>,
     /// What was exerted, has fought and was drawn this turn.
@@ -399,7 +397,6 @@ impl Game {
             past.since_last_turn.extend(cast.iter().cloned());
         }
         self.annals.removed.clear();
-        self.annals.blocks.clear();
         self.annals.exerted.clear();
         self.annals.fought.clear();
         self.annals.regenerated.clear();

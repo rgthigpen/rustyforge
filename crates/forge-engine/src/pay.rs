@@ -15,7 +15,9 @@ use crate::replace::{Attempt, What as About};
 use crate::rules::{
     Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone,
 };
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
+use crate::state::{
+    AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
+};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -471,7 +473,7 @@ impl Game {
         if !self.assist(io, bill, &mut owed)? {
             return Ok(false);
         }
-        let (spend, life) = if let Some(mut given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
+        let (spend, life) = if let Some(mut given) = io[self.who_decides(p)].payment(self, p, bill.source()) {
             self.help(io, bill.source(), &given.helpers, &mut owed)?;
             if let (None, Some(left)) = (&given.spent, given.left) {
                 self.settle_uses(&mut given.uses, &owed, left, bill);
@@ -507,6 +509,9 @@ impl Game {
             let Some(mana) = self.spend(bill, &spend) else { return Ok(false) };
             receipt.mana = mana;
         }
+        if bill.is_spell() {
+            self.card_mut(bill.source()).compleated += 2 * life;
+        }
         for _ in 0..life {
             self.lose_life(io, p, 2)?;
         }
@@ -529,9 +534,14 @@ impl Game {
             }
             if self.card(*id).zone == Zone::Graveyard {
                 self.exile_to_pay(io, *id, source)?;
-            } else if self.tap(*id) {
+            } else if self.tap_by(*id, Some(self.card(*id).controller)) {
                 tapped.push(*id);
             }
+        }
+        let convoking = |id: &CardId| self.card(*id).rules.is(CoreType::Creature);
+        let helped: Vec<_> = tapped.iter().copied().filter(convoking).map(|id| self.obj(id)).collect();
+        if self.card(source).rules.pays_with.convoke {
+            self.card_mut(source).convoked.extend(helped);
         }
         self.tapped_together(&tapped);
         Ok(())
@@ -591,7 +601,8 @@ impl Game {
         if !self.usable_now(p, u.card, u.ability, ability) {
             return Ok(false);
         }
-        let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
+        let root = Some(Root::Activated(Arc::clone(ability)));
+        let mut ctx = Ctx { you: p, x: u.x, root, ..self.ctx(u.card) };
         let attached = |id: &CardId| self.card(*id).attached_to == Some(u.card);
         ctx.attached = self.battlefield.iter().copied().filter(attached).collect();
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
@@ -606,6 +617,19 @@ impl Game {
         let source = self.snap(u.card);
         self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
+        // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
+        self.activated_this(&StackItem {
+            spell: None,
+            lost_card: false,
+            ctx: Ctx { kind: AbilityKind::Activated, ..ctx.clone() },
+            steps: steps.clone(),
+            trigger: None,
+            loyalty: ability.loyalty,
+            tag: ability.tag,
+            exhaust: ability.exhaust,
+            power_up: ability.power_up,
+            text: ability.text.clone(),
+        });
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }
@@ -624,7 +648,7 @@ impl Game {
         crate::seen::worked(part);
         match &part.pay {
             Pay::Tap => {
-                if self.tap(id) {
+                if self.tap_by(id, Some(p)) {
                     self.tapped_together(&[id]);
                 }
             }
@@ -684,7 +708,7 @@ impl Game {
                 let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
                 let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
                 note(self, Paid::Tapped, &cards);
-                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap(*id)).collect();
+                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap_by(*id, Some(p))).collect();
                 self.tapped_together(&tapped);
             }
             Pay::UntapOthers { .. } => {
@@ -713,7 +737,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 note(self, Paid::Tapped, &cards);
                 for id in &cards {
-                    self.tap(*id);
+                    self.tap_by(*id, Some(p));
                 }
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
@@ -757,7 +781,7 @@ impl Game {
                     What::Source | What::This(_) | What::LastDrawn => {}
                     What::All | What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
-                        cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {
+                        cards = match io[self.who_decides(p)].random_cards(self, p, &cards, count) {
                             Some(given) => given,
                             None => {
                                 self.rng.shuffle(&mut cards);
@@ -883,7 +907,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 let value = |g: &Self, id: &CardId| g.value_of(*id);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
-                note(self, Paid::Exiled, &cards);
+                note(self, Paid::Collected, &cards);
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }
@@ -977,10 +1001,15 @@ impl Game {
 
     /// True if it was not tapped already.
     pub(crate) fn tap(&mut self, id: CardId) -> bool {
+        self.tap_by(id, None)
+    }
+
+    /// `by` is who does it, if anyone does: nobody taps attackers. Java: `Card.tap`.
+    pub(crate) fn tap_by(&mut self, id: CardId, by: Option<PlayerId>) -> bool {
         let taps = !self.card(id).tapped;
         if taps {
             self.card_mut(id).tapped = true;
-            self.tapped_event(id);
+            self.tapped_event(id, by);
         }
         taps
     }

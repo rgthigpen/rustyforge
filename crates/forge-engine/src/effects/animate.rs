@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 use forge_cards::cost::Cost as ScriptCost;
-use forge_cards::types::TypeChange;
+use forge_cards::types::{TypeChange, TypeLine};
 
 use super::pump::On;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
-use crate::continuous::{colors, hidden_keywords, lost_keywords, plain_keywords};
+use crate::continuous::{adds_chosen_type, color_change, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
@@ -25,9 +25,9 @@ struct Animate {
     power: Option<Amount>,
     toughness: Option<Amount>,
     types: Option<Arc<TypeChange>>,
+    /// The chosen type, and then no other.
+    chosen_type: bool,
     colors: Option<ColorChange>,
-    /// It gets the chosen colors instead.
-    chosen_colors: bool,
     abilities: Option<Arc<AbilityChange>>,
     hidden: KwSet,
     duration: Duration,
@@ -107,15 +107,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(Arc::new(Animate {
         on,
         zones,
+        chosen_type: adds_chosen_type(r, "Types", ","),
         power: r.get("Power").map(|n| l.amount(n)).transpose()?,
         toughness: r.get("Toughness").map(|n| l.amount(n)).transpose()?,
         types,
-        chosen_colors: r.get("Colors") == Some("ChosenColor"),
         colors: match r.get("Colors") {
             None => None,
-            // filled in later
-            Some("ChosenColor") => Some(ColorChange { colors: forge_cards::mana::Colors::NONE, add: !overwrite }),
-            Some(c) => Some(ColorChange { colors: colors(c, ",")?, add: !overwrite }),
+            Some(c) => Some(color_change(c, ",", !overwrite)?),
         },
         name: r.get("Name").map(Arc::from),
         lose_this,
@@ -154,10 +152,19 @@ impl Act for Animate {
         }
         let mut what = Vec::new();
         what.extend(self.name.clone().map(What::Name));
-        what.extend(self.types.clone().map(What::Types));
-        let chosen = self.chosen_colors.then(|| g.chosen_colors(ctx));
-        let colors = self.colors.map(|c| ColorChange { colors: chosen.unwrap_or(c.colors), ..c });
-        what.extend(colors.map(What::Colors));
+        if let Some(change) = &self.types {
+            let mut change = Arc::clone(change);
+            if self.chosen_type {
+                Arc::make_mut(&mut change).add = TypeLine::default();
+                change = g.with_chosen_type(&change, ctx);
+            }
+            what.push(What::Types(change));
+        }
+        if let Some(change) = self.colors {
+            // without a choice it has no color
+            let none = ColorChange { chosen: false, ..change };
+            what.push(What::Colors(g.with_chosen_color(change, ctx).unwrap_or(none)));
+        }
         if self.lose_this || self.revert.is_some() {
             // these depend on what is resolving
             let mut change = self.abilities.as_deref().cloned().unwrap_or_default();

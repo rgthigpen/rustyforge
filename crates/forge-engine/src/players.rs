@@ -142,6 +142,7 @@ impl Game {
             PlayerIs::Targeted => ctx.targets.contains(&Target::Player(p)),
             PlayerIs::RememberedSomehow => self.defined(&Defined::Remembered, ctx, &[]).into_iter().any(|t| match t {
                 Target::Player(q) => q == p,
+                Target::Ability(_) => false,
                 Target::Card(o) => self.known(o).is_some_and(|s| s.controller == p),
             }),
             PlayerIs::Asked => ctx.vars.iter().any(|(name, n)| name == ASKED && *n == i32::from(p.0)),

@@ -32,6 +32,15 @@ struct Sacrifice {
     remember: bool,
 }
 
+/// Java: `SacrificeEffect` with `SacEachValid$`: as many of each kind, and as many kinds as possible.
+#[derive(Debug)]
+struct Combination {
+    kinds: Vec<Filter>,
+    who: Defined,
+    amount: Amount,
+    remember: bool,
+}
+
 /// Java: `SacrificeAllEffect`, `DestroyEffect`, `DestroyAllEffect`.
 #[derive(Debug)]
 struct All {
@@ -55,6 +64,17 @@ enum What {
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let any = |keys: &[&str]| keys.iter().any(|k| r.peek(k).is_some());
     let op: Arc<dyn Act> = match api {
+        ApiType::Sacrifice if r.get("SacEachValid").is_some() => {
+            r.get("SacMessage");
+            r.get("Mandatory");
+            let kinds = r.need("SacValid")?.split(" & ").map(|f| l.filter_by_type(f)).collect::<Lowered<_>>()?;
+            Arc::new(Combination {
+                kinds,
+                who: aim.who("You")?,
+                amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+                remember: r.get("RememberSacrificed").is_some(),
+            })
+        }
         ApiType::Sacrifice if any(&["RememberSacrificed", "Optional", "StrictAmount", "Destroy"]) => {
             r.get("SacMessage");
             r.get("ChangeNum");
@@ -165,6 +185,67 @@ impl Act for Sacrifice {
             let chosen = g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?;
             let chosen = g.in_graveyard_order(io, &chosen);
             let gone = g.get_rid_of(io, &chosen, self.fate)?;
+            if self.remember {
+                g.remember(ctx, gone.into_iter().map(Target::Card));
+            }
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+/// Java: `SacrificeEffect.removeCandidates`. Leaves out of `open` what the kinds after it need.
+fn spare(open: &mut Vec<CardId>, kinds: &[Vec<CardId>], union: &[CardId], included: usize, amount: usize) {
+    let Some((first, rest)) = kinds.split_first() else {
+        if union.len() <= included * amount {
+            open.retain(|id| !union.contains(id));
+        }
+        return;
+    };
+    spare(open, rest, union, included, amount);
+    if first.is_empty() {
+        return;
+    }
+    if union.is_empty() && first.len() <= amount {
+        open.retain(|id| !first.contains(id));
+        return;
+    }
+    let mut union = union.to_vec();
+    union.extend(first.iter().filter(|id| !union.contains(id)).copied().collect::<Vec<_>>());
+    spare(open, rest, &union, included + 1, amount);
+}
+
+impl Act for Combination {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj;
+        let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
+        let before: Vec<_> = self.kinds.iter().map(|f| g.find(Zone::Battlefield, f, ctx)).collect();
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let own = |g: &Game, id: &CardId| {
+                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id)
+            };
+            let mut kinds = before.clone();
+            kinds.iter_mut().for_each(|list| list.retain(|id| own(g, id)));
+            let mut chosen = Vec::new();
+            for i in 0..kinds.len() {
+                let mut open = kinds[i].clone();
+                if open.len() > 1 {
+                    spare(&mut open, &kinds[i + 1..], &[], 0, n);
+                }
+                if open.is_empty() {
+                    continue;
+                }
+                let most = n.min(open.len());
+                let choices = open.into_iter().map(Choice::Card).collect();
+                let picked = g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, most, most)?;
+                kinds.iter_mut().skip(i + 1).for_each(|list| list.retain(|id| !picked.contains(id)));
+                chosen.extend(picked);
+            }
+            let chosen = g.in_graveyard_order(io, &chosen);
+            let gone = g.get_rid_of(io, &chosen, Fate::Sacrificed)?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }

@@ -36,6 +36,14 @@ pub enum Rule {
         unless: Option<Filter>,
     },
     CantBlock(Option<Filter>),
+    /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
+    /// one by what that player controls.
+    CantSearch {
+        who: Option<Filter>,
+        own: bool,
+    },
+    /// Only that many cards on top of a library are searched.
+    SearchesTop(Option<Filter>, usize),
     CantBlockBy {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
@@ -119,6 +127,8 @@ pub enum Rule {
         /// Only because of a spell or ability of one of these players that is resolving.
         by: Option<Filter>,
     },
+    /// Loyalty abilities of these can be activated twice a turn.
+    TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
     CantAttach {
         card: Option<Filter>,
@@ -132,6 +142,7 @@ pub enum Rule {
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
+    CantVenture(Option<Filter>),
     /// They can't draw more than this many cards in a turn.
     DrawLimit {
         who: Option<Filter>,
@@ -231,6 +242,8 @@ pub struct AboutTriggers {
     pub cause: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
+    /// Where the card with the ability is.
+    pub zones: Vec<Zone>,
 }
 
 /// Which spells and abilities something is about.
@@ -290,6 +303,21 @@ impl Lower<'_> {
             z => z.map(any_zones).transpose()?,
         };
         let mut out = Vec::new();
+        let modes = if *modes == [M::Continuous] {
+            let who = filter("Affected");
+            out.push(match r.peek("AddKeyword") {
+                Some("CantSearchLibrary") => Rule::CantSearch { who: who?, own: false },
+                Some("Spells and abilities you control can't cause you to search your library.") => {
+                    Rule::CantSearch { who: who?, own: true }
+                }
+                Some("LimitSearchLibrary") => Rule::SearchesTop(who?, 4),
+                _ => return Ok(None),
+            });
+            r.get("AddKeyword");
+            &[]
+        } else {
+            modes
+        };
         for mode in modes {
             let rules = match mode {
                 M::CantAttack => vec![Rule::CantAttack {
@@ -348,6 +376,7 @@ impl Lower<'_> {
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
+                        zones: zones("ValidZone")?.unwrap_or_else(|| vec![Zone::Battlefield]),
                     };
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
@@ -371,6 +400,7 @@ impl Lower<'_> {
                     };
                     vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
                 }
+                M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     // players do not get counters yet
                     let kind = r.get("CounterType").map(counter_kind).transpose()?;
@@ -460,6 +490,7 @@ impl Lower<'_> {
                 M::NoCleanupDamage => vec![Rule::KeepsDamage(filter("ValidCard")?)],
                 M::IgnoreLegendRule => vec![Rule::NoLegendRule(filter("ValidCard")?)],
                 M::CantGainLife => vec![Rule::CantGainLife(filter("ValidPlayer")?)],
+                M::CantVenture => vec![Rule::CantVenture(filter("ValidPlayer")?)],
                 M::CantLoseLife => {
                     vec![Rule::CantLoseLife(filter("ValidPlayer")?), Rule::CantPayLife(filter("ValidPlayer")?)]
                 }
@@ -550,6 +581,19 @@ impl Game {
         self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
     }
 
+    /// How many cards of a library `p` gets to see when an effect of `you` says to search it. `None` if that is
+    /// not possible at all. Java: `Player.getSearchableLibrary`.
+    pub(crate) fn searchable(&self, p: PlayerId, whose: PlayerId, you: PlayerId) -> Option<usize> {
+        let cant = self.any_law(None, |rule, ctx| {
+            matches!(rule, Rule::CantSearch { who, own } if self.fits_player(who, p, ctx) && (!own || whose == you))
+        });
+        let top = |rule: &Rule, ctx: &Ctx| match rule {
+            Rule::SearchesTop(who, n) if self.fits_player(who, p, ctx) => Some(*n),
+            _ => None,
+        };
+        (!cant).then(|| self.laws(None, top).unwrap_or(usize::MAX))
+    }
+
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
     /// count wherever it is.
     pub(crate) fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
@@ -626,6 +670,7 @@ impl Game {
         match t {
             Target::Player(p) => self.fits_player(f, p, ctx),
             Target::Card(o) => self.known(o).is_some_and(|s| self.fits(f, &s, ctx)),
+            Target::Ability(_) => false,
         }
     }
 
@@ -767,6 +812,15 @@ impl Game {
         })
     }
 
+    /// Java: `StaticAbilityNumLoyaltyAct.limitIncrease`.
+    pub(crate) fn twice_loyal(&self, id: CardId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::TwiceLoyal(_))) {
+            return false;
+        }
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
+    }
+
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
             return false;
@@ -821,6 +875,15 @@ impl Game {
         before: &[Arc<Snap>],
         moves: &mut Option<Vec<MovedTogether>>,
     ) -> Option<usize> {
+        // chapters that were skipped. Java: `SpellAbilityProperty`, `ChapterNotLore`
+        let source = &ctx.source;
+        if let Some(n) = trigger.chapter
+            && source.rules.enters.contains(&crate::rules::Enters::ReadAhead)
+            && self.card(source.obj.id).entered_turn == self.turn
+            && self.snap(source.obj.id).counters(&CounterKind::Lore) != n
+        {
+            return None;
+        }
         let (silent, more) = self.trigger_counts(trigger, ctx, (event, cause), before, moves);
         (!silent).then_some(more)
     }
@@ -908,7 +971,7 @@ impl Game {
         for (own, law) in &laws {
             let Rule::TriggersAgain(about) = &law.rule else { continue };
             // Java: ValidZone is the battlefield unless it says otherwise
-            let again = source.zone == Zone::Battlefield
+            let again = about.zones.contains(&source.zone)
                 && about_it(about, own)
                 && match event {
                     Happened::Moved { from, to, card, .. } => {
@@ -1157,6 +1220,7 @@ impl Game {
                     && match what {
                         Target::Card(o) => self.fits(f, &self.snap(o.id), ctx),
                         Target::Player(q) => self.fits_player(f, q, ctx),
+                        Target::Ability(_) => false,
                     }
             })
     }
@@ -1227,7 +1291,7 @@ impl Game {
                     let there = zones.as_ref().map_or(card.zone == Zone::Battlefield, |z| z.contains(&card.zone));
                     there && self.fits(what, card, ctx)
                 }
-                (Target::Card(_), None) => false,
+                (Target::Card(_), None) | (Target::Ability(_), _) => false,
             };
             affected
                 && self.fits(source, &by.source, ctx)
@@ -1243,6 +1307,10 @@ impl Game {
             return false;
         }
         self.any_law(None, |r, ctx| matches!(r, Rule::CantGainLife(f) if self.fits_player(f, p, ctx)))
+    }
+
+    pub(crate) fn cant_venture(&self, p: PlayerId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantVenture(f) if self.fits_player(f, p, ctx)))
     }
 
     pub(crate) fn cant_lose_life(&self, p: PlayerId) -> bool {
@@ -1272,6 +1340,7 @@ impl Game {
             let hit = || match to {
                 Target::Player(p) => self.fits_player(whom, p, ctx),
                 Target::Card(o) => self.fits(whom, &self.snap(o.id), ctx),
+                Target::Ability(_) => false,
             };
             c.is_none_or(|c| c == combat) && self.fits(source, from, ctx) && hit()
         })

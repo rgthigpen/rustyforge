@@ -437,6 +437,7 @@ impl Act for LookAtTop {
             } else {
                 g.move_cards(io, &stay, Zone::Library)?;
                 g.move_cards_with(io, &away, Zone::Library, &Arrival { position: -1, ..Arrival::default() })?;
+                g.player_mut(p).scried += 1;
                 g.deed_event(Deed::Scry, p, Vec::new(), top.len() as i32);
             }
             g.say(|g| format!("{} {name}s {n}", g.player(p).name));

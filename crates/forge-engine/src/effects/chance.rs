@@ -107,6 +107,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::FlipCoin => {
             aim.mark();
             let no_call = r.get("NoCall").is_some();
+            // Java only looks at who flips
+            r.get("Defined");
             let (won, lost) =
                 if no_call { ("HeadsSubAbility", "TailsSubAbility") } else { ("WinSubAbility", "LoseSubAbility") };
             let amount = r.get("Amount");
@@ -142,7 +144,7 @@ pub(crate) fn counts_flips(a: &Ability) -> bool {
 
 impl Game {
     fn roll_die(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32) -> i32 {
-        let given = io[usize::from(p.0)].die(self, sides);
+        let given = io[self.who_decides(p)].die(self, sides);
         self.past_mut(p).dice += 1;
         given.unwrap_or_else(|| self.rng.below(sides.max(1) as usize) as i32 + 1)
     }
@@ -156,7 +158,7 @@ impl Game {
             let choices = vec![Choice::Text("heads".to_owned()), Choice::Text("tails".to_owned())];
             call = self.ask(io, p, either(), Some(by), choices, 1, 1)? == [0];
         }
-        let given = io[usize::from(p.0)].coin(self, p);
+        let given = io[self.who_decides(p)].coin(self, p);
         let heads = if fixed {
             true
         } else if let Some(heads) = given {

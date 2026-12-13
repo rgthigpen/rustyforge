@@ -14,16 +14,17 @@ use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
-    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
     Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nHomunculus\nRat\nScorpion\nTiefling\nElephant\nVedalken\nClown\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 11] = [
+const CARDS: [&str; 12] = [
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
     include_str!("crew.txt"),
+    include_str!("dungeons.txt"),
     include_str!("lasting.txt"),
     include_str!("layers.txt"),
     include_str!("longtail.txt"),
@@ -73,6 +74,11 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
             "w_1_1_a_clown_robot" => "Clown Robot Token",
             "c_a_food_sac" => "Food Token",
+            "incubator_c_0_0_a_phyrexian" => "Incubator Token",
+            "undercity" => "Undercity",
+            "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
+            "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
+            "tomb_of_annihilation" => "Tomb of Annihilation",
             "w_1_1_cat" => "Cat Token",
             "c_a_treasure_sac" => "Treasure Token",
             "ur_1_1_otter_prowess" => "Otter Token",
@@ -115,11 +121,13 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Player(p) => g.player(*p).name.clone(),
         Choice::Attack(id, Target::Player(THIRD)) => format!("attack {} at third", g.name(*id)),
         Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
-        Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
+        Choice::Attack(id, to) => format!("attack {} at {}", g.name(*id), g.target_name(*to)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
-            t.clone()
-        }
+        Choice::Ability { text: t, .. }
+        | Choice::Text(t)
+        | Choice::Mode(t)
+        | Choice::Trigger { text: t, .. }
+        | Choice::Replacement { text: t, .. } => t.clone(),
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

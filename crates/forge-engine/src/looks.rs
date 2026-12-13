@@ -451,10 +451,10 @@ impl Game {
                 found == Some(&card.obj.id)
             }
             Look::WasBlocked(by) => {
-                self.annals.blocks.iter().any(|(b, a)| a.obj == card.obj && self.is_met(by, b, card, ctx))
+                self.blocks_this_turn.iter().any(|[b, a]| a.obj == card.obj && self.is_met(by, b, card, ctx))
             }
             Look::HasBlocked(what) => {
-                self.annals.blocks.iter().any(|(b, a)| b.obj == card.obj && self.is_met(what, a, card, ctx))
+                self.blocks_this_turn.iter().any(|[b, a]| b.obj == card.obj && self.is_met(what, a, card, ctx))
             }
             Look::BlockingAlone => {
                 // as things were before whatever just left did
@@ -468,6 +468,7 @@ impl Game {
             Look::AttacksOneOf(d) => attacked(card.obj).is_some_and(|t| self.defined(d, ctx, &[]).contains(&t)),
             Look::AttacksYouOrWalker => attacked(card.obj).is_some_and(|t| match t {
                 Target::Player(p) => p == ctx.you,
+                Target::Ability(_) => false,
                 Target::Card(o) => {
                     self.known(o).is_some_and(|s| s.types().is(CoreType::Planeswalker) && s.controller == ctx.you)
                 }

@@ -14,10 +14,10 @@ use crate::turn::Stop;
 #[derive(Debug)]
 enum Enters {
     Tapped(bool),
-    /// Counters of so many of these kinds, which the player chooses.
+    /// Counters of each of these kinds, or of so many kinds that the player chooses.
     Counters {
         of: Vec<CounterKind>,
-        kinds: usize,
+        chosen: Option<usize>,
         n: Amount,
     },
 }
@@ -34,12 +34,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
     }
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::PutCounter => {
-            let kinds = match r.get("ChooseDifferent") {
-                None => 1,
-                Some(n) => n.parse().map_err(|_| r.bad("ChooseDifferent", n))?,
+            let names = |list: &str| list.split(',').map(counter_kind).collect::<Lowered<Vec<_>>>();
+            let (of, chosen) = match r.get("CounterTypes") {
+                Some(list) => (names(list)?, None),
+                None => {
+                    let kinds = match r.get("ChooseDifferent") {
+                        None => 1,
+                        Some(n) => n.parse().map_err(|_| r.bad("ChooseDifferent", n))?,
+                    };
+                    (names(r.need("CounterType")?)?, Some(kinds))
+                }
             };
-            let of = r.need("CounterType")?.split(',').map(counter_kind).collect::<Lowered<_>>()?;
-            Enters::Counters { of, kinds, n: l.amount(r.get("CounterNum").unwrap_or("1"))? }
+            Enters::Counters { of, chosen, n: l.amount(r.get("CounterNum").unwrap_or("1"))? }
         }
         _ => Enters::Tapped(api == ApiType::Tap),
     }))))
@@ -49,9 +55,12 @@ impl Act for Enters {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut chosen = Vec::new();
         let n = match self {
-            Self::Counters { of, kinds, n } => {
+            Self::Counters { of, chosen: several, n } => {
                 let mut open = of.clone();
-                for _ in 0..*kinds {
+                if several.is_none() {
+                    chosen = std::mem::take(&mut open);
+                }
+                for _ in 0..several.unwrap_or(0) {
                     let kind = match &open[..] {
                         [only] => Some(only.clone()),
                         _ => g.choose_counter(io, ctx.you, ctx, &open)?,
@@ -85,5 +94,5 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
 }
 
 pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Counters { of: vec![kind], kinds: 1, n })
+    Arc::new(Enters::Counters { of: vec![kind], chosen: None, n })
 }
