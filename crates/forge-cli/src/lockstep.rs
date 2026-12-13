@@ -212,8 +212,6 @@ impl Follower {
             end += 1;
         }
         self.until = start;
-        self.match_made(g);
-        self.match_remaining_tokens(g);
         self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         self.match_effects(g, start, end);
@@ -2475,7 +2473,7 @@ impl Follower {
                 return;
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
-                let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
+                let Some(i) = new.iter().position(|id| g.card(*id).whole.name == r.get(4)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {
@@ -2484,23 +2482,6 @@ impl Follower {
                     self.ids.insert(r.id(1), new.remove(i));
                 }
             }
-        }
-    }
-
-    /// New tokens by the time of the next state. Some are gone before anybody could look, such as a 0/0, and if
-    /// that is why there are fewer here, the others are matched without them.
-    fn match_remaining_tokens(&mut self, g: &Game) {
-        let taken: BTreeSet<_> = self.ids.values().copied().collect();
-        let new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
-        let new: Vec<_> = new.collect();
-        let window = &self.records[self.at..self.until];
-        let enters = |r: &&Record| r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield";
-        let java = window.iter().filter(enters).map(|r| r.id(1)).filter(|id| !self.ids.contains_key(id));
-        let stays =
-            |id: &JavaId| !window.iter().any(|r| r.kind() == "move" && r.id(1) == *id && r.get(2) == "Battlefield");
-        let java: Vec<JavaId> = java.filter(stays).collect();
-        if java.len() == new.len() {
-            self.ids.extend(java.into_iter().zip(new));
         }
     }
 
@@ -3281,6 +3262,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     let offers = offers::take(&mut records);
+    // nobody is asked about a cost that has to be paid
+    records.retain(|r| r.kind() != "confirm" || !r.get(2).starts_with("must "));
     // a game that was stopped can end in the middle of a state
     if let [.., last, end] = &records[..]
         && end.get(1) != "done"

@@ -1159,7 +1159,8 @@ public final class Record {
 
         @Override
         public boolean payCostToPreventEffect(Cost cost, SpellAbility sa, boolean alreadyPaid, FCollectionView<Player> allPayers) {
-            return yes("unless " + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
+            // nobody is asked about one that has to be paid
+            return yes((cost.isMandatory() ? "must " : "unless ") + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
         }
 
         @Override

@@ -750,7 +750,7 @@ class RandomPlayer extends PlayerControllerAi {
         if (!isRandom()) {
             return super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
         }
-        return chance(0.5) && ComputerUtilCost.canPayCost(cost, sa, player, true)
+        return (cost.isMandatory() || chance(0.5)) && ComputerUtilCost.canPayCost(cost, sa, player, true)
                 && new CostPayment(cost, sa).payComputerCosts(new RandomCosts(player, sa, true));
     }
 

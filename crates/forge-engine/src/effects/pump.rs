@@ -146,6 +146,7 @@ impl Pump {
             && self.blocks.is_none()
             && self.zones[..] == [Zone::Battlefield]
             && !self.remember
+            && !self.optional
             && self.at_end.is_none()
             && self.duration != Duration::Perpetual;
         match self {
