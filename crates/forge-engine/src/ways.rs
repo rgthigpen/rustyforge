@@ -467,6 +467,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         raise: None,
         flash: false,
         spend_as: None,
+        only: None,
         spell: if spells == "Spell" { None } else { Some(l.filter(spells)?) },
         exile: false,
         look: None,
@@ -520,6 +521,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
         flash: true,
         spend_as: None,
         spell: None,
+        only: None,
         exile: false,
         look: None,
         instead_of_mana: false,
@@ -581,6 +583,15 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
             None
         },
         spell: r.get("ValidAfterStack").map(|f| l.filter(f)).transpose()?,
+        only: match r.get("ValidSA") {
+            None | Some("Spell") => None,
+            Some("Spell.Mutate") => Some(Alt::Mutate),
+            Some("Spell.Bestow") => Some(Alt::Bestow),
+            Some("Spell.Blitz") => Some(Alt::Blitz),
+            Some("Spell.Sneak") => Some(Alt::Sneak),
+            Some("Spell.Warp") => Some(Alt::Warp),
+            Some(f) => return Err(r.bad("ValidSA", f)),
+        },
         exile,
         look,
         instead_of_mana: false,
@@ -909,17 +920,29 @@ impl Game {
         }
     }
 
-    fn is_locked(&self, id: CardId, door: Face) -> bool {
+    pub(crate) fn is_locked(&self, id: CardId, door: Face) -> bool {
         let face = self.card(id).face;
         self.card(id).original().types.has_subtype("Room") && face != Face::Original && face != door
     }
 
     /// Java: `Card.unlockRoom`.
-    fn unlock(&mut self, id: CardId, p: PlayerId, door: Face) {
+    pub(crate) fn unlock(&mut self, id: CardId, p: PlayerId, door: Face) {
         let open = if self.card(id).face == Face::EmptyRoom { door } else { Face::Original };
         self.show_face(id, open);
         self.refresh();
         self.unlocked_event(id, p, door);
+    }
+
+    /// Java: `Card.lockRoom`.
+    pub(crate) fn lock(&mut self, id: CardId, door: Face) {
+        let left = match (self.card(id).face, door) {
+            (Face::Original, Face::LeftSplit) => Face::RightSplit,
+            (Face::Original, _) => Face::LeftSplit,
+            _ => Face::EmptyRoom,
+        };
+        self.show_face(id, left);
+        self.refresh();
+        self.say(|g| format!("a door of {} is locked", g.name(id)));
     }
 
     /// What `p` can do now without using the stack.

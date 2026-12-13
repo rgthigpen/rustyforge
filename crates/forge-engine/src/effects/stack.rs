@@ -251,7 +251,7 @@ impl Game {
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
         self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
         io[self.who_decides(you)].stacked(self, you);
-        self.copied_event();
+        self.copied_event(true);
         self.targets_event();
         Ok(())
     }

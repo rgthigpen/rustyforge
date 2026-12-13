@@ -88,6 +88,7 @@ and worth keeping.
 | Chooses a target "with mana value X" without ever choosing X, which is then paid as 0: Chthonian Nightmare, in all 13 games with it | `ChangeZoneAi.doSacAndReturnFromGraveLogic` takes the best creature card in the graveyard | Read in Java |
 | Chooses a target "with power X" or "with mana value X" for one X and pays another, with other cards | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |
+| The same when the trigger mills X cards, which then mills what it could still pay for instead of what was paid for the spell, usually nothing: The Cyber-Controller | `MillAi.doTriggerNoCost` always calls `setXManaCostPaid` | Read in Java |
 | Targets something protected from spells with a certain mana value before X counts towards that | | Traced |
 | Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
 | Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |

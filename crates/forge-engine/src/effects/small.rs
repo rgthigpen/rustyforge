@@ -213,7 +213,7 @@ impl Act for TimeTravel {
                 if g.ask(io, ctx.you, question, Some(source), choices, 1, 1)? == [0] {
                     puts.push((t, kind.clone(), 1));
                 } else {
-                    g.remove_counters(o.id, &kind, 1);
+                    g.remove_counters(o.id, &kind, 1, Some(ctx.you));
                 }
             }
             g.put_counters(io, puts, ctx.you)?;

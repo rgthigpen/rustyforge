@@ -177,7 +177,6 @@ pub(super) fn for_what_enters(l: Lower<'_>, name: &str) -> Lowered<Arc<CardRules
     for s in inside.static_ability(s)? {
         rules.statics.push(Arc::new(in_command_zone(s)?));
     }
-    super::shield::forget_on_moved(&mut rules);
     rules.complete();
     Ok(Arc::new(rules))
 }

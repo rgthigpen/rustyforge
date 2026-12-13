@@ -353,7 +353,7 @@ impl Game {
     /// is left each time.
     fn look_between(&mut self, moving: usize) {
         let state = |id: &CardId| self.card(*id).rules.triggers.iter().any(|t| t.event == Event::State);
-        if moving > 1 && self.battlefield.iter().any(state) {
+        if moving > 1 && !self.settling && self.battlefield.iter().any(state) {
             self.refresh();
             self.state_triggers();
         }
@@ -578,7 +578,20 @@ impl Game {
         let copies = |l: &crate::layers::Lasting| l.what.iter().any(|w| matches!(w, crate::layers::What::Copy(..)));
         let is_copy = self.lasting.iter().any(|l| l.time > start && l.affected.contains(&old.obj) && copies(l));
         let prepared = is_copy && std::mem::take(&mut how.prepared);
+        if old.zone == Zone::Battlefield && to == Zone::Graveyard && self.card(id).merged.len() > 1 {
+            let order = io[usize::from(old.owner.0)].graveyard_order(self, old.owner, &self.card(id).merged);
+            if let Some(order) = order {
+                self.card_mut(id).merged = order;
+            }
+        }
+        let fell = old.zone == Zone::Battlefield
+            && old.types().has_subtype("Aura")
+            && old.attached_to.is_some_and(|h| self.card(h).zone == Zone::Battlefield && !self.can_attach(id, h, true));
         self.put(id, &old, to, how);
+        if fell {
+            // Java takes it off first, and only what saw it leave still knows what it was attached to
+            self.card_mut(id).last = Some(Arc::new(Snap { attached_to: None, ..Snap::clone(&old) }));
+        }
         // what it got while it was entering is meant for what it is now
         let new = self.obj(id);
         for l in self.lasting.iter_mut().filter(|l| l.time > start) {
@@ -596,6 +609,7 @@ impl Game {
         let from_stack = old.zone == Zone::Stack;
         if to != Zone::Battlefield {
             self.show_face(id, how.face.unwrap_or_default());
+            self.card_mut(id).look_as_usual();
         }
         if let Some(list) = self.zone_list(owner, old.zone) {
             list.retain(|c| *c != id);
@@ -805,6 +819,25 @@ impl Game {
         }
     }
 
+    /// The same for effects in the command zone, which do not use the stack and go on while it is true.
+    /// Java looks at them each time that it checks the state.
+    pub(crate) fn effect_state_triggers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for id in self.cards_in(Zone::Command) {
+            let rules = Arc::clone(&self.card(id).rules);
+            for trigger in rules.triggers.iter().filter(|t| t.immediate && t.event == Event::State) {
+                for _ in 0..2 {
+                    let ctx = self.ctx(id);
+                    if self.card(id).zone != Zone::Command || !self.all_hold(&trigger.conditions, &ctx) {
+                        break;
+                    }
+                    self.abilities_resolved.push((ctx.source.obj, ability_id(&trigger.effect), ctx.you));
+                    self.trigger_now(io, trigger, ctx)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn event_matches(&self, event: &Event, happened: &Happened, ctx: &Ctx) -> bool {
         let card = |f: &Option<_>, c: &Snap| f.as_ref().is_none_or(|f| self.matches(f, c, ctx));
         let player = |f: &Option<_>, p: PlayerId| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
@@ -822,7 +855,9 @@ impl Game {
                 // an effect keeps what was exiled by the same thing that made it
                 let made_during = self.card(ctx.source.obj.id).made_during;
                 let by = ctx.cause.as_ref().and_then(|c| c.by);
-                let exiled = *now == Zone::Exile && (by.is_none() || by != made_during);
+                // and Java knows no cause for what is exiled as a cost
+                let paid = self.card(card.obj.id).how == Some(Moved::Paid);
+                let exiled = *now == Zone::Exile && !paid && (by.is_none() || by != made_during);
                 let left = elsewhere && !matches!(now, Zone::Stack | Zone::Exile);
                 self.matches(&Filter::remembered(), card, ctx) && (*to_any && elsewhere || !to_any && (left || exiled))
             }
@@ -965,7 +1000,7 @@ impl Game {
             self.pending.push(PendingTrigger { trigger, ctx, ability: None, ask_first: false });
         }
         self.happen(Happened::Cast { card, player }, cause);
-        self.copied_event();
+        self.copied_event(false);
     }
 
     /// The activated ability on top of the stack was just put there by a player.
@@ -1015,8 +1050,8 @@ impl Game {
         self.happen_watched(TriggerType::Countered, cause);
     }
 
-    /// Whatever is on top of the stack was just cast or copied.
-    pub(crate) fn copied_event(&mut self) {
+    /// Whatever is on top of the stack was just cast or copied. The copy of a card can be cast too.
+    pub(crate) fn copied_event(&mut self, copied: bool) {
         let Some(item) = self.stack.last() else { return };
         let (Some(id), player) = (item.spell, item.ctx.you) else { return };
         let card = self.snap(id);
@@ -1025,7 +1060,7 @@ impl Game {
             .with(Key::Card, [Thing::Card(card)])
             .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
             .with(Key::Activator, [Thing::Player(player)]);
-        if self.card(id).token {
+        if copied {
             self.happen_watched(TriggerType::SpellCopy, cause.clone());
         }
         self.happen_watched(TriggerType::SpellCastOrCopy, cause);

@@ -80,7 +80,7 @@ impl Act for LoseShield {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.remove_counters(o.id, &shield(), 1);
+            g.remove_counters(o.id, &shield(), 1, None);
         }
         Ok(())
     }
@@ -283,7 +283,7 @@ impl Game {
     }
 
     /// Takes off as many as there are and says how many that were.
-    pub(crate) fn remove_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) -> i32 {
+    pub(crate) fn remove_counters(&mut self, id: CardId, kind: &CounterKind, n: i32, by: Option<PlayerId>) -> i32 {
         let t = Target::Card(self.obj(id));
         let had = self.count_on(t, kind);
         let n = n.min(had);
@@ -293,7 +293,9 @@ impl Game {
         let suspended = self.is_suspended(id);
         self.raise_counters(id, kind, -n);
         let cause = |g: &Self, amount: i32| {
-            Cause { amount, counter: Some(kind.clone()), ..Cause::default() }.with(Key::Card, g.as_thing(t))
+            Cause { amount, counter: Some(kind.clone()), ..Cause::default() }
+                .with(Key::Card, g.as_thing(t))
+                .with(Key::Player, by.map(Thing::Player))
         };
         for left in (had - n..had).rev() {
             let one = cause(self, left);
@@ -320,7 +322,7 @@ impl Game {
         if !self.can_untap(id, step) {
             return false;
         }
-        if self.remove_counters(id, &CounterKind::Stun, 1) > 0 {
+        if self.remove_counters(id, &CounterKind::Stun, 1, None) > 0 {
             return false;
         }
         // changes can last as long as it stays tapped

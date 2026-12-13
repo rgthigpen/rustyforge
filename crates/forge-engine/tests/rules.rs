@@ -2428,3 +2428,200 @@ fn a_copy_of_a_spell_knows_for_which_cost_the_original_was_cast() {
     assert!(both.len() == 2 && both.contains(&overlord), "{}", p.log());
     assert!(both.iter().all(|id| !p.game.card(*id).rules.is(CoreType::Creature)), "{}", p.log());
 }
+
+#[test]
+fn what_a_permanent_lets_you_play_is_told_from_the_rest() {
+    let mut p = with_lands();
+    p.field(ME, &["Serra Paragon"]);
+    let land = p.put(ME, Zone::Graveyard, &["Forest"])[0];
+    p.hand(ME, &["Plains"]);
+    let abilities = |p: &Position, id| p.game.card(id).rules.triggers.len();
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!((p.zone(land), abilities(&p, land)), (Zone::Battlefield, 1), "{}", p.log());
+
+    let mut p = with_lands();
+    p.field(ME, &["Serra Paragon"]);
+    let ids = [p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0], p.hand(ME, &["Ornithopter"])[0]];
+    p.moves(ME, &["cast Grizzly Bears", "cast Ornithopter"]);
+    p.run(1);
+    assert_eq!(ids.map(|id| (p.zone(id), abilities(&p, id))), [(Zone::Battlefield, 1), (Zone::Battlefield, 0)]);
+}
+
+#[test]
+fn a_card_that_was_not_cast_for_free_can_be_cast_later() {
+    for free in [true, false] {
+        let mut p = with_lands();
+        p.field(ME, &["Rashmi and Ragavan", "Ornithopter", "Sol Ring", "Forest", "Forest"]);
+        let top = p.put(YOU, Zone::Library, &["Grizzly Bears"])[0];
+        p.game.player_mut(YOU).library.rotate_right(1);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "you", if free { "cast Grizzly Bears" } else { "nothing" }]);
+        if !free {
+            p.moves(ME, &["main2", "cast Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!((p.zone(top), p.game.card(top).controller), (Zone::Battlefield, ME), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_door_can_be_unlocked_and_locked_again() {
+    let mut p = with_lands();
+    p.field(ME, &["Marina Vendrell"]);
+    let room = p.hand(ME, &["Derelict Attic"])[0];
+    let mut face = |door: &str, cast: bool| {
+        if cast {
+            p.moves(ME, &["cast Derelict Attic"]);
+        }
+        p.moves(ME, &["use Marina Vendrell", door]);
+        p.run(1);
+        let left = p.game.player(ME).library.len();
+        p.run(1);
+        (p.game.card(room).face, left)
+    };
+    // its first door draws two cards when it is opened, whoever or whatever opens it
+    assert_eq!(face("Widow's Walk", true), (Face::Original, 8));
+    assert_eq!(face("Derelict Attic", false).0, Face::RightSplit);
+    assert_eq!(face("Widow's Walk", false).0, Face::EmptyRoom);
+    let before = face("Widow's Walk", false);
+    let after = face("Derelict Attic", false);
+    assert_eq!((before.0, after.0, before.1 - after.1), (Face::RightSplit, Face::Original, 3));
+}
+
+#[test]
+fn equipment_can_be_taken_off_as_a_cost() {
+    let mut p = with_lands();
+    let [bear, hammer] = p.field(ME, &["Grizzly Bears", "Sunforger"])[..] else { panic!() };
+    p.game.card_mut(hammer).attached_to = Some(bear);
+    p.put(ME, Zone::Library, &["Shock"]);
+    // it can be used only once, because it is attached to nothing after that
+    p.moves(ME, &["use Sunforger", "Shock", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(hammer).attached_to), (18, None), "{}", p.log());
+}
+
+#[test]
+fn an_effect_can_say_what_a_card_is_when_it_is_face_down() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["Island", "Island", "Island"]);
+    p.hand(ME, &["Cyber Conversion"]);
+    p.moves(ME, &["cast Cyber Conversion", "Craw Wurm"]);
+    p.run(1);
+    let card = p.game.card(wurm);
+    assert!(card.rules.is(CoreType::Artifact) && card.rules.types.has_subtype("Cyberman"), "{}", p.log());
+    assert_eq!((card.now.power, card.now.toughness), (2, 2), "{}", p.log());
+
+    let mut p = with_lands();
+    p.field(ME, &["Yedora, Grave Gardener"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears", "yes"]);
+    p.run(1);
+    let card = p.game.card(bear);
+    let forest = card.rules.types.has_subtype("Forest") && !card.rules.is(CoreType::Creature);
+    assert!(card.zone == Zone::Battlefield && forest && card.rules.activated.len() == 1, "{}", p.log());
+    // face up again it is the usual card
+    p.hand(ME, &["Boomerang"]);
+    p.field(ME, &["Island", "Island"]);
+    let name = p.game.name(bear).to_owned();
+    p.moves(ME, &["cast Boomerang", &name, "cast Grizzly Bears"]);
+    p.run(2);
+    assert_eq!((p.zone(bear), p.game.card(bear).now.power), (Zone::Battlefield, 2), "{}", p.log());
+    assert!(p.game.card(bear).whole.faces.is_empty());
+}
+
+#[test]
+fn trample_over_planeswalkers_reaches_the_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    p.hand(ME, &["Jace Beleren"]);
+    p.field(YOU, &["Thrasta, Tempest's Roar"]);
+    p.moves(ME, &["cast Jace Beleren", "use Jace Beleren"]);
+    p.moves(YOU, &["attack Thrasta, Tempest's Roar at Jace Beleren"]);
+    p.run(2);
+    assert_eq!((p.board(ME).contains(&"Jace Beleren"), p.life(ME)), (false, 18), "7 for 5\n{}", p.log());
+}
+
+#[test]
+fn a_permission_can_be_for_one_way_to_cast_a_card() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+    let dog = p.put(ME, Zone::Graveyard, &["Tenacious Underdog"])[0];
+    p.moves(ME, &["cast Tenacious Underdog with Blitz"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(dog)), (18, Zone::Graveyard), "it was sacrificed at the end\n{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn it_is_not_for_the_other_ways() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.put(ME, Zone::Graveyard, &["Tenacious Underdog"]);
+    p.moves(ME, &["cast Tenacious Underdog"]);
+    p.run(1);
+}
+
+#[test]
+fn a_spell_can_be_exiled_to_pay() {
+    let mut p = with_lands();
+    p.field(ME, &["Nivmagus Elemental"]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.moves(ME, &["cast Shock", "you", "use Nivmagus Elemental"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 20), "{}", p.log());
+
+    let mut p = with_lands();
+    let name = "Dragon's Approach";
+    let mut all = p.put(ME, Zone::Graveyard, &[name; 4]);
+    all.extend(p.hand(ME, &[name]));
+    p.moves(ME, &["cast Dragon's Approach", "yes"]);
+    p.run(1);
+    assert!(all.iter().all(|id| p.zone(*id) == Zone::Exile) && p.life(YOU) == 17, "{}", p.log());
+}
+
+#[test]
+fn cards_can_be_exiled_from_hand_instead_of_paying_mana() {
+    let mut p = with_lands();
+    let [rider, bear, wurm] = p.hand(ME, &["Allosaurus Rider", "Grizzly Bears", "Craw Wurm"])[..] else { panic!() };
+    p.moves(ME, &["cast Allosaurus Rider with AltCost"]);
+    p.run(1);
+    assert_eq!([rider, bear, wurm].map(|c| p.zone(c)), [Zone::Battlefield, Zone::Exile, Zone::Exile], "{}", p.log());
+
+    let mut p = with_lands();
+    let [cave, shock] = p.hand(ME, &["Cave-In", "Shock"])[..] else { panic!() };
+    p.moves(ME, &["cast Cave-In with AltCost"]);
+    p.run(1);
+    assert_eq!([cave, shock].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
+
+    // this one only in somebody else's turn
+    let mut p = with_lands();
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    let [force, major] = p.hand(ME, &["Force of Negation", "Double Major"])[..] else { panic!() };
+    p.run(1);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.moves(ME, &["respond", "cast Force of Negation with AltCost", "Shock"]);
+    p.run(1);
+    assert_eq!([force, major].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
+    assert_eq!(p.life(ME), 20);
+}
+
+#[test]
+fn teamwork_taps_creatures_with_enough_power() {
+    for (team, life) in [("Grizzly Bears", 18), ("no", 20)] {
+        let mut p = with_lands();
+        let bear = p.field(ME, &["Grizzly Bears"])[0];
+        let wurm = p.field(YOU, &["Craw Wurm"])[0];
+        p.hand(ME, &["Repulsor Blast"]);
+        let answers: &[&str] = if life == 18 { &["yes", "Craw Wurm", team] } else { &[team, "Craw Wurm"] };
+        p.moves(ME, &["cast Repulsor Blast"]);
+        p.moves(ME, answers);
+        p.run(1);
+        assert_eq!((p.life(YOU), p.game.card(bear).tapped), (life, life == 18), "{}", p.log());
+        assert_eq!(p.game.card(wurm).damage, 0, "it is over at the end of turn");
+        assert!(p.log().contains("deals 5 damage to Craw Wurm"), "{}", p.log());
+    }
+}

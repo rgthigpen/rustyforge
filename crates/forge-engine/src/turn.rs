@@ -528,7 +528,7 @@ impl Game {
     pub(crate) fn state_actions(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         // an action that achieves nothing is not repeated forever
-        for _ in 0..9 {
+        for round in 0..9 {
             self.return_cards(io)?;
             self.reset_triggers();
             self.refresh();
@@ -536,6 +536,7 @@ impl Game {
                 self.check().map_err(Stop::Broken)?;
             }
             self.state_triggers();
+            self.effect_state_triggers(io)?;
             if self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
@@ -543,7 +544,18 @@ impl Game {
             if self.winner.is_some() {
                 break;
             }
-            let mut again = self.state_based(io)?;
+            // before everything else and once more after it, but not in between
+            if round == 0 {
+                changed |= self.check_losers(io)?;
+                if self.winner.is_some() {
+                    break;
+                }
+            }
+            // Java: `GameAction.setHoldCheckingStaticAbilities`
+            self.settling = true;
+            let done = self.state_based(io);
+            self.settling = false;
+            let mut again = done?;
             self.collect_triggers(false);
             again |= self.run_waiting(io)?;
             if !again {
@@ -551,11 +563,14 @@ impl Game {
             }
             changed = true;
         }
+        if self.winner.is_none() {
+            changed |= self.check_losers(io)?;
+        }
         Ok(changed)
     }
 
-    /// One round of state-based actions (CR 704).
-    fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+    /// Who loses now. Java: `GameAction.checkGameOverCondition`.
+    fn check_losers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         for p in self.alive() {
             let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
@@ -567,11 +582,12 @@ impl Game {
             }
         }
         self.check_over();
-        if self.winner.is_some() {
-            return Ok(true);
-        }
+        Ok(changed)
+    }
 
-        changed |= self.complete_dungeons();
+    /// One round of state-based actions (CR 704).
+    fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        let mut changed = self.complete_dungeons();
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
         let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.cards_in(Zone::Battlefield) {
@@ -652,8 +668,8 @@ impl Game {
             let card = self.card(id);
             let n = card.counters(&CounterKind::P1P1).min(card.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.remove_counters(id, &CounterKind::P1P1, n);
-                self.remove_counters(id, &CounterKind::M1M1, n);
+                self.remove_counters(id, &CounterKind::P1P1, n, None);
+                self.remove_counters(id, &CounterKind::M1M1, n, None);
                 changed = true;
             }
         }

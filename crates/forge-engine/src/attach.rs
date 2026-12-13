@@ -25,6 +25,17 @@ impl Game {
         self.can_attach_for(self.card(what).controller, what, None, host, stays)
     }
 
+    /// Attaches something to the first permanent that can have it, its controller's if there is one, while
+    /// setting up a position.
+    pub fn attach_somewhere(&mut self, what: CardId) {
+        let you = self.card(what).controller;
+        let mut hosts = self.battlefield.clone();
+        hosts.retain(|host| self.can_attach(what, *host, false));
+        hosts.sort_by_key(|host| self.card(*host).controller != you);
+        self.card_mut(what).attached_to = hosts.first().copied();
+        self.refresh();
+    }
+
     /// The same for something that `you` are about to control, showing this face if not the one it shows.
     pub(crate) fn can_attach_for(
         &self,
@@ -73,16 +84,15 @@ impl Game {
             && (!is("Fortification") || h.rules.is(CoreType::Land) && !rules.is(CoreType::Land))
     }
 
-    /// The source has just been attached to something. With reconfigure it is no creature until it
-    /// comes off again. Java: `Card.attachToEntity`.
-    pub(crate) fn reconfigured(&mut self, ctx: &Ctx) {
-        let id = ctx.source.obj.id;
+    /// This has just been attached to something by `you`, in whatever way. With reconfigure it is no creature
+    /// until it comes off again. Java: `Card.attachToEntity`.
+    pub(crate) fn reconfigured(&mut self, id: CardId, you: PlayerId) {
         let Some(host) = self.card(id).attached_to.filter(|_| self.has(id, Kw::Reconfigure)) else { return };
         let Some(change) = self.card(id).whole.no_creature.clone() else { return };
         let o = self.obj(id);
         let until = vec![Until::Leaves(o), Until::Unattached(o, host)];
         let source = self.snap(id);
-        self.add_effect(Arc::new(effect_rules("Reconfigure Effect".to_owned())), ctx.you, &source, until.clone());
+        self.add_effect(Arc::new(effect_rules("Reconfigure Effect".to_owned())), you, &source, until.clone());
         self.alter(vec![o], vec![What::Types(change)], until);
     }
 
@@ -97,6 +107,12 @@ impl Game {
                 // whatever becomes a creature comes off, reconfigure or not
                 && (self.card(id).rules.is(CoreType::Creature) || !self.can_attach(id, host, true))
             {
+                let c = self.card(id);
+                if c.rules.types.has_subtype("Aura") && c.face != Face::Bestowed {
+                    // abilities that look back still see it attached
+                    fallen.push(id);
+                    continue;
+                }
                 self.detach(id, self.snap(host));
                 changed = true;
             }

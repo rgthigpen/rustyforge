@@ -13,8 +13,9 @@ use crate::at_end::{self, AtEnd};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
-use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 use crate::watched::{Flag, Key, Thing};
@@ -45,6 +46,7 @@ struct Landing {
     at_end: Option<AtEnd>,
     /// Onto the battlefield face down.
     face_down: bool,
+    looks: Looks,
     hides: Hides,
 }
 
@@ -237,6 +239,7 @@ impl Landing {
                 }
                 face_down => face_down,
             },
+            looks: l.looks(r)?,
             hides: Hides::read(r)?,
         })
     }
@@ -306,6 +309,9 @@ impl Landing {
             },
             ..Arrival::default()
         };
+        if self.face_down {
+            ids.iter().for_each(|id| g.set_looks(*id, &self.looks));
+        }
         let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
         let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
@@ -345,6 +351,17 @@ impl Landing {
                 let choices = hosts.into_iter().map(Choice::Card).collect();
                 let host = g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
                 how.hosts.extend(host.first().map(|h| (*id, *h)));
+            } else if to == Zone::Battlefield
+                && let Some(enchant) = self.effect.as_ref().and_then(|rules| made_to_enchant(rules))
+            {
+                // it becomes an Aura as it enters. Java: `GameAction.attachAuraOnIndirectETB`
+                let you = Ctx { you: control.unwrap_or(there.owner), ..g.ctx(*id) };
+                let hosts = g.find(Zone::Battlefield, enchant, &you);
+                if !hosts.is_empty() {
+                    let choices = hosts.into_iter().map(Choice::Card).collect();
+                    let host = g.ask_cards(io, you.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
+                    how.hosts.extend(host.first().map(|h| (*id, *h)));
+                }
             }
             entering.push(*id);
         }
@@ -376,8 +393,11 @@ impl Landing {
                 g.remember(ctx, parts.into_iter().map(Target::Card));
             }
         }
-        if let Some(effect) = effect.filter(|e| g.card(*e).remembered.is_empty()) {
-            g.end_effect(effect);
+        if let Some(effect) = effect {
+            g.card_mut(effect).about_entered = true;
+            if g.card(effect).remembered.is_empty() {
+                g.end_effect(effect);
+            }
         }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
@@ -657,6 +677,18 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         random_order: r.flag("RandomOrder")?,
         orderer: l.defined(r.get("DefinedPlayer").unwrap_or("You"))?,
     })))
+}
+
+/// What the cards that an effect with these rules is about enchant because of it.
+fn made_to_enchant(rules: &CardRules) -> Option<&Filter> {
+    rules.statics.iter().find_map(|s| match &**s {
+        Static::Continuous { modifiers, .. } => {
+            let gain = &modifiers.abilities.as_ref()?.gain;
+            let gains = std::iter::once(gain).chain(gain.named.iter().map(|n| &n.gain));
+            gains.filter_map(|g| g.casting.enchant.as_ref()).next()
+        }
+        _ => None,
+    })
 }
 
 /// Whether a card that moved to pay for its own ability would be moved. It is another card then, so

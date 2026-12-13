@@ -685,10 +685,11 @@ impl Game {
                     self.untap(*id, None);
                 }
             }
-            Pay::Unattach(_) => {
+            Pay::Unattach(_) | Pay::UnattachThis(_) => {
                 for id in self.payable_with(part, bill) {
                     self.unattach(id);
                 }
+                self.refresh();
             }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);
@@ -704,12 +705,6 @@ impl Game {
                 for id in &cards {
                     self.tap_by(*id, Some(p));
                 }
-            }
-            Pay::UnattachThis(_) => {
-                for id in self.payable_with(part, bill) {
-                    self.unattach(id);
-                }
-                self.refresh();
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
@@ -769,6 +764,14 @@ impl Game {
                 }
                 note(self, Paid::Exiled, &cards);
                 for id in cards {
+                    // a spell will not resolve after that, and a copy of one is nowhere
+                    if from[..] == [Zone::Stack] {
+                        self.stack.retain(|s| s.spell != Some(id));
+                        if self.card(id).token {
+                            self.end_spell_copy(id);
+                            continue;
+                        }
+                    }
                     self.exile_to_pay(io, id, bill.source())?;
                 }
             }
@@ -875,7 +878,13 @@ impl Game {
 
     fn exile_to_pay(&mut self, io: Io<'_, '_>, id: CardId, source: CardId) -> Result<(), Stop> {
         let exiled_with = Some(self.obj(source));
-        self.move_cards_with(io, &[id], Zone::Exile, &Arrival { exiled_with, ..Arrival::default() }).map(drop)
+        self.move_cards_with(
+            io,
+            &[id],
+            Zone::Exile,
+            &Arrival { exiled_with, how: Some(Moved::Paid), ..Arrival::default() },
+        )
+        .map(drop)
     }
 
     /// Asks which cards to pay with: `n` of them, or any number that are worth `n` together.
@@ -935,7 +944,7 @@ impl Game {
         n: i32,
     ) -> Result<bool, Stop> {
         if let Some(kind) = kind {
-            self.remove_counters(from, kind, n);
+            self.remove_counters(from, kind, n, Some(bill.payer));
             return Ok(true);
         }
         for _ in 0..n {
@@ -944,7 +953,7 @@ impl Game {
             let picked = self.ask(io, bill.payer, Question::CounterKind, Some(from), choices, 1, 1)?;
             let Some(kind) = picked.first().map(|i| &kinds[*i]) else { return Ok(false) };
             let kind = kind.clone();
-            self.remove_counters(from, &kind, 1);
+            self.remove_counters(from, &kind, 1, Some(bill.payer));
         }
         Ok(true)
     }

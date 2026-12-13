@@ -18,6 +18,8 @@ use crate::state::{Cause, Ctx, Game, PlayerId, Root, Snap, StackItem, Target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Activator,
+    /// What let a land be played. No script can refer to it.
+    Allowing,
     Card,
     Cards,
     /// What did it, where that is a spell or ability.
@@ -335,6 +337,14 @@ impl Lower<'_> {
                 if mode == T::Cycled {
                     any(&mut tests, "ValidPlayer", Key::Player)?;
                 }
+                if mode == T::LandPlayed
+                    && let Some(how) = r.get("ValidSA")
+                {
+                    if how != "SpellAbility.MayPlaySource" {
+                        return Err(r.bad("ValidSA", how));
+                    }
+                    tests.push(Test::Any { key: Key::Allowing, filter: self.filter("Card.Self")?, inverted: false });
+                }
             }
             T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
                 any(&mut tests, "ValidCard", Key::Card)?;
@@ -569,6 +579,7 @@ impl Lower<'_> {
                 "SpellAbility" => SpellBase::Any,
                 _ => return Err(format!("spell filter {base}")),
             };
+            let thanks_to_source = self.filter("Card.CastSa Spell.MayPlaySource")?;
             let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
                 let (negated, name) = p.strip_prefix('!').map_or((false, p), |rest| (true, rest));
                 let prop = match name {
@@ -585,6 +596,8 @@ impl Lower<'_> {
                     _ if name.starts_with("IsTargeting ") => {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
                     }
+                    "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
+                    "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
@@ -879,6 +892,16 @@ impl Game {
     }
 
     /// Keeps only what matches under a key and says how many that are.
+    /// Whether what moved in this cause is what an ability about cards moving together looks for, however
+    /// many it wants.
+    pub(crate) fn caused_by(&self, tests: &[Test], mut cause: Cause, ctx: &Ctx) -> bool {
+        tests.iter().all(|test| match test {
+            Test::Moved(from, to) => moved(&mut cause, from, to),
+            Test::Only(Key::Cards, f) => self.narrow(&mut cause, Key::Cards, f, ctx) > 0,
+            _ => true,
+        })
+    }
+
     fn narrow(&self, cause: &mut Cause, key: Key, filter: &Filter, ctx: &Ctx) -> i32 {
         let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == key) else { return 0 };
         list.retain(|(t, _)| self.thing_matches(filter, t, ctx));

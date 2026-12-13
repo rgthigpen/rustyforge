@@ -16,7 +16,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nSnake\nHydra\nDruid\nWurm\nMonk\nScout\nGod\nHippogriff\nEldrazi\nProcessor\nArtificer\nAdvisor\nMyr\nSorcerer\nBorg\nNoble\nMerfolk\nSerpent\nBeholder\nTime Lord\nDoctor\nArcher\nImp\nSiren\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nFungus\nGargoyle\nSkeleton\nLhurgoyf\nDjinn\nElder\n[WalkerTypes]\nJace\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 10] = [
@@ -51,22 +51,28 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             return Ok(rules(name));
         }
         Ok(rules(match script {
-            "b_1_1_bat_flying" => "Bat Token",
+            "b_1_1_bat_flying" | "u_1_1_faerie_flying" => "Bat Token",
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
-            "r_1_1_goblin" | "w_1_1_soldier" => "Goblin Token",
+            "r_1_1_goblin" | "g_1_1_saproling" | "w_1_1_soldier" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "w_2_2_knight_vigilance" => "Knight Token",
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
-            "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
+            "c_3_3_a_phyrexian_golem"
+            | "r_3_1_a_construct_haste"
+            | "g_x_x_phyrexian_wurm_trample_toxic"
+            | "u_3_3_illusion_villain"
+            | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
             "incubator_c_0_0_a_phyrexian" => "Incubator Token",
             "undercity" => "Undercity",
             "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
             "tomb_of_annihilation" => "Tomb of Annihilation",
+            "w_1_1_cat" => "Cat Token",
+            "c_a_treasure_sac" => "Treasure Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
         }))
@@ -82,7 +88,8 @@ struct Scripted(Rc<RefCell<VecDeque<String>>>);
 const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
-    let verbs = ["cast ", "use ", "play ", "attack ", "special "];
+    // `then ...` waits for a question that is not asked right after a move
+    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
     WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -142,7 +149,7 @@ impl Agent for Scripted {
             let Some(next) = moves.front() else { break };
             let wanted = match d.question {
                 Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
-                _ => next,
+                _ => next.strip_prefix("then ").unwrap_or(next),
             };
             let found = (0..d.choices.len()).find(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == wanted);
             let Some(i) = found else { break };
@@ -192,12 +199,22 @@ impl Position {
         let mut agents: Vec<Box<dyn Agent>> =
             self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m))) as Box<dyn Agent>).collect();
         let until = self.game.turn + turns;
+        let shown = std::env::var_os("FORGE_SHOWN");
+        if shown.is_some() {
+            forge_engine::seen::start();
+        }
         let outcome = self.game.resume(&mut agents, until).unwrap_or_else(|e| panic!("{e:?}\n{}", self.log()));
         self.game.check().unwrap_or_else(|e| panic!("{e}\n{}", self.log()));
         for m in &self.moves {
             assert!(!m.borrow().iter().any(|m| is_move(m)), "never happened: {:?}\n{}", m.borrow(), self.log());
         }
         self.moves.iter().for_each(|m| m.borrow_mut().clear());
+        // what is at work in tests counts for `forge proven` too
+        if let Some(file) = shown {
+            let all: String = forge_engine::seen::all().iter().map(|block| format!("{block}\n")).collect();
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(file);
+            file.and_then(|mut f| std::io::Write::write_all(&mut f, all.as_bytes())).expect("FORGE_SHOWN");
+        }
         outcome
     }
 
