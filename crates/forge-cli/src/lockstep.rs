@@ -765,7 +765,8 @@ impl Follower {
             let paid = (i + 1..self.until).any(|i| matches!(self.records[i].kind(), "tap" | "move"));
             if paid
                 && first == Some(i)
-                && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack")
+                // what triggers because something was tapped for mana says nothing about the ability
+                && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack" && r.get(1) != "trigger")
                 && self.records[i].get(5) != "mana"
             {
                 self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
