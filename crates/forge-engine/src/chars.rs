@@ -246,6 +246,15 @@ impl Game {
             Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
                 card.marks.enchants.is_some_and(|p| self.is_one_of(w, p, ctx))
             }
+            // Java takes it off the card that arrives elsewhere, and the one that has left still knows it
+            Prop::AttachedTo(w)
+                if **w == Whose::Defined(Defined::Source)
+                    && self.known(ctx.source.obj).is_some_and(|s| {
+                        !self.is_current(s.obj) && s.attached.contains(&card.obj.id)
+                    }) =>
+            {
+                true
+            }
             Prop::AttachedTo(w) => card.attached_to.is_some_and(|to| match &**w {
                 Whose::Matching(f) => self.matches(f, &self.snap(to), ctx),
                 Whose::Defined(d) => {
@@ -1195,6 +1204,7 @@ impl Game {
                 };
                 things.filter_map(card).collect()
             }
+            Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
     }

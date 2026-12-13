@@ -1444,6 +1444,8 @@ impl<'a> Lower<'a> {
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
             // where they are now
             "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
+            "DiscardedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Discarded))),
+            "SacrificedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Sacrificed))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "DirectRemembered" => Defined::RememberedLki,
             "ChosenCard" => now(Defined::ChosenCards),
