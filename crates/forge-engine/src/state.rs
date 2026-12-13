@@ -18,8 +18,8 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::{Given, JavaRandom};
 use crate::rules::{
-    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Way,
-    Zone,
+    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Votes,
+    Way, Zone,
 };
 use crate::triggers::{Delayed, ExtraTurn, Waiting};
 use crate::watched::{Flag, Key, Thing};
@@ -528,6 +528,10 @@ pub struct Player {
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
     pub untap_limits: Vec<UntapLimit>,
+    pub votes: Votes,
+    /// Somebody else who declares this player's attacks or blocks.
+    pub attacks_by: Option<PlayerId>,
+    pub blocks_by: Option<PlayerId>,
 }
 
 impl Player {
@@ -574,6 +578,8 @@ pub struct Cause {
     pub damage: Vec<(Arc<Snap>, Thing, i32)>,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
+    /// Who voted for each choice that got votes.
+    pub votes: Vec<Vec<PlayerId>>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
     pub item: Option<u64>,
     /// What was resolving, as in [`Game::resolving`].
@@ -624,6 +630,8 @@ pub struct Ctx {
     /// What a delayed trigger was told to remember.
     pub recalled: Vec<Target>,
     pub recalled_amount: i32,
+    /// How many votes each card or player got.
+    pub votes: Vec<(Target, i32)>,
     /// While a replacement effect is applied: the event it changes.
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
@@ -1256,8 +1264,11 @@ impl Game {
             attachments: None,
             attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
-            unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
-                && attacks().any(|a| a.attacker == obj && !a.blocked),
+            unblocked: attacks().any(|a| a.attacker == obj && !a.blocked)
+                && (matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
+                    // what enters attacking counts as unblocked at once. Java: `AttackingBand.setBlocked`, where the
+                    // rules only know that after blockers have been declared
+                    || self.combat.as_ref().is_some_and(|c| !c.declared.contains(&obj))),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
             intensity: c.intensity,

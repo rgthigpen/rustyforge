@@ -178,6 +178,11 @@ impl Game {
         }
     }
 
+    /// Whether this is the object that stands for something a player is or has.
+    pub(crate) fn is_designation(&self, id: CardId) -> bool {
+        self.players.iter().any(|p| p.standing.tokens.iter().any(|(_, token)| *token == id))
+    }
+
     fn lose_designation(&mut self, p: PlayerId, kind: Kind) {
         if let Some((_, id)) = self.player(p).standing.tokens.iter().copied().find(|(k, _)| *k == kind) {
             self.card_mut(id).zone = Zone::Nowhere;

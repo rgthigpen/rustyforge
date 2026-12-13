@@ -269,7 +269,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         }
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
-        T::Clashed => &[],
+        T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
         T::RoomEntered => &[],
@@ -522,6 +522,8 @@ impl Lower<'_> {
             T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
+            // only says which opponents people get to see
+            T::Vote => drop(r.get("List")),
             T::Clashed => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
                 if let Some(won) = r.get("Won") {
@@ -708,6 +710,13 @@ impl Lower<'_> {
         {
             // whoever cast or activated it, which need not be who controls its source
             return Some(Ok(Defined::TriggerPlayer));
+        }
+        if mode == TriggerType::Vote {
+            return match text {
+                "TriggeredOpponentVotedSame" => Some(Ok(Defined::Voters { same: true })),
+                "TriggeredOpponentVotedDiff" => Some(Ok(Defined::Voters { same: false })),
+                _ => None,
+            };
         }
         let known = keys(mode)?;
         let name = text.strip_prefix("Triggered")?;

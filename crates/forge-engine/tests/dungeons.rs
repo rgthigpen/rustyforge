@@ -427,6 +427,8 @@ fn compleated_walkers_enter_with_less_loyalty_for_life_paid() {
     }
 }
 
+/// All three of them, although only two are what the card asks for: Java loses what comes after a dot there.
+/// A recorded game with Voracious Dragon shows it.
 #[test]
 fn what_was_devoured_can_be_counted() {
     let mut p = with_lands();
@@ -434,7 +436,7 @@ fn what_was_devoured_can_be_counted() {
     p.hand(ME, &["Hungry Wurm"]);
     p.moves(ME, &["cast Hungry Wurm", "Grizzly Bears", "Iron Bear", "Craw Wurm"]);
     p.run(1);
-    assert_eq!(p.life(ME), 22, "{}", p.log());
+    assert_eq!(p.life(ME), 23, "{}", p.log());
 }
 
 #[test]

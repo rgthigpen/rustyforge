@@ -326,7 +326,9 @@ impl Game {
             Phase::Cleanup => self.cleanup(io)?,
             Phase::Upkeep => {
                 self.step(io, phase)?;
-                for id in self.battlefield.clone() {
+                // what is phased out gets older too. Java: `getCardsIncludePhasingIn`
+                let away = self.phased.iter().map(|c| c.card);
+                for id in self.battlefield.iter().copied().chain(away).collect::<Vec<_>>() {
                     let turn = self.turn;
                     let card = self.card_mut(id);
                     if card.controller == p && card.entered_turn < turn {

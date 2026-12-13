@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
@@ -214,8 +215,6 @@ impl Follower {
             end += 1;
         }
         self.until = start;
-        self.match_made(g);
-        self.match_remaining_tokens(g);
         self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         self.match_effects(g, start, end);
@@ -687,6 +686,9 @@ impl Follower {
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
             let face = match &c.specialized {
+                // it has been face down, and is its front again or stays like that
+                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
+                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
                 Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
                 None => format!("{:?}", java_face(c.rules.face)),
             };
@@ -790,7 +792,16 @@ impl Follower {
             Question::Priority => self.act(g, d),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
-                let Some(i) = self.find("retarget", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
+                // what a copy targets is written down like this too, right before it goes on the stack
+                let of_a_copy = |i: usize| {
+                    let mut next = self.records[i + 1..].iter().filter(|r| r.kind() != "costs");
+                    next.next().is_some_and(|r| r.kind() == "stack" && Some(r.id(2)) == source)
+                };
+                let wanted = |i: &usize| {
+                    let r = &self.records[*i];
+                    !r.used && r.kind() == "retarget" && Some(r.id(2)) == source && !of_a_copy(*i)
+                };
+                let Some(i) = (self.at..self.until).find(wanted) else { return Some(Vec::new()) };
                 let targets = self.records[i].get(3).to_owned();
                 let Some(target) = targets.split(',').nth(*chosen).and_then(|t| self.target(t)) else {
                     self.records[i].used = true;
@@ -991,12 +1002,26 @@ impl Follower {
                 }
                 wanted
             }
-            Question::Share(name) => {
+            Question::Share { of, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let shares = self.records[i].get(6).split([',', ';']).filter_map(|t| t.split_once('*'));
-                let of = |t: &str| self.target(t).is_some_and(|t| g.target_name(t) == *name);
-                let share = shares.filter(|(t, _)| of(t)).find_map(|(_, n)| n.parse().ok())?;
+                let this = |t: &str| self.target(t) == Some(plain(g, *of));
+                let share = shares.filter(|(t, _)| this(t)).find_map(|(_, n)| n.parse().ok())?;
                 number(share)
+            }
+            // they go on the stack next
+            Question::OrderCopies => {
+                let window = self.records[self.at..self.until].iter().filter(|r| !r.used && r.kind() == "stack");
+                let mut order: Vec<usize> = Vec::new();
+                for r in window {
+                    let targets: Vec<_> =
+                        r.get(6).split([',', ';']).filter_map(|t| self.target(t.split('*').next()?)).collect();
+                    let this = |i: &usize| !order.contains(i) && targets.iter().any(|t| is_choice(&d.choices[*i], *t));
+                    order.extend((0..d.choices.len()).find(this));
+                }
+                let rest: Vec<_> = (0..d.choices.len()).filter(|i| !order.contains(i)).collect();
+                order.extend(rest);
+                Some(order)
             }
             Question::OrderTriggers => {
                 let window: Vec<_> = (self.at..self.until)
@@ -1552,16 +1577,7 @@ impl Follower {
                 ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
                     *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, *way)
                 }
-                ("special", Choice::Special(id, kind)) => {
-                    // older recordings call it the same when something cloaked is turned up for its mana cost
-                    let named = match r.get(8) {
-                        "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
-                        // `StaticAbilityContinuous.buildIgnoreEffectAbility` makes one that belongs to no face
-                        "-" if r.get(7) == "null" => "Ignore",
-                        named => named,
-                    };
-                    *id == card && named == format!("{kind:?}")
-                }
+                ("special", c) => special_fits(g, r, card, c),
                 ("use", Choice::Activate(id, n) | Choice::MakeMana(id, n))
                     if *id == card && (r.get(5) == "mana") == matches!(c, Choice::MakeMana(..)) =>
                 {
@@ -2529,7 +2545,17 @@ impl Follower {
                 return;
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
-                let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
+                // Java can call a card by the name of a special printing here, and only here
+                let shown = || {
+                    let mut later = self.records[self.at..].iter();
+                    later.find(|l| l.kind() == "permanent" && l.id(1) == r.id(1)).map(|l| l.get(2))
+                };
+                // by its front if it is face down already
+                let called = |name: &str| {
+                    let named = |id: &CardId| g.card(*id).whole.name == name || g.card(*id).printed.name == name;
+                    new.iter().position(named)
+                };
+                let Some(i) = called(r.get(4)).or_else(|| called(shown()?)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {
@@ -2538,23 +2564,6 @@ impl Follower {
                     self.ids.insert(r.id(1), new.remove(i));
                 }
             }
-        }
-    }
-
-    /// New tokens by the time of the next state. Some are gone before anybody could look, such as a 0/0, and if
-    /// that is why there are fewer here, the others are matched without them.
-    fn match_remaining_tokens(&mut self, g: &Game) {
-        let taken: BTreeSet<_> = self.ids.values().copied().collect();
-        let new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
-        let new: Vec<_> = new.collect();
-        let window = &self.records[self.at..self.until];
-        let enters = |r: &&Record| r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield";
-        let java = window.iter().filter(enters).map(|r| r.id(1)).filter(|id| !self.ids.contains_key(id));
-        let stays =
-            |id: &JavaId| !window.iter().any(|r| r.kind() == "move" && r.id(1) == *id && r.get(2) == "Battlefield");
-        let java: Vec<JavaId> = java.filter(stays).collect();
-        if java.len() == new.len() {
-            self.ids.extend(java.into_iter().zip(new));
         }
     }
 
@@ -2863,8 +2872,12 @@ fn plain(g: &Game, t: Target) -> Target {
 }
 
 /// Forge writes `CARDNAME` where the engine has the name, except in what other cards give. It also
-/// explains keywords, as in `Evolve (Whenever ...`.
+/// explains keywords, as in `Evolve (Whenever ...`, and writes `Echo {G}{G} (...` for `Echo:G G`.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
+    let keyword = here.split_once(':').and_then(|(name, _)| java.strip_prefix(name));
+    if keyword.is_some_and(|rest| rest.starts_with([' ', '—']) && rest.contains('(')) {
+        return true;
+    }
     let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
     here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
@@ -3245,6 +3258,30 @@ struct Replayed {
     other_x: Option<String>,
 }
 
+/// Whether this is the special action of this card that a line says.
+fn special_fits(g: &Game, r: &Record, card: CardId, c: &Choice) -> bool {
+    // two kinds belong to no face and have no name
+    let nameless = r.get(7) == "null" && r.get(8) == "-";
+    match c {
+        Choice::Special(id, kind) => {
+            let named = match r.get(8) {
+                // older recordings call it the same when something cloaked is turned up for its mana cost
+                "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                // `StaticAbilityContinuous.buildIgnoreEffectAbility`
+                _ if nameless => "Ignore",
+                named => named,
+            };
+            *id == card && named == format!("{kind:?}")
+        }
+        // `AnimateEffectBase` for a cost to end it, such as that of a Licid
+        Choice::Activate(id, n) => {
+            let a = &g.card(*id).rules.activated[*n];
+            *id == card && nameless && a.immediate && a.text == "end this effect"
+        }
+        _ => false,
+    }
+}
+
 /// To choose several things Forge's AI chooses one after another. Some recordings have those choices
 /// too, right before the line that has all of them.
 fn skip_inner_picks(records: &mut [Record]) {
@@ -3318,6 +3355,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     let offers = offers::take(&mut records);
+    // nobody is asked about a cost that has to be paid
+    records.retain(|r| r.kind() != "confirm" || !r.get(2).starts_with("must "));
     // a game that was stopped can end in the middle of a state
     if let [.., last, end] = &records[..]
         && end.get(1) != "done"
