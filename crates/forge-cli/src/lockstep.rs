@@ -59,6 +59,9 @@ const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes th
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
+/// The cards with `Mode$ CountersRemain`.
+const COUNTERS_REMAIN: [&str; 2] = ["Skullbriar, the Walking Grave", "Me, the Immortal"];
+
 /// Somebody has priority here after that. With the result, as [`other_result`] has it.
 const ALREADY_OVER: &str = "Java's game was already over";
 
@@ -369,7 +372,9 @@ impl Follower {
         }
         for r in &self.records[self.counted.min(start)..start] {
             match r.kind() {
-                // what enters with counters has them a little earlier
+                // what enters with counters has them a little earlier. Only Skullbriar and the like keep them,
+                // and nothing is written down about that. Java: `StaticAbilityCountersRemain`
+                "move" if COUNTERS_REMAIN.contains(&r.get(4)) && !["Hand", "Library"].contains(&r.get(3)) => {}
                 "move" => drop(self.counters_on.remove(&r.id(1))),
                 // how far somebody is in a dungeon is compared there
                 "counters" if r.get(2) != "LEVEL" => {

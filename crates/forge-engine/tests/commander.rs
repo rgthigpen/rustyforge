@@ -5,6 +5,7 @@ mod common;
 use common::{ME, Position, THIRD, YOU, rules};
 use forge_engine::Outcome;
 use forge_engine::rules::{Kw, Zone};
+use forge_engine::state::CardId;
 
 const PLAINS: &[&str] = &["Plains"; 8];
 
@@ -524,4 +525,42 @@ fn what_a_creature_blocked_that_phases_out_stays_blocked() {
     let fights = p.fights.borrow();
     assert!(fights.iter().any(|f| f == "DeclareBlockers: Craw Wurm blocked []"), "{fights:?}");
     assert_eq!((p.life(YOU), p.game.card(wurm).damage), (20, 0), "{}", p.log());
+}
+
+/// Skullbriar hits twice and gets two counters. Then something is cast on it.
+fn skullbriar(spells: &[&str], moves: &[&str]) -> (Position, CardId) {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Island"]);
+    let card = p.field(ME, &["Skullbriar, the Walking Grave"])[0];
+    for _ in 0..2 {
+        p.moves(ME, &["attack Skullbriar, the Walking Grave"]);
+        p.run(2);
+    }
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+    p.hand(ME, spells);
+    p.moves(ME, moves);
+    p.run(1);
+    (p, card)
+}
+
+fn counters(p: &Position, id: CardId) -> i32 {
+    p.game.card(id).counters.iter().map(|(_, n)| n).sum()
+}
+
+#[test]
+fn counters_remain_on_skullbriar_as_it_dies_and_comes_back() {
+    let murder = ["cast Murder", "Skullbriar, the Walking Grave"];
+    let (p, card) = skullbriar(&["Murder"], &murder);
+    assert_eq!((p.zone(card), counters(&p, card)), (Zone::Graveyard, 2), "{}", p.log());
+    assert_eq!(p.game.card(card).now.power, 3, "they count there as well");
+    let back = [&murder[..], &["cast Zombify", "Skullbriar, the Walking Grave"]].concat();
+    let (p, card) = skullbriar(&["Murder", "Zombify"], &back);
+    assert_eq!((p.zone(card), counters(&p, card)), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+#[test]
+fn skullbriar_loses_its_counters_in_a_hand() {
+    let (p, card) = skullbriar(&["Unsummon"], &["cast Unsummon", "Skullbriar, the Walking Grave"]);
+    assert_eq!((p.zone(card), counters(&p, card)), (Zone::Hand, 0), "{}", p.log());
+    assert_eq!(p.game.card(card).now.power, 1);
 }

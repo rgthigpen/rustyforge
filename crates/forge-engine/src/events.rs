@@ -639,6 +639,7 @@ impl Game {
     fn put(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
         let (owner, prepared) = (old.owner, how.prepared);
         let from_stack = old.zone == Zone::Stack;
+        let remain = self.counters_remain(old, to);
         if to != Zone::Battlefield {
             // what is cast is turned up first
             if to != Zone::Stack {
@@ -685,7 +686,9 @@ impl Game {
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);
         card.attached_to = None;
         card.damaged_by.clear();
-        card.counters.clear();
+        if !remain {
+            card.counters.clear();
+        }
         card.uses.clear();
         card.modes_chosen.clear();
         card.uses_ever.clear();

@@ -123,6 +123,8 @@ pub enum Rule {
     MustBlock(Option<Filter>),
     CantSacrifice(Option<Filter>),
     CantPhaseIn(Option<Filter>),
+    /// Its counters stay on it as it moves, but not into a hand or library.
+    CountersRemain(Option<Filter>),
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -388,6 +390,7 @@ impl Lower<'_> {
                 }],
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantPhaseIn => vec![Rule::CantPhaseIn(filter("ValidCard")?)],
+                M::CountersRemain => vec![Rule::CountersRemain(filter("ValidCard")?)],
                 M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     // players do not get counters yet
@@ -807,6 +810,15 @@ impl Game {
     pub(crate) fn cant_phase_in(&self, id: CardId) -> bool {
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::CantPhaseIn(c) if self.fits(c, &card, ctx)))
+    }
+
+    /// Whether a card that is about to move to a zone keeps its counters. Java:
+    /// `StaticAbilityCountersRemain.countersRemain`.
+    pub(crate) fn counters_remain(&self, card: &Snap, to: Zone) -> bool {
+        !matches!(to, Zone::Hand | Zone::Library)
+            && !card.counters.is_empty()
+            && self.knows(|r| matches!(r, Rule::CountersRemain(_)))
+            && self.any_law(None, |rule, ctx| matches!(rule, Rule::CountersRemain(c) if self.fits(c, card, ctx)))
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {

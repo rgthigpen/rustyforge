@@ -856,8 +856,9 @@ impl Game {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
                 c.apply_changes();
-            } else if c.altered || !c.changes.is_empty() {
-                c.altered = !c.changes.is_empty();
+            } else if c.altered || !c.changes.is_empty() || !c.counters.is_empty() {
+                // counters change the size of a card wherever it is. Java: `Card.getNetPower`
+                c.altered = !c.changes.is_empty() || !c.counters.is_empty();
                 c.apply_changes();
             }
         }
