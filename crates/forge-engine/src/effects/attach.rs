@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::replace::{self, Attempt};
-use crate::rules::{CardRules, Defined, Filter, Op, Zone};
+use crate::rules::{CardRules, Defined, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -107,7 +107,8 @@ impl Game {
         let c = self.card(id);
         let zone = self.card(host).zone;
         let there = zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(zone));
-        if id == host || !there || c.rules.is(CoreType::Creature) {
+        let creature = c.rules.is(CoreType::Creature) && !self.has(id, Kw::Reconfigure);
+        if id == host || !there || creature {
             return false;
         }
         match &c.rules.enchant {
@@ -117,9 +118,10 @@ impl Game {
     }
 
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
-    pub(crate) fn attach(&mut self, id: CardId, host: CardId) {
+    pub(crate) fn attach(&mut self, id: CardId, host: CardId, you: PlayerId) {
         if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
             self.set_host(id, host);
+            self.reconfigured(id, you);
         }
     }
 }
@@ -181,7 +183,7 @@ impl Act for Attach {
             if !g.is_current(host) {
                 continue;
             }
-            g.attach(o.id, host.id);
+            g.attach(o.id, host.id, ctx.you);
             if self.remember && g.card(o.id).attached_to == Some(host.id) {
                 g.remember(ctx, [Target::Card(o)]);
             }

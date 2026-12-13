@@ -1037,3 +1037,27 @@ fn the_blessing_comes_between_the_parts_of_an_effect() {
     // the first Cat is the tenth permanent, so that it is copied at once
     assert_eq!(p.log().matches("Cat Token").count(), 2, "{}", p.log());
 }
+
+#[test]
+fn equipment_that_was_a_creature_stays_none_when_it_is_moved() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Grizzly Bears"]);
+    let rhuk = p.field(ME, &["Rhuk, Hexgold Nabber"])[0];
+    let octopus = p.field(ME, &["Acquisition Octopus"])[0];
+    p.moves(ME, &["use Acquisition Octopus", "Grizzly Bears", "attack Grizzly Bears", "then yes"]);
+    p.run(1);
+    let c = p.game.card(octopus);
+    assert_eq!(c.attached_to, Some(rhuk), "{}", p.log());
+    assert!(!c.rules.is(forge_cards::CoreType::Creature), "{}", p.log());
+}
+
+#[test]
+fn what_changed_sides_was_still_blocked() {
+    let mut p = Position::new();
+    let cadets = p.field(ME, &["Goblin Cadets"])[0];
+    p.field(YOU, &["Wall of Nets"]);
+    p.moves(ME, &["attack Goblin Cadets"]);
+    p.moves(YOU, &["Wall of Nets blocks Goblin Cadets"]);
+    p.run(1);
+    assert_eq!(p.zone(cadets), Zone::Exile, "{}", p.log());
+}

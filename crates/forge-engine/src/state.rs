@@ -684,6 +684,18 @@ pub struct Combat {
     pub stand_ins: Vec<(Obj, Target)>,
 }
 
+impl Combat {
+    /// Takes a creature out of combat. Java still finds what it attacked and what blocked it
+    /// (`Combat.lkiCache`), as it makes copies of cards all the time that say so.
+    pub(crate) fn withdraw(&mut self, o: Obj) {
+        let (gone, stay) = std::mem::take(&mut self.attacks).into_iter().partition(|a| a.attacker == o);
+        self.attacks = stay;
+        self.removed.extend::<Vec<_>>(gone);
+        // an attacker stays blocked without its blocker
+        self.attacks.iter_mut().chain(&mut self.removed).for_each(|a| a.blockers.retain(|b| *b != o));
+    }
+}
+
 /// How a game ended. `None` is a draw.
 pub type Winner = Option<PlayerId>;
 

@@ -623,7 +623,7 @@ impl Game {
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);
-                    self.reconfigured(ctx);
+                    self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
             Op::Mana(made) => {

@@ -747,23 +747,9 @@ impl Follower {
                 let cost = g.card(d.source?).rules.suspend.as_ref()?.1.mana.mana_value();
                 number(i32::try_from(made).ok()? - cost)
             }
+            Question::X if self.given_for_trigger(source).is_some() => number(self.given_for_trigger(source)?),
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
-                // a triggered ability that wants X of something as it resolves: counters, cards or life
-                let now = &self.records[self.at..self.until];
-                let taken = now.iter().filter(|r| r.kind() == "counters" && Some(r.id(1)) == source);
-                let taken = taken.filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?));
-                if let Some(n) = taken.into_iter().find(|n| *n > 0) {
-                    return number(n);
-                }
-                // what left between the decision to pay and the mana, which comes last
-                let cost = now.iter().position(|r| r.kind() == "cost" && Some(r.id(2)) == source);
-                let given = now.iter().skip(cost.map_or(now.len(), |i| i + 1));
-                let given = given.take_while(|r| r.kind() != "paying");
-                let given = given.filter(|r| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard"));
-                let given = given.count();
-                if given > 0 {
-                    return number(given as i32);
-                }
+                // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
                 let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
                 let Some(next) = next else {
@@ -1170,7 +1156,9 @@ impl Follower {
                 let Some((host, text)) = r else { return Some(vec![0]) };
                 let of = |c: &Choice, same: bool| match c {
                     Choice::Replacement { source, text: t } => {
-                        self.is(host, *source) && (!same || same_text(g, *source, t, &text))
+                        // Java names the keyword
+                        let guarded = text.starts_with("Protection from") && t.ends_with("is protected from damage");
+                        self.is(host, *source) && (!same || guarded || same_text(g, *source, t, &text))
                     }
                     _ => false,
                 };
@@ -2056,6 +2044,20 @@ impl Follower {
         let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
         let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
+    /// How many counters or cards were given up for a triggered ability as it resolved, if any were.
+    fn given_for_trigger(&self, source: Option<JavaId>) -> Option<i32> {
+        let now = &self.records[self.at..self.until];
+        let cost = now.iter().position(|r| r.kind() == "cost" && Some(r.id(2)) == source)?;
+        // the mana comes last
+        let given: Vec<_> = now[cost + 1..].iter().take_while(|r| r.kind() != "paying").collect();
+        let taken = given.iter().filter(|r| r.kind() == "counters" && Some(r.id(1)) == source);
+        let mut taken = taken
+            .filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?))
+            .filter(|n| *n > 0);
+        let cards = given.iter().filter(|r| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard"));
+        taken.next().or(Some(cards.count() as i32).filter(|n| *n > 0))
     }
 
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
