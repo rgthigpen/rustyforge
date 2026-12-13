@@ -1141,3 +1141,18 @@ fn nothing_has_to_block_what_has_left() {
     p.game.card_mut(attackers[0]).stay += 1;
     assert!(p.game.refuses_blocks(YOU, &[]).is_none());
 }
+
+/// Game 88167. Nobody is asked again here, and Java then only takes back the blocks of creatures without the company
+/// they need: the end of `PhaseHandler.declareBlockersTurnBasedAction`. The others are not changed for that.
+#[test]
+fn a_block_without_company_is_taken_back_and_nothing_is_added() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let own = p.field(YOU, &["Orcish Conscripts", "Grizzly Bears", "Hill Giant"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["Orcish Conscripts blocks Craw Wurm", "Grizzly Bears blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+    let there: Vec<_> = own.iter().map(|id| p.zone(*id) == Zone::Battlefield).collect();
+    assert_eq!(there, [true, false, true], "{}", p.log());
+}

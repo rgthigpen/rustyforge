@@ -3078,6 +3078,13 @@ impl Agent for Seat {
         if f.problem.is_some() || f.is_random(declares) {
             return Then::Change;
         }
+        // newer recordings have Java's own judgement, and only if that is the same are the blocks left as they are
+        let line = f.records[f.at..f.until].iter().find(|r| r.kind() == "block" && player(r.get(1)) == Some(declares));
+        match line.map(|r| r.get(3)) {
+            Some("illegal") => return Then::Keep,
+            Some("legal") => return Then::Change,
+            _ => {}
+        }
         if !g.needs_several_blockers(attacker) {
             f.check_lost_block(g, blocker);
             return Then::Change;
