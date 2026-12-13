@@ -1286,6 +1286,8 @@ struct Compared {
     problem: Option<String>,
     /// What was cast, activated or on the battlefield, if all of the game matches.
     cards: Vec<String>,
+    /// Java did not play it to the end, so only a part of it was compared.
+    cut_short: bool,
 }
 
 /// Replays every game in these folders.
@@ -1314,7 +1316,8 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
                 Some(_) => Vec::new(),
             };
             let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            done.push((at, Compared { name, states, problem, cards }));
+            let cut_short = text.lines().rev().take(20).any(|l| l.starts_with("end\tfailed"));
+            done.push((at, Compared { name, states, problem, cards, cut_short }));
         }
         Ok(done)
     };
@@ -1358,7 +1361,8 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let games = replay_all(res, &[folder])?;
     let all = games.len();
-    for Compared { name, states: compared, problem, cards } in games {
+    let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
+    for Compared { name, states: compared, problem, cards, .. } in games {
         states += compared;
         exercised.extend(cards);
         match problem {
@@ -1384,6 +1388,9 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         println!("{n} like {example}\n");
     }
     println!("{same} of {} games match Java completely; {states} states compared equal", all);
+    if cut_short > 0 {
+        println!("{cut_short} of them only as far as they go, because the recording breaks off before the end");
+    }
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }

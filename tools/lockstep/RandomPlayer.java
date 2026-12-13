@@ -42,6 +42,7 @@ import forge.game.cost.CostPayment;
 import forge.game.cost.CostPromiseGift;
 import forge.game.cost.CostReturn;
 import forge.game.cost.CostSacrifice;
+import forge.game.cost.CostTap;
 import forge.game.cost.PaymentDecision;
 import forge.game.keyword.Keyword;
 import forge.game.mana.ManaConversionMatrix;
@@ -506,6 +507,28 @@ class RandomPlayer extends PlayerControllerAi {
                 targets.getTargetCards().forEach(left::remove);
             }
             return left.size() < n ? null : PaymentDecision.card(new CardCollection(some(left, n)));
+        }
+
+        /** Asked before the first part is paid: nobody gets back what they discarded for half a cost. */
+        private boolean possible() {
+            // one of its own, as the AI's part of it remembers what it has given away
+            RandomCosts trial = new RandomCosts(player, ability, isEffect());
+            for (CostPart part : ability.getPayCosts().getCostParts()) {
+                if ((part instanceof CostSacrifice || part instanceof CostDiscard || part instanceof CostReturn) && part.accept(trial) == null) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public PaymentDecision visit(CostTap cost) {
+            return possible() ? super.visit(cost) : null;
+        }
+
+        @Override
+        public PaymentDecision visit(CostPartMana cost) {
+            return possible() ? super.visit(cost) : null;
         }
 
         @Override
