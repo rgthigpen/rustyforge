@@ -168,6 +168,7 @@ impl Game {
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
         }
+        self.hit_players.clear();
         self.cast_this_turn.clear();
         self.attacked_this_turn.clear();
         self.combats = 0;

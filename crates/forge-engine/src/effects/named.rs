@@ -469,6 +469,20 @@ impl Game {
                             marks.tributed = true;
                         }
                     }
+                    Enters::Amplify(n) => {
+                        let own = self.snap(id);
+                        // what enters together with it can no longer be shown
+                        let shares =
+                            |c: &CardId| !ids.contains(c) && crate::chars::same_creature_type(&own, &self.snap(*c));
+                        let hand: Vec<_> = self.player(you).hand.iter().copied().filter(shares).collect();
+                        let most = hand.len();
+                        let choices = hand.into_iter().map(Choice::Card).collect();
+                        let shown = self.ask_cards(io, you, Question::Reveal, Some(id), choices, 0, most)?;
+                        for c in &shown {
+                            self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
+                        }
+                        counters(shown.len() as i32 * n);
+                    }
                     Enters::Devour(filter, n) => {
                         let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
                         let known = self.card(id).remembered.len();

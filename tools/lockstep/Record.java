@@ -403,6 +403,8 @@ public final class Record {
                 return "AltCost";
             } else if (sa.isBuyback()) {
                 return "Buyback";
+            } else if (sa.isOffering()) {
+                return "Offering";
             } else if (sa.isEntwine()) {
                 return "Entwine";
             } else if (sa.isJumpstart()) {
@@ -414,7 +416,7 @@ public final class Record {
             } else if (sa.hasParam("Prototype")) {
                 return "Prototype";
             } else if (sa.isTurnFaceUp()) {
-                return sa.isManifestUp() ? "Unmanifest" : "TurnUp";
+                return sa.isManifestUp() || sa.isCloakUp() ? "Unmanifest" : "TurnUp";
             }
             if (sa.getApi() == ApiType.UnlockDoor) {
                 return sa.getCardStateName() == forge.card.CardStateName.LeftSplit ? "UnlockLeft" : "UnlockRight";
