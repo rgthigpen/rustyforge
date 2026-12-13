@@ -22,8 +22,8 @@ use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
-    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Trigger,
-    Way, What, Zone,
+    Activated, Alt, Amount, Cmp, Count, CounterKind, Event, Face, Kinds, Kw, Op, Part, Pay, Permit, Phase, Prop,
+    Trigger, Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wanted};
@@ -56,6 +56,8 @@ const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
+/// See [`Follower::has_modes_twice`].
+const MODES_TWICE: &str = "each mode that it chose is there twice";
 /// See [`Follower::paid_with_none`].
 const NO_CARDS: &str = "it paid a cost of some cards with none at all";
 /// `CharmAi.chooseOptionsAi` goes through all of them once more at the end, and counts no pawprints then.
@@ -161,6 +163,7 @@ impl Follower {
                 if what != MANA_GONE
                     && what != TOO_MANY_PRINTS
                     && what != NO_CARDS
+                    && what != MODES_TWICE
                     && self.acting.is_some_and(|p| self.is_random(p)) =>
             {
                 format!("{RANDOM_ODDITY}{what}")
@@ -1037,6 +1040,10 @@ impl Follower {
                 if modes.len() > d.max {
                     self.fail(TOO_MANY_MODES.to_owned());
                 }
+                if self.has_modes_twice(source, &modes) {
+                    self.fail(format!("{AI_ODDITY}{MODES_TWICE}"));
+                    return None;
+                }
                 if d.source.is_some_and(|id| worth_too_much(g, id, &modes)) {
                     self.fail(format!("{AI_ODDITY}{TOO_MANY_PRINTS}"));
                     return None;
@@ -1747,7 +1754,7 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
             return None;
         }
-        if self.paid_with_none(i) {
+        if self.paid_with_none(g, i) {
             self.fail(format!("{AI_ODDITY}{NO_CARDS}"));
             return None;
         }
@@ -2410,15 +2417,32 @@ impl Follower {
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
     }
 
+    /// Whether a spell went on the stack with each of the modes that were chosen for it twice. If
+    /// `PlayerControllerAi.chooseModeForAbility` finds no list of modes it makes one with `CharmAi.checkApiLogic`,
+    /// which already chains them to the spell, and then `CharmEffect.makeChoices` does that again.
+    fn has_modes_twice(&self, source: Option<JavaId>, modes: &[String]) -> bool {
+        let stack = self.find("stack", |r| Some(r.id(2)) == source);
+        let there = stack.and_then(|i| self.records[i].fields.get(11..)).unwrap_or_default();
+        let there: Vec<_> = there.iter().filter(|m| !m.is_empty()).collect();
+        !modes.is_empty() && there.len() == 2 * modes.len() && there.into_iter().eq(modes.iter().chain(modes))
+    }
+
     /// Whether a cost of "any number of cards" that have something together was paid with none. `CostExile.canPay`
     /// looks for cards that have `withTotalManaSymbols_...`, as if that were about each of them, and is content with
     /// the none that it finds, as nobody has explained `1+` to it.
-    fn paid_with_none(&self, act: usize) -> bool {
+    fn paid_with_none(&self, g: &Game, act: usize) -> bool {
         let id = self.records[act].id(3);
         let costs = self.records[act + 1..self.until].iter().find(|r| r.kind() == "costs");
+        // the same with an X of 0, if the cards have to have four types between them
+        let ways = self.ids.get(&id).map(|id| &g.card(*id).rules.ways);
+        let escapes = self.records[act].get(8) == "Escape"
+            && ways.into_iter().flatten().any(|w| {
+                let set = |p: &Part| matches!(&p.pay, Pay::Exile { what: What::Set(..), .. });
+                w.alt == Alt::Escape && w.cost.parts.iter().any(set)
+            });
         costs.is_some_and(|r| {
             let paid = r.fields.last().map_or("", String::as_str);
-            r.id(1) == id && paid.starts_with("1+/") && paid.ends_with('/')
+            r.id(1) == id && (paid.starts_with("1+/") && paid.ends_with('/') || escapes && r.get(2) == "-")
         })
     }
 
@@ -3169,7 +3193,7 @@ impl Agent for Seat {
                     if f.find("act", |r| f.dying_blocker(g, p, r)).is_some() {
                         f.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
                     }
-                    if f.find("act", |_| true).is_some_and(|i| f.paid_with_none(i)) {
+                    if f.find("act", |_| true).is_some_and(|i| f.paid_with_none(g, i)) {
                         f.fail(format!("{AI_ODDITY}{NO_CARDS}"));
                     }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
@@ -3278,7 +3302,8 @@ impl Agent for Seat {
         f.match_new_tokens(g);
         let Some(source) = f.java(card) else { return false };
         let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source;
-        let goes_on = |r: &Record| !r.used && r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
+        // those that are on the stack already too, as the same ability can trigger again while others go there
+        let goes_on = |r: &Record| r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
         // a card can have several; the text says which one is meant if Java has the same text
         let named = f.records[f.at..f.until].iter().any(|r| waits(r) && same_text(g, card, text, r.get(3)));
         // what else the card says is not meant by a text that Java words differently

@@ -282,7 +282,20 @@ impl Game {
             if !self.price_applies(*id, p, bill, true) {
                 continue;
             }
-            let n = self.times(*id, by, cost, bill);
+            let n = match by {
+                // before there are targets, hope for the best
+                Times::Relative(a) if bill.steps.is_none() && about_targets(a) => {
+                    let rules = &self.card_of(bill).rules;
+                    let aims = |e: &std::sync::Arc<crate::rules::Effect>| e.chain().any(|e| e.target.is_some());
+                    let aims = match bill.of {
+                        Of::Ability(a) => aims(&a.effect),
+                        _ => rules.enchant.is_some() || rules.spell.as_ref().is_some_and(aims),
+                    };
+                    let modes = |e: &std::sync::Arc<crate::rules::Effect>| matches!(e.op, Op::Charm { .. });
+                    if aims || rules.spell.as_ref().is_some_and(modes) { 20 } else { 0 }
+                }
+                _ => self.times(*id, by, cost, bill),
+            };
             crate::seen::worked(p);
             match mana {
                 Some(mana) => {
@@ -583,6 +596,7 @@ fn about_targets(a: &Amount) -> bool {
         Amount::Count(c) => match &**c {
             Count::Of(group, _) => targets_in(group),
             Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
+            Count::Measured(Measured::Tally(crate::tallies::Tally::Targets { .. })) => true,
             _ => false,
         },
         Amount::Math(a, _) => about_targets(a),

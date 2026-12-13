@@ -367,3 +367,31 @@ fn eight_mana_for_whoever_wants_it() {
     assert!(p.life(YOU) <= 13, "{}", p.log());
     assert_eq!(power(&p, "Soulbright Flamekin"), 2);
 }
+
+#[test]
+fn every_choice_of_targets_is_a_battle() {
+    let mut p = with("Mountain", 1, &["Psychic Battle", "Symmetry Sage"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    let battles = p.log().lines().filter(|l| l.starts_with("Psychic Battle triggers")).count();
+    assert_eq!(battles, 2, "{}", p.log());
+}
+
+#[test]
+fn an_aura_targets_a_creature_too() {
+    let mut p = with("Swamp", 1, &["Head of the Class", "Grizzly Bears"]);
+    p.hand(ME, &["Coils of the Medusa"]);
+    p.moves(ME, &["cast Coils of the Medusa", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Coils of the Medusa"), "{}", p.log());
+}
+
+#[test]
+fn an_aura_costs_less_for_its_target() {
+    let mut p = with("Swamp", 1, &["Hinata, Dawn-Crowned", "Grizzly Bears"]);
+    p.hand(ME, &["Coils of the Medusa"]);
+    p.moves(ME, &["cast Coils of the Medusa", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Coils of the Medusa"), "{}", p.log());
+}
