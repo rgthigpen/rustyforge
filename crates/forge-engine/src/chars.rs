@@ -615,6 +615,15 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            // Java: `Trigger.meetsRequirementsOnTriggeredObjects`, which looks again as the ability resolves
+            Count::Outspent => {
+                let cast = |t: &Thing| if let Thing::Spell(s) = t { Some(s.source.spent.len() as i32) } else { None };
+                let key = crate::watched::Key::SpellAbility;
+                let spent = ctx.cause.as_ref().and_then(|c| c.under(key).find_map(cast));
+                let host = Some(source()).filter(|s| s.types().is(CoreType::Creature));
+                let more = |(n, s): (i32, Arc<Snap>)| n > s.now.power || n > s.now.toughness;
+                i32::from(spent.zip(host).is_some_and(more))
+            }
             Count::CombatsOver => self.combats_over,
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
@@ -1200,6 +1209,14 @@ impl Game {
             }),
             Defined::PaidWith(how) => {
                 ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
+            }
+            // Java keeps what each card became as the cost was paid, which is nothing once it has moved again
+            Defined::Now(d) if matches!(**d, Defined::PaidWith(_)) => {
+                let became = |t| match t {
+                    Target::Card(o) => Target::Card(Obj { stay: o.stay + 1, ..o }),
+                    t => t,
+                };
+                self.defined(d, ctx, steps).into_iter().map(became).collect()
             }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };

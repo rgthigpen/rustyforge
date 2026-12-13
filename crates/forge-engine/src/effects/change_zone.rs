@@ -1076,8 +1076,8 @@ impl Act for MoveAll {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
                 g.in_order_of(io, p, ids, source)?
             };
-        } else if to == Zone::Graveyard {
-            ids = g.in_graveyard_order(io, &ids);
+        } else if matches!(to, Zone::Graveyard | Zone::Exile) {
+            ids = g.in_zone_order(io, &ids, to);
         }
         let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
         for (old, zone, new) in &moved {

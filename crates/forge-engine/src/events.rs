@@ -598,7 +598,7 @@ impl Game {
         let is_copy = self.lasting.iter().any(|l| l.time > start && l.affected.contains(&old.obj) && copies(l));
         let prepared = is_copy && std::mem::take(&mut how.prepared);
         if old.zone == Zone::Battlefield && to == Zone::Graveyard && self.card(id).merged.len() > 1 {
-            let order = io[usize::from(old.owner.0)].graveyard_order(self, old.owner, &self.card(id).merged);
+            let order = io[usize::from(old.owner.0)].zone_order(self, old.owner, &self.card(id).merged, to);
             if let Some(order) = order {
                 self.card_mut(id).merged = order;
             }

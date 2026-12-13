@@ -6,7 +6,7 @@
 use forge_cards::mana::ManaSymbol;
 
 use crate::mana::ManaUse;
-use crate::rules::{Extra, Special, Way};
+use crate::rules::{Extra, Special, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -308,9 +308,9 @@ pub trait Agent {
         false
     }
 
-    /// The order in which several of this player's cards reach the graveyard together, or `None` to
-    /// keep the order they are in. Few games care, so nobody is asked.
-    fn graveyard_order(&mut self, _game: &Game, _player: PlayerId, _cards: &[CardId]) -> Option<Vec<CardId>> {
+    /// The order in which several of this player's cards reach the graveyard or exile together, or
+    /// `None` to keep the order they are in. Few games care, so nobody is asked.
+    fn zone_order(&mut self, _game: &Game, _p: PlayerId, _cards: &[CardId], _to: Zone) -> Option<Vec<CardId>> {
         None
     }
 
