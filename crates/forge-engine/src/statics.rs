@@ -9,7 +9,7 @@ use forge_cards::{ReplacementType, StaticMode};
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
-use crate::rules::{Amount, CardRules, Condition, CounterKind, Filter, Kw, Static, Trigger, Zone};
+use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Filter, Kw, Static, Trigger, Zone};
 use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +43,11 @@ pub enum Rule {
         blocker: Option<Filter>,
         keyword: Option<String>,
     },
-    MustAttack(Option<Filter>),
+    /// Maybe only certain players.
+    MustAttack {
+        creature: Option<Filter>,
+        whom: Option<Defined>,
+    },
     /// It can attack despite defender.
     CanAttack {
         card: Option<Filter>,
@@ -276,7 +280,10 @@ impl Lower<'_> {
                     blocker: filter("ValidBlocker")?,
                     keyword: r.get("ValidKeyword").map(str::to_owned),
                 }],
-                M::MustAttack => vec![Rule::MustAttack(filter("ValidCreature")?)],
+                M::MustAttack => vec![Rule::MustAttack {
+                    creature: filter("ValidCreature")?,
+                    whom: r.get("MustAttack").map(|d| self.defined(d)).transpose()?,
+                }],
                 M::CanAttackDefender => {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
                 }
@@ -457,7 +464,15 @@ impl Game {
 
     pub(crate) fn must_attack(&self, id: CardId) -> bool {
         let card = self.snap(id);
-        let wanted = |rule: &Rule, ctx: &Ctx| matches!(rule, Rule::MustAttack(c) if self.fits(c, &card, ctx));
+        // CR 506.2: nobody attacks themselves
+        let other = |t: &Target| matches!(t, Target::Player(p) if *p != self.active);
+        let wanted = |rule: &Rule, ctx: &Ctx| match rule {
+            Rule::MustAttack { creature, whom } => {
+                self.fits(creature, &card, ctx)
+                    && whom.as_ref().is_none_or(|d| self.defined(d, ctx, &[]).iter().any(other))
+            }
+            _ => false,
+        };
         card.now.kws.has(Kw::MustAttack) || self.any_law(None, wanted)
     }
 

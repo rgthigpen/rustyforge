@@ -303,3 +303,17 @@ fn a_trigger_for_the_next_turn_is_gone_after_it() {
     assert_eq!(p.life(ME), 23, "{}", p.log());
     assert!(p.game.delayed.is_empty());
 }
+
+#[test]
+fn a_creature_can_be_made_to_attack_a_certain_player() {
+    for (active, life) in [(YOU, 18), (ME, 20)] {
+        let mut p = with_lands();
+        p.field(ME, &["Alluring Siren"]);
+        p.field(YOU, &["Grizzly Bears"]);
+        p.moves(ME, &["use Alluring Siren", "Grizzly Bears"]);
+        // the bears only attack if they have to, and nobody has to attack on someone else's turn
+        p.game.active = active;
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}

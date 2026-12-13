@@ -186,3 +186,10 @@ ManaCost:G
 Types:Instant
 A:SP$ DelayedTrigger | Mode$ Phase | Phase$ Upkeep | NextTurn$ True | Execute$ TrigGain | TriggerDescription$ You gain 3 life at the beginning of the next turn's upkeep. | SpellDescription$ You gain 3 life at the beginning of the next turn's upkeep.
 SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 3
+
+Name:Alluring Siren
+ManaCost:1 U
+Types:Creature Siren
+PT:1/1
+A:AB$ Effect | Cost$ T | ValidTgts$ Creature.OppCtrl | TgtPrompt$ Select target creature an opponent controls | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | StaticAbilities$ MustAttack | IsCurse$ True | StackDescription$ {c:Targeted} attacks you this turn if able. | SpellDescription$ Target creature an opponent controls attacks you this turn if able.
+SVar:MustAttack:Mode$ MustAttack | ValidCreature$ Creature.IsRemembered | MustAttack$ You | Description$ This creature attacks you this turn if able.
