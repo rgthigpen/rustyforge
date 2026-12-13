@@ -484,8 +484,13 @@ impl Blocks<'_> {
     }
 
     /// Java: `attackerLureSatisfied`, for the keywords that cards here can have.
-    fn is_satisfied(&self, attacker: CardId, blockers: usize) -> bool {
-        !(self.g.has(attacker, Kw::Lure) || self.g.has(attacker, Kw::MustBeBlocked) && blockers == 0)
+    fn is_satisfied(&self, attacker: CardId, blocker: CardId, blockers: usize) -> bool {
+        let has = |k| self.g.has(attacker, k);
+        !(has(Kw::Lure)
+            || has(Kw::MustBeBlocked) && blockers == 0
+            || has(Kw::MustBeBlockedByOne) && blockers != 1
+            || has(Kw::MustBeBlockedByTwo) && blockers < 2
+            || self.g.is_lured(&self.g.snap(blocker), attacker))
     }
 
     fn army(&self) -> Vec<CardId> {
@@ -510,7 +515,7 @@ impl Blocks<'_> {
         let mut required: Vec<CardId> = Vec::new();
         for a in self.attacks() {
             let attacker = a.attacker.id;
-            if self.is_satisfied(attacker, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
+            if self.is_satisfied(attacker, id, a.blockers.len()) || g.block_cost(id, attacker).is_some() {
                 continue;
             }
             if self.can_be_blocked(a)
@@ -544,8 +549,8 @@ impl Blocks<'_> {
             // it blocks as much as it can, but perhaps that is what another requirement is about
             let needed = |a: &Attack| {
                 let mine = a.blockers.iter().any(|b| b.id == id);
-                mine && self.is_satisfied(a.attacker.id, a.blockers.len())
-                    && !self.is_satisfied(a.attacker.id, a.blockers.len() - 1)
+                mine && self.is_satisfied(a.attacker.id, id, a.blockers.len())
+                    && !self.is_satisfied(a.attacker.id, id, a.blockers.len() - 1)
             };
             if self.combat.attacks.iter().any(needed) {
                 return None;
@@ -623,7 +628,7 @@ impl Blocks<'_> {
         self.blocks_another(id)
             && self.can_be_blocked(a)
             && !a.blockers.iter().any(|b| b.id == id)
-            && (!self.is_satisfied(attacker, a.blockers.len())
+            && (!self.is_satisfied(attacker, id, a.blockers.len())
                 || self.ordered(id).contains(&attacker)
                 || self.owes(id, None).is_none())
             && self.g.can_block(id, attacker)

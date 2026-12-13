@@ -1440,19 +1440,36 @@ impl Game {
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
 
-    pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
+    pub(crate) fn became_blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
         let attacker = self.snap(attacker);
         let blockers: Vec<_> = blockers.iter().map(|b| self.snap(*b)).collect();
         let cause =
             Cause { card: Some(Arc::clone(&attacker)), defender: self.defending_player(defender), ..Cause::default() }
                 .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
         self.happen(Happened::Blocked { attacker: Arc::clone(&attacker) }, cause);
-        for b in blockers {
-            let cause = Cause::default()
-                .with(Key::Attacker, [Thing::Card(Arc::clone(&attacker))])
-                .with(Key::Blocker, [Thing::Card(b)]);
-            self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
-        }
+    }
+
+    /// For each creature that blocks an attacker.
+    pub(crate) fn blocked_by_event(&mut self, attacker: CardId, blocker: CardId) {
+        let cause = Cause::default()
+            .with(Key::Attacker, [Thing::Card(self.snap(attacker))])
+            .with(Key::Blocker, [Thing::Card(self.snap(blocker))]);
+        self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
+    }
+
+    /// Creatures were declared as blockers of these attackers.
+    pub(crate) fn blockers_event(&mut self, blockers: &[CardId], attackers: &[CardId]) {
+        let all = |g: &Self, ids: &[CardId]| ids.iter().map(|id| Thing::Card(g.snap(*id))).collect::<Vec<_>>();
+        let cause =
+            Cause::default().with(Key::Blockers, all(self, blockers)).with(Key::Attackers, all(self, attackers));
+        self.happen_watched(TriggerType::BlockersDeclared, cause);
+    }
+
+    /// Nobody blocked attackers of these players and planeswalkers.
+    pub(crate) fn none_blocked_event(&mut self, attacking: PlayerId, defenders: &[Target]) {
+        let whom: Vec<_> = defenders.iter().filter_map(|t| self.as_thing(*t)).collect();
+        let cause = Cause::default().with(Key::AttackingPlayer, [Thing::Player(attacking)]).with(Key::Defenders, whom);
+        self.happen_watched(TriggerType::AttackerUnblockedOnce, cause);
     }
 
     pub(crate) fn unblocked_event(&mut self, attacker: CardId, defender: Target) {

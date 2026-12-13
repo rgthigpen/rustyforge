@@ -2678,7 +2678,10 @@ impl<'a> Lower<'a> {
                 }
                 Event::Attacks { card: need("ValidCard")?, alone: r.flag("Alone")? }
             }
-            T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
+            T::Blocks => Event::Blocks {
+                card: cx.filter(r.get("ValidCard").unwrap_or("Card"))?,
+                attacker: filter("ValidBlocked")?,
+            },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
                 phases: phases(r.need("Phase")?)?,
@@ -3322,6 +3325,15 @@ impl<'a> Lower<'a> {
             // about building a deck, which is over when a game starts. Java: `DeckFormat`
             "A deck can have any number of cards named CARDNAME." | "DeckLimit" | "CARDNAME can be your commander." => {
             }
+            "MustBeBlockedByAll" => {
+                let rule = Rule::LuresAll(self.filter(fields.next().unwrap_or_default())?);
+                rules.statics.push(Arc::new(Static::Law(Law {
+                    rule,
+                    conditions: Vec::new(),
+                    zones: None,
+                    ignore: None,
+                })));
+            }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
@@ -3609,6 +3621,8 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack or block." => &[Kw::CantAttack, Kw::CantBlock],
         "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => &[Kw::MustAttack],
         "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
+        "CARDNAME must be blocked by exactly one creature if able." => &[Kw::MustBeBlockedByOne],
+        "CARDNAME must be blocked by two or more creatures if able." => &[Kw::MustBeBlockedByTwo],
         "All creatures able to block CARDNAME do so." => &[Kw::Lure],
         "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
         "CARDNAME can only attack alone." => &[Kw::AttacksOnlyAlone],

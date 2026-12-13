@@ -274,7 +274,7 @@ impl Act for BecomesBlocked {
             let Some(a) = combat.attacks.iter_mut().find(|a| a.attacker == o) else { continue };
             let defender = a.defender;
             if !std::mem::replace(&mut a.blocked, true) {
-                g.blocked_event(o.id, defender, &[]);
+                g.became_blocked_event(o.id, defender, &[]);
             }
         }
         Ok(())

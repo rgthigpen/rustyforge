@@ -1,0 +1,153 @@
+Name:Balduvian Warlord
+ManaCost:3 R
+Types:Creature Human Barbarian
+PT:3/2
+A:AB$ RemoveFromCombat | Cost$ T | ActivationPhases$ Declare Blockers | ValidTgts$ Creature.blocking | TgtPrompt$ Select target blocking creature | Defined$ Targeted | UnblockCreaturesBlockedOnlyBy$ Targeted | SubAbility$ ChooseAttacker | SpellDescription$ Remove target blocking creature from combat. Creatures it was blocking that hadn't become blocked by another creature this combat become unblocked.
+SVar:ChooseAttacker:DB$ ChooseCard | Defined$ You | Choices$ Creature.attacking | ChoiceTitle$ Choose an attacker to block | Mandatory$ True | SubAbility$ Block | StackDescription$ None
+SVar:Block:DB$ Block | DefinedAttacker$ ChosenCard | DefinedBlocker$ ParentTarget | SpellDescription$ Then it blocks an attacking creature of your choice. Activate only during the declare blockers step. | StackDescription$ SpellDescription | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearChosenCard$ True
+
+Name:False Orders
+ManaCost:R
+Types:Instant
+Text:Cast CARDNAME only during the declare blockers step.
+A:SP$ RemoveFromCombat | ActivationPhases$ Declare Blockers | ValidTgts$ Creature.DefendingPlayerCtrl | TgtPrompt$ Select target creature defending player controls | Defined$ Targeted | UnblockCreaturesBlockedOnlyBy$ Targeted | SubAbility$ ChooseAttacker | SpellDescription$ Remove target creature defending player controls from combat. Creatures it was blocking that had become blocked by only that creature this combat become unblocked. | StackDescription$ SpellDescription
+SVar:ChooseAttacker:DB$ ChooseCard | Defined$ You | Choices$ Creature.attacking | MinAmount$ 0 | ChoiceTitle$ Choose an attacker to block | SubAbility$ Block
+SVar:Block:DB$ Block | DefinedAttacker$ ChosenCard | DefinedBlocker$ ParentTarget | SpellDescription$ You may have it block an attacking creature of your choice.
+
+Name:Noble Ox
+ManaCost:3 W
+Types:Creature Noble Ox
+PT:2/4
+K:Flash
+S:Mode$ Continuous | AffectedDefined$ Self | CanBlockAny$ True | Description$ CARDNAME can block any number of creatures.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigBlock | TriggerDescription$ When CARDNAME enters the battlefield, all unblocked creatures attacking you become blocked by CARDNAME.
+SVar:TrigBlock:DB$ Block | DefinedAttacker$ Valid Creature.attackingYou+unblocked | DefinedBlocker$ Self
+
+Name:Tide of War
+ManaCost:4 R R
+Types:Enchantment
+T:Mode$ BlockersDeclared | Execute$ WarFlip | TriggerZones$ Battlefield | TriggerDescription$ Whenever one or more creatures block, flip a coin. If you win the flip, each blocking creature is sacrificed by its controller. If you lose the flip, each blocked creature is sacrificed by its controller.
+SVar:WarFlip:DB$ FlipCoin | WinSubAbility$ SacBlockers | LoseSubAbility$ SacAttackers
+SVar:SacBlockers:DB$ SacrificeAll | Defined$ TriggeredBlockers
+SVar:SacAttackers:DB$ SacrificeAll | Defined$ TriggeredAttackers
+
+Name:Coveted Jewel
+ManaCost:6
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw three cards.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 3
+A:AB$ Mana | Cost$ T | Produced$ Any | Amount$ 3 | SpellDescription$ Add three mana of any one color.
+T:Mode$ AttackerUnblockedOnce | ValidAttackingPlayer$ Player.Opponent | ValidDefenders$ You | TriggerZones$ Battlefield | Execute$ TrigDraw2 | TriggerDescription$ Whenever one or more creatures an opponent controls attack you and aren't blocked, that player draws three cards and gains control of CARDNAME. Untap it.
+SVar:TrigDraw2:DB$ Draw | Defined$ TriggeredAttackingPlayer | NumCards$ 3 | SubAbility$ DBGainGontrol
+SVar:DBGainGontrol:DB$ GainControl | NewController$ TriggeredAttackingPlayer | Untap$ True
+
+Name:Brimaz, King of Oreskos
+ManaCost:1 W W
+Types:Legendary Creature Cat Soldier
+PT:3/4
+K:Vigilance
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigTokenAttacking | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, create a 1/1 white Cat Soldier creature token with vigilance that's attacking.
+SVar:TrigTokenAttacking:DB$ Token | TokenScript$ w_1_1_cat_soldier_vigilance | TokenOwner$ You | TokenAttacking$ True
+T:Mode$ AttackerBlocked | ValidCard$ Creature | ValidBlocker$ Card.Self | Execute$ TrigTokenBlocking | TriggerDescription$ Whenever NICKNAME blocks a creature, create a 1/1 white Cat Soldier creature token with vigilance that's blocking that creature.
+SVar:TrigTokenBlocking:DB$ Token | TokenScript$ w_1_1_cat_soldier_vigilance | TokenOwner$ You | TokenBlocking$ TriggeredAttacker
+SVar:HasAttackEffect:TRUE
+SVar:HasBlockEffect:TRUE
+
+Name:Flash Foliage
+ManaCost:2 G
+Types:Instant
+A:SP$ Token | ValidTgts$ Creature.attackingYou | TgtPrompt$ Select target creature attacking you | TokenScript$ g_1_1_saproling | TokenOwner$ You | TokenBlocking$ Targeted | ActivationPhases$ Declare Blockers->EndCombat | ActivationAfterBlockers$ True | SubAbility$ DBDraw | StackDescription$ SpellDescription | SpellDescription$ Cast this spell only during combat after blockers are declared. Create a 1/1 green Saproling creature token that's blocking target creature attacking you. Draw a card.
+SVar:DBDraw:DB$ Draw
+
+Name:Aetherplasm
+ManaCost:2 U U
+Types:Creature Illusion
+PT:1/1
+T:Mode$ AttackerBlocked | ValidCard$ Creature | ValidBlocker$ Card.Self | Execute$ TrigBounce | TriggerDescription$ Whenever CARDNAME blocks a creature, you may return CARDNAME to its owner's hand. If you do, you may put a creature card from your hand onto the battlefield blocking that creature.
+SVar:TrigBounce:AB$ ChangeZone | Cost$ Return<1/CARDNAME> | Origin$ Hand | Destination$ Battlefield | ChangeType$ Creature | Blocking$ TriggeredAttacker
+SVar:HasBlockEffect:TRUE
+
+Name:Crashing Boars
+ManaCost:3 G G
+Types:Creature Boar
+PT:4/4
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ DBMustBlock | TriggerDescription$ Whenever CARDNAME attacks, defending player chooses an untapped creature they control. That creature blocks CARDNAME this turn if able.
+SVar:DBMustBlock:DB$ MustBlock | Choices$ Creature.untapped+DefenderCtrl | Chooser$ TriggeredDefendingPlayer
+
+Name:Blaze of Glory
+ManaCost:W
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature.DefendingPlayerCtrl | TgtPrompt$ Select target creature defending player controls | CanBlockAny$ True | SubAbility$ GoingDownInStyle | ActivationPhases$ BeginCombat->Declare Attackers | StackDescription$ {c:Targeted} can block any number of creatures this turn. It blocks each attacking creature this turn if able. | SpellDescription$ Cast CARDNAME only during combat before blockers are declared. Target creature defending player controls can block any number of creatures this turn. It blocks each attacking creature this turn if able.
+SVar:GoingDownInStyle:DB$ MustBlock | Defined$ ParentTarget | DefinedAttacker$ Valid Card.attacking | BlockAllDefined$ True | StackDescription$ None
+
+Name:General Jarkeld
+ManaCost:3 W
+Types:Legendary Creature Human Soldier
+PT:1/2
+A:AB$ SwitchBlock | Cost$ T | ActivationPhases$ Declare Blockers | TargetMin$ 2 | TargetMax$ 2 | ValidTgts$ Creature.attacking+blocked | DefinedAttacker$ Targeted | DefinedBlocker$ Valid Creature.blockingTargeted | TgtPrompt$ Choose two target blocked attacking creatures | SpellDescription$ Choose two target blocked attacking creatures. If each of those creatures could be blocked by all creatures that the other is blocked by, each creature that's blocking exactly one of those attacking creatures stops blocking it and is blocking the other attacking creature. Activate only during the declare blockers step. | StackDescription$ SpellDescription
+
+Name:Sorrow's Path
+ManaCost:no cost
+Types:Land
+A:AB$ SwitchBlock | Cost$ T | TargetMin$ 2 | TargetMax$ 2 | ValidTgts$ Creature.blocking+OppCtrl | TargetsWithSameController$ True | DefinedAttacker$ Valid Creature.blockedByValidThisTurn Targeted | DefinedBlocker$ Targeted | RemoveFromCombat$ True | TgtPrompt$ Choose two target blocking creatures an opponent controls | SpellDescription$ Choose two target blocking creatures an opponent controls. If each of those creatures could block all creatures that the other is blocking, remove both of them from combat. Each one then blocks all creatures the other was blocking. | StackDescription$ SpellDescription
+T:Mode$ Taps | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigDamage | TriggerDescription$ Whenever CARDNAME becomes tapped, it deals 2 damage to you and each creature you control.
+SVar:TrigDamage:DB$ DamageAll | ValidCards$ Creature.YouCtrl | ValidPlayers$ You | NumDmg$ 2
+
+Name:Gorm the Great
+ManaCost:3 G
+Types:Legendary Creature Giant Warrior
+PT:2/7
+K:Partner with:Virtus the Veiled
+K:Vigilance
+K:CARDNAME must be blocked if able.
+K:CARDNAME must be blocked by two or more creatures if able.
+
+Name:Marble Priest
+ManaCost:5
+Types:Artifact Creature Cleric
+PT:3/3
+K:MustBeBlockedByAll:Creature.Wall:All Walls able to block CARDNAME do so.
+R:Event$ DamageDone | ActiveZones$ Battlefield | Prevent$ True | ValidTarget$ Card.Self | ValidSource$ Wall | IsCombat$ True | Description$ Prevent all combat damage that would be dealt to CARDNAME by Walls.
+
+Name:Tromokratis
+ManaCost:5 U U
+Types:Legendary Creature Kraken
+PT:8/8
+S:Mode$ Continuous | AffectedDefined$ Self | Affected$ Card.!attacking+!blocking | AddKeyword$ Hexproof | Description$ CARDNAME has hexproof unless it's attacking or blocking.
+S:Mode$ MinMaxBlocker | ValidCard$ Card.Self | Min$ All | Description$ CARDNAME can't be blocked unless all creatures defending player controls block it. (If any creature that player controls doesn't block this creature, it can't be blocked.)
+
+Name:Battle Cry
+ManaCost:2 W
+Types:Instant
+A:SP$ UntapAll | ValidCards$ Creature.White+YouCtrl | SubAbility$ Battlecry | SpellDescription$ Untap all white creatures you control. Whenever a creature blocks this turn, it gets +0/+1 until end of turn.
+SVar:Battlecry:DB$ Effect | Triggers$ TrigBlocking
+SVar:TrigBlocking:Mode$ Blocks | Execute$ Pump | TriggerDescription$ Whenever a creature blocks this turn, it gets +0/+1 until end of turn.
+SVar:Pump:DB$ Pump | Defined$ TriggeredBlockerLKICopy | NumDef$ +1
+
+Name:Mage Hunters' Onslaught
+ManaCost:2 B B
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Creature,Planeswalker | TgtPrompt$ Select target creature or planeswalker | SubAbility$ DBEffect | SpellDescription$ Destroy target creature or planeswalker.
+SVar:DBEffect:DB$ Effect | Triggers$ TrigBlocking
+SVar:TrigBlocking:Mode$ Blocks | Execute$ TrigLoseLife | TriggerDescription$ Whenever a creature blocks this turn, its controller loses 1 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ TriggeredBlockerController | LifeAmount$ 1
+
+Name:Ydwen Efreet
+ManaCost:R R R
+Types:Creature Efreet
+PT:3/6
+T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ FlipCoin | TriggerDescription$ Whenever CARDNAME blocks, flip a coin. If you lose the flip, remove CARDNAME from combat and it can't block this turn. Creatures it was blocking that had become blocked by only CARDNAME this combat become unblocked.
+SVar:FlipCoin:DB$ FlipCoin | LoseSubAbility$ DBRemoveFromCombat
+SVar:DBRemoveFromCombat:DB$ RemoveFromCombat | Defined$ Self | UnblockCreaturesBlockedOnlyBy$ Self | SubAbility$ DBCantBlock
+SVar:DBCantBlock:DB$ Pump | Defined$ Self | KW$ HIDDEN CARDNAME can't block.
+
+Name:Nacatl War-Pride
+ManaCost:3 G G G
+Types:Creature Cat Warrior
+PT:3/3
+K:CARDNAME must be blocked by exactly one creature if able.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopyPermanent | TriggerDescription$ Whenever CARDNAME attacks, create X tokens that are copies of CARDNAME and that are tapped and attacking, where X is the number of creatures defending player controls. Exile the tokens at the beginning of the next end step.
+SVar:TrigCopyPermanent:DB$ CopyPermanent | Defined$ TriggeredAttackerLKICopy | NumCopies$ X | TokenTapped$ True | TokenAttacking$ True | AtEOT$ Exile
+SVar:X:Count$Valid Creature.DefenderCtrl
+SVar:HasAttackEffect:TRUE

@@ -79,6 +79,8 @@ evergreen! {
     MayStayTapped = "may stay tapped",
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
+    MustBeBlockedByOne = "must be blocked by exactly one creature if able",
+    MustBeBlockedByTwo = "must be blocked by two or more creatures if able",
     StaysTapped = "doesn't untap during your next untap step",
     AttacksOnlyAlone = "can only attack alone",
     NotAttackingAlone = "can't attack alone",

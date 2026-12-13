@@ -50,6 +50,8 @@ struct Clash {
 #[derive(Debug)]
 struct Withdraw {
     who: Defined,
+    /// What only this blocks is no longer blocked.
+    unblocks: Option<Defined>,
     remember: bool,
 }
 
@@ -76,7 +78,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Connive { who: aim.who("Self")?, amount: l.amount(r.get("ConniveNum").unwrap_or("1"))? })
         }
         ApiType::RemoveFromCombat => {
-            Arc::new(Withdraw { who: aim.who("Self")?, remember: r.flag("RememberRemovedFromCombat")? })
+            let unblocks =
+                r.get("UnblockCreaturesBlockedOnlyBy").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            Arc::new(Withdraw { who: aim.who("Self")?, unblocks, remember: r.flag("RememberRemovedFromCombat")? })
         }
         ApiType::Goad => Arc::new(Goad {
             duration: if r.peek("Duration").is_some() { l.duration(r)? } else { Duration::YourNextTurn },
@@ -251,6 +255,11 @@ impl Act for Withdraw {
         for o in g.defined_cards(&self.who, ctx, steps) {
             if !g.on_battlefield(o) {
                 continue;
+            }
+            if let Some(d) = &self.unblocks
+                && let Some(blocker) = g.defined_cards(d, ctx, steps).first()
+            {
+                g.unblock_only_by(*blocker);
             }
             let Some(combat) = &mut g.combat else { return Ok(()) };
             combat.withdraw(o);

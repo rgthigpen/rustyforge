@@ -225,8 +225,9 @@ impl Lower<'_> {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
-                } else if let Some(d) =
-                    name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered") || *d == "Remembered")
+                } else if let Some(d) = name
+                    .strip_prefix("blocking")
+                    .filter(|d| d.starts_with("Triggered") || ["Remembered", "Targeted"].contains(d))
                 {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {

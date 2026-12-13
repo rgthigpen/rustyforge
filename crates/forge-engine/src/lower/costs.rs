@@ -430,7 +430,8 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
+        let known = [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command];
+        if from.is_some_and(|z| z != zone) || !known.contains(&zone) {
             return Err("param ActivationZone".to_owned());
         }
         // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does

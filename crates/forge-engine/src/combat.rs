@@ -492,6 +492,18 @@ impl Game {
         for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)).collect::<Vec<_>>() {
             self.unblocked_event(a.attacker.id, a.defender);
         }
+        // Java looks at each band
+        let mut bands: Vec<usize> = Vec::new();
+        let mut whom = Vec::new();
+        for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)) {
+            if !bands.contains(&a.band) {
+                bands.push(a.band);
+                whom.push(a.defender);
+            }
+        }
+        if !whom.is_empty() {
+            self.none_blocked_event(self.active, &whom);
+        }
         let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
@@ -504,13 +516,22 @@ impl Game {
                 }
             }
         }
+        if !blocked.is_empty() {
+            let blockers: Vec<_> = blocked.iter().map(|(b, _)| b.id).collect();
+            let attackers: Vec<_> =
+                combat.attacks.iter().filter(|a| !a.blockers.is_empty()).map(|a| a.attacker.id).collect();
+            self.blockers_event(&blockers, &attackers);
+        }
         // a creature that blocks several blocks only once
         for (b, attackers) in blocked {
             self.block_event(b.id, &attackers);
         }
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();
-            self.blocked_event(a.attacker.id, a.defender, &blockers);
+            self.became_blocked_event(a.attacker.id, a.defender, &blockers);
+            for b in blockers {
+                self.blocked_by_event(a.attacker.id, b);
+            }
         }
         Ok(())
     }

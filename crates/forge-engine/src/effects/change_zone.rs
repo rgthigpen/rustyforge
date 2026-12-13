@@ -35,6 +35,8 @@ struct Landing {
     hidden: bool,
     attach_to: Option<Host>,
     attacking: bool,
+    /// The attacker they enter blocking.
+    blocking: Option<Defined>,
     /// Only cards that can enter with the other face up, and that way.
     transformed: bool,
     /// They come back when the source leaves the battlefield.
@@ -221,6 +223,7 @@ impl Landing {
                 Some("True") => true,
                 Some(a) => return Err(r.bad("Attacking", a)),
             },
+            blocking: r.get("Blocking").map(|d| l.defined(d)).transpose()?,
             transformed: match r.flag("Transformed")? {
                 // any other zone only shows the front
                 true if r.get("Destination") != Some("Battlefield") => {
@@ -400,6 +403,11 @@ impl Landing {
         let after = g.arrive(io, &entering, to, how)?;
         g.exits.clear();
         for o in &after {
+            if let Some(d) = self.blocking.as_ref().filter(|_| g.on_battlefield(*o))
+                && let Some(attacker) = g.defined_cards(d, ctx, steps).first().copied()
+            {
+                g.enter_blocking(o.id, attacker);
+            }
             self.hides.hide(g, *o, ctx.you);
             g.arrange_parts(io, o.id, position)?;
             let parts = g.other_parts(*o);
@@ -554,6 +562,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
             }
+            // Java only reads it at triggers and a few other effects, not at this one
+            r.get("OptionalDecider");
             if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }
         }
         ApiType::ChangeZoneAll => move_all(l, r, aim)?,
