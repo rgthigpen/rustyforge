@@ -128,6 +128,10 @@ const UNREAD: &[(&str, &str)] = &[
     ("Pump", "ValidCard"),
     ("PutCounter", "DividedUpTo"),
     ("PutCounter", "Mandatory"),
+    // Hurkyl's Final Meditation means only itself by this. `CostAdjustment.adjust` looks at what is on the
+    // battlefield, on the stack and in the command zone and at the card itself, and `checkRequirement` does
+    // not ask for `Affected`. So while it is on the stack every other spell costs more as well.
+    ("RaiseCost", "Affected"),
     ("Repeat", "Mandatory"),
     ("Sacrifice", "Mode"),
     ("Sacrifice", "ValidCard"),

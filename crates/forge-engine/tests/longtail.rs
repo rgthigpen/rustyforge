@@ -522,3 +522,20 @@ fn equipment_that_attacks_has_no_defending_player() {
         assert_eq!(p.board(YOU).len(), left, "{}", p.log());
     }
 }
+
+#[test]
+fn its_own_higher_cost_is_also_that_of_spells_cast_in_response() {
+    let mut p = with(&["Mountain"; 5]);
+    p.hand(ME, &["Shock"]);
+    p.field(YOU, &["Island"; 10]);
+    p.hand(YOU, &["Hurkyl's Final Meditation"]);
+    p.moves(ME, &["respond", "cast Shock", "you"]);
+    p.moves(YOU, &["cast Hurkyl's Final Meditation"]);
+    p.run(1);
+    let tapped = |who| {
+        let own = p.game.battlefield.iter().map(|id| p.game.card(*id)).filter(|c| c.controller == who && c.tapped);
+        own.count()
+    };
+    assert_eq!((tapped(ME), tapped(YOU)), (4, 10), "{}", p.log());
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
