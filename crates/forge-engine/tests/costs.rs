@@ -481,3 +481,50 @@ fn effects_change_costs_like_permanents_do() {
     p.run(1);
     assert_eq!((p.life(YOU), tapped(&p, ME)), (16, 4), "{}", p.log());
 }
+
+#[test]
+fn an_additional_cost_can_be_one_of_two() {
+    // behold a Dragon, or pay {1}
+    for (cost, lands) in [("Behold<1/Dragon>", 1), ("1", 2)] {
+        let mut p = with(&["Swamp", "Swamp"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Caustic Exhale", "Astral Dragon"]);
+        p.moves(ME, &["cast Caustic Exhale", cost, "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!((p.zone(bears), tapped(&p, ME)), (Zone::Graveyard, lands), "{}", p.log());
+    }
+}
+
+#[test]
+fn every_other_player_can_gain_life_for_a_spell() {
+    let mut p = with(&["Forest"]);
+    p.hand(ME, &["Skyshroud Cutter"]);
+    p.moves(ME, &["cast Skyshroud Cutter with AltCost"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), tapped(&p, ME)), (25, 0), "{}", p.log());
+    assert!(p.board(ME).contains(&"Skyshroud Cutter"));
+}
+
+#[test]
+fn what_spells_are_given_makes_them_cost_less() {
+    // affinity for artifacts, with two of them
+    let mut p = with(&["Mountain", "Mountain", "Sami, Wildcat Captain", "Gruul Signet", "Gruul Signet"]);
+    p.hand(ME, &["Stoke the Flames"]);
+    p.moves(ME, &["cast Stoke the Flames", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), tapped(&p, ME)), (16, 2), "{}", p.log());
+}
+
+#[test]
+fn spectacle_works_from_exile() {
+    // exiled by a trigger as it deals damage, and then cast for {R} instead of {2}{R}
+    let mut p = with(&["Mountain", "Lightning, Security Sergeant"]);
+    let spell = p.put(ME, Zone::Library, &["Light Up the Stage"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|id| *id != spell);
+    library.insert(0, spell);
+    let moves = ["attack Lightning, Security Sergeant", "main2", "cast Light Up the Stage with Spectacle"];
+    p.moves(ME, &moves);
+    p.run(1);
+    assert_eq!((p.zone(spell), tapped(&p, ME)), (Zone::Graveyard, 2), "{}", p.log());
+}

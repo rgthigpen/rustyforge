@@ -55,6 +55,13 @@ else reads them.
   ends it.
 - Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
   does it: see `triggers.rs`.
+- Most events are only `Happened::Watched` with a `TriggerType`: what they are about is listed in their
+  `Cause` under Java's `AbilityKey` names, and a trigger asks about that with `Test`s. A new one needs a
+  line in `keys` and `watched` in `watched.rs` and a call to `happen_watched`.
+- What one effect or one part of a cost moves is collected in `Game::table` for "one or more cards"
+  abilities, until `moves_event`.
+- Counters go through `Game::put_counters`, all those of one effect at once, and come off with
+  `remove_counters`.
 - `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever
   changes that is a `What` in `layers.rs`, where `Game::refresh` applies all of them in Java's order.
   A spell or ability that resolves uses `Game::alter` with what `Game::until` says about its

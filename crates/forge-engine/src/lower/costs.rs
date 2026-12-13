@@ -293,6 +293,8 @@ impl Lower<'_> {
         let mut cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
         self.own_changes(r, &mut cost)?;
         let text = self.text(a.params.get("SpellDescription"));
+        let (loyalty, power_up) = (r.flag("Planeswalker")?, r.flag("PowerUp")?);
+        r.get("Ultimate");
         let from = cost.parts.iter().find_map(|p| match &p.pay {
             Pay::Exile { from, what: What::Source, .. } => Some(from[0]),
             Pay::Discard(What::Source) => Some(Zone::Hand),
@@ -319,12 +321,14 @@ impl Lower<'_> {
             cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
             zone,
             is_mana,
-            sorcery_speed: r.flag("SorcerySpeed")?,
+            loyalty,
+            power_up,
+            sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
             your_turn: r.flag("PlayerTurn")?,
             opponents_turn: r.flag("OpponentTurn")?,
             first_combat: r.flag("ActivationFirstCombat")?,
             per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
-                (None, exhaust) => exhaust.then_some(1),
+                (None, exhaust) => (exhaust || power_up).then_some(1),
                 (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
             },
             activator: r.get("Activator").filter(|a| *a != "You").map(|a| self.filter(a)).transpose()?,

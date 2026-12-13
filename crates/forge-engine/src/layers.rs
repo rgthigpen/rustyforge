@@ -15,10 +15,10 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Face, Filter, Kinds, Kw,
-    KwSet, Op, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet, Op,
+    Produced, Prop, Static, Trigger, Zone,
 };
-use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorChange {
@@ -505,10 +505,17 @@ impl Card {
             (self.now.power, self.now.toughness) = (0, 0);
             return;
         }
-        let count = |kind| self.counters.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
-        let counters = count(CounterKind::P1P1) - count(CounterKind::M1M1);
-        (power, toughness) = (power + more.0 + counters, toughness + more.1 + counters);
+        for (kind, n) in &self.counters {
+            let (p, t) = kind.size();
+            more = (more.0 + p * n, more.1 + t * n);
+        }
+        (power, toughness) = (power + more.0, toughness + more.1);
         (self.now.power, self.now.toughness) = if switched { (toughness, power) } else { (power, toughness) };
+    }
+
+    /// Like a change by something that resolved at that time.
+    pub(crate) fn change(&mut self, time: u64, what: What) {
+        self.put(Applied { time, order: 0, cda: false, what });
     }
 
     fn put(&mut self, new: Applied) {
@@ -578,6 +585,7 @@ impl Game {
             }
         }
         self.lasting = lasting;
+        self.apply_counters();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
@@ -1028,6 +1036,30 @@ impl Game {
         self.lasting.extend(rest);
     }
 
+    /// What a card that is about to be cast would be on the stack, if something gives spells abilities.
+    /// `spell` is how it would look otherwise.
+    pub(crate) fn rules_on_stack(&self, id: CardId, spell: &Snap) -> Option<Arc<CardRules>> {
+        let gives = |s: &Arc<Static>| match &**s {
+            Static::Continuous { affected_zones, .. } => affected_zones.contains(&Zone::Stack),
+            _ => false,
+        };
+        if self.card(id).zone == Zone::Stack || !self.cards.iter().any(|c| c.rules.statics.iter().any(gives)) {
+            return None;
+        }
+        let mut ahead = self.clone();
+        ahead.combat = None;
+        let time = ahead.tick();
+        let face = spell.rules.face;
+        ahead.show_face(id, face);
+        let card = ahead.card_mut(id);
+        (card.zone, card.timestamp, card.cast, card.controller) = (Zone::Stack, time, spell.cast, spell.controller);
+        if let Some(cast) = spell.cast {
+            card.controller = cast.by;
+        }
+        ahead.refresh();
+        Some(Arc::clone(&ahead.card(id).rules))
+    }
+
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
         let rules = &self.card(id).rules;
@@ -1110,7 +1142,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
         base || a.props.iter().any(|(_, p)| match p {
             Prop::SelfCard
             | Prop::Other
-            | Prop::StrictlyOther
+            | Prop::Strictly
             | Prop::YouOwn
             | Prop::YouDontOwn
             | Prop::YouControl

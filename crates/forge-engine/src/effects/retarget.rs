@@ -93,12 +93,9 @@ impl Act for ChangeTargets {
                     Target::Player(_) => None,
                 });
                 let controllers = cards.collect();
-                for t in &targets {
-                    if let Target::Card(o) = t
-                        && !item.steps[part].targets.contains(t)
-                        && !new_ones.contains(o)
-                    {
-                        new_ones.push(*o);
+                for t in targets.iter().filter(|t| !item.steps[part].targets.contains(t)) {
+                    if !new_ones.contains(t) {
+                        new_ones.push(*t);
                     }
                 }
                 let step = &mut g.stack[at].steps[part];
@@ -111,7 +108,9 @@ impl Act for ChangeTargets {
             let names: Vec<_> = g.stack[at].steps.iter().flat_map(|s| &s.targets).map(|t| g.target_name(*t)).collect();
             g.say(|g| format!("{} now targets {}", g.name(spell.id), names.join(", ")));
             let (by, number) = (g.stack[at].ctx.you, g.stack[at].ctx.item);
-            g.notice_targets(by, number, new_ones);
+            let cards = new_ones.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+            g.notice_targets(by, number, cards.collect());
+            g.became_targets(at, &new_ones);
         }
         Ok(())
     }

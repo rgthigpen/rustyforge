@@ -9,8 +9,7 @@ use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Base, Condition, Cost, CounterKind, Defined, Face, Filter, Kw, SaFilter, Static, Trigger, Way,
-    Zone,
+    Activated, Amount, Condition, Cost, CounterKind, Defined, Face, Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
@@ -132,7 +131,7 @@ pub enum Rule {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
     },
-    /// No more than this many can attack each combat, or attack such a player.
+    /// No more than this many can attack each combat, or attack such a player or planeswalker.
     AttackLimit {
         defender: Option<Filter>,
         most: Amount,
@@ -373,11 +372,6 @@ impl Lower<'_> {
                 }
                 M::AttackRestrict => {
                     let defender = filter("ValidDefender")?;
-                    if let Some(f) = &defender
-                        && !f.0.iter().all(|a| matches!(a.base, Base::You | Base::Opponent | Base::Player))
-                    {
-                        return Err("param AttackRestrict ValidDefender about cards".to_owned());
-                    }
                     let most = amount("MaxAttackers")?.unwrap_or(Amount::Fixed(1));
                     vec![Rule::AttackLimit { defender, most }]
                 }
@@ -532,16 +526,23 @@ impl Game {
         f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }
 
+    fn fits_target(&self, f: &Option<Filter>, t: Target, ctx: &Ctx) -> bool {
+        match t {
+            Target::Player(p) => self.fits_player(f, p, ctx),
+            Target::Card(o) => self.known(o).is_some_and(|s| self.fits(f, &s, ctx)),
+        }
+    }
+
     // --- combat ---
 
-    pub(crate) fn cant_attack(&self, id: CardId, defender: PlayerId) -> bool {
+    pub(crate) fn cant_attack(&self, id: CardId, defender: Target) -> bool {
         let card = self.snap(id);
         if card.now.kws.has(Kw::CantAttack) {
             return true;
         }
         let despite = || {
             self.any_law(None, |rule, ctx| match rule {
-                Rule::CanAttack { card: c, whom } => self.fits(c, &card, ctx) && self.fits_player(whom, defender, ctx),
+                Rule::CanAttack { card: c, whom } => self.fits(c, &card, ctx) && self.fits_target(whom, defender, ctx),
                 _ => false,
             })
         };
@@ -551,8 +552,8 @@ impl Game {
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantAttack { card: c, whom, unless } => {
                 self.fits(c, &card, ctx)
-                    && self.fits_player(whom, defender, ctx)
-                    && !unless.as_ref().is_some_and(|f| self.player_matches(f, defender, ctx))
+                    && self.fits_target(whom, defender, ctx)
+                    && !(unless.is_some() && self.fits_target(unless, defender, ctx))
             }
             _ => false,
         })
@@ -833,14 +834,14 @@ impl Game {
             })
     }
 
-    /// How many creatures can attack, or how many can attack this player. Java: `StaticAbilityAttackRestrict`.
-    pub(crate) fn attack_limit(&self, whom: Option<PlayerId>) -> Option<usize> {
+    /// How many creatures can attack, or how many can attack this player or planeswalker. Java: `StaticAbilityAttackRestrict`.
+    pub(crate) fn attack_limit(&self, whom: Option<Target>) -> Option<usize> {
         let mut limit: Option<usize> = None;
         let mut note = |rule: &Rule, ctx: &Ctx| {
             let Rule::AttackLimit { defender, most } = rule else { return };
             let counts = match (defender, whom) {
                 (None, None) => true,
-                (Some(f), Some(p)) => self.player_matches(f, p, ctx),
+                (Some(_), Some(t)) => self.fits_target(defender, t, ctx),
                 _ => false,
             };
             if counts {
@@ -873,12 +874,12 @@ impl Game {
     }
 
     /// Java: `StaticAbilityCantAttackBlock.canAttackHaste`.
-    pub(crate) fn attacks_as_if_haste(&self, attacker: CardId, whom: PlayerId) -> bool {
+    pub(crate) fn attacks_as_if_haste(&self, attacker: CardId, whom: Target) -> bool {
         self.knows(|r| matches!(r, Rule::AttacksAsIfHaste { .. })) && {
             let attacker = self.snap(attacker);
             self.any_law(None, |rule, ctx| match rule {
                 Rule::AttacksAsIfHaste { card, whom: f } => {
-                    self.fits(card, &attacker, ctx) && self.fits_player(f, whom, ctx)
+                    self.fits(card, &attacker, ctx) && self.fits_target(f, whom, ctx)
                 }
                 _ => false,
             })
@@ -905,7 +906,7 @@ impl Game {
     }
 
     /// For each rule that makes this player attack, whom. Java: `StaticAbilityMustAttack.mustAttackSpecific`.
-    pub(crate) fn player_must_attack(&self, p: PlayerId, defenders: &[PlayerId]) -> Vec<Vec<PlayerId>> {
+    pub(crate) fn player_must_attack(&self, p: PlayerId, defenders: &[Target]) -> Vec<Vec<Target>> {
         let mut out = Vec::new();
         if self.knows(|r| matches!(r, Rule::PlayerMustAttack { .. })) {
             self.each_law(
@@ -914,7 +915,7 @@ impl Game {
                     if let Rule::PlayerMustAttack { who, whom } = rule
                         && self.fits_player(who, p, ctx)
                     {
-                        out.push(defenders.iter().copied().filter(|d| self.fits_player(whom, *d, ctx)).collect());
+                        out.push(defenders.iter().copied().filter(|d| self.fits_target(whom, *d, ctx)).collect());
                     }
                 },
             );
@@ -925,7 +926,9 @@ impl Game {
     /// What this spell or ability has to target if it can. Java: `StaticAbilityMustTarget`.
     pub(crate) fn must_target(&self, of: &Ctx) -> Vec<Filter> {
         let mut out: Vec<Filter> = Vec::new();
+        let copied = of.kind == AbilityKind::Spell && self.card(of.source.obj.id).token;
         if matches!(of.kind, AbilityKind::Spell | AbilityKind::Activated)
+            && !copied
             && self.knows(|r| matches!(r, Rule::MustTarget(_)))
         {
             self.each_law(

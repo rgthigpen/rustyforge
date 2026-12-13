@@ -8,7 +8,6 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
-use crate::lasting::Until;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
 use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
@@ -120,7 +119,9 @@ impl Game {
             Pay::Mill => count <= payer.library.len(),
             Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
             Pay::GainLife(who, players) => {
-                self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx)).count() >= *players
+                let possible = self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx));
+                let (able, not): (Vec<_>, Vec<_>) = possible.partition(|p| !self.cant_gain_life(*p));
+                able.len() >= *players || *players == usize::MAX && not.is_empty()
             }
             Pay::TapOthers { power: true, .. } => {
                 let power =
@@ -131,14 +132,14 @@ impl Game {
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
             Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
             Pay::Counters(kind, what) => {
-                let enough = |id: &CardId| self.counters_on(*id, kind) >= n;
+                let enough = |id: &CardId| self.counters_of(*id, kind) >= n;
                 match what {
                     What::Source => enough(&id),
                     _ => self.payable_with(part, bill).iter().any(enough),
                 }
             }
             Pay::AnyCounters(kind, _) => {
-                self.payable_with(part, bill).iter().map(|id| self.counters_on(*id, kind)).sum::<i32>() >= n
+                self.payable_with(part, bill).iter().map(|id| self.counters_of(*id, kind)).sum::<i32>() >= n
             }
             Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
             Pay::Exile { whose: Owners::OnePlayer, .. } | Pay::ToLibrary { whose: Owners::OnePlayer, .. } => {
@@ -164,7 +165,7 @@ impl Game {
         crate::chars::mana_value(&self.snap(id))
     }
 
-    fn counters_on(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
+    fn counters_of(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
         let snap = self.snap(id);
         kind.as_ref().map_or_else(|| snap.counters.iter().map(|(_, n)| n).sum(), |k| snap.counters(k))
     }
@@ -368,6 +369,7 @@ impl Game {
             if !self.pay_part(io, part, bill, &mut receipt)? {
                 return Ok(None);
             }
+            self.part_is_paid(bill);
         }
         if !self.pay_mana(io, &cost, bill, spend, &mut receipt)? {
             return Ok(None);
@@ -377,8 +379,16 @@ impl Game {
             if !self.pay_part(io, part, bill, &mut receipt)? {
                 return Ok(None);
             }
+            self.part_is_paid(bill);
         }
         Ok(Some(receipt))
+    }
+
+    /// What one part of a cost moves has moved together. Java: `CostPartWithList.handleChangeZoneTrigger`.
+    fn part_is_paid(&mut self, bill: &Bill<'_>) {
+        if bill.ctx.attempt.is_none() {
+            self.moves_event();
+        }
     }
 
     /// Costs are paid one after the other, so each sees what the one before left.
@@ -464,6 +474,7 @@ impl Game {
         helpers: &[(CardId, Option<ManaSymbol>)],
         owed: &mut Owed,
     ) -> Result<(), Stop> {
+        let mut tapped = Vec::new();
         for (id, symbol) in helpers {
             match symbol {
                 Some(s) => owed.less_symbol(*s, 1),
@@ -471,10 +482,11 @@ impl Game {
             }
             if self.card(*id).zone == Zone::Graveyard {
                 self.exile_to_pay(io, *id, source)?;
-            } else {
-                self.tap(*id);
+            } else if self.tap(*id) {
+                tapped.push(*id);
             }
         }
+        self.tapped_together(&tapped);
         Ok(())
     }
 
@@ -543,7 +555,7 @@ impl Game {
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
-        self.run_steps(io, &mut ctx, &steps, &ability.text)?;
+        self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }
 
@@ -560,7 +572,11 @@ impl Game {
         };
         crate::seen::worked(part);
         match &part.pay {
-            Pay::Tap => self.tap(id),
+            Pay::Tap => {
+                if self.tap(id) {
+                    self.tapped_together(&[id]);
+                }
+            }
             Pay::Untap => {
                 self.untap(id, None);
             }
@@ -602,7 +618,8 @@ impl Game {
                 let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
                 let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
                 note(self, Paid::Tapped, &cards);
-                cards.iter().for_each(|id| self.tap(*id));
+                let tapped: Vec<_> = cards.into_iter().filter(|id| self.tap(*id)).collect();
+                self.tapped_together(&tapped);
             }
             Pay::UntapOthers { .. } => {
                 let cards = self.payable_with(part, bill);
@@ -711,23 +728,23 @@ impl Game {
                 let mut from = id;
                 if *what != What::Source {
                     let mut cards = self.payable_with(part, bill);
-                    cards.retain(|id| self.counters_on(*id, kind) >= n);
+                    cards.retain(|id| self.counters_of(*id, kind) >= n);
                     match self.pick(io, bill, Question::Pay(Paying::Counters), cards, 1, None)?.first() {
                         Some(id) => from = *id,
                         None => return Ok(false),
                     }
                 }
-                if !self.remove_counters(io, bill, from, kind, n)? {
+                if !self.pay_counters(io, bill, from, kind, n)? {
                     return Ok(false);
                 }
             }
             Pay::AnyCounters(kind, _) => {
                 for _ in 0..n {
                     let mut cards = self.payable_with(part, bill);
-                    cards.retain(|id| self.counters_on(*id, kind) > 0);
+                    cards.retain(|id| self.counters_of(*id, kind) > 0);
                     let from = self.pick(io, bill, Question::Pay(Paying::Counters), cards, 1, None)?;
                     let Some(from) = from.first() else { return Ok(false) };
-                    if !self.remove_counters(io, bill, *from, kind, 1)? {
+                    if !self.pay_counters(io, bill, *from, kind, 1)? {
                         return Ok(false);
                     }
                 }
@@ -738,7 +755,8 @@ impl Game {
                     to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
                 }
                 for id in to {
-                    self.add_counters_by(io, (p, matches!(bill.of, Of::Effect)), id, kind, n)?;
+                    let puts = vec![(Target::Card(self.obj(id)), kind.clone(), n)];
+                    self.put_counters_by(io, puts, (p, matches!(bill.of, Of::Effect)))?;
                 }
             }
             Pay::ToLibrary { whose, what, bottom, .. } => {
@@ -824,7 +842,7 @@ impl Game {
         self.pick(io, bill, question, cards, n, None)
     }
 
-    fn remove_counters(
+    fn pay_counters(
         &mut self,
         io: Io<'_, '_>,
         bill: &Bill<'_>,
@@ -833,7 +851,7 @@ impl Game {
         n: i32,
     ) -> Result<bool, Stop> {
         if let Some(kind) = kind {
-            self.put_counters(from, kind, -n);
+            self.remove_counters(from, kind, n);
             return Ok(true);
         }
         for _ in 0..n {
@@ -841,16 +859,20 @@ impl Game {
             let choices = kinds.iter().map(|k| Choice::Text(k.name().to_owned())).collect();
             let picked = self.ask(io, bill.payer, Question::CounterKind, Some(from), choices, 1, 1)?;
             let Some(kind) = picked.first().map(|i| &kinds[*i]) else { return Ok(false) };
-            self.put_counters(from, kind, -1);
+            let kind = kind.clone();
+            self.remove_counters(from, &kind, 1);
         }
         Ok(true)
     }
 
-    pub(crate) fn tap(&mut self, id: CardId) {
-        if !self.card(id).tapped {
+    /// True if it was not tapped already.
+    pub(crate) fn tap(&mut self, id: CardId) -> bool {
+        let taps = !self.card(id).tapped;
+        if taps {
             self.card_mut(id).tapped = true;
             self.tapped_event(id);
         }
+        taps
     }
 
     /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
@@ -867,17 +889,6 @@ impl Game {
             counting: None,
         };
         !self.cant_happen(&event)
-    }
-
-    /// Untaps a permanent if it can. False if it stays tapped.
-    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
-        if !self.can_untap(id, step) {
-            return false;
-        }
-        let o = self.obj(id);
-        self.end(|u| *u == Until::Untaps(o));
-        self.card_mut(id).tapped = false;
-        true
     }
 
     pub(crate) fn target_card(&self, t: Target) -> Option<CardId> {

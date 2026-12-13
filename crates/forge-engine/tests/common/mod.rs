@@ -10,13 +10,13 @@ use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
 use forge_engine::lower::lower;
 use forge_engine::rules::{CardRules, Zone};
-use forge_engine::state::CardId;
+use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nRoom\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nMerfolk\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 7] = [
@@ -48,6 +48,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
+            "w_2_2_knight_vigilance" => "Knight Token",
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
@@ -88,7 +89,8 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
-        Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
+        Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
+        Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
         Choice::Number(n) => n.to_string(),
         Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
             t.clone()

@@ -9,7 +9,7 @@ use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
-use crate::state::{CardId, Game, PlayerId, Target, Winner};
+use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -147,14 +147,26 @@ impl Game {
     fn take_turn(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.turn += 1;
         let p = self.active;
+        self.first = self.first.or(Some(p));
+        self.player_mut(p).turns += 1;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
-            (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
+            (p.drawn, p.drawn_in_step, p.crimes) = (0, 0, 0);
+            (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
+            p.discarded_this_turn.clear();
+            p.sacrificed_this_turn.clear();
         }
-        self.creature_died = false;
         self.cast_this_turn.clear();
+        self.attacked_this_turn.clear();
+        self.combats = 0;
+        self.blocked_this_turn.clear();
+        self.damage_this_turn.clear();
+        self.counters_this_turn.clear();
+        self.creature_died = false;
+        self.abilities_resolved.clear();
         self.moves.clear();
+        self.ghosts.clear();
         self.mains = 0;
         self.combats_over = 0;
         self.resolved = 0;
@@ -164,10 +176,15 @@ impl Game {
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
-        self.gone_memory.clear();
         for card in &mut self.cards {
+            card.detained.retain(|by| *by != p);
             card.must_attack = None;
             card.uses.clear();
+            card.targeted_by.clear();
+            card.got_counters.clear();
+            card.damaged_by.clear();
+            card.attacks_this_turn = 0;
+            card.taps_this_turn = 0;
         }
 
         self.extra_phases.clear();
@@ -317,6 +334,29 @@ impl Game {
         Ok(())
     }
 
+    /// CR 714.3b: Sagas get a lore counter before anything else happens in the first main phase.
+    fn add_lore(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let p = self.active;
+        let sagas = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p && self.is_saga(*id));
+        let puts = sagas.map(|id| (Target::Card(self.obj(id)), CounterKind::Lore, 1)).collect();
+        self.put_counters_by(io, puts, (p, false))
+    }
+
+    fn is_saga(&self, id: CardId) -> bool {
+        let rules = &self.card(id).rules;
+        rules.types.has_subtype("Saga") && rules.chapters > 0
+    }
+
+    /// Whether a Saga is past its last chapter and nothing of it is left to happen.
+    fn saga_is_over(&self, id: CardId) -> bool {
+        let of = |ctx: &Ctx, chapter: Option<i32>| ctx.source.obj.id == id && chapter.is_some();
+        self.is_saga(id)
+            && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
+            && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
+            && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
+            && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))
+    }
+
     /// A step in which players get priority.
     fn step(&mut self, io: Io<'_, '_>, phase: Phase) -> Result<(), Stop> {
         if self.winner.is_some() {
@@ -328,7 +368,13 @@ impl Game {
         match phase {
             Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
-            Phase::Main1 | Phase::Main2 => self.mains += 1,
+            Phase::Main1 | Phase::Main2 => {
+                self.mains += 1;
+                if self.mains == 1 {
+                    self.add_lore(io)?;
+                }
+            }
+            Phase::BeginCombat => self.combats += 1,
             _ => {}
         }
         self.phase_event(phase);
@@ -346,6 +392,7 @@ impl Game {
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(io, &cards)?;
+            self.moves_event();
             // also what is phased out
             for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
                 let kept = self.keeps_damage(id);
@@ -472,6 +519,7 @@ impl Game {
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
             }
+            self.state_triggers();
             if self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
@@ -508,6 +556,7 @@ impl Game {
         }
 
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
+        let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.cards_in(Zone::Battlefield) {
             let c = self.card(id);
             if c.rules.is(CoreType::Creature) {
@@ -519,13 +568,29 @@ impl Game {
                     destroyed.push(id);
                 }
             }
+            if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
+                walkers.push(id);
+            }
+            if self.saga_is_over(id) {
+                sagas.push(id);
+            }
         }
         dying.extend(self.old_worlds());
-        let (fallen, loose) = self.loose_attachments();
+        let (mut fallen, loose) = self.loose_attachments();
         changed |= loose;
+        // of several Roles one player controls on a permanent, only the newest stays
+        let role = |id: &CardId| self.card(*id).rules.types.has_subtype("Role");
+        let roles: Vec<_> = self.battlefield.iter().copied().filter(role).collect();
+        let newer = |a: &CardId, b: &CardId| {
+            let (a, b) = (self.card(*a), self.card(*b));
+            a.attached_to == b.attached_to && a.controller == b.controller && a.timestamp > b.timestamp
+        };
+        fallen.extend(
+            roles.iter().filter(|r| !fallen.contains(r) && roles.iter().any(|o| newer(o, r))).collect::<Vec<_>>(),
+        );
         self.bless();
         changed |= self.start_engines();
-        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
+        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).chain(walkers).collect::<Vec<_>>());
         let destroyed = self.in_graveyard_order(io, &destroyed);
         if !gone.is_empty() || !destroyed.is_empty() {
             let opened = self.open_batch(&[&gone[..], &destroyed].concat());
@@ -537,7 +602,14 @@ impl Game {
             self.close_batch(opened);
             changed = true;
         }
+        sagas.retain(|id| self.card(*id).zone == Zone::Battlefield);
+        if !sagas.is_empty() {
+            let sagas = self.in_graveyard_order(io, &sagas);
+            self.sacrifice(io, &sagas)?;
+            changed = true;
+        }
         changed |= self.legend_rule(io)?;
+        self.moves_event();
 
         // CR 704.5d: tokens outside the battlefield stop existing
         for i in 0..self.cards.len() {
@@ -557,8 +629,8 @@ impl Game {
             let card = self.card(id);
             let n = card.counters(&CounterKind::P1P1).min(card.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.put_counters(id, &CounterKind::P1P1, -n);
-                self.put_counters(id, &CounterKind::M1M1, -n);
+                self.remove_counters(id, &CounterKind::P1P1, n);
+                self.remove_counters(id, &CounterKind::M1M1, n);
                 changed = true;
             }
         }
@@ -678,7 +750,7 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
-            io[usize::from(player.0)].obvious(self, &decision);
+            io[usize::from(player.0)].settled(self, &decision, &answer);
             return Ok(answer);
         }
         let answer = io[usize::from(player.0)].decide(self, &decision);

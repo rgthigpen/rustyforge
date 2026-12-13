@@ -192,7 +192,8 @@ impl Game {
         self.card_mut(id).timestamp = time;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
-            self.add_counters_by(io, (self.card(id).controller, false), id, &CounterKind::P1P1, 1)?;
+            let puts = vec![(Target::Card(self.obj(id)), CounterKind::P1P1, 1)];
+            self.put_counters_by(io, puts, (self.card(id).controller, false))?;
         }
         self.refresh();
         let mut event = self.turning_up(id);

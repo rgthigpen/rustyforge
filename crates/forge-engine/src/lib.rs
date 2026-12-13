@@ -1,6 +1,7 @@
 //! Magic rules engine that runs Forge card scripts.
 
 pub mod agents;
+pub mod amounts;
 pub mod at_end;
 mod attach;
 mod attack_costs;
@@ -9,6 +10,7 @@ mod chars;
 mod combat;
 mod continuous;
 mod cost;
+mod counters;
 pub mod crew;
 pub mod damage;
 pub mod decide;
@@ -16,6 +18,7 @@ pub mod designations;
 pub mod effects;
 mod events;
 mod faces;
+pub mod filters;
 mod keywords;
 pub mod lasting;
 pub mod layers;
@@ -35,9 +38,10 @@ pub mod statics;
 pub mod triggers;
 mod turn;
 mod ward;
+pub mod watched;
 mod ways;
 
-pub use decide::{Agent, Choice, Decision, Payment, Question};
+pub use decide::{Agent, Choice, Decision, Payment, Question, Wanted};
 pub use library::Library;
 pub use state::{Game, PlayerId};
 pub use turn::{Outcome, Stop};

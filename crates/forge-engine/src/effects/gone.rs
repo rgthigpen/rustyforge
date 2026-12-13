@@ -1,0 +1,216 @@
+//! Sacrificing and destroying, where the plain effects do not know enough.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question};
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Amount, Defined, Filter, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
+use crate::turn::Stop;
+
+/// What becomes of them.
+#[derive(Clone, Copy, Debug)]
+enum Fate {
+    Sacrificed,
+    Destroyed { regenerate: bool },
+}
+
+/// Java: `SacrificeEffect`.
+#[derive(Debug)]
+struct Sacrifice {
+    /// The source itself, if there is nothing here.
+    filter: Option<Filter>,
+    who: Defined,
+    amount: Amount,
+    optional: bool,
+    /// All of the number or none.
+    strict: bool,
+    fate: Fate,
+    remember: bool,
+}
+
+/// Java: `SacrificeAllEffect`, `DestroyEffect`, `DestroyAllEffect`.
+#[derive(Debug)]
+struct All {
+    what: What,
+    fate: Fate,
+    optional: bool,
+    /// Only what these players control.
+    of: Option<Defined>,
+    remember: bool,
+    /// Forget everything else first.
+    forget: bool,
+    imprint: bool,
+}
+
+#[derive(Debug)]
+enum What {
+    These(Defined),
+    Matching(Option<Defined>, Filter),
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let any = |keys: &[&str]| keys.iter().any(|k| r.peek(k).is_some());
+    let op: Arc<dyn Act> = match api {
+        ApiType::Sacrifice if any(&["RememberSacrificed", "Optional", "StrictAmount", "Destroy"]) => {
+            r.get("SacMessage");
+            r.get("ChangeNum");
+            let filter = match r.get("SacValid") {
+                None | Some("Self") => None,
+                Some(f) => Some(l.filter_by_type(f)?),
+            };
+            let own = aim.targets || r.peek("Defined").is_some_and(|d| d != "Self" && d != "You");
+            if filter.is_none() && own {
+                return Err("param Sacrifice Defined".to_owned());
+            }
+            let who = if filter.is_none() {
+                r.get("Defined");
+                Defined::You
+            } else {
+                aim.who("You")?
+            };
+            Arc::new(Sacrifice {
+                filter,
+                who,
+                amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+                optional: r.get("Optional").is_some(),
+                strict: r.get("StrictAmount").is_some(),
+                fate: if r.get("Destroy").is_some() { Fate::Destroyed { regenerate: true } } else { Fate::Sacrificed },
+                remember: r.get("RememberSacrificed").is_some(),
+            })
+        }
+        ApiType::SacrificeAll => {
+            aim.mark();
+            let what = match (r.get("Defined"), r.get("ValidCards")) {
+                (Some(d), None) => What::These(l.defined_with(d, aim.targets)?),
+                (None, f) => What::Matching(None, l.filter_by_type(f.unwrap_or("Card"))?),
+                (Some(_), Some(_)) => return Err("param SacrificeAll ValidCards with Defined".to_owned()),
+            };
+            let remember = r.get("RememberSacrificed").is_some();
+            Arc::new(All {
+                what,
+                fate: Fate::Sacrificed,
+                optional: false,
+                of: r.get("Controller").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                remember,
+                forget: remember,
+                imprint: r.get("ImprintSacrificed").is_some(),
+            })
+        }
+        ApiType::Destroy | ApiType::DestroyAll if any(&["RememberDestroyed", "RememberLKI", "Optional"]) => {
+            let fate = Fate::Destroyed { regenerate: r.get("NoRegen").is_none() };
+            let (one, lki) = (r.get("RememberDestroyed").is_some(), r.get("RememberLKI").is_some());
+            let (what, optional) = if api == ApiType::Destroy {
+                (What::These(aim.who("Self")?), false)
+            } else {
+                r.get("ValidDescription");
+                let filter = l.filter_by_type(r.need("ValidCards")?)?;
+                (What::Matching(aim.whose()?, filter), r.get("Optional").is_some())
+            };
+            Arc::new(All { what, fate, optional, of: None, remember: one || lki, forget: one, imprint: false })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Game {
+    /// Sacrifices or destroys cards, and says which of them that worked on, as they were.
+    fn get_rid_of(&mut self, io: Io<'_, '_>, ids: &[CardId], how: Fate) -> Result<Vec<Obj>, Stop> {
+        let before: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
+        match how {
+            Fate::Sacrificed => self.sacrifice(io, ids)?,
+            Fate::Destroyed { regenerate } => self.destroy(io, ids, regenerate)?,
+        }
+        Ok(before.into_iter().filter(|o| !self.is_current(*o)).collect())
+    }
+}
+
+impl Act for Sacrifice {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj;
+        let Some(filter) = &self.filter else {
+            let question = Question::May(format!("Sacrifice {}", ctx.source.rules.name));
+            if g.on_battlefield(source)
+                && g.card(source.id).controller == ctx.you
+                && (!self.optional || g.ask_yes(io, ctx.you, question, Some(source.id))?)
+            {
+                let gone = g.get_rid_of(io, &[source.id], Fate::Sacrificed)?;
+                if self.remember {
+                    g.remember(ctx, gone.into_iter().map(Target::Card));
+                }
+            }
+            return Ok(());
+        };
+        let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
+        // nobody can sacrifice what arrived because of an earlier player's sacrifice
+        let before = g.find(Zone::Battlefield, filter, ctx);
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let mut own = before.clone();
+            own.retain(|id| {
+                g.card(*id).zone == Zone::Battlefield && g.card(*id).controller == p && !g.cant_sacrifice(*id)
+            });
+            let min = if self.optional && !self.strict { 0 } else { n };
+            if self.strict && own.len() < min {
+                continue;
+            }
+            if self.optional && !g.ask_yes(io, p, Question::May("Make a sacrifice".to_owned()), Some(source.id))? {
+                continue;
+            }
+            let most = n.min(own.len());
+            let choices = own.into_iter().map(Choice::Card).collect();
+            let chosen = g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?;
+            let chosen = g.in_graveyard_order(io, &chosen);
+            let gone = g.get_rid_of(io, &chosen, self.fate)?;
+            if self.remember {
+                g.remember(ctx, gone.into_iter().map(Target::Card));
+            }
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for All {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut cards = match &self.what {
+            What::These(d) => {
+                let these = g.defined_cards(d, ctx, steps).into_iter();
+                these.filter(|o| g.on_battlefield(*o)).map(|o| o.id).collect()
+            }
+            What::Matching(whose, f) => g.find_of_any(Zone::Battlefield, whose, f, ctx, steps),
+        };
+        if self.forget {
+            g.forget_all(ctx);
+        }
+        if let Some(of) = &self.of {
+            let of = g.defined_players(of, ctx, steps);
+            cards.retain(|id| of.contains(&g.card(*id).controller));
+        }
+        if self.optional
+            && (cards.is_empty()
+                || !g.ask_yes(io, ctx.you, Question::May("Destroy them".to_owned()), Some(ctx.source.obj.id))?)
+        {
+            return Ok(());
+        }
+        let cards = g.in_graveyard_order(io, &cards);
+        let gone = g.get_rid_of(io, &cards, self.fate)?;
+        if self.imprint {
+            g.imprint(ctx, gone.clone());
+        }
+        if self.remember {
+            g.remember(ctx, gone.into_iter().map(Target::Card));
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}

@@ -1,6 +1,6 @@
 //! Attacking, blocking and combat damage (CR 506 to 511).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use forge_cards::CoreType;
@@ -23,7 +23,21 @@ impl Game {
         c.zone == Zone::Battlefield
             && c.rules.is(CoreType::Creature)
             && !c.tapped
-            && (c.settled || self.has(id, Kw::Haste) || self.alive().iter().any(|p| self.attacks_as_if_haste(id, *p)))
+            && (c.settled
+                || self.has(id, Kw::Haste)
+                || self.defenders(c.controller).iter().any(|t| self.attacks_as_if_haste(id, *t)))
+            && c.detained.is_empty()
+    }
+
+    /// Those of the defenders it may attack. One who goaded it has to wait until nobody else can be.
+    fn defenders_for(&self, id: CardId, all: &[Target]) -> Vec<Target> {
+        let goaders = self.card(id).now.goaded_by;
+        let other = |t: &&Target| matches!(t, Target::Player(p) if goaders & 1 << p.0 == 0);
+        let others: Vec<_> = all.iter().filter(other).copied().collect();
+        let mut open = if goaders == 0 || others.is_empty() { all.to_vec() } else { others };
+        let awake = self.card(id).settled || self.has(id, Kw::Haste);
+        open.retain(|t| !self.cant_attack(id, *t) && (awake || self.attacks_as_if_haste(id, *t)));
+        open
     }
 
     /// Whether these rules allow the block, leaving aside how many blockers menace needs.
@@ -34,6 +48,7 @@ impl Game {
         b.types().is(CoreType::Creature)
             && !b.tapped
             && !self.cant_block(&b)
+            && self.card(blocker).detained.is_empty()
             && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
             && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
@@ -52,24 +67,17 @@ impl Game {
             .copied()
             .filter(|id| self.card(*id).controller == p && self.can_attack(*id))
             .collect();
-        let defenders = self.opponents(p);
+        let defenders = self.defenders(p);
         if defenders.is_empty() {
             return Ok(());
         }
-        // a goaded creature attacks somebody else if there is anybody else
-        let goaded = |id: CardId, d: PlayerId| self.card(id).now.goaded_by & 1 << d.0 != 0;
-        let allowed = |id: CardId, d: PlayerId| !goaded(id, d) || defenders.iter().all(|d| goaded(id, *d));
-        let awake = |id: CardId, d: PlayerId| {
-            self.card(id).settled || self.has(id, Kw::Haste) || self.attacks_as_if_haste(id, d)
-        };
-        let all = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d)));
-        let options: Vec<_> =
-            all.filter(|(id, d)| allowed(*id, *d) && awake(*id, *d) && !self.cant_attack(*id, *d)).collect();
+        let of = |id: &CardId| self.defenders_for(*id, &defenders);
+        let options: Vec<_> = able.iter().flat_map(|id| of(id).into_iter().map(move |d| (*id, d))).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
 
-        let mut attacks: Vec<(CardId, PlayerId)> = Vec::new();
+        let mut attacks: Vec<(CardId, Target)> = Vec::new();
         for i in picked {
             if attacks.iter().all(|(id, _)| *id != options[i].0) {
                 attacks.push(options[i]);
@@ -80,7 +88,7 @@ impl Game {
             if self.must_attack(id) || self.card(id).now.goaded_by != 0 || self.card(id).must_attack.is_some() {
                 forced.push(id);
             }
-            if let Some(whom) = self.card(id).must_attack.filter(|p| defenders.contains(p)) {
+            if let Some(whom) = self.card(id).must_attack.map(Target::Player).filter(|t| defenders.contains(t)) {
                 attacks.retain(|(a, _)| *a != id);
                 attacks.push((id, whom));
             }
@@ -97,7 +105,7 @@ impl Game {
             |id: CardId| options.iter().copied().find(|(o, d)| *o == id && self.attack_cost(id, *d).is_none());
         for whom in self.player_must_attack(p, &defenders) {
             if attacks.iter().all(|(_, d)| !whom.contains(d)) {
-                let free = |(id, d): &&(CardId, PlayerId)| {
+                let free = |(id, d): &&(CardId, Target)| {
                     whom.contains(d) && self.attack_cost(*id, *d).is_none() && attacks.iter().all(|(a, _)| a != id)
                 };
                 let found = options.iter().find(free).copied();
@@ -139,7 +147,6 @@ impl Game {
             }));
         }
         self.pending.extend(then);
-        let alone = attacks.len() == 1;
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them
         let mut order: Vec<_> = (0..attacks.len()).collect();
@@ -153,26 +160,31 @@ impl Game {
             blockers: Vec::new(),
         });
         self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
-        for (id, _) in &attacks {
-            if !self.has(*id, Kw::Vigilance) {
-                self.tap(*id);
-            }
-        }
-        for (id, defender) in attacks {
-            self.say(|g| format!("{} attacks {}", g.name(id), g.player(defender).name));
-            self.attack_event(id, defender, alone);
+        let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
+        tapped.retain(|id| self.tap(*id));
+        self.tapped_together(&tapped);
+        self.attackers_event(&attacks);
+        for (id, defender) in &attacks {
+            self.say(|g| format!("{} attacks {}", g.name(*id), g.target_name(*defender)));
+            let others: Vec<_> = attacks.iter().map(|(o, _)| *o).filter(|o| o != id).collect();
+            let card = self.card_mut(*id);
+            card.attacks_this_turn += 1;
+            let first = card.attacks_this_turn == 1;
+            self.attack_event(*id, *defender, &others, first);
+            self.attacked_this_turn.push((self.snap(*id), *defender));
         }
         Ok(())
     }
 
     /// Java: `GlobalAttackRestrictions`. Those that have to attack come before the others.
-    fn keep_to_attack_limits(&self, attacks: &mut Vec<(CardId, PlayerId)>, forced: &[CardId]) {
+    fn keep_to_attack_limits(&self, attacks: &mut Vec<(CardId, Target)>, forced: &[CardId]) {
         let all = self.attack_limit(None).unwrap_or(usize::MAX);
-        let limits: Vec<_> = self.player_ids().map(|p| (p, self.attack_limit(Some(p)).unwrap_or(usize::MAX))).collect();
+        let whom = attacks.iter().map(|(_, t)| *t).collect::<HashSet<_>>();
+        let limits: Vec<_> = whom.iter().map(|t| (*t, self.attack_limit(Some(*t)).unwrap_or(usize::MAX))).collect();
         if all == usize::MAX && limits.iter().all(|(_, n)| *n == usize::MAX) {
             return;
         }
-        let mut kept: Vec<(CardId, PlayerId)> = Vec::new();
+        let mut kept: Vec<(CardId, Target)> = Vec::new();
         let (first, then): (Vec<_>, Vec<_>) = attacks.iter().copied().partition(|(id, _)| forced.contains(id));
         for attack in first.into_iter().chain(then) {
             let limit = limits.iter().find(|(p, _)| *p == attack.1).map_or(usize::MAX, |(_, n)| *n);
@@ -181,6 +193,20 @@ impl Game {
             }
         }
         attacks.retain(|a| kept.contains(a));
+    }
+
+    /// Opponents and their planeswalkers.
+    pub(crate) fn defenders(&self, p: PlayerId) -> Vec<Target> {
+        let mut out = Vec::new();
+        for q in self.opponents(p) {
+            out.push(Target::Player(q));
+            let walkers = self.battlefield.iter().copied().filter(|id| {
+                let c = self.card(*id);
+                c.controller == q && c.rules.is(CoreType::Planeswalker)
+            });
+            out.extend(walkers.map(|id| Target::Card(self.obj(id))));
+        }
+        out
     }
 
     /// CR 509.1c: a requirement to block this attacker, unless that is not possible.
@@ -198,7 +224,7 @@ impl Game {
     }
 
     /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
-    fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, PlayerId)]) -> Result<Vec<usize>, Stop> {
+    fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, Target)]) -> Result<Vec<usize>, Stop> {
         let mut bands: Vec<_> = (0..attacks.len()).collect();
         let members = |bands: &[usize], band: usize| (0..bands.len()).filter(|i| bands[*i] == band).collect::<Vec<_>>();
         for i in 0..attacks.len() {
@@ -239,7 +265,9 @@ impl Game {
                 let open: Vec<_> = (0..combat.attacks.len())
                     .filter(|i| {
                         let a = &combat.attacks[*i];
-                        a.defender == p && self.on_battlefield(a.attacker) && self.can_block(id, a.attacker.id)
+                        self.defending_player(a.defender) == Some(p)
+                            && self.on_battlefield(a.attacker)
+                            && self.can_block(id, a.attacker.id)
                     })
                     .collect();
                 if open.is_empty() {
@@ -285,10 +313,15 @@ impl Game {
             }
             a.blocked = !a.blockers.is_empty();
         }
+        combat.blocks_declared = true;
         self.combat = Some(combat.clone());
+        for a in combat.attacks.iter().filter(|a| !a.blocked) {
+            self.unblocked_event(a.attacker.id, a.defender);
+        }
         let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
+                self.blocked_this_turn.push(*b);
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
                 match blocked.iter_mut().find(|(o, _)| o == b) {
                     Some((_, attackers)) => attackers.push(a.attacker.id),
@@ -301,7 +334,8 @@ impl Game {
             self.block_event(b.id, &attackers);
         }
         for a in combat.attacks.iter().filter(|a| a.blocked) {
-            self.blocked_event(a.attacker.id, a.defender);
+            let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();
+            self.blocked_event(a.attacker.id, a.defender, &blockers);
         }
         Ok(())
     }
@@ -326,7 +360,10 @@ impl Game {
                 let others = self.battlefield.iter().filter(|id| self.card(**id).controller == player);
                 others.filter(|id| self.can_block(**id, a.attacker.id)).count() > 1
             };
-            a.defender == player && self.on_battlefield(a.attacker) && self.can_block(blocker, a.attacker.id) && enough
+            self.defending_player(a.defender) == Some(player)
+                && self.on_battlefield(a.attacker)
+                && self.can_block(blocker, a.attacker.id)
+                && enough
         };
         let wanted: Vec<_> = combat
             .attacks
@@ -421,7 +458,7 @@ impl Game {
         let source = self.snap(a.attacker.id);
         let power = self.combat_power(&source);
         let trample = source.now.kws.has(Kw::Trample);
-        let player = Target::Player(a.defender);
+        let player = a.defender;
         if power <= 0 {
             return Ok(Vec::new());
         }

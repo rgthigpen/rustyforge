@@ -401,7 +401,7 @@ impl Game {
 
     fn remove_time(&mut self, id: CardId, n: i32) {
         let had = self.snap(id).counters(&time());
-        self.put_counters(id, &time(), -n);
+        self.remove_counters(id, &time(), n);
         if had > 0 && had <= n && self.card(id).zone == Zone::Exile {
             let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
                         without paying its mana cost if able. If you can't, it remains exiled. If you cast a \
@@ -593,7 +593,7 @@ impl Game {
             self.line_up(id, act, &text, Vec::new());
             if let Some(t) = self.pending.last_mut() {
                 t.ctx = ctx;
-                Arc::make_mut(&mut t.trigger).optional = upkeep;
+                Arc::make_mut(&mut t.trigger).optional = upkeep.then_some(Defined::You);
             }
         }
     }
