@@ -111,6 +111,11 @@ impl Game {
         }
     }
 
+    /// Whether this permanent has not left, though it may be phased out.
+    fn has_stayed(&self, o: Obj) -> bool {
+        self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut)
+    }
+
     /// Whether a permanent has a counter of this kind.
     pub(crate) fn still_has(&self, t: Target, kind: &CounterKind) -> bool {
         matches!(t, Target::Card(o) if self.card(o.id).zone == Zone::Battlefield
@@ -126,12 +131,22 @@ impl Game {
     pub(crate) fn end_stale(&mut self) {
         let effects = self.players.iter().flat_map(|p| &p.command).any(|id| {
             let card = self.card(*id);
-            !card.until.is_empty() || card.needs_counter.is_some()
+            !card.until.is_empty() || card.needs_counter.is_some() || card.about_entered
         });
         if self.lasting.is_empty() && !effects {
             return;
         }
         for id in self.cards_in(Zone::Command) {
+            if self.card(id).about_entered {
+                // Java: `GameAction.cleanStaticEffect`, a command for when that very permanent leaves
+                let mut memory = self.card(id).remembered.clone();
+                memory.retain(|t| !matches!(t, Target::Card(o) if !self.has_stayed(*o)));
+                let over = memory.is_empty();
+                self.card_mut(id).remembered = memory;
+                if over {
+                    self.end_effect(id);
+                }
+            }
             if let Some(kind) = self.card(id).needs_counter.clone() {
                 // Java: `addForgetCounterTrigger`
                 let mut memory = self.card(id).remembered.clone();

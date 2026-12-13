@@ -7,7 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Kw, Static, Zone};
+use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -167,20 +167,19 @@ impl Game {
     ) {
         let mut forced = Vec::new();
         for id in able.iter().copied() {
-            if self.must_attack(id) || self.card(id).now.goaded_by != 0 || self.card(id).must_attack.is_some() {
-                forced.push(id);
+            let whom: Vec<_> = options.iter().filter(|(o, _)| *o == id).map(|(_, d)| *d).collect();
+            let wanted = self.attack_requirements(id, &whom);
+            if wanted.iter().all(|n| *n == 0) {
+                continue;
             }
-            if let Some(whom) = self.card(id).must_attack.map(Target::Player).filter(|t| defenders.contains(t)) {
+            forced.push(id);
+            // as many of them as possible have to be met, but nobody has to pay for that
+            let chosen = attacks.iter().find(|(a, _)| *a == id).and_then(|(_, d)| whom.iter().position(|o| o == d));
+            let met = chosen.map_or(0, |i| wanted[i]);
+            let free = (0..whom.len()).filter(|i| wanted[*i] > met && self.attack_cost(id, whom[*i]).is_none());
+            if let Some(best) = free.rev().max_by_key(|i| wanted[*i]) {
                 attacks.retain(|(a, _)| *a != id);
-                attacks.push((id, whom));
-            }
-            let must = self.must_attack(id) || self.card(id).now.goaded_by != 0;
-            if must
-                && attacks.iter().all(|(a, _)| *a != id)
-                && let Some((_, defender)) = options.iter().find(|(o, _)| *o == id)
-                && self.attack_cost(id, *defender).is_none()
-            {
-                attacks.push((id, *defender));
+                attacks.push((id, whom[best]));
             }
         }
         let first_free =
@@ -374,7 +373,8 @@ impl Game {
         }
         combat.blocks_declared = true;
         self.combat = Some(combat.clone());
-        for a in combat.attacks.iter().filter(|a| !a.blocked) {
+        // what has left is no attacker any more
+        for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)).collect::<Vec<_>>() {
             self.unblocked_event(a.attacker.id, a.defender);
         }
         let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
@@ -531,9 +531,20 @@ impl Game {
             return Ok(Vec::new());
         }
         let (always, may) = self.as_unblocked(&source);
+        let walker = |t: &Target| matches!(t, Target::Card(o) if !self.card(o.id).rules.is(CoreType::Battle));
+        let over = trample && source.now.kws.has(Kw::TramplesOver) && walker(&player);
+        let beyond = self.defending_player(player).filter(|_| over).map_or(player, Target::Player);
         let question = || Question::May(format!("{} deals damage as though it weren't blocked", source.rules.name));
         if a.blocked && (always || may && self.ask_yes(io, source.controller, question(), Some(source.obj.id))?) {
-            return Ok(vec![(source, player, power)]);
+            return Ok(vec![(source, beyond, power)]);
+        }
+        // what is more than lethal for the planeswalker goes on to its controller
+        if let Target::Card(o) = player
+            && over
+            && self.on_battlefield(o)
+        {
+            let all = if a.blocked { [blockers, &[o]].concat() } else { vec![o] };
+            return self.divide_damage(io, &source, &all, Some(beyond), so_far);
         }
         if !a.blocked || blockers.is_empty() {
             return Ok(if !a.blocked || trample { vec![(source, player, power)] } else { Vec::new() });
@@ -564,7 +575,11 @@ impl Game {
         for (i, b) in blockers.iter().enumerate() {
             let card = self.card(b.id);
             let assigned = so_far.iter().filter(|(_, t, _)| *t == Target::Card(*b)).map(|(.., n)| n).sum::<i32>();
-            let toughness = (card.now.toughness - card.damage - assigned).max(0);
+            let left_of_it = match card.rules.is(CoreType::Creature) {
+                true => card.now.toughness - card.damage,
+                false => self.count_on(Target::Card(*b), &CounterKind::Loyalty),
+            };
+            let toughness = (left_of_it - assigned).max(0);
             let dead = so_far.iter().any(|(s, t, _)| *t == Target::Card(*b) && s.now.kws.has(Kw::Deathtouch));
             let most = match (dead, source.now.kws.has(Kw::Deathtouch)) {
                 (true, _) => 0,

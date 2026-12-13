@@ -742,7 +742,12 @@ public final class Record {
             // what could not be finished never happened, if Java managed to take everything back, and the player is
             // asked again in the same state
             List<String> before = out.snapshot();
+            ZoneType from = sa.getHostCard().getZone() == null ? null : sa.getHostCard().getZone().getZoneType();
             boolean done = playLikeAPerson(sa);
+            if (done && sa.isSpell() && from != null && from != ZoneType.Stack && getGame().getCardState(sa.getHostCard()).isInZone(from)) {
+                // MagicStack.abortIllegalAddition does not say so
+                done = false;
+            }
             if (!done) {
                 boolean same = before.equals(out.snapshot());
                 out.forget(out.asked);

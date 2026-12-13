@@ -114,6 +114,11 @@ find that: `forge idle` lists the parts of scripts that can be left out without 
 them, and `forge proven DIR...` replays recorded games and lists the building blocks, such as a property in
 a filter, that were never seen to do anything. Most of what they list is harmless. Look at what is yours.
 
+A card can also count as playable and never be offered, as Animate Dead was: its target was looked for in the
+wrong zone. `forge offered` puts every playable card, or those in a file of names, among permanents and cards of
+all kinds and lists the cards and activated abilities that nobody is ever allowed to use. What is left on that
+list should need something that is not there, such as seven Officers.
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.

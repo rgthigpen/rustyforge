@@ -9,7 +9,9 @@ use std::sync::Arc;
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
-use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Root, Snap};
+use crate::state::{
+    AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
+};
 use crate::turn::Stop;
 
 /// Something that happened and whose triggers are not in line for the stack yet.
@@ -52,6 +54,13 @@ pub enum Starts {
     Now,
     NextTurn,
     NextTurnOf(PlayerId),
+}
+
+/// Everything that decides whether it triggers said yes.
+fn noticed(trigger: &Trigger) {
+    crate::seen::worked(&trigger.event);
+    crate::seen::worked(&trigger.conditions);
+    crate::seen::worked(&trigger.tests);
 }
 
 impl Game {
@@ -167,6 +176,7 @@ impl Game {
             };
             let phase = d.trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
             if fires && phase && self.all_hold(&d.trigger.conditions, &ctx) {
+                noticed(&d.trigger);
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.trigger_now(io, &d.trigger, ctx)?;
@@ -202,7 +212,7 @@ impl Game {
     }
 
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
-        let mut out = Vec::new();
+        let (mut out, mut left) = (Vec::new(), None);
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
         let any =
             |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
@@ -211,10 +221,10 @@ impl Game {
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
-            self.triggers_of(&self.snap(id), w, false, &wanted, &mut out);
+            self.triggers_of(&self.snap(id), w, false, &wanted, (&mut left, &mut out));
         }
         for gone in &self.departed {
-            self.triggers_of(gone, w, true, &wanted, &mut out);
+            self.triggers_of(gone, w, true, &wanted, (&mut left, &mut out));
         }
         out
     }
@@ -225,7 +235,7 @@ impl Game {
         w: &Waiting,
         gone: bool,
         wanted: &impl Fn(&Trigger) -> bool,
-        out: &mut Vec<PendingTrigger>,
+        (moves, out): (&mut Option<Vec<MovedTogether>>, &mut Vec<PendingTrigger>),
     ) {
         let then = w.before.iter().find(|s| s.obj == now.obj);
         // `GameAction.moveTo` forgets what moved together for the command zone, and so Java does not
@@ -244,8 +254,11 @@ impl Game {
             let arrived = now.zone == Zone::Battlefield
                 && then.is_none()
                 && (!w.before.is_empty() || w.newcomers.contains(&now.obj));
-            // nor does something in a graveyard notice what died together with it
-            let along = now.zone == Zone::Graveyard && w.before.iter().any(|s| s.obj.id == now.obj.id);
+            // nor does something in a graveyard notice what died together with it, unless it is about all of that at
+            // once. Java: `CardZoneTable.triggerChangesZoneAll` looks at what is there by then, and at how it was.
+            let along = now.zone == Zone::Graveyard
+                && !matches!(trigger.event, Event::Moves { .. })
+                && w.before.iter().any(|s| s.obj.id == now.obj.id);
             if looks_back && (arrived || along) || !looks_back && gone {
                 continue;
             }
@@ -285,10 +298,10 @@ impl Game {
                 // what happens at once is not a triggered ability, except for mana
                 let more = match (trigger.immediate, &w.event) {
                     (true, Happened::TappedForMana { .. }) => {
-                        Some(self.trigger_counts(trigger, source, &w.event, &w.before).1)
+                        Some(self.trigger_counts(trigger, &ctx, (&w.event, &w.cause), &w.before, moves).1)
                     }
                     (true, _) => Some(0),
-                    _ => self.trigger_count(trigger, source, &w.event, &w.before),
+                    _ => self.trigger_count(trigger, &ctx, (&w.event, &w.cause), &w.before, moves),
                 };
                 let Some(more) = more else { continue };
                 if let Some(who) = &trigger.controller {
@@ -298,8 +311,7 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
-                crate::seen::worked(&trigger.event);
-                crate::seen::worked(&trigger.conditions);
+                noticed(trigger);
                 // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
                 // card of a merged permanent.
                 if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)

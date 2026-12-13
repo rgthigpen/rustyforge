@@ -218,6 +218,8 @@ pub struct Card {
     pub shield: Option<i32>,
     /// An effect is over for cards that no longer have one of these counters.
     pub needs_counter: Option<CounterKind>,
+    /// For an effect about what entered: it only remembers that as long as it stays.
+    pub about_entered: bool,
     /// How much it prevented the last time. Java keeps that in the SVar `PreventedDamage`.
     pub prevented: i32,
 }
@@ -243,12 +245,14 @@ pub struct Chosen {
     pub numbers: Vec<i32>,
 }
 
-/// A special way of reaching a graveyard, which some cards ask about.
+/// A special way of reaching a graveyard or exile, which some cards ask about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
     Discarded,
     Milled,
     Surveilled,
+    /// Exiled as a cost.
+    Paid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,6 +486,9 @@ impl Player {
     }
 }
 
+/// A card that moved together with others: where from, where to, before and after.
+pub type MovedTogether = (Zone, Zone, Arc<Snap>, Arc<Snap>);
+
 /// What an ability remembers about the event that triggered it.
 #[derive(Clone, Debug, Default)]
 pub struct Cause {
@@ -504,8 +511,8 @@ pub struct Cause {
     /// Java kept copies of the cards as they were, so later changes do not count.
     pub copies: bool,
     pub counter: Option<CounterKind>,
-    /// Cards that moved together: where from, where to, before and after.
-    pub moves: Vec<(Zone, Zone, Arc<Snap>, Arc<Snap>)>,
+    /// Cards that moved together.
+    pub moves: Vec<MovedTogether>,
     /// Every counter put on something by one effect.
     pub counters: Vec<(Target, CounterKind, i32)>,
     /// All damage dealt at once: by what, to what, and how much.
@@ -704,6 +711,18 @@ pub struct Combat {
     pub stand_ins: Vec<(Obj, Target)>,
 }
 
+impl Combat {
+    /// Takes a creature out of combat. Java still finds what it attacked and what blocked it
+    /// (`Combat.lkiCache`), as it makes copies of cards all the time that say so.
+    pub(crate) fn withdraw(&mut self, o: Obj) {
+        let (gone, stay) = std::mem::take(&mut self.attacks).into_iter().partition(|a| a.attacker == o);
+        self.attacks = stay;
+        self.removed.extend::<Vec<_>>(gone);
+        // an attacker stays blocked without its blocker
+        self.attacks.iter_mut().chain(&mut self.removed).for_each(|a| a.blockers.retain(|b| *b != o));
+    }
+}
+
 /// How a game ended. `None` is a draw.
 pub type Winner = Option<PlayerId>;
 
@@ -799,6 +818,8 @@ pub struct Game {
     pub until_left: Vec<UntilLeft>,
     /// Auras whose rules are ignored this turn, with the creature that is enchanted.
     pub ignoring: Vec<(Obj, Obj)>,
+    /// State-based actions are being applied, and nothing looks at how things are until all have been.
+    pub settling: bool,
     /// Those of them that are about to.
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
@@ -866,6 +887,7 @@ impl Game {
             moves: Vec::new(),
             until_left: Vec::new(),
             ignoring: Vec::new(),
+            settling: false,
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
@@ -971,6 +993,7 @@ impl Game {
             made_during: None,
             shield: None,
             needs_counter: None,
+            about_entered: false,
             prevented: 0,
             marks: Marks::default(),
         });

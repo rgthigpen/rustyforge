@@ -568,7 +568,8 @@ impl Card {
     /// What it says before anything but copying changes it. A copy that does not have the face this
     /// shows is the front. Java: `CardCloneStates.get`.
     pub(crate) fn base(&self) -> &Arc<CardRules> {
-        let original = self.original();
+        // a copy that is turned face down is what the effect says as well
+        let original = if self.face.is_down() { &self.whole } else { self.original() };
         let closed = self.face == Face::EmptyRoom && !original.types.has_subtype("Room");
         original.face(self.face).filter(|_| !closed).unwrap_or(original)
     }
@@ -1234,8 +1235,7 @@ impl Game {
             self.battlefield.retain(|b| *b != id);
             self.battlefield.push(id);
             if let Some(combat) = &mut self.combat {
-                combat.attacks.retain(|a| a.attacker != o);
-                combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
+                combat.withdraw(o);
             }
             self.say(|g| format!("{} gets control of {}", g.player(g.card(id).controller).name, g.name(id)));
             self.changed_sides_event(id, from);

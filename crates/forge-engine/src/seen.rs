@@ -60,8 +60,18 @@ const COUNT: &str = "Count=";
 
 /// Whether something is written down when this does anything. What a card simply is has no such moment.
 pub fn is_noted(block: &str) -> bool {
-    const SILENT: [&str; 9] =
-        ["Activated", "AltCast", "CardRules", "Cost", "During", "MayPlay", "PaysWith", "Trigger.zones", "TypeLine"];
+    const SILENT: [&str; 10] = [
+        "Activated",
+        "AltCast",
+        "CardRules",
+        "Casting",
+        "Cost",
+        "During",
+        "MayPlay",
+        "PaysWith",
+        "Trigger",
+        "TypeLine",
+    ];
     !SILENT.iter().any(|s| block.strip_prefix(s).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '='])))
 }
 

@@ -59,6 +59,7 @@ evergreen! {
     Fear = "Fear",
     Intimidate = "Intimidate",
     Skulk = "Skulk",
+    TramplesOver = "tramples over planeswalkers",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
     Ascend = "Ascend",
@@ -220,6 +221,11 @@ impl Cmp {
 }
 
 impl Filter {
+    /// `Card.Self`
+    pub fn itself() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }])
+    }
+
     /// `Card.IsRemembered`
     pub fn remembered() -> Self {
         Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::Remembered)] }])
@@ -264,6 +270,8 @@ pub enum Prop {
     Other,
     /// The source haunts it.
     Haunted,
+    /// It has cycling or typecycling.
+    Cycles,
     /// A battle that one of these players protects, or an opponent.
     ProtectedBy(Option<Box<Defined>>),
     /// The source is encoded on it.
@@ -511,7 +519,7 @@ pub enum Count {
     /// Damage dealt to these players this turn.
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
-    Shield(i32),
+    Shield(Amount),
     /// How much damage the source prevented the last time it did.
     Prevented,
     /// How much of something is about to happen, for what replaces it.
@@ -735,6 +743,7 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
 }
@@ -762,6 +771,7 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::Teamwork => "Teamwork",
             Self::Reduce(Pip::W) => "ReduceW",
             Self::Reduce(Pip::U) => "ReduceU",
             Self::Reduce(Pip::B) => "ReduceB",
@@ -782,7 +792,8 @@ impl Extra {
             Self::Offspring => 7,
             Self::Conspire => 8,
             Self::Casualty => 9,
-            Self::Reduce(pip) => 10 + pip as usize,
+            Self::Teamwork => 10,
+            Self::Reduce(pip) => 11 + pip as usize,
         }
     }
 
@@ -794,7 +805,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 15]);
+pub struct Extras([u8; 16]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -2306,6 +2317,8 @@ pub struct MayPlay {
     pub spend_as: Option<SpendAs>,
     /// What the spell has to be.
     pub spell: Option<Filter>,
+    /// The only way to cast it that this is about, if it is about one.
+    pub only: Option<Alt>,
     pub exile: bool,
     /// Who may look at those cards as well.
     pub look: Option<Viewer>,
@@ -2459,6 +2472,9 @@ impl CardRules {
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
         if face.is_down() {
+            if let Some(own) = self.faces.iter().find(|f| f.face == face) {
+                return Some(own);
+            }
             return Some(if face == Face::Cloaked { &crate::faces::CLOAKED } else { &crate::faces::FACE_DOWN });
         }
         if face == Face::EmptyRoom {

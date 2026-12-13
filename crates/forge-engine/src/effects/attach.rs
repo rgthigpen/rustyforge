@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::replace::{self, Attempt};
-use crate::rules::{CardRules, Defined, Filter, Op, Zone};
+use crate::rules::{CardRules, Defined, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -35,26 +35,7 @@ enum Where {
     Choose(Zone, Filter, bool),
 }
 
-/// Java: `UnattachEffect`.
-#[derive(Debug)]
-struct Unattach(Defined);
-
-impl Act for Unattach {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for o in g.defined_cards(&self.0, ctx, steps) {
-            if g.on_battlefield(o) {
-                g.unattach(o.id);
-            }
-        }
-        g.refresh();
-        Ok(())
-    }
-}
-
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    if api == ApiType::Unattach {
-        return Ok(Some(Op::Act(Arc::new(Unattach(aim.who("Self")?)))));
-    }
     if api != ApiType::Attach {
         return Ok(None);
     }
@@ -105,7 +86,10 @@ impl Game {
 
     fn may_attach(&self, id: CardId, host: CardId) -> bool {
         let c = self.card(id);
-        if id == host || self.card(host).zone != Zone::Battlefield || c.rules.is(CoreType::Creature) {
+        let zone = self.card(host).zone;
+        let there = zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(zone));
+        let creature = c.rules.is(CoreType::Creature) && !self.has(id, Kw::Reconfigure);
+        if id == host || !there || creature {
             return false;
         }
         match &c.rules.enchant {
@@ -115,9 +99,10 @@ impl Game {
     }
 
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
-    pub(crate) fn attach(&mut self, id: CardId, host: CardId) {
+    pub(crate) fn attach(&mut self, id: CardId, host: CardId, you: PlayerId) {
         if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
             self.set_host(id, host);
+            self.reconfigured(id, you);
         }
     }
 }
@@ -179,7 +164,7 @@ impl Act for Attach {
             if !g.is_current(host) {
                 continue;
             }
-            g.attach(o.id, host.id);
+            g.attach(o.id, host.id, ctx.you);
             if self.remember && g.card(o.id).attached_to == Some(host.id) {
                 g.remember(ctx, [Target::Card(o)]);
             }

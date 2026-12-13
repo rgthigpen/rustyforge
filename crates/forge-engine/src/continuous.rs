@@ -292,7 +292,9 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_static(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Static(s)) => {
-                gain.statics.extend(self.giving()?.static_ability(s)?.into_iter().map(Arc::new));
+                // even if an effect in the command zone gives it, it works where the card is that gets it
+                let inside = Self { in_effect: false, ..self.giving()? };
+                gain.statics.extend(inside.static_ability(s)?.into_iter().map(Arc::new));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),

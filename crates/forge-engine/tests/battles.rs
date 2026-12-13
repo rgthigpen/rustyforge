@@ -133,3 +133,11 @@ fn another_player_protects_it_when_the_protector_has_lost() {
     assert!(p.game.player(THIRD).lost, "{}", p.log());
     assert_eq!(p.game.card(siege).marks.protector, Some(YOU), "{}", p.log());
 }
+
+#[test]
+fn melee_counts_players_and_not_battles() {
+    let (mut p, _) = with_siege(&["attack Craw Wurm at Invasion of Zendikar", "attack Deputized Protester"]);
+    p.field(ME, &["Deputized Protester", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.log().contains("deals 3 damage to you"), "{}", p.log());
+}
