@@ -777,8 +777,12 @@ impl Follower {
                 // it has been face down, and is its front again or stays like that
                 Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
                 Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
-                Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
-                None => format!("{:?}", java_face(c.rules.face)),
+                Some((color, _)) => specialized(*color),
+                // one that was made as that right away
+                None => match c.rules.face {
+                    Face::Specialized(color) => specialized(color),
+                    face => format!("{:?}", java_face(face)),
+                },
             };
             field("face", r.get(12), &face);
         }
@@ -2985,6 +2989,11 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
     };
     let targets = g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref());
     targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
+}
+
+/// How Java calls the version of a card in this colour.
+fn specialized(color: u8) -> String {
+    format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(color)])
 }
 
 /// A bestowed card or a prototype is only changed in Java, not in another state.

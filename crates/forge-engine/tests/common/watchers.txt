@@ -544,3 +544,10 @@ Types:Sorcery
 A:SP$ GainLife | LifeAmount$ 1 | SubAbility$ DBWhen | SpellDescription$ You gain 1 life. When you do this, if you control an artifact, you gain 3 life.
 SVar:DBWhen:DB$ ImmediateTrigger | Defined$ You | Execute$ TrigGain | IsPresent$ Artifact.YouCtrl
 SVar:TrigGain:DB$ GainLife | LifeAmount$ 3
+
+Name:Counted Tokens
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZoneAll | ChangeType$ Creature.token | Origin$ Hand | Destination$ Battlefield | SubAbility$ DBGain | SpellDescription$ Put all token cards from your hand onto the battlefield. You gain 1 life for each token created this turn.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ThisTurnEntered_Battlefield_Card.tokenCreated+YouOwn

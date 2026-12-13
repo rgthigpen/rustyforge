@@ -304,7 +304,7 @@ impl Game {
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
             | Fact::AttackedBySource => false,
-            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::CreatedToken => (card.token || self.card(card.obj.id).token_card) && card.cast.is_none(),
             Fact::Hit(f) => {
                 let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
                 hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))

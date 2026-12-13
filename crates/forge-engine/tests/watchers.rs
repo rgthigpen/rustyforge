@@ -451,6 +451,11 @@ fn a_card_can_count_as_a_token() {
     p.run(1);
     assert_eq!(p.life(ME), 21, "{}", p.log());
     assert!(p.game.player(ME).hand.iter().any(|id| p.game.name(*id) == "Grizzly Bears"));
+    // it also counts as one that was created
+    gains(
+        watched("Fights", &[], &["Card Of Tokens", "Counted Tokens"], &["cast Card Of Tokens", "cast Counted Tokens"]),
+        2,
+    );
 }
 
 /// Java: `Condition$ Kicked` of a delayed trigger, and `ClearTriggered$`.
