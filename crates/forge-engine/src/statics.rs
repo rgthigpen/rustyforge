@@ -69,6 +69,8 @@ pub enum Rule {
     },
     MinMaxBlockers {
         card: Option<Filter>,
+        /// All creatures of the defending player have to block it, or none.
+        everyone: bool,
         min: Option<Amount>,
         max: Option<Amount>,
     },
@@ -124,6 +126,8 @@ pub enum Rule {
         optional: bool,
     },
     MustBlock(Option<Filter>),
+    /// Every creature of this kind that can block the source does. Java: the keyword `MustBeBlockedByAll`.
+    LuresAll(Filter),
     CantSacrifice {
         card: Option<Filter>,
         /// Only because of a spell or ability of one of these players that is resolving.
@@ -361,10 +365,13 @@ impl Lower<'_> {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
                 }
                 M::MinMaxBlocker => {
-                    if r.get("Min") == Some("All") {
-                        return Err("value MinMaxBlocker Min$ All".to_owned());
-                    }
-                    vec![Rule::MinMaxBlockers { card: filter("ValidCard")?, min: amount("Min")?, max: amount("Max")? }]
+                    let everyone = r.get("Min") == Some("All");
+                    vec![Rule::MinMaxBlockers {
+                        card: filter("ValidCard")?,
+                        everyone,
+                        min: if everyone { None } else { amount("Min")? },
+                        max: amount("Max")?,
+                    }]
                 }
                 M::AssignNoCombatDamage => vec![Rule::NoCombatDamage(filter("ValidCard")?)],
                 M::CombatDamageToughness => vec![Rule::DamageByToughness(filter("ValidCard")?)],
@@ -773,15 +780,24 @@ impl Game {
 
     /// How many creatures have to block an attacker if any does, and how many can.
     pub(crate) fn blocker_limits(&self, attacker: CardId) -> (usize, usize) {
+        let attack = self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == attacker);
+        self.blocker_limits_for(attacker, attack.and_then(|a| self.defending_player(a.defender)))
+    }
+
+    /// The same if this player is the one to block. Java: `getMinMaxBlocker`.
+    pub(crate) fn blocker_limits_for(&self, attacker: CardId, defender: Option<PlayerId>) -> (usize, usize) {
         let card = self.snap(attacker);
         let mut limits = (if card.now.kws.has(Kw::Menace) { 2 } else { 1 }, usize::MAX);
         let size = |n: i32| usize::try_from(n).unwrap_or(0);
         self.each_law(
             |r| matches!(r, Rule::MinMaxBlockers { .. }),
             |rule, ctx| {
-                if let Rule::MinMaxBlockers { card: c, min, max } = rule
+                if let Rule::MinMaxBlockers { card: c, everyone, min, max } = rule
                     && self.fits(c, &card, ctx)
                 {
+                    if let Some(p) = defender.filter(|_| *everyone) {
+                        limits.0 = self.creatures_of(p);
+                    }
                     min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
                     max.iter().for_each(|n| limits.1 = size(self.amount(n, ctx, &[])));
                 }
@@ -812,6 +828,14 @@ impl Game {
             })
         };
         (rule(false), rule(true))
+    }
+
+    /// Whether this creature is of a kind that the attacker's own text makes block it.
+    pub(crate) fn is_lured(&self, blocker: &Snap, attacker: CardId) -> bool {
+        self.card(attacker).rules.statics.iter().any(|s| match &**s {
+            Static::Law(Law { rule: Rule::LuresAll(f), .. }) => self.matches(f, blocker, &self.ctx(attacker)),
+            _ => false,
+        })
     }
 
     /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.

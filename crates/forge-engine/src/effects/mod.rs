@@ -20,6 +20,7 @@ mod assimilate;
 mod attach;
 mod attractions;
 pub(crate) mod attributes;
+mod blocking;
 mod cards;
 mod cascade;
 pub(crate) mod chance;
@@ -130,6 +131,7 @@ const FAMILIES: &[Family] = &[
     attach::lower,
     attractions::lower,
     attributes::lower,
+    blocking::lower,
     cards::lower,
     cascade::lower,
     chance::lower,
