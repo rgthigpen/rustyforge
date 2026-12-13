@@ -495,6 +495,9 @@ impl Follower {
             },
             Question::Reveal | Question::Who => self.picked(d)?,
             Question::Sacrifice | Question::Exile | Question::Return | Question::KeepLegend => self.moved(g, d),
+            // `AiController.chooseSingleReplacementEffect` takes the first, and effects in the command zone
+            // come before spells on the stack in `Game.forEachCardInGame`
+            Question::ExileInstead => yes_no(true),
             Question::DiscardInstead => {
                 let i = self.find("picks", |r| r.get(3) == "unless" && player(r.get(1)) == Some(d.player))?;
                 yes_no(list(self.records[i].get(4)).count() == 1)

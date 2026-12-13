@@ -8,10 +8,11 @@ use forge_cards::script::Layout;
 use forge_cards::types::{TypeLine, TypeLists};
 use forge_cards::{CoreType, Keyword};
 
-use crate::decide::Agent;
+use crate::decide::{Agent, Question};
 use crate::lower::{Lower, Lowered, Missing, Tokens};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
 use crate::state::{CardId, Chars, Game};
+use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
 pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardRules, Vec<Missing>> {
@@ -258,14 +259,26 @@ impl Game {
 
     /// Puts a spell somewhere else than on the battlefield when it is done or countered. Java: the
     /// replacement effects with `ValidStackSa$`, such as `CardFactoryUtil.setupAdventureAbility`.
-    pub(crate) fn leave_stack(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, to: Zone, failed: bool) {
+    pub(crate) fn leave_stack(
+        &mut self,
+        io: &mut [Box<dyn Agent + '_>],
+        id: CardId,
+        to: Zone,
+        failed: bool,
+    ) -> Result<(), Stop> {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
         let alt = card.cast.and_then(|c| c.alt);
         let spent = rules.aftermath || card.exile_after || matches!(alt, Some(Alt::Flashback | Alt::JumpStart));
         let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
-        if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
+        let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
+        let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);
+        if elsewhere && card.exile_after && self.ask_yes(io, controller, Question::ExileInstead, Some(id))? {
+            // CR 616.1: whoever controls it chooses which replacement comes first, and then there is
+            // nothing left for the other one
+            self.move_cards(&[id], Zone::Exile);
+        } else if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
             self.move_cards(&[id], Zone::Exile);
             self.card_mut(id).adventurer = Some(controller);
         } else if !failed && rules.types.has_subtype("Omen") {
@@ -278,5 +291,6 @@ impl Game {
         } else {
             self.move_cards(&[id], if spent { Zone::Exile } else { to });
         }
+        Ok(())
     }
 }

@@ -92,7 +92,7 @@ impl Game {
         } else if lost {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.leave_stack(io, id, Zone::Graveyard, true);
+                self.leave_stack(io, id, Zone::Graveyard, true)?;
             }
             return Ok(());
         }
@@ -131,7 +131,7 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.leave_stack(io, id, Zone::Graveyard, false);
+            self.leave_stack(io, id, Zone::Graveyard, false)?;
         }
         Ok(())
     }
@@ -311,7 +311,7 @@ impl Game {
                     if !self.card(o.id).rules.cant_be_countered {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
                         self.stack.retain(|s| s.spell != Some(o.id));
-                        self.leave_stack(io, o.id, Zone::Graveyard, true);
+                        self.leave_stack(io, o.id, Zone::Graveyard, true)?;
                     }
                 }
             }

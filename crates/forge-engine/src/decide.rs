@@ -56,6 +56,8 @@ pub enum Question {
     DrawUpTo,
     /// Whether to discard one card of a certain kind instead of the usual number.
     DiscardInstead,
+    /// Whether the effect that let a spell be cast exiles it, instead of what its own text does with it.
+    ExileInstead,
     /// Who chooses, or is chosen.
     Who,
     /// Cards to put into the graveyard; the rest stay on top of the library in order.

@@ -222,6 +222,8 @@ impl Agent for Simple {
             Question::Attack => attackers(g, d),
             Question::Block(id) => block(g, d, *id),
             Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::DiscardInstead => vec![0],
+            // what its own text does is better
+            Question::ExileInstead => vec![1],
             Question::X | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
