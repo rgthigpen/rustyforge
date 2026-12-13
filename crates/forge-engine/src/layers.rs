@@ -95,6 +95,7 @@ pub struct Modifiers {
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
+    pub shared: Option<SharedKeywords>,
     pub set_power: Option<Amount>,
     pub set_toughness: Option<Amount>,
     pub power: Option<Amount>,
@@ -122,6 +123,18 @@ pub struct UntapLimit {
 pub enum LandPlays {
     More(Amount),
     Any,
+}
+
+/// Keywords that something has too if one of some cards has them.
+///
+/// Java: `CardFactoryUtil.sharedKeywords`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedKeywords {
+    pub kws: KwSet,
+    /// How the names of other keywords begin, whatever they go on with.
+    pub named: Vec<String>,
+    pub by: Filter,
+    pub zones: Vec<Zone>,
 }
 
 /// Cards whose activated or triggered abilities something has too.
@@ -183,7 +196,7 @@ impl Modifiers {
             Layer::Names => self.name.is_some(),
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
-            Layer::Abilities => self.abilities.is_some() || self.copies.is_some(),
+            Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
@@ -811,8 +824,17 @@ impl Game {
                             Some(gain) => Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) }),
                             None => Arc::clone(change),
                         },
+                        None if m.shared.is_some() => Arc::default(),
                         None => return,
                     },
+                };
+                let change = match &m.shared {
+                    Some(shared) => {
+                        let mut change = AbilityChange::clone(&change);
+                        change.gain.add(self.shared_keywords(shared, &self.ctx(l.host)));
+                        Arc::new(change)
+                    }
+                    None => change,
                 };
                 for &id in affects {
                     let c = self.card_mut(id);
@@ -861,6 +883,26 @@ impl Game {
             let c = self.card_mut(id);
             c.altered |= c.zone != Zone::Battlefield;
         }
+    }
+
+    pub(crate) fn shared_keywords(&self, shared: &SharedKeywords, ctx: &Ctx) -> Gained {
+        let mut gain = Gained::default();
+        for id in shared.zones.iter().flat_map(|z| self.cards_in(*z)) {
+            let card = self.snap(id);
+            if !self.matches(&shared.by, &card, ctx) {
+                continue;
+            }
+            for k in card.now.kws.iter().filter(|k| shared.kws.has(*k)) {
+                gain.kws = gain.kws.with(k);
+            }
+            let wanted = |n: &&Named| shared.named.iter().any(|w| n.name.starts_with(w.as_str()));
+            for n in card.rules.named.iter().filter(wanted) {
+                if !gain.named.iter().any(|have| have.name == n.name) {
+                    gain.named.push(n.clone());
+                }
+            }
+        }
+        gain
     }
 
     fn copy_abilities(&self, copies: &CopiedAbilities, ctx: &Ctx, gain: &mut Gained) {

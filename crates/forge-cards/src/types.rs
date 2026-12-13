@@ -89,6 +89,12 @@ impl TypeLists {
     }
 
     /// Every creature type.
+    /// The land types that are not basic.
+    pub fn special_lands(&self) -> BTreeSet<&str> {
+        let special = self.0.all.iter().filter(|(_, k)| k.has(Kinds::LAND) && !k.has(Kinds::BASIC_LAND));
+        special.map(|(name, _)| name.as_str()).collect()
+    }
+
     pub fn creatures(&self) -> &Arc<BTreeSet<String>> {
         &self.0.creatures
     }

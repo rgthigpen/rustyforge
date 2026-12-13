@@ -220,6 +220,8 @@ struct CopyTokens {
 #[derive(Debug)]
 struct Become {
     of: Original,
+    /// Only what is there becomes one.
+    zone: Option<Zone>,
     what: On,
     except: Except,
     pump: Arc<AbilityChange>,
@@ -286,6 +288,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         Arc::new(Become {
             of,
+            zone: r.get("CloneZone").map(zone).transpose()?,
             what: match r.get("CloneTarget").map(|t| (t.strip_prefix("Valid "), t)) {
                 None if aimed => On::These(Defined::Targets),
                 None => On::These(Defined::Source),
@@ -449,7 +452,8 @@ impl Act for Become {
         }
         let rules = Arc::new(rules);
         let time = g.tick();
-        let cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
+        let mut cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
+        cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
         for o in cards {
             g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
             let card = g.card_mut(o.id);

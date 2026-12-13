@@ -10,7 +10,8 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
-    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, UntapLimit, Zone,
+    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, SharedKeywords, Static,
+    UntapLimit, Zone,
 };
 
 /// Keywords that an effect gives, as it has them.
@@ -79,6 +80,7 @@ impl<'a> Lower<'a> {
             },
             abilities,
             copies,
+            shared: self.shared_keywords(r, "AddKeyword")?,
             set_power: amount("SetPower")?,
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
@@ -129,9 +131,29 @@ impl<'a> Lower<'a> {
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 
+    /// Keywords out of a list that are only given if certain cards have them.
+    pub(crate) fn shared_keywords(self, r: &Reader<'_>, key: &str) -> Lowered<Option<SharedKeywords>> {
+        let Some(zones) = r.get("SharedKeywordsZone") else { return Ok(None) };
+        let by = self.filter(r.get("SharedRestrictions").unwrap_or("Card"))?;
+        let mut out = SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), by, zones: zone_list(zones)? };
+        for name in r.need(key)?.split(" & ") {
+            match evergreen(name) {
+                Some(k) => out.kws = out.kws.with(k),
+                None if matches!(name, "Protection" | "Landwalk") => {}
+                None => return Err(format!("granted keyword {name} shared")),
+            }
+            // these come in many forms
+            if matches!(name, "Protection" | "Landwalk" | "Hexproof") {
+                out.named.push(name.to_owned());
+            }
+        }
+        Ok(Some(out))
+    }
+
     fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
         // limits for players are no keywords here
-        let keywords = r.get("AddKeyword").filter(|k| !k.starts_with("UntapAdjust:"));
+        let shared = r.get("SharedKeywordsZone").is_some();
+        let keywords = r.get("AddKeyword").filter(|k| !shared && !k.starts_with("UntapAdjust:"));
         let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
@@ -184,6 +206,7 @@ impl<'a> Lower<'a> {
                 "AllBasicLandType" => {
                     ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
                 }
+                "AllNonBasicLandType" => self.types.special_lands().into_iter().for_each(|t| change.add.add(t)),
                 name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
                 name => return Err(r.bad(add, name)),
             }
