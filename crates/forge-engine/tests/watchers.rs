@@ -200,3 +200,123 @@ fn any_card_that_there_is_can_be_made() {
     let p = cast("Any Legend", &["cast Any Legend"], 0);
     assert!(p.board(ME).contains(&"Story Dwarf"), "{}", p.log());
 }
+
+/// Java: `StaticAbilityContinuous` writes the chosen type into the keyword.
+#[test]
+fn landwalk_of_a_chosen_type() {
+    for (land, blocks) in [("Island", false), ("Swamp", true)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest"]);
+        let giant = p.field(YOU, &[land, "Hill Giant"])[1];
+        let scout = p.hand(ME, &["Wandering Scout"])[0];
+        p.moves(ME, &["cast Wandering Scout", "Island"]);
+        p.run(1);
+        assert_eq!(p.game.can_block(giant, scout), blocks, "{land}: {}", p.log());
+    }
+}
+
+/// Java: `PumpEffect` with `DefinedKW$ ChosenType` does so once, as it resolves.
+#[test]
+fn a_keyword_of_a_chosen_type_stays_as_it_was_given() {
+    let mut p = Position::new();
+    p.field(ME, &["Type Guide", "Grizzly Bears"]);
+    p.field(YOU, &["Island", "Hill Giant"]);
+    p.moves(ME, &["use Type Guide", "Grizzly Bears", "Island"]);
+    p.moves(ME, &["use Type Guide", "Type Guide", "Swamp"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// Java: `Protection:ChosenType`, for creatures and for the player.
+#[test]
+fn protection_from_a_chosen_card_type() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    p.field(YOU, &["Mountain", "Prodigal Sorcerer"]);
+    p.hand(ME, &["Type Emissary"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Type Emissary", "Creature"]);
+    p.run(1);
+    // a creature cannot even target them, an instant can
+    let (me, emissary) = (forge_engine::state::Target::Player(ME), p.game.battlefield.len());
+    assert!(emissary > 3 && !p.game.player(ME).guards.is_empty());
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+    let sorcerer = *p.game.battlefield.iter().find(|id| p.game.name(**id) == "Prodigal Sorcerer").expect("it is there");
+    let shock = p.game.player(YOU).graveyard[0];
+    assert!(p.game.could_target(YOU, shock, me));
+    assert!(p.game.is_guarded_from(p.game.battlefield[3], sorcerer));
+}
+
+/// Java: `Protection.getProtectionValid` for `Player.PlayerUID_`.
+#[test]
+fn protection_from_a_chosen_player() {
+    for (who, blocks) in [("you", false), ("me", true)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest"]);
+        let giant = p.field(YOU, &["Hill Giant"])[0];
+        let nemesis = p.hand(ME, &["Player Nemesis"])[0];
+        p.moves(ME, &["cast Player Nemesis", who]);
+        p.run(1);
+        assert_eq!(p.game.can_block(giant, nemesis), blocks, "{who}: {}", p.log());
+    }
+}
+
+/// Java: `PumpEffect` with `DefinedKW$` and players. Damage from what an opponent controls is prevented.
+#[test]
+fn a_player_with_protection_from_opponents() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Safe From Them"]);
+    p.moves(ME, &["cast Safe From Them"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 17, "{}", p.log());
+}
+
+/// Java: `CostRevealChosen`, once a player was chosen.
+#[test]
+fn a_secret_is_revealed_to_pay() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    p.hand(ME, &["Secret Hunter"]);
+    p.moves(ME, &["cast Secret Hunter", "use Secret Hunter"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+}
+
+/// Java: `ChooseType2$` and `ChosenType2`.
+#[test]
+fn lands_of_one_chosen_type_become_the_other() {
+    let mut p = Position::new();
+    let [forest, island] = p.field(ME, &["Forest", "Island"])[..] else { panic!() };
+    p.hand(ME, &["Land Changer"]);
+    p.moves(ME, &["cast Land Changer", "Island", "Swamp"]);
+    p.run(1);
+    let types = |id| p.game.card(id).rules.types.subtypes.join(" ");
+    assert_eq!((types(forest).as_str(), types(island).as_str()), ("Forest", "Swamp"), "{}", p.log());
+}
+
+/// Java: `Note$ True` leaves out what was noted before. With nothing left, nothing is chosen.
+#[test]
+fn a_type_is_only_noted_once() {
+    let mut p = watched("Fights", &["Type Notebook", "Growing Elf"], &[], &[]);
+    p.moves(ME, &["use Type Notebook", "Elf", "use Type Notebook"]);
+    p.run(1);
+    // one for the Elf, and none for the Goblin that is left
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+}
+
+/// Java: `CreatureInTargetedDeck`, out of all cards that the player owns.
+#[test]
+fn a_random_type_out_of_a_deck() {
+    let mut p = watched("Fights", &[], &["Jaguar Cub"], &["cast Jaguar Cub"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    gains(p, 1);
+}

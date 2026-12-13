@@ -182,7 +182,7 @@ impl Game {
             Prop::Harnessed => card.marks.harnessed,
             p @ (Prop::CrewedThisTurn | Prop::SaddledThisTurn | Prop::CrewedBySource) => self.rode(p, card, ctx),
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
-            Prop::ChosenPlayer => false,
+            Prop::ChosenPlayer | Prop::Seat(_) => false,
             Prop::ChosenCard(strict) => {
                 self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
             }
@@ -353,6 +353,7 @@ impl Game {
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     Prop::ChosenPlayer => self.chosen(ctx).player == Some(p),
+                    Prop::Seat(n) => p.0 == *n,
                     Prop::OwnsSource => ctx.source.owner == p,
                     Prop::ControlsSource => ctx.source.controller == p,
                     Prop::Controls(f, cmp, n) => {

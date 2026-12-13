@@ -252,3 +252,71 @@ Types:Sorcery
 A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AILogic$ MakeCard | SubAbility$ DBConjure | SpellDescription$ Choose a legendary creature card name and conjure that card onto the battlefield.
 SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Battlefield | SubAbility$ DBClearNamed
 SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True
+
+Name:Type Guide
+ManaCost:1
+Types:Creature Human
+PT:1/1
+A:AB$ ChooseType | Cost$ 0 | Defined$ You | Type$ Land | SubAbility$ DBPump | SpellDescription$ Choose a land type. Target creature you control gains landwalk of that type until end of turn.
+SVar:DBPump:DB$ Pump | ValidTgts$ Creature.YouCtrl | KW$ Landwalk:ChosenType | DefinedKW$ ChosenType
+
+Name:Wandering Scout
+ManaCost:1
+Types:Creature Human
+PT:2/2
+K:ETBReplacement:Other:ChooseLT
+SVar:ChooseLT:DB$ ChooseType | Defined$ You | Type$ Basic Land | SpellDescription$ As CARDNAME enters, choose a basic land type.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Landwalk:ChosenType | Description$ CARDNAME has landwalk of the chosen type.
+
+Name:Type Emissary
+ManaCost:1
+Types:Creature Angel
+PT:3/3
+K:ETBReplacement:Other:ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Defined$ You | Type$ Card | SpellDescription$ As CARDNAME enters, choose a card type.
+S:Mode$ Continuous | Affected$ You,Creature.YouCtrl | AddKeyword$ Protection:ChosenType | Description$ You and creatures you control have protection from the chosen card type.
+
+Name:Player Nemesis
+ManaCost:1
+Types:Creature Merfolk
+PT:3/1
+K:ETBReplacement:Other:ChooseP
+SVar:ChooseP:DB$ ChoosePlayer | Defined$ You | Choices$ Player | SpellDescription$ As CARDNAME enters, choose a player.
+S:Mode$ Continuous | AddKeyword$ Protection:Player.PlayerUID_ChosenPlayerUID:ChosenPlayerName | AffectedDefined$ Self | Description$ CARDNAME has protection from the chosen player.
+
+Name:Safe From Them
+ManaCost:1
+Types:Sorcery
+A:SP$ Pump | Defined$ You | KW$ Protection:Player.PlayerUID_ChosenPlayerUID:ChosenPlayerName | DefinedKW$ Opponent | Duration$ UntilYourNextTurn | SpellDescription$ You gain protection from each opponent until your next turn.
+
+Name:Secret Hunter
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChooseOpp | TriggerDescription$ When CARDNAME enters, secretly choose an opponent.
+SVar:TrigChooseOpp:DB$ ChoosePlayer | Defined$ You | Choices$ Opponent | Secretly$ True
+A:AB$ GainLife | Cost$ RevealChosen<Player> | LifeAmount$ 3 | GameActivationLimit$ 1 | SpellDescription$ You gain 3 life.
+
+Name:Land Changer
+ManaCost:1
+Types:Enchantment
+K:ETBReplacement:Other:ChooseType1
+SVar:ChooseType1:DB$ ChooseType | Defined$ You | Type$ Basic Land | SubAbility$ ChooseType2 | SpellDescription$ As CARDNAME enters, choose two basic land types.
+SVar:ChooseType2:DB$ ChooseType | Defined$ You | Type$ Basic Land | ChooseType2$ True
+S:Mode$ Continuous | Affected$ Land.Basic+ChosenType | AddType$ ChosenType2 | RemoveLandTypes$ True | Description$ Basic lands of the first chosen type are the second chosen type.
+
+Name:Type Notebook
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseType | Cost$ 0 | Defined$ You | ValidTypes$ Elf,Goblin | Type$ Creature | Note$ True | ChooseNoted$ True | SubAbility$ DBGain | SpellDescription$ Note a creature type that hasn't been noted.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Valid Creature.ChosenType+YouCtrl
+
+Name:Jaguar Cub
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChooseCT | TriggerDescription$ When CARDNAME enters, choose a random creature type that a creature card in target opponent's deck has.
+SVar:TrigChooseCT:DB$ ChooseType | ValidTgts$ Opponent | AtRandom$ True | Type$ CreatureInTargetedDeck | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Valid Creature.ChosenType

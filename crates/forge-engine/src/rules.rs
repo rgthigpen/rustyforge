@@ -349,6 +349,8 @@ pub enum Prop {
     Counters(CounterKind, Cmp, i32),
     HasCounters,
     ChosenType,
+    /// This player and no other. Only written by the engine itself.
+    Seat(u8),
     /// Its mode with this name was chosen as it entered.
     ChosenMode(String),
     /// Of the first chosen colour, or of any of them.
@@ -1604,6 +1606,10 @@ pub enum Pay {
     /// It does not untap in its controller's next untap step.
     Exert(What),
     ChooseColor,
+    /// What was chosen in secret: a player, or else a type.
+    RevealChosen {
+        player: bool,
+    },
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
     /// Flip this many coins.
@@ -1642,6 +1648,7 @@ impl Pay {
             Self::Flip => 22,
             Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
+            Self::RevealChosen { .. } => 20,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)

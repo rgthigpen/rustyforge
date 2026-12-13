@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
 use forge_cards::mana::Colors;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
@@ -78,6 +78,21 @@ struct ChooseSource {
 struct ChooseType {
     who: Defined,
     types: Vec<String>,
+    /// Those of certain cards instead.
+    from: Option<TypesOf>,
+    at_random: bool,
+    /// Next to the one that was chosen first.
+    second: bool,
+    /// Nothing that was noted before, and what is chosen is noted. Maybe it counts as chosen as well.
+    note: Option<bool>,
+}
+
+#[derive(Debug)]
+enum TypesOf {
+    /// Creature types of all cards that the targeted players own.
+    Decks,
+    /// Card types that all of these share.
+    Shared(Defined),
 }
 
 /// Java: `ChooseColorEffect`.
@@ -289,7 +304,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
-            who: aim.who("You")?,
+            who: {
+                // a secret is only one for people, until a cost reveals it
+                r.get("Secretly");
+                aim.who("You")?
+            },
             choices: l.defined_with(r.get("Choices").unwrap_or("Player"), aim.targets)?,
             at_random: r.get("Random").is_some(),
             optional: r.get("Optional").is_some(),
@@ -304,14 +323,31 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             remember: r.flag("RememberChosen")?,
         }),
         ApiType::ChooseType => {
+            // only for people and Forge's AI
+            for key in ["ETB", "Secretly"] {
+                r.get(key);
+            }
+            let from = match r.need("Type")? {
+                "CreatureInTargetedDeck" => Some(TypesOf::Decks),
+                "Shared" => Some(TypesOf::Shared(l.defined(r.need("TypesFromDefined")?)?)),
+                _ => None,
+            };
             let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
+                _ if from.is_some() => Vec::new(),
                 (Some(list), _) => list.split(',').map(str::to_owned).collect(),
                 (None, kind) => l.types_to_choose(kind).ok_or_else(|| r.bad("Type", kind))?,
             };
             if let Some(list) = r.get("InvalidTypes") {
                 types.retain(|t| !list.split(',').any(|i| i == t));
             }
-            Arc::new(ChooseType { who: aim.who("You")?, types })
+            Arc::new(ChooseType {
+                who: aim.who("You")?,
+                types,
+                from,
+                at_random: r.get("AtRandom").is_some(),
+                second: r.get("ChooseType2").is_some(),
+                note: r.get("Note").map(|_| r.get("ChooseNoted").is_some()),
+            })
         }
         ApiType::ChooseColor => {
             let listed: Option<Vec<&str>> = r.get("Choices").map(|c| c.split(',').collect());
@@ -739,11 +775,59 @@ impl Act for ChoosePlayer {
 
 impl Act for ChooseType {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
-            let choices = self.types.iter().cloned().map(Choice::Text).collect();
-            let question = Question::Choose(Wanted::Type);
-            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?;
-            g.chosen_mut(ctx).types = picked.first().map(|i| self.types[*i].clone());
+        let who = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        let mut types = self.types.clone();
+        match &self.from {
+            None => {}
+            Some(TypesOf::Decks) => {
+                // Java: `Player.getAllCards` and the order of its zones
+                let zones = [Zone::Battlefield, Zone::Library, Zone::Graveyard, Zone::Hand, Zone::Exile, Zone::Command];
+                for (p, zone) in who.iter().flat_map(|p| zones.map(|z| (*p, z))) {
+                    for id in g.cards_in(zone).into_iter().filter(|id| g.card(*id).owner == p) {
+                        let line = &g.card(id).rules.types;
+                        if line.is(CoreType::Creature) || line.is(CoreType::Kindred) {
+                            let new: Vec<_> = line.subtypes.iter().filter(|t| !types.contains(t)).cloned().collect();
+                            types.extend(new);
+                        }
+                    }
+                }
+            }
+            Some(TypesOf::Shared(d)) => {
+                let cards: Vec<_> = g.as_they_were(d, ctx, steps);
+                if let [first, rest @ ..] = &cards[..]
+                    && !rest.is_empty()
+                {
+                    let core = first.types().core.iter().filter(|t| rest.iter().all(|c| c.types().is(**t)));
+                    types = core.map(|t| t.name().to_owned()).collect();
+                }
+            }
+        }
+        if self.note.is_some() {
+            types.retain(|t| !g.chosen(ctx).noted_types.contains(t));
+        }
+        if types.is_empty() {
+            return Ok(());
+        }
+        for p in who {
+            let chosen = if self.at_random {
+                g.random_one("ChooseTypeEffect", &(0..types.len()).collect::<Vec<_>>())
+            } else {
+                let choices = types.iter().cloned().map(Choice::Text).collect();
+                let question = Question::Choose(Wanted::Type);
+                g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?.first().copied()
+            };
+            let chosen = chosen.map(|i| types[i].clone());
+            if self.note.is_some() {
+                g.chosen_mut(ctx).noted_types.extend(chosen.clone());
+            }
+            if self.note == Some(false) {
+                continue;
+            }
+            if self.second {
+                g.chosen_mut(ctx).second_type = chosen;
+            } else {
+                g.chosen_mut(ctx).types = chosen;
+            }
         }
         Ok(())
     }

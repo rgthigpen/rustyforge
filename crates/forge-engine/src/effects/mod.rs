@@ -840,7 +840,7 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.player(*p).untouchable && self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.guarded_player(*p, &self.snap(id)) && self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

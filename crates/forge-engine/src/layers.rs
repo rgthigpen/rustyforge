@@ -234,8 +234,8 @@ pub struct Modifiers {
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
-    /// Also the type that the source has chosen.
-    pub chosen_type: bool,
+    /// Also the type that the source has chosen, or the second one.
+    pub chosen_type: Option<bool>,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -838,6 +838,7 @@ impl Game {
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
             p.untouchable = false;
+            p.guards.clear();
             p.untap_limits.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by) = (None, None);
@@ -847,6 +848,7 @@ impl Game {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
                     self.player_mut(p).untouchable |= crate::continuous::from_everything(change);
+                    self.player_mut(p).guards.extend(crate::protection::guards_of(&change.gain));
                 }
             }
         }
@@ -1008,6 +1010,10 @@ impl Game {
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
                 self.player_mut(p).untouchable |=
                     m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
+                if let Some(change) = &m.abilities {
+                    let own = self.given_by(change, self.obj(l.host));
+                    self.player_mut(p).guards.extend(crate::protection::guards_of(&own.gain));
+                }
                 continue;
             }
             let votes = &mut self.player_mut(p).votes;
@@ -1077,8 +1083,11 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
-                let change =
-                    if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
+                let change = if m.chosen_type.is_some() {
+                    self.with_chosen_type(change, m.chosen_type, &self.ctx(l.host))
+                } else {
+                    Arc::clone(change)
+                };
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();
@@ -1419,9 +1428,15 @@ impl Game {
     }
 
     /// With the type that was chosen, if there is one.
-    pub(crate) fn with_chosen_type(&self, change: &Arc<TypeChange>, ctx: &Ctx) -> Arc<TypeChange> {
+    pub(crate) fn with_chosen_type(
+        &self,
+        change: &Arc<TypeChange>,
+        second: Option<bool>,
+        ctx: &Ctx,
+    ) -> Arc<TypeChange> {
         let mut change = Arc::clone(change);
-        if let Some(t) = &self.chosen(ctx).types {
+        let chosen = self.chosen(ctx);
+        if let Some(t) = if second == Some(true) { &chosen.second_type } else { &chosen.types } {
             Arc::make_mut(&mut change).add.add(t);
         }
         change

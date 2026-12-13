@@ -226,7 +226,7 @@ impl<'a> Lower<'a> {
         for name in names(add) {
             match name.trim() {
                 // see `Game::with_chosen_type`
-                "ChosenType" => {}
+                "ChosenType" | "ChosenType2" => {}
                 "AllBasicLandType" => {
                     ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
                 }
@@ -251,7 +251,7 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
-        Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+        Ok((chosen.is_some() || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 
     // --- giving abilities ---
@@ -453,7 +453,12 @@ pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
-        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && from_everything(a))
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && (from_everything(a) || from_some(a)))
+}
+
+/// Whether it gives protection from something, and nothing but that with a name.
+fn from_some(a: &AbilityChange) -> bool {
+    !a.gain.named.is_empty() && crate::protection::guards_of(&a.gain).len() == a.gain.named.len()
 }
 
 /// Whether it gives protection from everything, and nothing but that with a name.
@@ -542,9 +547,10 @@ pub(crate) fn color_change(text: &str, separator: &str, add: bool) -> Lowered<Co
     Ok(ColorChange { colors, add, chosen })
 }
 
-/// Whether one of the types to add is the one that the source has chosen.
-pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> bool {
-    r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == "ChosenType"))
+/// Whether one of the types to add is one that the source has chosen, and whether it is the second of those.
+pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> Option<bool> {
+    let adds = |name: &str| r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == name));
+    if adds("ChosenType2") { Some(true) } else { adds("ChosenType").then_some(false) }
 }
 
 pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {

@@ -262,6 +262,10 @@ pub struct Chosen {
     pub cards: Vec<Obj>,
     pub player: Option<PlayerId>,
     pub types: Option<String>,
+    /// Java: `Card.getChosenType2`.
+    pub second_type: Option<String>,
+    /// Types that were noted, one after the other.
+    pub noted_types: Vec<String>,
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
@@ -524,6 +528,8 @@ pub struct Player {
     /// Keywords that the player has.
     /// Protection from everything.
     pub untouchable: bool,
+    /// Protection from only some sources.
+    pub guards: Vec<crate::protection::Guard>,
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
     pub hand_size: i32,

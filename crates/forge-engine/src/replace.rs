@@ -411,7 +411,8 @@ impl Game {
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
-        let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable);
+        let safe =
+            matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable || !p.guards.is_empty());
         leaves || safe || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
@@ -551,7 +552,7 @@ impl Game {
         let source = &d.sources[0];
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
-            && self.player(p).untouchable
+            && self.guarded_player(p, source)
             && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
             out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));

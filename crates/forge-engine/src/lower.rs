@@ -1583,6 +1583,10 @@ impl<'a> Lower<'a> {
             "descended" => Prop::Descended,
             "EnchantedController" => Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo)))),
             "Chosen" => Prop::ChosenPlayer,
+            _ if name.starts_with("PlayerUID_") => {
+                let seat = name["PlayerUID_".len()..].parse().map_err(|_| format!("filter {name}"))?;
+                Prop::Seat(seat)
+            }
             "LostLifeThisTurn" => Prop::Fact(Fact::LostLife),
             "wasDealtDamageThisTurn" => Prop::Fact(Fact::DealtDamageThisTurn),
             "committedCrimeThisTurn" => Prop::Fact(Fact::Criminal),
@@ -3217,7 +3221,7 @@ impl<'a> Lower<'a> {
                 types.every_creature = true;
                 let changeling = keyword == Keyword::Changeling;
                 let modifiers = Modifiers {
-                    chosen_type: false,
+                    chosen_type: None,
                     types: changeling.then(|| Arc::new(types)),
                     colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false, chosen: false }),
                     ..Modifiers::default()

@@ -1113,6 +1113,7 @@ impl Game {
                 !self.player(p).lost
                     && !protected
                     && !self.player(p).untouchable
+                    && (self.player(p).guards.is_empty() || !self.guarded_player(p, &ctx.source))
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }

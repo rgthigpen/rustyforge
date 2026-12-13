@@ -26,7 +26,7 @@ struct Animate {
     toughness: Option<Amount>,
     types: Option<Arc<TypeChange>>,
     /// The chosen type, and then no other.
-    chosen_type: bool,
+    chosen_type: Option<bool>,
     colors: Option<ColorChange>,
     abilities: Option<Arc<AbilityChange>>,
     hidden: KwSet,
@@ -154,9 +154,9 @@ impl Act for Animate {
         what.extend(self.name.clone().map(What::Name));
         if let Some(change) = &self.types {
             let mut change = Arc::clone(change);
-            if self.chosen_type {
+            if self.chosen_type.is_some() {
                 Arc::make_mut(&mut change).add = TypeLine::default();
-                change = g.with_chosen_type(&change, ctx);
+                change = g.with_chosen_type(&change, self.chosen_type, ctx);
             }
             what.push(What::Types(change));
         }
