@@ -986,6 +986,20 @@ fn a_fused_spell_does_both_halves() {
     assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
 }
 
+/// Java: `SpellAbility.getSATargetingPlayer` finds the nearest part that targets a player. But what
+/// happens to `Targeted` happens to the targets of both halves (`getAllTargetChoices`), so you lose the
+/// 2 life of Toil as well, which the card does not say. A recorded game did the same.
+#[test]
+fn half_a_fused_spell_counts_only_the_player_it_targets() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Toil"]);
+    p.hand(YOU, &["Craw Wurm", "Craw Wurm", "Craw Wurm"]);
+    p.moves(ME, &["cast Toil // Trouble with Fuse", "me", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 20 - 2 - 3), "{}", p.log());
+}
+
 #[test]
 fn aftermath_works_once_from_the_graveyard() {
     let mut p = with_lands();

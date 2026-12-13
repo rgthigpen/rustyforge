@@ -200,7 +200,8 @@ impl Lower<'_> {
                 self.player_stat(who, body).ok_or_else(missing)?.map(Some)
             }
             name if name.starts_with("TriggerObjects") => cards(of(&format!("Triggered{}", &name[14..]))?, body),
-            "TargetedPlayer" => self.player_stat(self.defined("TargetedPlayer")?, body).ok_or_else(missing)?.map(Some),
+            // Java: `SpellAbility.getSATargetingPlayer`, the nearest part that targets a player
+            "TargetedPlayer" => self.player_stat(Defined::TargetedPlayers, body).ok_or_else(missing)?.map(Some),
             "TargetedController" => {
                 self.player_stat(self.defined("TargetedController")?, body).ok_or_else(missing)?.map(Some)
             }

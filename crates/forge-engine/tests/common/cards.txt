@@ -407,6 +407,20 @@ ManaCost:2 B
 Types:Instant
 A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
 
+Name:Toil
+ManaCost:2 B
+Types:Sorcery
+K:Fuse
+A:SP$ Draw | NumCards$ 2 | ValidTgts$ Player | SubAbility$ DBLoseLife | SpellDescription$ Target player draws two cards and loses 2 life.
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 2 | Defined$ Targeted
+AlternateMode:Split
+ALTERNATE
+Name:Trouble
+ManaCost:2 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Player | NumDmg$ X | SpellDescription$ CARDNAME deals damage equal to the number of cards in target player's hand to that player.
+SVar:X:TargetedPlayer$CardsInHand
+
 Name:Dusk
 ManaCost:2 W W
 Types:Sorcery
