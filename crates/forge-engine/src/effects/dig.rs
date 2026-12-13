@@ -315,7 +315,16 @@ impl Act for Dig {
                 (counters.collect::<Vec<_>>(), with.filter(|_| zone == Zone::Exile))
             };
             let (exile_counters, exiled_with) = exiled(self.to.0);
+            let mut attacks = Vec::new();
+            if self.attacking && self.to.0 == Zone::Battlefield {
+                for id in &taken {
+                    let (rules, owner) = (Arc::clone(&g.card(*id).rules), g.card(*id).owner);
+                    let whom = g.attack_on_arrival(io, ctx, &rules, owner, None)?;
+                    attacks.extend(whom.map(|t| (*id, t)));
+                }
+            }
             let how = Arrival {
+                attacks,
                 tapped: self.tapped,
                 position: self.to.1,
                 counters: counters.into_iter().chain(exile_counters).collect(),
@@ -323,9 +332,6 @@ impl Act for Dig {
                 ..Arrival::default()
             };
             for o in g.arrive(io, &taken, self.to.0, how)? {
-                if self.attacking {
-                    g.joins_attack(io, ctx, o, None)?;
-                }
                 if self.imprint_moved {
                     g.imprint(ctx, [o]);
                 }
@@ -484,18 +490,22 @@ impl DigUntil {
                 if self.leave_found && to != Zone::Battlefield {
                     continue;
                 }
+                let mut attacks = Vec::new();
+                if self.attacking && to == Zone::Battlefield {
+                    let rules = Arc::clone(&g.card(id).rules);
+                    let controller = if self.control { ctx.you } else { g.card(id).owner };
+                    let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
+                    attacks.extend(whom.map(|t| (id, t)));
+                }
                 let how = Arrival {
+                    attacks,
                     controller: self.control.then_some(ctx.you),
                     tapped: self.tapped && to == Zone::Battlefield,
                     position,
                     exiled_with: g.exiling(ctx, to),
                     ..Arrival::default()
                 };
-                for o in g.arrive(io, &[id], to, how)? {
-                    if self.attacking && to == Zone::Battlefield {
-                        g.joins_attack(io, ctx, o, None)?;
-                    }
-                }
+                g.arrive(io, &[id], to, how)?;
             }
             revealed.retain(|id| !found.contains(id));
         }

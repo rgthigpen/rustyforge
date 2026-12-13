@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
-use forge_cards::{CoreType, Supertype};
+use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::cost::{Bill, Of};
@@ -13,13 +13,14 @@ use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::mana::ManaUse;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Duration, Effect, Extras, Face, Filter, Kw, Op, Pays, Permit,
-    Phase, Prop, Shared, TargetLimit, TargetSpec, Way, Whose, Zone,
+    Activated, Alt, Base, CardRules, Cost, Duration, Effect, Extras, Face, Filter, Fresh, Kw, Op, Pays, Permit, Phase,
+    Prop, Shared, Tag, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
+    AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
 };
 use crate::turn::Stop;
+use crate::watched::{Key, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -130,7 +131,7 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits {
+                    if fits && alt.is_none_or(|i| self.is_time_for(p, rules.ways[i].alt)) {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
@@ -151,7 +152,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() {
+                if adventurer && alt.is_spell() && self.is_time_for(p, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -316,6 +317,10 @@ impl Game {
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
         let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
+        // Java: after `playChosenSpellAbility` in `PhaseHandler`
+        let card = self.snap(id);
+        self.card_event(TriggerType::LandPlayed, card, Some(p));
+        self.moves_event();
         Ok(())
     }
 
@@ -414,12 +419,17 @@ impl Game {
         }
         ctx.x = self.choose_x(io, p, &cost, Of::Spell, &ctx)?;
         self.frozen = true;
-        self.move_cards_with(io, &[id], Zone::Stack, &Arrival { face: Some(face), ..Arrival::default() })?;
+        let how = Arrival { face: Some(face), ..Arrival::default() };
+        let before = std::mem::take(&mut self.table);
+        self.move_cards_with(io, &[id], Zone::Stack, &how)?;
+        let moved = std::mem::replace(&mut self.table, before);
         let card = self.card_mut(id);
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
+        // what something gives to spells can change the cost
+        self.refresh();
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
@@ -458,6 +468,7 @@ impl Game {
             ctx,
             steps,
             trigger: None,
+            loyalty: false,
             text: self.name(id).to_owned(),
         });
         self.show_stacked(io, p);
@@ -467,10 +478,13 @@ impl Game {
         }
         self.refresh();
         self.reset_triggers();
-        self.cast_this_turn.push(self.snap(id));
+        self.dilemma_event();
         self.expend(p, spent);
         self.cast_event(id, p);
         self.targets_event();
+        self.moves_event();
+        self.table = moved;
+        self.moves_event();
         self.unfreeze(io)?;
         Ok(true)
     }
@@ -509,17 +523,28 @@ impl Game {
         }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
+        let x = ctx.x;
         self.stack.push(StackItem {
             spell: None,
             lost_card: false,
             ctx,
             steps,
             trigger: None,
+            loyalty: ability.loyalty,
             text: ability.text.clone(),
         });
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
+        self.activated_event();
+        if ability.tag == Tag::Cycling {
+            let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
+                .with(Key::Card, [Thing::Card(self.snap(id))])
+                .with(Key::Player, [Thing::Player(p)]);
+            self.happen_watched(TriggerType::Cycled, cause);
+        }
+        self.dilemma_event();
         self.targets_event();
+        self.moves_event();
         self.refresh();
         self.unfreeze(io)?;
         Ok(true)
@@ -592,9 +617,10 @@ impl Game {
     pub(crate) fn has_targets(&self, effect: &Effect, ctx: &Ctx) -> bool {
         effect.chain().all(|e| {
             let modes = match &e.op {
-                Op::Charm { modes, min, .. } => {
-                    let open = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).count();
-                    open >= if *min == ALL_MODES { 1 } else { *min }
+                Op::Charm { min, repeat, .. } => {
+                    let open = self.open_modes(e, ctx).len();
+                    let least = usize::try_from(self.amount(min, ctx, &[])).unwrap_or(0);
+                    open >= if *repeat || e.is_all_modes() { least.min(1) } else { least }
                 }
                 _ => true,
             };
@@ -605,6 +631,21 @@ impl Game {
             });
             modes && targets
         })
+    }
+
+    /// Modes that can be chosen now.
+    fn open_modes<'a>(&self, charm: &'a Effect, ctx: &Ctx) -> Vec<&'a (Arc<Effect>, String)> {
+        let Op::Charm { modes, fresh, .. } = &charm.op else { return Vec::new() };
+        let card = self.card(ctx.source.obj.id);
+        let this = std::ptr::from_ref(charm) as usize;
+        let used = |text: &String| match fresh {
+            None => false,
+            Some(fresh) => card
+                .modes_chosen
+                .iter()
+                .any(|(of, t, turn)| *of == this && t == text && (*fresh == Fresh::EverSince || *turn == self.turn)),
+        };
+        modes.iter().filter(|(m, text)| !used(text) && self.has_targets(m, ctx)).collect()
     }
 
     pub(crate) fn legal_targets(&self, spec: &TargetSpec, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
@@ -669,6 +710,8 @@ impl Game {
                 }
             }),
             TargetLimit::SameCreatureType => others.iter().all(|c| same_creature_type(c, &card)),
+            TargetLimit::NoSharedCreatureType => !others.iter().any(|c| same_creature_type(c, &card)),
+            TargetLimit::SameToughness => others.iter().all(|c| c.now.toughness == card.now.toughness),
             TargetLimit::TotalManaValue(n) => {
                 others.iter().map(|c| mana_value(c)).sum::<i32>() + mana_value(&card) <= self.amount(n, ctx, steps)
             }
@@ -695,7 +738,9 @@ impl Game {
         let each_player = spec.limits.contains(&TargetLimit::EachPlayer);
         // filters can refer to what was targeted before
         let before: Vec<_> = steps.iter().flat_map(|s| &s.targets).copied().collect();
-        let ctx = &if before.is_empty() { ctx.clone() } else { Ctx { targets: before, ..ctx.clone() } };
+        let parent =
+            steps.iter().rev().find(|s| s.effect.target.is_some()).map_or_else(Vec::new, |s| s.targets.clone());
+        let ctx = &if before.is_empty() { ctx.clone() } else { Ctx { targets: before, parent, ..ctx.clone() } };
         match t {
             Target::Player(p) => {
                 let kws = self.player(p).kws;
@@ -722,8 +767,14 @@ impl Game {
                         || card.now.kws.has(Kw::Hexproof)
                             && card.controller != ctx.you
                             && !self.ignores_hexproof(ctx.you, t));
+                let aims = spec.targeting.as_ref().is_none_or(|f| {
+                    let item = self.stack.iter().find(|i| i.spell == Some(o.id));
+                    let mut targets = item.into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
+                    targets.any(|t| self.target_matches(f, *t, ctx))
+                });
                 !protected
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
+                    && aims
                     && self.matches(&spec.filter, &card, ctx)
                     && !self.cant_target(t, Some(&card), ctx)
             }
@@ -759,15 +810,17 @@ impl Game {
                 },
                 None => Default::default(),
             };
-            let cards = targets.iter().filter_map(|t| match t {
-                Target::Card(o) => Some((o.id, self.card(o.id).controller)),
-                Target::Player(_) => None,
-            });
-            let controllers = cards.collect();
+            let controllers = self.controllers(&targets);
             steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
-            if let Op::Charm { modes, min, max } = &e.op {
-                let open: Vec<_> = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).collect();
-                let (min, max) = if *min == ALL_MODES { (open.len(), open.len()) } else { (*min, *max) };
+            if let Op::Charm { min, max, repeat, .. } = &e.op {
+                let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
+                let (min, max) = (size(min), size(max));
+                let mut open = self.open_modes(e, ctx);
+                if *repeat {
+                    // each mode as often as it could be chosen, the same ones next to each other
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                }
+                let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
                     return Ok(false);
                 }
@@ -792,7 +845,16 @@ impl Game {
         Ok(true)
     }
 
-    fn choose_targets(
+    /// Who controls the cards among these.
+    pub(crate) fn controllers(&self, targets: &[Target]) -> Vec<(CardId, PlayerId)> {
+        let cards = targets.iter().filter_map(|t| match t {
+            Target::Card(o) => Some((o.id, self.card(o.id).controller)),
+            Target::Player(_) => None,
+        });
+        cards.collect()
+    }
+
+    pub(crate) fn choose_targets(
         &self,
         io: Io<'_, '_>,
         p: PlayerId,
@@ -801,12 +863,22 @@ impl Game {
         ctx: &Ctx,
         steps: &[Step],
     ) -> Result<Option<Aimed>, Stop> {
+        let p = match &spec.chooser {
+            None => p,
+            Some(d) => {
+                let open: Vec<_> = self.defined_players(d, ctx, steps).into_iter().map(Target::Player).collect();
+                match self.choose_objects(io, p, ctx.source.obj.id, &open, (1, 1))?.first() {
+                    Some(Target::Player(p)) => *p,
+                    _ => return Ok(None),
+                }
+            }
+        };
         let legal = self.legal_targets(spec, ctx, steps);
         // how many there can be may depend on what was targeted before
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
-        let total = effect.op.divided().map(|n| self.amount(n, ctx, steps).max(0));
+        let total = effect.op.divided().or(spec.divide.as_ref()).map(|n| self.amount(n, ctx, steps).max(0));
         if let Some(total) = total {
             // everything chosen gets at least one
             max = max.min(total as usize);

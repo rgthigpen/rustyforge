@@ -182,6 +182,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 max: Amount::Fixed(1),
                 unique: false,
                 limits: Vec::new(),
+                divide: None,
+                chooser: None,
+                targeting: None,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,
@@ -358,7 +361,7 @@ fn entwined(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let spell = Ability { params, targets: None, kind: AbilityKind::Sub, ..spell.clone() };
     let mut effect = Arc::unwrap_or_clone(l.effect(&spell)?);
     if let Op::Charm { min, max, .. } = &mut effect.op {
-        (*min, *max) = (ALL_MODES, ALL_MODES);
+        (*min, *max) = (Amount::Fixed(ALL_MODES), Amount::Fixed(ALL_MODES));
     }
     Ok(Arc::new(effect))
 }
@@ -425,7 +428,7 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
             toughness,
             ..card.clone()
         };
-        Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false }
+        crate::effects::tokens::one(token)
     };
     let cost = cost.with(Pay::exile_source(Zone::Graveyard), 1);
     let ability = activated(cost, simple(effect), format!("{kind:?}"));
@@ -488,6 +491,8 @@ impl AltCast {
                     | Alt::Overload
                     | Alt::Prototype
                     | Alt::Sneak
+                    | Alt::Spectacle
+                    | Alt::Surge
                     | Alt::WebSlinging
             )
     }
@@ -594,11 +599,18 @@ impl Game {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
                 Alt::Mayhem => c.how == Some(Moved::Discarded) && !later,
-                Alt::Sneak => self.phase == Phase::DeclareBlockers,
-                Alt::Surge => self.casts.contains(&p),
-                Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
-                _ => true,
+                _ => self.is_time_for(p, alt.alt),
             }
+    }
+
+    /// Whether a spell can be cast in this way now, wherever it is cast from.
+    pub(crate) fn is_time_for(&self, p: PlayerId, alt: Alt) -> bool {
+        match alt {
+            Alt::Sneak => self.phase == Phase::DeclareBlockers,
+            Alt::Surge => self.casts.contains(&p),
+            Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
+            _ => true,
+        }
     }
 
     fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {

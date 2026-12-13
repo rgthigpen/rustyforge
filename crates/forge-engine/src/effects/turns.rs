@@ -194,7 +194,7 @@ impl Act for Skip {
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.who, ctx, steps) {
             let id = g.add_effect(Arc::clone(&self.rules), p, &source, until.clone());
-            g.card_mut(id).chosen_number = Some(n);
+            g.card_mut(id).chosen.number = Some(n);
         }
         Ok(())
     }
@@ -203,8 +203,8 @@ impl Act for Skip {
 impl Act for CountSkipped {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let effect = ctx.source.obj.id;
-        let left = g.card(effect).chosen_number.unwrap_or(0) - 1;
-        g.card_mut(effect).chosen_number = Some(left);
+        let left = g.card(effect).chosen.number.unwrap_or(0) - 1;
+        g.card_mut(effect).chosen.number = Some(left);
         if left == 0 {
             g.end_effect(effect);
         }

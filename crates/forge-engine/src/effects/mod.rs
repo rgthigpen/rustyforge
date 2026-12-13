@@ -14,14 +14,19 @@ use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect,
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
+mod actions;
 mod animate;
+mod attach;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
+mod chance;
 mod change_zone;
 mod choose;
+mod control;
 mod copy;
-mod counter;
+mod counters;
+mod damage;
 mod dig;
 mod digital;
 mod dying;
@@ -30,7 +35,9 @@ mod effect;
 mod entering;
 mod fight;
 mod gain_control;
+mod gone;
 mod lessen;
+mod life;
 mod make_card;
 mod manifest;
 mod memory;
@@ -43,14 +50,13 @@ mod pump;
 mod replacing;
 mod retarget;
 mod reveal;
-mod sacrifice;
 pub(crate) mod set_state;
 mod shield;
+mod stack;
+pub(crate) mod tokens;
 mod turns;
-mod untap;
 pub(crate) mod upkeep;
 
-pub(crate) use choose::forget_chosen;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
@@ -83,14 +89,25 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
+    actions::lower,
     animate::lower,
+    attach::lower,
     attributes::lower,
     cards::lower,
     cascade::lower,
+    chance::lower,
     change_zone::lower,
+    choose::lower,
+    control::lower,
+    control::lower_more,
     copy::lower,
     digital::lower,
+    counters::lower,
+    damage::lower,
+    damage::lower_tap,
     gain_control::lower,
+    gone::lower,
+    life::lower,
     make_card::lower,
     memory::lower,
     manifest::lower,
@@ -101,12 +118,11 @@ const FAMILIES: &[Family] = &[
     shield::lower,
     turns::lower,
     choose::lower,
-    untap::lower,
-    counter::lower,
-    sacrifice::lower,
     dig::lower,
     reveal::lower,
     set_state::lower,
+    stack::lower,
+    tokens::lower,
     poison::lower,
     named::lower,
     phasing::lower,
@@ -124,6 +140,17 @@ pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
     }
     Err(format!("effect {api}"))
+}
+
+/// The same, for effects that usually are plain ones.
+pub(crate) fn richer(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    match api {
+        ApiType::Counter => stack::lower(l, api, r, aim),
+        ApiType::DealDamage | ApiType::DamageAll => damage::lower(l, api, r, aim),
+        ApiType::Sacrifice | ApiType::Destroy | ApiType::DestroyAll => gone::lower(l, api, r, aim),
+        ApiType::Tap | ApiType::Untap => damage::lower_tap(l, api, r, aim),
+        _ => counters::lower(l, api, r, aim),
+    }
 }
 
 /// Effects that do something else, or only make sense, as part of a replacement effect.
@@ -150,35 +177,16 @@ impl Game {
             && self.card(id).zone == Zone::Stack
         {
             let how = Arrival { fizzled: Some(fizzled), ..Arrival::default() };
-            self.leave_stack(io, id, Zone::Graveyard, fizzled, &how)?;
-        }
-        self.unfreeze(io)
-    }
-
-    /// Whether a triggered ability does anything: somebody may have to want it, and it may have to be paid for.
-    pub(crate) fn goes_ahead(
-        &mut self,
-        io: Io<'_, '_>,
-        t: &Trigger,
-        ctx: &mut Ctx,
-        steps: &[Step],
-    ) -> Result<bool, Stop> {
-        if t.optional {
-            let decider = self.defined_players(&t.decider, ctx, steps).first().copied();
-            let question = Question::May(t.text.clone());
-            if !self.ask_yes(io, decider.unwrap_or(ctx.you), question, Some(ctx.source.obj.id))? {
-                return Ok(false);
+            if self.card(id).token {
+                self.end_spell_copy(id);
+            } else {
+                // nothing looks at that as cards moving together
+                let before = std::mem::take(&mut self.table);
+                self.leave_stack(io, id, Zone::Graveyard, fizzled, &how)?;
+                self.table = before;
             }
         }
-        let Some(cost) = &t.cost else { return Ok(true) };
-        if cost.asks_x() {
-            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
-        }
-        let bill = Bill { ctx, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
-        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
-        ctx.paid = receipt.cards;
-        ctx.spent = Arc::new(receipt.mana);
-        Ok(true)
+        self.unfreeze(io)
     }
 
     /// True if nothing happened because no target is legal any more.
@@ -210,13 +218,25 @@ impl Game {
             return Ok(true);
         }
 
-        if let Some(t) = &item.trigger {
-            if !self.all_hold(&t.conditions, &item.ctx) {
+        if let Some(t) = item.trigger.clone() {
+            if t.recheck && !self.all_hold(&t.conditions, &item.ctx) || self.resolved_too_often(&t, &item.ctx) {
                 return Ok(false);
             }
-            let t = Arc::clone(t);
-            if !self.goes_ahead(io, &t, &mut item.ctx, &item.steps)? {
-                return Ok(false);
+            if let Some(decider) = &t.optional {
+                let Some(&p) = self.defined_players(decider, &item.ctx, &[]).first() else { return Ok(false) };
+                if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))? {
+                    return Ok(false);
+                }
+            }
+            if let Some(cost) = &t.cost {
+                if cost.asks_x() {
+                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
+                }
+                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
+                let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+                // the effect can be about what was given up
+                item.ctx.paid = receipt.cards;
+                self.refresh();
             }
         }
 
@@ -232,6 +252,7 @@ impl Game {
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
+            self.moves_event();
             if sneaks {
                 self.join_attack(id, item.ctx.source.obj);
             }
@@ -252,8 +273,34 @@ impl Game {
         {
             self.run_now(io, &gift, item.ctx.clone())?;
         }
-        self.run_steps(io, &mut item.ctx, &item.steps, &item.text)?;
+        if item.spell.is_none()
+            && let Some(first) = item.steps.first()
+        {
+            let id = crate::chars::ability_id(&first.effect);
+            self.abilities_resolved.push((item.ctx.source.obj, id, item.ctx.you));
+        }
+        self.resolving_item = Some(Arc::new(item.clone()));
+        self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
+        self.resolving_item = None;
         Ok(false)
+    }
+
+    /// A triggered ability that does not use the stack. Java: `TriggerHandler.runSingleTriggerInternal`
+    /// with `isStatic`.
+    pub(crate) fn run_trigger_now(&mut self, io: Io<'_, '_>, t: &Trigger, mut ctx: Ctx) -> Result<(), Stop> {
+        if let Some(decider) = &t.optional {
+            let decider = self.defined_players(decider, &ctx, &[]).first().copied().unwrap_or(ctx.you);
+            let question = Question::PayTrigger(t.text.clone());
+            if !self.ask_yes(io, decider, question, Some(ctx.source.obj.id))? {
+                return Ok(());
+            }
+        }
+        if let Some(cost) = &t.cost {
+            let bill = Bill { ctx: &ctx, payer: ctx.you, of: Of::Effect, steps: None };
+            let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(()) };
+            ctx.paid = receipt.cards;
+        }
+        self.run_now(io, &t.effect, ctx).map(drop)
     }
 
     /// Carries out an effect right away, without the stack. Nothing is targeted. Returns its context
@@ -273,20 +320,47 @@ impl Game {
         let text = ctx.source.rules.name.clone();
         let this = self.tick();
         let before = self.resolving.replace(this);
-        self.run_steps(io, &mut ctx, &steps, &text)?;
+        self.run_steps(io, &mut ctx, &steps, 0, &text)?;
         self.resolving = before;
         Ok(ctx)
     }
 
-    pub(crate) fn run_steps(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step], text: &str) -> Result<(), Stop> {
+    /// Carries out an effect that another one contains, and what follows it. Such effects have no
+    /// targets of their own; what they call targeted are those of the effects around them.
+    pub(crate) fn run_nested(
+        &mut self,
+        io: Io<'_, '_>,
+        effect: &Arc<Effect>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<(), Stop> {
+        let mut all = steps.to_vec();
+        let mut next = Some(effect);
+        while let Some(e) = next {
+            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new(), controllers: Vec::new() });
+            next = e.next.as_ref();
+        }
+        self.refresh();
+        self.run_steps(io, ctx, &all, steps.len(), "")
+    }
+
+    /// Carries out the steps after the first `from`.
+    pub(crate) fn run_steps(
+        &mut self,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        all: &[Step],
+        from: usize,
+        text: &str,
+    ) -> Result<(), Stop> {
         let mut skipped: Vec<Arc<Effect>> = Vec::new();
-        for i in 0..steps.len() {
+        for i in from..all.len() {
             if self.winner.is_some() {
                 break;
             }
-            let steps = &steps[..=i];
+            let steps = &all[..=i];
             // what a replacement effect does is still part of the event it changes
-            if i > 0 && ctx.attempt.is_none() {
+            if i > from && ctx.attempt.is_none() {
                 self.reset_triggers();
             }
             let effect = Arc::clone(&steps[i].effect);
@@ -328,8 +402,10 @@ impl Game {
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
+                self.moves_event();
             }
             self.refresh();
+            self.state_triggers();
         }
         Ok(())
     }
@@ -340,7 +416,6 @@ impl Game {
         let count = |g: &Self, a: &Amount| usize::try_from(g.amount(a, ctx, steps)).unwrap_or(0);
         match op {
             Op::Nothing | Op::Charm { .. } => {}
-            Op::ForgetRemembered => self.forget_all(ctx),
             Op::Damage { to, amount: n, divided, by, gather } => {
                 let dealers: Vec<_> = match by {
                     None => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
@@ -412,15 +487,16 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                for o in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.add_counters(io, ctx.you, o, kind, n)?;
-                }
+                let objects = self.with_counters(what, ctx, steps).into_iter();
+                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
+                let puts = cards.map(|t| (t, kind.clone(), n));
+                self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
                 let n = amount(self, n);
-                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
-                    self.add_counters(io, ctx.you, id, kind, n)?;
-                }
+                let cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
+                let puts = cards.into_iter().map(|id| (Target::Card(self.obj(id)), kind.clone(), n));
+                self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::Destroy { what, regenerate } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
@@ -453,9 +529,9 @@ impl Game {
                 }
             }
             Op::Tap { what } => {
-                for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.tap(id);
-                }
+                let mut tapped = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
+                tapped.retain(|id| self.tap(*id));
+                self.tapped_together(&tapped);
             }
             Op::Untap { what } => {
                 for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
@@ -463,21 +539,14 @@ impl Game {
                 }
             }
             Op::TapAll { whose, filter, untap } => {
-                for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
-                    if *untap {
+                let mut cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
+                if *untap {
+                    for id in cards {
                         self.untap(id, None);
-                    } else {
-                        self.tap(id);
                     }
-                }
-            }
-            Op::Token { token, amount: n, owner, tapped } => {
-                let n = amount(self, n);
-                for p in self.defined_players(owner, ctx, steps) {
-                    let made = self.make_tokens(io, p, vec![(Arc::clone(token), p, n)])?;
-                    let mut how = Arrival { tapped: *tapped, ..Arrival::default() };
-                    self.choose_entry(io, &made, &mut how)?;
-                    self.move_cards_with(io, &made, Zone::Battlefield, &how)?;
+                } else {
+                    cards.retain(|id| self.tap(*id));
+                    self.tapped_together(&cards);
                 }
             }
             Op::Act(act) => act.run(self, io, ctx, steps)?,
@@ -502,12 +571,6 @@ impl Game {
                     (card.attached_to, card.timestamp) = (Some(host), time);
                 }
             }
-            Op::Energy { who, amount: n } => {
-                let n = amount(self, n);
-                for p in self.defined_players(who, ctx, steps) {
-                    self.add_player_counters(p, &crate::poison::energy(), n);
-                }
-            }
             Op::Mana(made) => {
                 let mut kinds = 0;
                 for p in self.defined_players(&made.who, ctx, steps) {
@@ -522,7 +585,7 @@ impl Game {
     }
 
     /// Makes tokens that are still nowhere, after replacement effects have changed which and how many.
-    fn make_tokens(
+    pub(crate) fn make_tokens(
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,
@@ -541,8 +604,8 @@ impl Game {
         Ok(made)
     }
 
-    /// Java: `CounterEffect.removeFromStack`.
-    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<(), Stop> {
+    /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.
+    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<bool, Stop> {
         let event = Attempt {
             what: replace::What::Counter,
             affected: Target::Card(o),
@@ -551,12 +614,17 @@ impl Game {
             counting: None,
         };
         // the mana spent on a spell can keep it from being countered too
-        if !self.cant_happen(&event) && !self.card(o.id).cant_be_countered {
-            self.say(|g| format!("{} is countered", g.name(o.id)));
-            self.stack.retain(|s| s.spell != Some(o.id));
+        if self.cant_happen(&event) || self.card(o.id).cant_be_countered {
+            return Ok(false);
+        }
+        self.say(|g| format!("{} is countered", g.name(o.id)));
+        self.stack.retain(|s| s.spell != Some(o.id));
+        if self.card(o.id).token {
+            self.end_spell_copy(o.id);
+        } else {
             self.leave_stack(io, o.id, to, true, how)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Moves cards. An Aura that enters without being cast is attached to something its controller
@@ -671,16 +739,16 @@ impl Game {
     }
 
     fn new_order(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        if let Some(order) = io[usize::from(p.0)].shuffled(self, p) {
+        let given = io[usize::from(p.0)].shuffled(self, p).filter(|order| {
             let mut same = [order.clone(), self.player(p).library.clone()];
             same.iter_mut().for_each(|l| l.sort_unstable());
-            if same[0] == same[1] {
-                self.player_mut(p).library = order;
-                return;
-            }
-        }
-        let mut library = std::mem::take(&mut self.player_mut(p).library);
-        self.rng.shuffle(&mut library);
+            same[0] == same[1]
+        });
+        let library = given.unwrap_or_else(|| {
+            let mut library = std::mem::take(&mut self.player_mut(p).library);
+            self.rng.shuffle(&mut library);
+            library
+        });
         self.player_mut(p).library = library;
     }
 }

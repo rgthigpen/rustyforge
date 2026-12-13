@@ -579,3 +579,13 @@ fn mana_that_an_effect_adds_can_be_counted_on() {
     p.run(1);
     assert_eq!(p.game.player(ME).drawn, 4, "{}", p.log());
 }
+
+#[test]
+fn a_trigger_knows_what_was_sacrificed_for_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Surtland Flinger", "Grizzly Bears"]);
+    p.moves(ME, &["attack Surtland Flinger", "yes", "you"]);
+    p.run(1);
+    // 4 from the attack and 2 from the bears
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}

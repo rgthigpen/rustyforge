@@ -454,16 +454,23 @@ impl Game {
         f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }
 
+    fn fits_target(&self, f: &Option<Filter>, t: Target, ctx: &Ctx) -> bool {
+        match t {
+            Target::Player(p) => self.fits_player(f, p, ctx),
+            Target::Card(o) => self.known(o).is_some_and(|s| self.fits(f, &s, ctx)),
+        }
+    }
+
     // --- combat ---
 
-    pub(crate) fn cant_attack(&self, id: CardId, defender: PlayerId) -> bool {
+    pub(crate) fn cant_attack(&self, id: CardId, defender: Target) -> bool {
         let card = self.snap(id);
         if card.now.kws.has(Kw::CantAttack) {
             return true;
         }
         let despite = || {
             self.any_law(None, |rule, ctx| match rule {
-                Rule::CanAttack { card: c, whom } => self.fits(c, &card, ctx) && self.fits_player(whom, defender, ctx),
+                Rule::CanAttack { card: c, whom } => self.fits(c, &card, ctx) && self.fits_target(whom, defender, ctx),
                 _ => false,
             })
         };
@@ -473,8 +480,8 @@ impl Game {
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantAttack { card: c, whom, unless } => {
                 self.fits(c, &card, ctx)
-                    && self.fits_player(whom, defender, ctx)
-                    && !unless.as_ref().is_some_and(|f| self.player_matches(f, defender, ctx))
+                    && self.fits_target(whom, defender, ctx)
+                    && !(unless.is_some() && self.fits_target(unless, defender, ctx))
             }
             _ => false,
         })

@@ -8,19 +8,9 @@ use crate::effects::Io;
 use crate::events::Happened;
 use crate::lasting::Until;
 use crate::layers::What;
-use crate::rules::{Face, Zone};
-use crate::state::{Card, CardId, Cause, Game, PlayerId, Snap, Target};
+use crate::rules::Zone;
+use crate::state::{CardId, Cause, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
-
-impl Card {
-    /// Whether its zone knows about it. A token that has left the battlefield is nowhere to be found,
-    /// although it is not gone yet. Java: `Zone.add`.
-    pub(crate) fn is_listed(&self) -> bool {
-        !self.token
-            || matches!(self.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Stack)
-            || self.face == Face::PreparedSpell
-    }
-}
 
 impl Game {
     /// Everything the players who have just lost own leaves with them, and nothing stays under their

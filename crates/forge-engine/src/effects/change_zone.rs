@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::chars::mana_value;
@@ -14,7 +14,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
-use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
 /// What happens to the cards that are moved, whichever way they were found.
@@ -295,6 +295,14 @@ impl Landing {
             }
             entering.push(*id);
         }
+        if self.attacking && to == Zone::Battlefield {
+            for id in &entering {
+                let rules = Arc::clone(&g.card(*id).rules);
+                let controller = control.unwrap_or(g.card(*id).owner);
+                let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
+                how.attacks.extend(whom.map(|t| (*id, t)));
+            }
+        }
         if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty()) {
             let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
             how.effect = Some(g.add_effect(Arc::clone(rules), ctx.you, &source, Vec::new()));
@@ -306,11 +314,6 @@ impl Landing {
         }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
-        if self.attacking && to == Zone::Battlefield {
-            for (_, _, o) in &moved {
-                g.joins_attack(io, ctx, *o, None)?;
-            }
-        }
         Ok(moved)
     }
 
@@ -928,27 +931,6 @@ impl Act for MoveAll {
 }
 
 impl Game {
-    /// A creature that enters attacking joins an attack that is already going on. You choose whom
-    /// it attacks, out of all that can be attacked or only of some.
-    pub(super) fn joins_attack(
-        &mut self,
-        io: Io<'_, '_>,
-        ctx: &Ctx,
-        o: Obj,
-        whom: Option<Vec<PlayerId>>,
-    ) -> Result<(), Stop> {
-        let card = self.card(o.id);
-        let can = self.on_battlefield(o) && card.controller == self.active && card.rules.is(CoreType::Creature);
-        if can && self.combat.is_some() {
-            let defender = self.one_player(io, ctx, whom.unwrap_or_else(|| self.opponents(self.active)))?;
-            if let (Some(combat), Some(defender)) = (&mut self.combat, defender) {
-                let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
-                combat.attacks.push(Attack { attacker: o, defender, band, blocked: false, blockers: Vec::new() });
-            }
-        }
-        Ok(())
-    }
-
     fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
         ids.iter().copied().filter(|id| self.matches(filter, &self.snap(*id), ctx)).collect()
     }

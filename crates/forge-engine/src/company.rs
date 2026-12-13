@@ -5,18 +5,18 @@
 use forge_cards::mana::Colors;
 
 use crate::rules::Kw;
-use crate::state::{CardId, Combat, Game, PlayerId};
+use crate::state::{CardId, Combat, Game, PlayerId, Target};
 
 impl Game {
     /// Whether every attacker has the company it needs.
-    pub(crate) fn attackers_have_company(&self, attacks: &[(CardId, PlayerId)]) -> bool {
+    pub(crate) fn attackers_have_company(&self, attacks: &[(CardId, Target)]) -> bool {
         let mut kept = attacks.to_vec();
         self.keep_attackers_with_company(&mut kept);
         kept.len() == attacks.len()
     }
 
     /// Takes back the attacks of creatures that do not have the company they need.
-    pub(crate) fn keep_attackers_with_company(&self, attacks: &mut Vec<(CardId, PlayerId)>) {
+    pub(crate) fn keep_attackers_with_company(&self, attacks: &mut Vec<(CardId, Target)>) {
         loop {
             let all: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
             let before = attacks.len();

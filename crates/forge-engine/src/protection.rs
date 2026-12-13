@@ -115,7 +115,7 @@ pub(crate) fn prevention(text: &str) -> Option<Guard> {
 impl Gained {
     /// These abilities as `giver` gives them, if it matters who does.
     pub(crate) fn given_by(&self, giver: CardId) -> Option<Self> {
-        let chosen = |p: &(bool, Prop)| matches!(p.1, Prop::ChosenColor | Prop::ChosenType | Prop::ChosenCard(_));
+        let chosen = |p: &(bool, Prop)| matches!(p.1, Prop::ChosenColor(_) | Prop::ChosenType | Prop::ChosenCard(_));
         let wants = |s: &Arc<Static>| match &**s {
             Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }) => true,
             Static::Guard(Guard::Protection { from: Some(f), giver: None, .. }) => {

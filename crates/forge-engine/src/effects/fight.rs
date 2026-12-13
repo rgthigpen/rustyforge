@@ -74,6 +74,7 @@ impl Act for Fight {
 impl Act for Resolve {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let hits = ctx.gathered.take().unwrap_or_default();
-        g.deal_damage(io, &hits, false)
+        g.deal_damage(io, &hits, false)?;
+        Ok(())
     }
 }

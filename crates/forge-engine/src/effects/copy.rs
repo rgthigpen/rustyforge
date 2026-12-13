@@ -452,14 +452,25 @@ impl Act for CopyTokens {
                 // when it has devoured it has forgotten whom to attack
                 let devours = g.card(o.id).rules.enters.iter().any(|e| matches!(e, Enters::Devour(..)));
                 let made_for = made_for.filter(|_| !devours);
-                match &self.attacks {
-                    None => {}
-                    Some(Attacks::Anybody) => g.joins_attack(io, ctx, *o, None)?,
-                    Some(Attacks::Each) => g.joins_attack(io, ctx, *o, Some(made_for.into_iter().collect()))?,
-                    Some(Attacks::These(d)) => {
-                        let whom = g.defined_players(d, ctx, steps);
-                        g.joins_attack(io, ctx, *o, Some(whom))?;
+                let whom = match &self.attacks {
+                    None => continue,
+                    Some(Attacks::Anybody) => None,
+                    // the player or a planeswalker of that player
+                    Some(Attacks::Each) => {
+                        let theirs = |t: &Target| match t {
+                            Target::Player(p) => Some(*p) == made_for,
+                            Target::Card(o) => Some(g.card(o.id).controller) == made_for,
+                        };
+                        Some(g.defenders(g.active).into_iter().filter(theirs).collect())
                     }
+                    Some(Attacks::These(d)) => Some(g.defined(d, ctx, steps)),
+                };
+                if !g.on_battlefield(*o) {
+                    continue;
+                }
+                let (rules, controller) = (Arc::clone(&g.card(o.id).rules), g.card(o.id).controller);
+                if let Some(defender) = g.attack_on_arrival(io, ctx, &rules, controller, whom)? {
+                    g.enter_attacking(&[(o.id, defender)]);
                 }
             }
             tokens.extend(&moved);

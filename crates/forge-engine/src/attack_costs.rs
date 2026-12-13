@@ -10,7 +10,7 @@ use crate::decide::{Agent, Choice, Question};
 use crate::effects::named;
 use crate::lower::simple;
 use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger, Use};
-use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId};
+use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -24,7 +24,7 @@ impl Game {
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,
-        attacks: &mut Vec<(CardId, PlayerId)>,
+        attacks: &mut Vec<(CardId, Target)>,
     ) -> Result<bool, Stop> {
         let costs: Vec<_> = attacks.iter().map(|(id, defender)| self.attack_cost(*id, *defender)).collect();
         let enlists = |g: &Self, id: CardId| g.has(id, Kw::Enlist);
@@ -68,12 +68,12 @@ impl Game {
     }
 
     /// Everything that has to be paid for this attack, if anything.
-    pub(crate) fn attack_cost(&self, id: CardId, defender: PlayerId) -> Option<Cost> {
+    pub(crate) fn attack_cost(&self, id: CardId, defender: Target) -> Option<Cost> {
         let attacker = self.snap(id);
         self.total_cost(|s, ctx| match s {
             Static::AttackCost { attacker: f, defender: d, cost, conditions }
                 if self.matches(f, &attacker, ctx)
-                    && d.as_ref().is_none_or(|d| self.player_matches(d, defender, ctx))
+                    && d.as_ref().is_none_or(|d| self.target_matches(d, defender, ctx))
                     && self.all_hold(conditions, ctx) =>
             {
                 Some(cost.clone())
@@ -137,7 +137,9 @@ impl Game {
         let choices: Vec<_> = self.battlefield.iter().copied().filter(|c| can(self, c)).map(Choice::Card).collect();
         let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
-        self.tap(helper);
+        if self.tap(helper) {
+            self.tapped_together(&[helper]);
+        }
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);
         let trigger = Trigger::new(

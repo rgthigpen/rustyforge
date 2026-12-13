@@ -105,10 +105,8 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
-    /// A colour, a creature type or other type, or a player for the card that asks.
-    Color,
-    Type,
-    Player,
+    /// Any other choice an effect asks for.
+    Choose(Wanted),
     /// Something that could deal damage, for the card that asks.
     Source,
     /// Which permanents to untap.
@@ -123,6 +121,25 @@ pub enum Question {
     Keyword,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
+}
+
+/// What kind of thing to choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// Cards or players.
+    Objects,
+    Number,
+    /// A card type or subtype.
+    Type,
+    Counter,
+    /// The name of a card.
+    Name,
+    Colors,
+    /// One of several things to do.
+    Ability,
+    Vote,
+    /// Between two things, the first of them as "yes".
+    Either,
 }
 
 /// What happens to cards a cost is paid with.
@@ -160,7 +177,8 @@ pub enum Choice {
     MakeMana(CardId, usize),
     Card(CardId),
     Player(PlayerId),
-    Attack(CardId, PlayerId),
+    /// The attacker, and the player or planeswalker it attacks.
+    Attack(CardId, Target),
     Number(i32),
     Text(String),
     Mode(String),
@@ -237,8 +255,21 @@ pub trait Agent {
         None
     }
 
-    /// A question that had only one answer, and so was not asked.
-    fn obvious(&mut self, _game: &Game, _decision: &Decision) {}
+    /// There was only one way to answer, so nobody was asked.
+    fn settled(&mut self, _game: &Game, _decision: &Decision, _answer: &[usize]) {}
+
+    /// The result of a die with this many sides, or `None` to leave it to the engine.
+    fn die(&mut self, _game: &Game, _sides: i32) -> Option<i32> {
+        None
+    }
+
+    /// Whether a coin this player flips comes up heads, or `None` to leave it to the engine.
+    fn coin(&mut self, _game: &Game, _player: PlayerId) -> Option<bool> {
+        None
+    }
+
+    /// A copy of a spell was made and is about to go on the stack.
+    fn copied(&mut self, _game: &Game, _copy: CardId) {}
 
     /// The order in which cards move that Forge puts in no particular order, or `None` to keep the
     /// order they are in. As with graveyards, nobody is asked.
