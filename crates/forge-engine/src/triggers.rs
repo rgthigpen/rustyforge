@@ -126,6 +126,9 @@ enum SpellProp {
     YouControl,
     TheyControl,
     SingleTarget,
+    Loyalty,
+    /// Which nothing on the stack is.
+    ManaAbility,
     NumTargets(Cmp, i32),
     /// Asked of the card it comes from.
     Source(Filter),
@@ -194,7 +197,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::Connives => &[Key::Card],
-        T::SpellCastOrCopy => &[Key::Card, Key::SpellAbility, Key::Activator],
+        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
@@ -308,7 +311,13 @@ impl Lower<'_> {
                     tests.push(Test::Counter(counter_kind(kind)?));
                 }
             }
-            T::SpellCastOrCopy => {
+            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => {
+                // mana abilities are not told about, so it has to be clear that it is not about them
+                let without_mana = |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty");
+                let walker = r.peek("ValidCard").is_some_and(|c| c.starts_with("Planeswalker."));
+                if mode == T::AbilityCast && !walker && !r.peek("ValidSA").is_some_and(without_mana) {
+                    return Err("trigger AbilityCast of mana abilities".to_owned());
+                }
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
             }
@@ -379,7 +388,7 @@ impl Lower<'_> {
         use TriggerType as T;
         let mut tests = Vec::new();
         match mode {
-            T::SpellCast | T::SpellCastOrCopy | T::SpellAbilityCast | T::AbilityCast => {
+            T::SpellCast | T::SpellCastOrCopy | T::SpellCopy | T::SpellAbilityCast | T::AbilityCast => {
                 if let Some(f) = r.get("ValidSA") {
                     tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
                 }
@@ -455,6 +464,8 @@ impl Lower<'_> {
                     "YouCtrl" => SpellProp::YouControl,
                     "OppCtrl" => SpellProp::TheyControl,
                     "singleTarget" => SpellProp::SingleTarget,
+                    "Loyalty" => SpellProp::Loyalty,
+                    "ManaAbility" => SpellProp::ManaAbility,
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
@@ -631,6 +642,8 @@ impl Game {
                     SpellProp::YouControl => s.you == ctx.you,
                     SpellProp::TheyControl => s.you != ctx.you,
                     SpellProp::SingleTarget => s.targets.len() == 1,
+                    SpellProp::Loyalty => s.item.loyalty,
+                    SpellProp::ManaAbility => false,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
                 };

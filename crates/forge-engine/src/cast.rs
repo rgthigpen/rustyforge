@@ -188,7 +188,14 @@ impl Game {
         }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
-        self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
+        self.stack.push(StackItem {
+            spell: Some(id),
+            ctx,
+            steps,
+            trigger: None,
+            loyalty: false,
+            text: rules.name.clone(),
+        });
         io[usize::from(p.0)].stacked(self, p);
         self.dilemma_event();
         self.cast_event(id, p);
@@ -217,8 +224,10 @@ impl Game {
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
-        self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
+        let (loyalty, text) = (ability.loyalty, ability.text.clone());
+        self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, loyalty, text });
         io[usize::from(p.0)].stacked(self, p);
+        self.activated_event();
         if ability.discard_source {
             let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
                 .with(Key::Card, [Thing::Card(self.snap(id))])

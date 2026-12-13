@@ -484,6 +484,19 @@ fn manabond_counters_make_lands_of_creatures() {
     assert_eq!(angel.rules.activated.len(), 1, "it makes white mana");
 }
 
+#[test]
+fn an_activated_ability_is_copied() {
+    let mut p = with_lands();
+    p.field(ME, &["Kurkesh, Onakke Ancient", "Aeolipile"]);
+    let armasaur = p.field(YOU, &["Runic Armasaur"]);
+    p.moves(ME, &["use Aeolipile", "you", "yes", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "the ability and its copy\n{}", p.log());
+    // it only notices creatures and lands, and no mana abilities
+    assert!(!p.log().contains("Runic Armasaur triggers"), "{}", p.log());
+    assert_eq!(p.zone(armasaur[0]), Zone::Battlefield);
+}
+
 // --- triggers ---
 
 #[test]

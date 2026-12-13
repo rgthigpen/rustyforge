@@ -435,6 +435,18 @@ impl Game {
         self.copied_event();
     }
 
+    /// The activated ability on top of the stack was just put there by a player.
+    pub(crate) fn activated_event(&mut self) {
+        let Some(item) = self.stack.last() else { return };
+        // what was sacrificed for it is as it last was
+        let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card))))])
+            .with(Key::Activator, [Thing::Player(item.ctx.you)])
+            .with(Key::Card, [Thing::Card(card)]);
+        self.happen_watched(TriggerType::AbilityCast, &cause);
+    }
+
     /// Whatever is on top of the stack was just cast or copied.
     pub(crate) fn copied_event(&mut self) {
         let Some(item) = self.stack.last() else { return };
@@ -445,6 +457,9 @@ impl Game {
             .with(Key::Card, [Thing::Card(card)])
             .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
             .with(Key::Activator, [Thing::Player(player)]);
+        if self.card(id).token {
+            self.happen_watched(TriggerType::SpellCopy, &cause);
+        }
         self.happen_watched(TriggerType::SpellCastOrCopy, &cause);
     }
 
@@ -946,7 +961,14 @@ impl Game {
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();
-                    self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
+                    self.stack.push(StackItem {
+                        spell: None,
+                        ctx: t.ctx,
+                        steps,
+                        trigger: Some(t.trigger),
+                        loyalty: false,
+                        text,
+                    });
                     io[usize::from(p.0)].stacked(self, p);
                     self.targets_event();
                     self.dilemma_event();

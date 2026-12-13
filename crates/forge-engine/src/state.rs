@@ -284,6 +284,8 @@ pub struct StackItem {
     pub steps: Vec<Step>,
     /// Set for triggered abilities.
     pub trigger: Option<Arc<Trigger>>,
+    /// A loyalty ability of a planeswalker.
+    pub loyalty: bool,
     pub text: String,
 }
 

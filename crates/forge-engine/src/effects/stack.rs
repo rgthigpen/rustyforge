@@ -11,10 +11,10 @@ use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
-use crate::triggers::{SpellKind, Thing};
+use crate::triggers::Thing;
 use crate::turn::Stop;
 
-/// Java: `CopySpellAbilityEffect`, for spells.
+/// Java: `CopySpellAbilityEffect`.
 #[derive(Debug)]
 struct Copy {
     what: What,
@@ -140,7 +140,10 @@ impl Game {
         you: PlayerId,
         new_targets: bool,
     ) -> Result<Option<CardId>, Stop> {
-        let Some(original) = item.spell else { return Ok(None) };
+        let Some(original) = item.spell else {
+            let ctx = Ctx { you, ..item.ctx.clone() };
+            return self.stack_copy(io, item, None, ctx, new_targets).map(|()| None);
+        };
         let (printed, kicked) = (Arc::clone(&self.card(original).printed), item.ctx.kicked);
         let copy = self.create(printed, you, Zone::Stack, true);
         let time = self.tick();
@@ -148,6 +151,19 @@ impl Game {
         (card.x_paid, card.kicked, card.timestamp) = (item.ctx.x, kicked, time);
         let ctx = Ctx { source: self.snap(copy), you, ..item.ctx.clone() };
         io[usize::from(you.0)].copied(self, copy);
+        self.stack_copy(io, item, Some(copy), ctx, new_targets)?;
+        Ok(Some(copy))
+    }
+
+    fn stack_copy(
+        &mut self,
+        io: Io<'_, '_>,
+        item: &StackItem,
+        spell: Option<CardId>,
+        ctx: Ctx,
+        new_targets: bool,
+    ) -> Result<(), Stop> {
+        let you = ctx.you;
         let mut steps = item.steps.clone();
         if new_targets && steps.iter().any(|s| !s.targets.is_empty()) {
             for i in 0..steps.len() {
@@ -160,12 +176,12 @@ impl Game {
                 }
             }
         }
-        self.say(|g| format!("{} copies {}", g.player(you).name, g.name(copy)));
-        self.stack.push(StackItem { spell: Some(copy), ctx, steps, trigger: None, text: item.text.clone() });
+        self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
+        self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
         io[usize::from(you.0)].stacked(self, you);
         self.copied_event();
         self.targets_event();
-        Ok(Some(copy))
+        Ok(())
     }
 
     /// Takes a spell off the stack. A copy stops existing instead of going anywhere.
@@ -183,7 +199,7 @@ impl Game {
 
 fn spell_item(t: &Thing) -> Option<StackItem> {
     match t {
-        Thing::Spell(s) if s.kind == SpellKind::Spell => Some(StackItem::clone(&s.item)),
+        Thing::Spell(s) => Some(StackItem::clone(&s.item)),
         _ => None,
     }
 }
