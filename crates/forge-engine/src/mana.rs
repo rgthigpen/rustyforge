@@ -966,7 +966,8 @@ impl Search<'_> {
 
     /// Uses one more source: the first in order, in the way that makes the most but not too much.
     fn one_more(&mut self, state: &mut State, stage: usize) -> bool {
-        let wanted = state.generic[stage];
+        // what is left over here can still pay later
+        let wanted = state.generic[stage..].iter().sum::<i32>();
         for (i, source) in self.sources.iter().enumerate() {
             if self.used[i] {
                 continue;

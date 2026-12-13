@@ -336,6 +336,18 @@ fn storage_lands_make_as_much_as_chosen() {
 }
 
 #[test]
+fn what_a_filter_leaves_over_pays_for_the_rest() {
+    // the Battery has to make {U}{U}{U}, one for the Signet and two that are left with its {R}{G}
+    let mut p = with(&["Blue Mana Battery", "Gruul Signet"]);
+    let battery = p.game.battlefield[0];
+    p.game.card_mut(battery).counters.push((CounterKind::Named("CHARGE".into()), 2));
+    p.hand(ME, &["Illusionary Forces"]);
+    p.moves(ME, &["cast Illusionary Forces"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Illusionary Forces"), "{}", p.log());
+}
+
+#[test]
 fn mana_like_that_of_other_cards() {
     // the Pool can make {R} because the Mountain can, so that two can be cast
     let mut p = with(&["Reflecting Pool", "Mountain"]);

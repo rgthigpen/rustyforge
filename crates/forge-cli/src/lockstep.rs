@@ -168,9 +168,19 @@ impl Follower {
             self.at = end;
             self.until =
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
+        } else if self.paid_twice(self.at, start) {
+            self.fail(format!("{AI_ODDITY}it paid two parts of a cost with the same cards"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Forge's AI chooses the cards for every part of a cost before it pays any, and can choose the
+    /// same ones twice. The second time they do not go anywhere.
+    fn paid_twice(&self, from: usize, to: usize) -> bool {
+        let records = &self.records[from..to];
+        let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
+        records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
     }
 
     /// Pairs new tokens, which have no common id, by name and order.
@@ -485,7 +495,14 @@ impl Follower {
             Question::AttachTo => {
                 let aura = self.java(d.source?)?;
                 let next = self.records[self.until..].iter();
-                let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura)?.id(10);
+                let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura).map(|r| r.id(10));
+                // if it is gone already, so is what it was on
+                let host = host.or_else(|| {
+                    let mut gone = self.records[self.at..self.until].iter().rev();
+                    let died = |r: &&Record| r.kind() == "move" && r.get(2) == "Battlefield" && r.get(3) == "Graveyard";
+                    gone.find(|r| died(r) && r.id(1) == aura)?;
+                    gone.find(died).map(|r| r.id(1))
+                })?;
                 Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(host, *id)))?])
             }
             Question::Arrange if self.moved_order(d).is_some() => self.moved_order(d),
@@ -510,8 +527,12 @@ impl Follower {
                 Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
                 Paying::Exert => self.paid_with(d, "Exerted"),
                 Paying::Forage => {
-                    let i = self.find("costs", |r| Some(r.id(1)) == source)?;
-                    let lists = self.records[i].get(2).split(';');
+                    let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
+                    let text = match for_mana {
+                        Some((_, text)) => text.as_str(),
+                        None => self.records[self.find("costs", |r| Some(r.id(1)) == source)?].get(2),
+                    };
+                    let lists = text.split(';');
                     let n = lists.filter_map(|l| l.strip_prefix("Foraged=")).flat_map(list).count();
                     let wanted = if n == 3 { "exile three cards" } else { "sacrifice a Food" };
                     Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.to_owned()))?])
@@ -560,6 +581,7 @@ impl Follower {
         }
         self.records[i].used = true;
         self.acting_for_mana = self.records[i].get(5) == "mana";
+        self.paid_with.clear();
         if self.sacrificed_twice(i) {
             self.fail(format!("{AI_ODDITY}it paid with something it had already given up for mana"));
         }
@@ -590,7 +612,8 @@ impl Follower {
                     && g.card(card).rules.activated[*n].cost_text == r.get(6))
             })
         };
-        let answer = picked.or_else(same_cost).or_else(any).map(|i| vec![i]);
+        let picked = picked.or_else(same_cost).or_else(any);
+        let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         if answer.is_none() && self.dying_blocker(g, d.player, r) {
             self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
             return None;
@@ -824,6 +847,31 @@ impl Follower {
         Some(i)
     }
 
+    /// Some abilities can be paid for in two ways, which Forge describes alike. Then what was paid
+    /// tells which it was.
+    fn by_payment(&self, g: &Game, d: &Decision, card: CardId, picked: usize) -> usize {
+        let ability = |c: &Choice| match c {
+            Choice::Activate(id, n) if *id == card => Some(&g.card(card).rules.activated[*n]),
+            _ => None,
+        };
+        let Some(first) = ability(&d.choices[picked]) else { return picked };
+        let same = |i: &usize| ability(&d.choices[*i]).is_some_and(|a| a.text == first.text && a.tag == first.tag);
+        let all: Vec<_> = (0..d.choices.len()).filter(same).collect();
+        let Some(java) = self.java(card) else { return picked };
+        let (Some(costs), true) = (self.find("costs", |r| r.id(1) == java), all.len() > 1) else { return picked };
+        let parts = self.records[costs].get(4);
+        let paying = self.find("paying", |r| r.id(2) == java && r.get(3) != "{0}");
+        let mana = paying.map_or("{0}", |i| self.records[i].get(3));
+        let fits = |i: &&usize| {
+            let Some(a) = ability(&d.choices[**i]) else { return false };
+            let Ok(cost) = Cost::parse(&a.cost_text) else { return false };
+            let mut own = cost.parts.iter().filter(|p| !p.args.is_empty());
+            own.all(|p| parts.contains(&format!("{}/", p.args.join("/"))))
+                && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
+        };
+        std::iter::once(&picked).chain(&all).find(fits).copied().unwrap_or(picked)
+    }
+
     /// `choosePostBlockValueAbility` lets a creature that will die in combat use an ability without
     /// asking `canPlay` whether it may be used now.
     fn dying_blocker(&self, g: &Game, p: PlayerId, act: &Record) -> bool {
@@ -1006,6 +1054,12 @@ fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
     };
     let abilities = g.card(card).rules.activated.iter().enumerate();
     abilities.max_by_key(|(i, a)| (fit(a), std::cmp::Reverse(*i))).map_or(usize::MAX, |(i, _)| i)
+}
+
+/// The mana value of a cost such as `{2}{W}`.
+fn mana_value(text: &str) -> i32 {
+    let spaced = text.replace(['{', '}'], " ");
+    forge_cards::mana::ManaCost::parse(&spaced).map_or(0, |m| m.mana_value())
 }
 
 /// Kinds of mana as the recording lists them.
@@ -1259,7 +1313,8 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")));
+    let over = |p: &String| cut_short || p.starts_with("Java's game was already over");
+    let problem = problem.filter(|p| !(left == 0 && over(p)));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

@@ -950,6 +950,12 @@ impl<'a> Lower<'a> {
             }
             AbilityKind::Activated => {
                 let ability = self.activated_ability(a, &r, effect)?;
+                // Forge offers it once for each cost
+                if let Some(text) = r.get("AlternateCost") {
+                    let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
+                    let other = Activated { cost, cost_text: text.to_owned(), ..ability.clone() };
+                    rules.activated.push(Arc::new(other));
+                }
                 r.finish()?;
                 rules.activated.push(Arc::new(ability));
             }
