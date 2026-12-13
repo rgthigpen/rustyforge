@@ -96,7 +96,8 @@ impl Lower<'_> {
         }
         if let Some(kind) = name.strip_prefix("Condition Counters.") {
             let (cmp, n) = self.compare("GE1")?;
-            return is(PlayerIs::Counters { kind: counter_kind(kind)?, cmp, n });
+            let kind = if kind == "RAD" { crate::poison::rad() } else { counter_kind(kind)? };
+            return is(PlayerIs::Counters { kind, cmp, n });
         }
         match name {
             // Java has no such property and takes that for something that is true, so anybody can use the ability

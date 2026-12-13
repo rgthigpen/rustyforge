@@ -11,7 +11,7 @@ use forge_cards::mana::Colors;
 use crate::annals::{Past, PlayerPastStat};
 use crate::chars::{creature_types, mana_value};
 use crate::lower::{Lower, Lowered, counter_kind, zone};
-use crate::rules::{Amount, Cmp, Count, CounterKind, Defined, Face, Filter, Prop, Zone};
+use crate::rules::{Amount, Cmp, Count, CounterKind, Defined, Face, Filter, Op, Prop, Zone};
 use crate::state::{Ctx, Game, Paid, PlayerId, Root, Snap, Step, Target};
 use crate::tallies::{Odd, Tally};
 
@@ -32,6 +32,8 @@ pub enum Measured {
     Activated(Box<crate::watched::SpellFilter>),
     /// How many of these spells and abilities are like this.
     Spells(Defined, Box<crate::watched::SpellFilter>),
+    /// How many modes were chosen for the spell that this is about.
+    ModesChosen,
     /// Turns you have begun.
     Turns,
     /// Counters put on such cards this turn by such players.
@@ -335,6 +337,9 @@ impl Lower<'_> {
                 if player || name == "TriggeredCardController" {
                     return self.player_stat(self.defined(name)?, body).ok_or_else(missing)?.map(Some);
                 }
+                if name == "TriggeredSpellAbility" && body == "NumTimesChoseMode" {
+                    return Ok(Some(Measured::ModesChosen));
+                }
                 if name == "TriggeredSpellAbility" {
                     // what is known of the spell is how it was on the stack, so X counts anyway
                     let body = body.strip_suffix("LKI").unwrap_or(body);
@@ -527,6 +532,16 @@ impl Game {
             }
             Measured::Activated(f) => {
                 self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
+            }
+            Measured::ModesChosen => {
+                let spells = ctx.cause.iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
+                let modes = |t: &crate::watched::Thing| {
+                    let crate::watched::Thing::Spell(s) = t else { return 0 };
+                    let steps = &s.item.steps;
+                    let Some(Op::Charm { modes, .. }) = steps.first().map(|s| &s.effect.op) else { return 0 };
+                    steps.iter().filter(|s| modes.iter().any(|(e, _)| Arc::ptr_eq(e, &s.effect))).count() as i32
+                };
+                spells.map(modes).sum()
             }
             Measured::Spells(d, f) => self.count_spells(d, f, ctx, steps) as i32,
             Measured::DamageTimes(from, to) => {

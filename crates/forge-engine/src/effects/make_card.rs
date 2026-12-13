@@ -65,7 +65,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         What::Cards(list(names)?)
     } else if let Some(d) = r.get("DefinedName") {
         aim.mark();
-        What::Same(l.defined(d)?)
+        What::Same(l.defined_with(d, aim.targets)?)
     } else if let Some(names) = r.get("Spellbook").or_else(|| r.get("Choices")) {
         let amount = l.amount(r.get("SpellbookAmount").unwrap_or("1"))?;
         What::Pick {

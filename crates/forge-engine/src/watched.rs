@@ -187,6 +187,8 @@ pub enum Flag {
     Visiting,
     /// Cumulative upkeep.
     Paid,
+    /// Nobody chose the cards, the targets or the modes.
+    Random,
     /// Sacrificed for a spell with emerge, or tapped for teamwork.
     Helping,
     /// It was the library of whoever searched it.
@@ -302,7 +304,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
         T::DiscardedAll => &[Key::Player, Key::Cards],
-        T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
+        T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin | T::FlippedCoinOnce => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
@@ -574,7 +576,13 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
+            T::FlippedCoinOnce
+            | T::LifeLost
+            | T::RolledDieOnce
+            | T::Proliferate
+            | T::Investigated
+            | T::CommitCrime
+            | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             // only says which opponents people get to see
@@ -605,6 +613,11 @@ impl Lower<'_> {
         let first = matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost | T::Investigated);
         if first && r.flag("FirstTime")? {
             tests.push(Test::Flag(Flag::FirstTime, true));
+        }
+        // Java only looks whether it is there
+        let by_chance = matches!(mode, T::BecomesTargetOnce | T::DiscardedAll | T::FacesDilemma);
+        if by_chance && r.get("Random").is_some() {
+            tests.push(Test::Flag(Flag::Random, true));
         }
         Ok(Some(tests))
     }

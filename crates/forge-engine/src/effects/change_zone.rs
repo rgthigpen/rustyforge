@@ -189,7 +189,10 @@ impl Landing {
                     },
                     condition,
                     forced,
-                    decider: r.get("AlternativeDecider").map(|d| l.defined(d)).transpose()?,
+                    decider: {
+                        let targets = r.peek("ValidTgts").is_some();
+                        r.get("AlternativeDecider").map(|d| l.defined_with(d, targets)).transpose()?
+                    },
                 })
             }
         };

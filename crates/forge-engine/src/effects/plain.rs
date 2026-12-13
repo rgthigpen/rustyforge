@@ -16,6 +16,10 @@ use crate::turn::Stop;
 enum Plain {
     /// It only carries a cost or a condition. Java: `NothingEffect` and `BlankLineEffect`.
     Nothing,
+    /// The cards are gone for good. Java: `RemoveFromGameEffect` and `RemoveFromMatchEffect`.
+    Vanish(Defined),
+    /// The same for every card like this, wherever it is.
+    VanishAll(Filter),
     /// Java: `GameDrawEffect`.
     Draw,
     /// Java: `DrainManaEffect`.
@@ -31,6 +35,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Nothing | ApiType::BlankLine => {
             aim.mark();
             Plain::Nothing
+        }
+        // only planes and what is like them have anything that this makes trigger. Java: `ChaosEnsuesEffect`, which
+        // leaves unless planes are used
+        ApiType::ChaosEnsues if r.peek("Defined").is_none() => Plain::Nothing,
+        ApiType::RemoveFromGame => Plain::Vanish(aim.who("Self")?),
+        ApiType::RemoveFromMatch => {
+            r.get("LogMessage");
+            // what somebody owns outside of the game is of no interest here
+            r.get("RemoveFromInventory");
+            r.get("IncludeSideboard");
+            match r.get("RemoveType") {
+                Some(f) => Plain::VanishAll(l.filter(f)?),
+                None => Plain::Vanish(aim.who("Self")?),
+            }
         }
         ApiType::GameDrawn => Plain::Draw,
         ApiType::DrainMana => Plain::LoseMana {
@@ -53,6 +71,19 @@ impl Act for Plain {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         match self {
             Self::Nothing => {}
+            Self::Vanish(d) => {
+                for o in g.defined_cards(d, ctx, steps) {
+                    if g.is_current(o) {
+                        g.vanish(o.id);
+                    }
+                }
+            }
+            Self::VanishAll(f) => {
+                let all = (0..g.cards.len()).map(|i| crate::state::CardId(i as u32));
+                let gone: Vec<_> =
+                    all.filter(|id| g.card(*id).zone != Zone::Nowhere && g.matches(f, &g.snap(*id), ctx)).collect();
+                gone.into_iter().for_each(|id| g.vanish(id));
+            }
             Self::Draw => g.winner = Some(None),
             Self::LoseMana { who, to_you, remember } => {
                 let mut drained = Vec::new();

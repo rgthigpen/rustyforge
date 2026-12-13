@@ -31,6 +31,8 @@ struct ChooseCard {
     at_random: bool,
     /// Also what is on the stack, whatever it is like.
     spells_too: bool,
+    /// Every card in the game. Java: `Game.getCardsInGame`.
+    anywhere: bool,
     min: Option<Amount>,
     each: Vec<String>,
     /// As many of their own as of others.
@@ -201,6 +203,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 },
                 at_random: r.get("AtRandom").is_some(),
                 spells_too: r.get("IncludeSpellsOnStack").is_some(),
+                anywhere: r.get("AllCards").is_some(),
                 min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
                 each,
                 own_and_others: r.get("ControlAndNot").is_some(),
@@ -412,9 +415,18 @@ impl Act for ChooseCard {
         let mut all: Vec<Target> = match &self.defined {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
-                let found = self.from.iter().flat_map(|z| g.cards_in(*z));
+                let found: Vec<CardId> = if self.anywhere {
+                    use Zone::{Battlefield, Command, Exile, Graveyard, Hand, Library};
+                    let zones = [Graveyard, Hand, Library, Battlefield, Exile, Command];
+                    let mut found: Vec<_> =
+                        g.player_ids().flat_map(|p| zones.map(|z| g.cards_of_player(p, z)).concat()).collect();
+                    found.extend(g.cards_in(Zone::Stack));
+                    found
+                } else {
+                    self.from.iter().flat_map(|z| g.cards_in(*z)).collect()
+                };
                 let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx));
-                found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
+                found.into_iter().filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
         };
         if self.spells_too {

@@ -266,7 +266,10 @@ impl Act for Discard {
         // Java does not call it an effect if a special action does it, as with Circling Vultures
         let special = matches!(&ctx.root, Some(Root::Activated(a)) if a.immediate);
         for (_, cards) in discards {
-            let gone = g.discard_by(io, &cards, (!special).then_some(ctx.you))?;
+            g.discards_at_random = matches!(self.mode, Mode::Random);
+            let gone = g.discard_by(io, &cards, (!special).then_some(ctx.you));
+            g.discards_at_random = false;
+            let gone = gone?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }

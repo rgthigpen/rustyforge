@@ -15,8 +15,8 @@ use crate::rules::{
     Use, Zone,
 };
 use crate::state::{
-    CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
-    UntilLeft,
+    CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Step,
+    Target, UntilLeft,
 };
 use crate::turn::Stop;
 use crate::watched::{Flag, Key, Spell, Thing};
@@ -1195,6 +1195,8 @@ impl Game {
                 .with(Key::SourceSA, [Thing::Spell(Arc::clone(&spell))])
                 .with(Key::Source, [Thing::Card(Arc::clone(&spell.source))])
                 .with(Key::Targets, targets.iter().filter_map(|t| self.as_thing(*t)));
+            let by_chance = |s: &Step| s.effect.target.as_ref().is_some_and(|t| t.at_random) && !s.targets.is_empty();
+            let cause = cause.flag(Flag::Random, spell.item.steps.iter().any(by_chance));
             self.happen_watched(TriggerType::BecomesTargetOnce, cause);
         }
     }
@@ -1206,8 +1208,12 @@ impl Game {
         let chose = matches!(&item.steps[..], [charm, _, ..] if matches!(charm.effect.op, Op::Charm { .. }));
         if chose {
             let you = item.ctx.you;
+            let random = match &item.steps[0].effect.op {
+                Op::Charm { random: Some(conditions), .. } => self.all_hold(conditions, &item.ctx),
+                _ => false,
+            };
             self.past_mut(you).dilemmas += 1;
-            self.player_event(TriggerType::FacesDilemma, you, 0, None);
+            self.player_event(TriggerType::FacesDilemma, you, 0, random.then_some(Flag::Random));
         }
     }
 
@@ -1701,6 +1707,7 @@ impl Game {
                 let cause = Cause { player: Some(p), amount, ..Cause::default() }
                     .with(Key::Player, [Thing::Player(p)])
                     .with(Key::Cards, own);
+                let cause = cause.flag(Flag::Random, self.discards_at_random);
                 self.happen_watched(TriggerType::DiscardedAll, cause);
             }
         }

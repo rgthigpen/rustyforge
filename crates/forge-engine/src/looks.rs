@@ -147,6 +147,8 @@ pub enum Look {
     MakesSameMana,
     /// Has a creature type of one of your commanders that everybody can see.
     LikeCommander,
+    /// Has the color of the first mana that was spent on the ability that asks.
+    ColorOfCost,
     /// It is being attacked.
     Attacked,
     /// Nothing is like that.
@@ -324,6 +326,7 @@ impl Lower<'_> {
             "CanEnchantRemembered" => Look::FitsOn(Defined::Remembered),
             "CanBeEnchantedBy" => Look::TakesSource,
             "HasDevoured" => Look::Devoured,
+            "SharesColorWith ActivationColor" => Look::ColorOfCost,
             "Defending" => Look::Attacked,
             "exploited" => Look::Exploited,
             "CanBeSacrificedBy" => Look::CanBeSacrificed,
@@ -405,6 +408,10 @@ impl Game {
                 attacker.and_then(|a| self.defender_of(&a)) == Some(card.controller)
             }
             Look::Never => false,
+            Look::ColorOfCost => {
+                let kind = ctx.spent.first().map(|m| m.kind).filter(|k| *k < 5);
+                kind.is_some_and(|k| card.rules.colors.0 & (1 << k) != 0)
+            }
             Look::Attacked => {
                 let mut attacks = self.combat.iter().flat_map(|c| &c.attacks);
                 attacks.any(|a| a.defender == Target::Card(card.obj) && self.on_battlefield(a.attacker))

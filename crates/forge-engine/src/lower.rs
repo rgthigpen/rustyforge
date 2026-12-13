@@ -1188,6 +1188,9 @@ impl<'a> Lower<'a> {
 
     /// `GE3`, `EQX`, ...
     pub(crate) fn compare(self, text: &str) -> Lowered<(Cmp, Amount)> {
+        // Java: `AbilityUtils.calculateAmount` of nothing. The script of Grind forgets how many counters it means, so
+        // it asks for at least none of them
+        let text = if text == "GE" { "GE0" } else { text };
         let bad = || format!("compare {text}");
         let cmp = match text.get(..2).ok_or_else(bad)? {
             "EQ" => Cmp::Eq,
@@ -1762,6 +1765,7 @@ impl<'a> Lower<'a> {
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
+            "Caster" => Defined::Caster,
             "FlippedHeads" => Defined::Flipped { heads: true },
             "FlippedTails" => Defined::Flipped { heads: false },
             "OriginalHost" => Defined::OriginalHost,
@@ -1980,6 +1984,11 @@ impl<'a> Lower<'a> {
         let target = self.target_spec(a.api, r)?;
         // read with the keyword that makes them count
         let has = |k| self.face.keywords.iter().any(|line| line.keyword == Some(k));
+        // the same for what a mode is worth
+        let worth = |a: &Ability| a.api == ApiType::Charm && a.params.contains("Pawprint");
+        if self.face.abilities.iter().any(worth) {
+            r.get("Pawprint");
+        }
         if r.get("ModeCost").is_some() && !has(Keyword::Spree) && !has(Keyword::Tiered) {
             return Err(format!("param {} ModeCost", a.api));
         }
@@ -2306,7 +2315,19 @@ impl<'a> Lower<'a> {
                     }
                     _ => Err(format!("sub-ability {name}")),
                 });
+                let print = |name: &str| match self.face.svars.get(name) {
+                    Some(SVar::Ability(a)) => {
+                        let n = a.params.get("Pawprint").unwrap_or("1");
+                        n.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| r.bad("Pawprint", n))
+                    }
+                    _ => Err(format!("sub-ability {name}")),
+                };
+                let prints = match r.get("Pawprint") {
+                    None => Vec::new(),
+                    Some(_) => r.need("Choices")?.split(',').map(print).collect::<Lowered<_>>()?,
+                };
                 Op::Charm {
+                    prints,
                     modes: modes.collect::<Lowered<_>>()?,
                     min: self.amount(min)?,
                     max: self.amount(max)?,

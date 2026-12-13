@@ -1247,13 +1247,18 @@ impl Game {
             };
             let controllers = self.controllers(&targets);
             steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
-            if let Op::Charm { min, max, repeat, .. } = &e.op {
+            if let Op::Charm { modes, min, max, repeat, prints, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
+                let worth = |m: &(Arc<Effect>, String)| {
+                    let at = modes.iter().position(|(e, _)| Arc::ptr_eq(e, &m.0));
+                    at.and_then(|i| prints.get(i)).copied().unwrap_or(1)
+                };
                 if *repeat {
                     // each mode as often as it could be chosen, the same ones next to each other
-                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                    let times = |m: &(Arc<Effect>, String)| max / worth(m);
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, times(m))).collect();
                 }
                 let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
@@ -1272,6 +1277,15 @@ impl Game {
                 } else {
                     self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
                 };
+                if !prints.is_empty() {
+                    // what is worth too much is not chosen anymore
+                    let mut left = max;
+                    picked.retain(|i| {
+                        let fits = worth(open[*i]) <= left;
+                        left -= if fits { worth(open[*i]) } else { 0 };
+                        fits
+                    });
+                }
                 // modes happen in printed order
                 picked.sort_unstable();
                 for i in picked {

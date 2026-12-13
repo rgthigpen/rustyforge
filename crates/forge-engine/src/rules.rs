@@ -975,6 +975,8 @@ pub enum Defined {
     OriginalHost,
     /// The card that was remembered last.
     LastRemembered,
+    /// Whoever cast the source.
+    Caster,
     /// What that remembers.
     OriginalHostRemembered,
     /// For whom a coin came up heads, or tails.
@@ -1466,6 +1468,8 @@ pub enum Op {
         fresh: Option<Fresh>,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
+        /// What each mode is worth, if all of them together can only be worth `max`.
+        prints: Vec<usize>,
     },
     /// Attach the source to the target.
     AttachSource,

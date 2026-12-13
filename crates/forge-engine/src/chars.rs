@@ -1271,6 +1271,10 @@ impl Game {
                 };
                 players(self.alive().into_iter().filter(fits).collect())
             }
+            Defined::Caster => {
+                let cast = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source)).cast;
+                cast.or(ctx.source.cast).map(|c| Target::Player(c.by)).into_iter().collect()
+            }
             Defined::LastRemembered => {
                 let last = self.memory(ctx).last().copied();
                 let card = |t| if let Target::Card(o) = t { Some(Target::Card(self.obj(o.id))) } else { None };

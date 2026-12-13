@@ -251,6 +251,10 @@ impl Lower<'_> {
         let amount = || match part.amount() {
             ScriptAmount::Fixed(n) => Ok(Amount::Fixed(n)),
             // at least one, see below
+            // any number of cards that are something together
+            ScriptAmount::Named(name) if name == "1+" && part.args.iter().any(|a| a.contains("+withTotal")) => {
+                Ok(Amount::Fixed(1))
+            }
             ScriptAmount::Named(name) if name == "X1+" => Ok(Amount::Count(Box::new(Count::XPaid))),
             // Java writes the number into the cost of whatever is played
             ScriptAmount::Named(name) if name == "ConvertedManaCost" => {

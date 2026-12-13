@@ -19,6 +19,8 @@ use crate::watched::{Key, Thing};
 struct Put {
     /// Makes them renowned.
     renown: bool,
+    /// Each counter goes on one of them at random.
+    at_random: bool,
     to: To,
     kinds: Kinds,
     amount: Amount,
@@ -167,6 +169,7 @@ const MORE: &[&str] = &[
     "DividedAsYouChoose",
     "UpTo",
     "Optional",
+    "DividedRandomly",
     "Placer",
     "Adapt",
     "Monstrosity",
@@ -416,6 +419,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         divided,
         up_to: r.get("UpTo").map(|_| l.amount(least)).transpose()?,
         optional: r.get("Optional").is_some(),
+        at_random: r.get("DividedRandomly").is_some(),
         by: l.defined(r.get("Placer").unwrap_or("You"))?,
         once: once.map(|(_, once)| once),
         remember: r.get("RememberCards").is_some() || r.get("RememberPut").is_some(),
@@ -503,6 +507,13 @@ impl Act for Put {
             return Ok(());
         }
         let objects = g.counter_objects(io, &self.to, ctx, steps, |_| true)?;
+        if let (true, Kinds::All(kinds)) = (self.at_random, &self.kinds) {
+            let cards: Vec<_> = objects.iter().copied().filter(|t| matches!(t, Target::Card(_))).collect();
+            let on = (0..n).filter_map(|_| g.random_one("CountersPutEffect", &cards));
+            let puts: Puts = on.flat_map(|t| kinds.iter().map(move |k| (t, k.clone(), 1))).collect();
+            g.put_counters(io, puts, by)?;
+            return Ok(());
+        }
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
         // without targets they are divided now
