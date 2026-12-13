@@ -1,0 +1,652 @@
+Name:Final Punishment
+ManaCost:3 B B
+Types:Sorcery
+A:SP$ LoseLife | ValidTgts$ Player | LifeAmount$ X | SpellDescription$ Target player loses life equal to the damage already dealt to that player this turn.
+SVar:X:TargetedPlayer$DamageThisTurn
+
+Name:Wicked Akuba
+ManaCost:B B
+Types:Creature Spirit
+PT:2/2
+A:AB$ LoseLife | Cost$ B | ValidTgts$ Player.wasDealtDamageThisTurnBySource | TgtPrompt$ Select target player that was dealt damage this turn | LifeAmount$ 1 | SpellDescription$ Target player dealt damage by CARDNAME this turn loses 1 life.
+
+Name:Paladin of Atonement
+ManaCost:1 W
+Types:Creature Vampire Knight
+PT:1/1
+T:Mode$ Phase | Phase$ Upkeep | CheckSVar$ X | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ At the beginning of each upkeep, if you lost life last turn, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigGainLife | TriggerDescription$ When CARDNAME dies, you gain life equal to its toughness.
+SVar:TrigGainLife:DB$ GainLife | Defined$ TriggeredCardController | LifeAmount$ Y
+SVar:X:PlayerCountPropertyYou$LifeLostLastTurn
+SVar:Y:TriggeredCard$CardToughness
+
+Name:Dunerider Outlaw
+ManaCost:B B
+Types:Creature Human Rebel Rogue
+PT:1/1
+K:Protection from green
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigPutCounter | IsPresent$ Card.Self+dealtDamageToOppThisTurn | TriggerDescription$ At the beginning of each end step, if CARDNAME dealt damage to an opponent this turn, put a +1/+1 counter on it.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Tinybones, Trinket Thief
+ManaCost:1 B
+Types:Legendary Creature Skeleton Rogue
+PT:1/2
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | CheckSVar$ X | Execute$ TrigDraw | TriggerDescription$ At the beginning of each end step, if an opponent discarded a card this turn, you draw a card and you lose 1 life.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1 | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ You | LifeAmount$ 1
+SVar:X:PlayerCountOpponents$CardsDiscardedThisTurn
+A:AB$ LoseLife | Cost$ 4 B B | Defined$ Player.Opponent+HasCardsInHand_Card_EQ0 | LifeAmount$ 10 | SpellDescription$ Each opponent with no cards in hand loses 10 life.
+
+Name:Loxodon Peacekeeper
+ManaCost:1 W
+Types:Creature Elephant Soldier
+PT:4/4
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGainControl | TriggerDescription$ At the beginning of your upkeep, the player with the lowest life total gains control of CARDNAME. If two or more players are tied for lowest life total, you choose one of them, and that player gains control of CARDNAME.
+SVar:TrigGainControl:DB$ ChoosePlayer | Defined$ You | Choices$ Player.withLowestLife | ChoiceTitle$ Choose an player with lowest life total | AILogic$ Pump | SubAbility$ DBGainControl
+SVar:DBGainControl:DB$ GainControl | Defined$ Self | NewController$ Player.Chosen
+
+Name:Arni Brokenbrow
+ManaCost:2 R
+Types:Legendary Creature Human Berserker
+PT:3/3
+K:Haste
+A:AB$ Animate | Cost$ 1 | Power$ Y | Boast$ True | StackDescription$ SpellDescription | SpellDescription$ You may change CARDNAME's base power to 1 plus the greatest power among other creatures you control until end of turn.
+SVar:Y:SVar$X/Plus.1
+SVar:X:Count$Valid Creature.Other+YouCtrl$GreatestCardPower
+
+Name:Birgi, God of Storytelling
+ManaCost:2 R
+Types:Legendary Creature God
+PT:3/3
+T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | Execute$ TrigMana | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a spell, add {R}. Until end of turn, you don't lose this mana as steps and phases end.
+SVar:TrigMana:DB$ Mana | Produced$ R | PersistentMana$ True
+S:Mode$ Activations | ValidCard$ Creature.YouCtrl | ValidSA$ Activated.Boast | ValidPlayer$ You | MinLimit$ 2 | PlayerTurn$ You | Description$ Creatures you control can boast twice during each of your turns rather than once.
+AlternateMode:Modal
+ALTERNATE
+Name:Harnfel, Horn of Bounty
+ManaCost:4 R
+Types:Legendary Artifact
+A:AB$ Dig | Cost$ Discard<1/Card> | Defined$ You | DigNum$ 2 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect | StackDescription$ SpellDescription | SpellDescription$ Exile the top two cards of your library. You may play those cards this turn.
+SVar:DBEffect:DB$ Effect | StaticAbilities$ StaticMayPlay | RememberObjects$ Remembered | ForgetOnMoved$ Exile | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:StaticMayPlay:Mode$ Continuous | Affected$ Card.IsRemembered | AffectedZone$ Exile | MayPlay$ True | Description$ You may play those cards this turn.
+
+Name:Phyrexian Unlife
+ManaCost:2 W
+Types:Enchantment
+R:Event$ GameLoss | ActiveZones$ Battlefield | ValidPlayer$ You | ValidLoseReason$ LifeReachedZero | Layer$ CantHappen | Description$ You don't lose the game for having 0 or less life.
+S:Mode$ InfectDamage | ValidTarget$ You | CheckSVar$ UnlifeCondition | SVarCompare$ LE0 | Description$ As long as you have 0 or less life, all damage is dealt to you as though its source had infect.
+SVar:UnlifeCondition:Count$YourLifeTotal
+SVar:NonStackingEffect:True
+
+Name:Everlasting Torment
+ManaCost:2 BR
+Types:Enchantment
+S:Mode$ CantGainLife | ValidPlayer$ Player | Description$ Players can't gain life.
+S:Mode$ CantPreventDamage | Description$ Damage can't be prevented.
+S:Mode$ WitherDamage | Description$ All damage is dealt as though its source had wither. (A source with wither deals damage to creatures in the form of -1/-1 counters.)
+SVar:NonStackingEffect:True
+
+Name:Masako the Humorless
+ManaCost:2 W
+Types:Legendary Creature Human Advisor
+PT:2/1
+K:Flash
+S:Mode$ BlockTapped | ValidCard$ Creature.tapped+YouCtrl | Description$ Tapped creatures you control can block as though they were untapped.
+
+Name:Dragon Hunter
+ManaCost:W
+Types:Creature Human Warrior
+PT:2/1
+K:Protection:Dragon
+S:Mode$ CanBlockIfReach | ValidAttacker$ Dragon | ValidBlocker$ Card.Self | Description$ CARDNAME can block Dragons as though it had reach.
+
+Name:Skullbriar, the Walking Grave
+ManaCost:B G
+Types:Legendary Creature Zombie Elemental
+PT:1/1
+K:Haste
+S:Mode$ CountersRemain | ValidCard$ Card.Self | EffectZone$ All | Description$ Counters remain on NICKNAME as it moves to any zone other than a player's hand or library.
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigPutCounter | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, put a +1/+1 counter on it.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Loot, the Anomaly
+ManaCost:2 B
+Types:Legendary Creature Beast Horror
+PT:-2/4
+S:Mode$ CombatDamageNegatePower | ValidCard$ Card.Self+powerLT0 | Description$ If NICKNAME's power is negative, he assigns combat damage as though his power were positive.
+A:AB$ Pump | PrecostDesc$ Threshold — | Cost$ Sac<1/Creature.Other;Planeswalker.Other/another creature or planeswalker> | Activation$ Threshold | Defined$ Self | NumAtt$ -2 | SpellDescription$ NICKNAME gets -2/-0 until end of turn. Activate only if there are seven or more cards in your graveyard.
+
+Name:Lantern of Undersight
+ManaCost:1
+Types:Artifact
+S:Mode$ DrawFromBottom | ValidPlayer$ You | Description$ You draw cards from the bottom of your library instead of the top of your library.
+
+Name:Circuits Act
+ManaCost:2 R
+Types:Sorcery
+A:SP$ RollDice | Amount$ 3 | Sides$ 6 | DifferentResults$ True | SubAbility$ DBToken | SpellDescription$ Roll three six-sided dice.
+SVar:DBToken:DB$ Token | TokenAmount$ DifferentResults | TokenScript$ w_1_1_a_clown_robot | SpellDescription$ For each different result, create a 1/1 white Clown Robot artifact creature token.
+
+Name:Goblin Traprunner
+ManaCost:3 R
+Types:Creature Goblin
+PT:4/2
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigFlipCoins | TriggerDescription$ Whenever CARDNAME attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking.
+SVar:TrigFlipCoins:DB$ FlipCoin | Amount$ 3 | WinSubAbility$ DBToken | RememberNumber$ Wins
+SVar:DBToken:DB$ Token | TokenOwner$ You | TokenAmount$ Wins | TokenScript$ r_1_1_goblin | TokenTapped$ True | TokenAttacking$ True
+
+Name:Krark's Thumb
+ManaCost:2
+Types:Legendary Artifact
+S:Mode$ FlipCoinDoubler | ValidPlayer$ You | Description$ If you would flip a coin, instead flip two coins and ignore one.
+
+Name:Timely Reinforcements
+ManaCost:2 W
+Types:Sorcery
+A:SP$ GainLife | LifeAmount$ 6 | ConditionLifeTotal$ You | ConditionLifeAmount$ LTX | SubAbility$ DBToken | AILogic$ PlayForSub | SpellDescription$ If you have less life than an opponent, you gain 6 life. If you control fewer creatures than an opponent, create three 1/1 white Soldier creature tokens.
+SVar:DBToken:DB$ Token | TokenAmount$ 3 | TokenScript$ w_1_1_soldier | TokenOwner$ You | ConditionCheckSVar$ CreatureYouControl | ConditionSVarCompare$ LTCreatureOppControl
+SVar:X:PlayerCountOpponents$HighestLifeTotal
+SVar:CreatureYouControl:Count$Valid Creature.YouCtrl
+SVar:CreatureOppControl:PlayerCountOpponents$HighestValid Creature.YouCtrl
+
+Name:Okiba Salvage
+ManaCost:4 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Creature.YouOwn,Vehicle.YouOwn | TgtPrompt$ Select target creature or Vehicle card | SubAbility$ DBPutCounter | SpellDescription$ Return target creature or Vehicle card from your graveyard to the battlefield.
+SVar:DBPutCounter:DB$ PutCounter | ConditionPresent$ Artifact.YouCtrl | ConditionPresent2$ Enchantment.YouCtrl | Defined$ Targeted | CounterType$ P1P1 | CounterNum$ 2 | ConditionDescription$ Then, if you control an artifact and an enchantment, | SpellDescription$ Then put two +1/+1 counters on that permanent if you control an artifact and an enchantment.
+
+Name:Dead Ringers
+ManaCost:4 B
+Types:Sorcery
+A:SP$ Destroy | TargetMin$ 2 | TargetMax$ 2 | NoRegen$ True | ValidTgts$ Creature.nonBlack | TgtPrompt$ Select target nonblack creatures | ConditionNoDifferentColors$ Targeted | ConditionDefined$ Targeted | ConditionPresent$ Card | ConditionCompare$ EQ2 | SpellDescription$ Destroy two target nonblack creatures unless either one is a color the other isn't. They can't be regenerated.
+
+Name:Cut Down
+ManaCost:B
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature.totalPT_LE5 | TgtPrompt$ Select target creature with total power and toughness 5 or less | SpellDescription$ Destroy target creature with total power and toughness 5 or less.
+
+Name:Iridian Maelstrom
+ManaCost:W U B R G
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature.!AllColors | SpellDescription$ Destroy each creature that isn't all colors.
+
+Name:Death Spark
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Graveyard | IsPresent$ Creature.YouOwn+DirectlyAbove | PresentZone$ Graveyard | PresentCompare$ EQ1 | Execute$ TrigReturn | OptionalDecider$ You | TriggerDescription$ At the beginning of your upkeep, if CARDNAME is in your graveyard with a creature card directly above it, you may pay {1}. If you do, return CARDNAME to your hand.
+SVar:TrigReturn:AB$ ChangeZone | Cost$ 1 | Defined$ Self | Origin$ Graveyard | Destination$ Hand
+SVar:NeedsOrderedGraveyard:TRUE
+
+Name:Padeem, Consul of Innovation
+ManaCost:3 U
+Types:Legendary Creature Vedalken Artificer
+PT:1/4
+S:Mode$ Continuous | Affected$ Artifact.YouCtrl | AddKeyword$ Hexproof | Description$ Artifacts you control have hexproof.
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | CheckSVar$ X | Execute$ TrigDraw | TriggerDescription$ At the beginning of your upkeep, if you control the artifact with the highest mana value or tied for the highest mana value, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+SVar:X:Count$Valid Artifact.greatestCMC_Artifact+YouCtrl
+
+Name:Urza's Mine
+ManaCost:no cost
+Types:Land Urza's Mine
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ UrzaAmount | SpellDescription$ Add {C}. If you control an Urza's Power-Plant and an Urza's Tower, add {C}{C} instead.
+SVar:UrzaAmount:Count$UrzaLands.2.1
+
+Name:Urza's Tower
+ManaCost:no cost
+Types:Land Urza's Tower
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ UrzaAmount | SpellDescription$ Add {C}. If you control an Urza's Mine and an Urza's Power-Plant, add {C}{C}{C} instead.
+SVar:UrzaAmount:Count$UrzaLands.3.1
+
+Name:Urza's Power Plant
+ManaCost:no cost
+Types:Land Urza's Power-Plant
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ UrzaAmount | SpellDescription$ Add {C}. If you control an Urza's Mine and an Urza's Tower, add {C}{C} instead.
+SVar:UrzaAmount:Count$UrzaLands.2.1
+
+Name:Power Surge
+ManaCost:R R
+Types:Enchantment
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player | TriggerZones$ Battlefield | Execute$ TrigDamage | TriggerDescription$ At the beginning of each player's upkeep, CARDNAME deals X damage to that player, where X is the number of untapped lands they controlled at the beginning of this turn.
+SVar:TrigDamage:DB$ DealDamage | Defined$ TriggeredPlayer | NumDmg$ X
+SVar:X:TriggeredPlayer$NumPowerSurgeLands
+S:Mode$ Continuous | Affected$ Land | AddSVar$ AITap
+SVar:AITap:SVar:AITap:True
+
+Name:Multani, Maro-Sorcerer
+ManaCost:4 G G
+Types:Legendary Creature Elemental Sorcerer
+PT:*/*
+K:Shroud
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the total number of cards in all players' hands.
+SVar:X:Count$NumInAllHands
+
+Name:Storm of Forms
+ManaCost:3 U
+Types:Instant
+T:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerDescription$ When you cast this spell, copy it for each kind of counter among permanents you control. You may choose new targets for the copies.
+SVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Amount$ X | MayChooseTarget$ True
+SVar:X:Count$DifferentCounterKinds_Permanent.YouCtrl
+A:SP$ ChangeZone | Origin$ Battlefield | Destination$ Hand | ValidTgts$ Permanent.nonLand | TgtPrompt$ Select target nonland permanent | SpellDescription$ Return target nonland permanent to its owner's hand.
+
+Name:Braid of Fire
+ManaCost:1 R
+Types:Enchantment
+K:Cumulative upkeep:AddMana<1/R>:Add {R}.
+# The AI will use the upkeep mana for instants and stuff when able
+
+Name:Grip of Amnesia
+ManaCost:1 U
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | TgtPrompt$ Select target spell | UnlessCost$ ExileFromGrave<1/All> | SubAbility$ DBDraw | SpellDescription$ Counter target spell unless its controller exiles all cards from their graveyard.
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+
+Name:Jandor's Ring
+ManaCost:6
+Types:Artifact
+A:AB$ Draw | Cost$ 2 T Discard<1/LastDrawn> | NumCards$ 1 | SpellDescription$ Draw a card.
+
+Name:Temporal Extortion
+ManaCost:B B B B
+Types:Sorcery
+T:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ TrigCounter | TriggerDescription$ When you cast this spell, any player may pay half their life, rounded up. If a player does, counter CARDNAME.
+SVar:TrigCounter:DB$ Counter | UnlessCost$ LifeTotalHalfUp | Defined$ TriggeredSpellAbility | UnlessPayer$ Player | UnlessSwitched$ True | UnlessAI$ Never
+A:SP$ AddTurn | NumTurns$ 1 | SpellDescription$ Take an extra turn after this one.
+
+Name:Ice Cave
+ManaCost:3 U U
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Card | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever a player casts a spell, any other player may pay that spell's mana cost. If a player does, counter the spell. (Mana cost includes color.)
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSpellAbility | UnlessCost$ DefinedSACost_TriggeredSpellAbility | UnlessPayer$ NonTriggeredCardController | UnlessSwitched$ True
+
+Name:Korlash, Heir to Blackblade
+ManaCost:2 B B
+Types:Legendary Creature Zombie Warrior
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the number of Swamps you control.
+SVar:X:Count$Valid Swamp.YouCtrl
+A:AB$ Regenerate | Cost$ 1 B | SpellDescription$ Regenerate NICKNAME.
+A:AB$ ChangeZone | Cost$ Discard<1/Card.namedKorlash, Heir to Blackblade> | Origin$ Library | Destination$ Battlefield | ChangeType$ Swamp | ChangeNum$ 2 | Tapped$ True | CostDesc$ Grandeur — Discard another card named Korlash, Heir to Blackblade: | SpellDescription$ Search your library for up to two Swamp cards, put them onto the battlefield tapped, then shuffle.
+
+Name:Whip of Erebos
+ManaCost:2 B B
+Types:Legendary Enchantment Artifact
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddKeyword$ Lifelink | Description$ Creatures you control have lifelink.
+A:AB$ ChangeZone | Cost$ 2 B B T | ValidTgts$ Creature.YouOwn | TgtPrompt$ Select target creature you control to return | Origin$ Graveyard | Destination$ Battlefield | SorcerySpeed$ True | RememberChanged$ True | SubAbility$ DBUnearthed | AILogic$ BeforeCombat | SpellDescription$ Return target creature card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step. If it would leave the battlefield, exile it instead of putting it anywhere else. Activate only as a sorcery.
+SVar:DBUnearthed:DB$ Animate | Defined$ Remembered | Keywords$ Haste | LeaveBattlefield$ Exile | sVars$ WhipMustAttack | Duration$ Permanent | AtEOT$ Exile | SubAbility$ DBCleanup | StackDescription$ It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield.
+SVar:WhipMustAttack:SVar:MustAttack:True
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Change of Plans
+ManaCost:X 1 U
+Types:Instant
+A:SP$ Connive | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select X target creatures you control | TargetMin$ X | TargetMax$ X | SubAbility$ DBPhase | SpellDescription$ Each of X target creatures you control connive.
+SVar:DBPhase:DB$ Phases | Defined$ Targeted | AnyNumber$ True | StackDescription$ REP You_{p:You} | AILogic$ DontPhaseOut | SpellDescription$ You may have any number of them phase out. (To have a creature connive, draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on that creature. Treat phased out permanents and anything attached to them as though they don't exist until their controller's next turn.)
+SVar:X:Count$xPaid
+
+Name:Boot Nipper
+ManaCost:1 B
+Types:Creature Beast
+PT:2/1
+K:ETBReplacement:Other:CounterChoice
+SVar:CounterChoice:DB$ PutCounter | ETB$ True | CounterType$ Deathtouch,Lifelink | SpellDescription$ CARDNAME enters with your choice of a deathtouch counter or a lifelink counter on it.
+
+Name:Profane Command
+ManaCost:X B B
+Types:Sorcery
+A:SP$ Charm | Announce$ X | Choices$ DBLose,DBChange,DBWeaken,DBSearch | CharmNum$ 2
+SVar:DBLose:DB$ LoseLife | ValidTgts$ Player | TgtPrompt$ Select target player to lose life | LifeAmount$ X | SpellDescription$ Target player loses X life.
+SVar:DBChange:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | TgtPrompt$ Choose target creature card with mana value X or less in your graveyard | ValidTgts$ Creature.YouCtrl+cmcLEX | SpellDescription$ Return target creature card with mana value X or less from your graveyard to the battlefield.
+SVar:DBWeaken:DB$ Pump | ValidTgts$ Creature | TgtPrompt$ Select target creature to get -X/-X | IsCurse$ True | NumAtt$ -X | NumDef$ -X | SpellDescription$ Target creature gets -X/-X until end of turn.
+SVar:DBSearch:DB$ Pump | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ X | KW$ Fear | TgtPrompt$ Select up to X target creatures to gain fear | SpellDescription$ Up to X target creatures gain fear until end of turn. (They can't be blocked except by artifact creatures and/or black creatures.)
+SVar:X:Count$xPaid
+# X Will get overwritten by Announce
+
+Name:Nahiri's Sacrifice
+ManaCost:1 R
+Types:Sorcery
+A:SP$ DealDamage | Cost$ 1 R Sac<1/Creature.cmcEQX;Artifact.cmcEQX/artifact or creature with mana value X> | Announce$ X | ValidTgts$ Creature | TgtPrompt$ Select any number of target creatures to distribute damage to | NumDmg$ X | TargetMin$ 0 | TargetMax$ MaxTgts | DividedAsYouChoose$ X | SpellDescription$ CARDNAME deals X damage divided as you choose among any number of target creatures.
+SVar:MaxTgts:Count$Valid Creature
+SVar:X:Count$xPaid
+
+Name:Spinerock Knoll
+ManaCost:no cost
+Types:Land
+K:Hideaway:4
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ R | SpellDescription$ Add {R}.
+A:AB$ Play | Cost$ R T | Defined$ ExiledWith | Amount$ All | Controller$ You | WithoutManaCost$ True | Optional$ True | ConditionCheckSVar$ X | ConditionSVarCompare$ GE7 | SpellDescription$ You may play the exiled card without paying its mana cost if an opponent was dealt 7 or more damage this turn.
+SVar:X:Count$MaxOppDamageThisTurn
+
+Name:Firestorm
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | Cost$ R Discard<X/Card> | ValidTgts$ Any | TargetMin$ 0 | TargetMax$ MaxTargets | NumDmg$ X | SpellDescription$ CARDNAME deals X damage to each of X targets.
+SVar:X:TargetedObjects$Amount
+SVar:MaxTargets:SVar$MaxPlayers/Plus.MaxPermanents
+SVar:MaxPlayers:PlayerCountPlayers$Amount
+SVar:MaxPermanents:Count$Valid Any
+
+Name:Glyph of Doom
+ManaCost:B
+Types:Instant
+A:SP$ TargetOnly | ValidTgts$ Creature.Wall | TgtPrompt$ Select target Wall creature | SubAbility$ DelTrig | StackDescription$ SpellDescription | SpellDescription$ Choose target Wall creature. At this turn's next end of combat, destroy all creatures that were blocked by that creature this turn.
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | RememberObjects$ Targeted | Execute$ TrigRem | ThisTurn$ True | TriggerDescription$ At end of combat, destroy all creatures that were blocked by that creature this turn.
+SVar:TrigRem:DB$ Bookkeeping | RememberObjects$ DelayTriggerRemembered | SubAbility$ TrigDestroy
+SVar:TrigDestroy:DB$ DestroyAll | ValidCards$ Creature.blockedByRemembered | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Destined Confrontation
+ManaCost:2 W W
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | WithTotalPower$ 4 | Reveal$ True | SubAbility$ SacAllOthers | AILogic$ NegativePowerFirst | SpellDescription$ Each player chooses any number of creatures they control with total power 4 or less, then sacrifices all other creatures they control.
+SVar:SacAllOthers:DB$ SacrificeAll | ValidCards$ Creature.!ChosenCard
+
+Name:Clown Robot Token
+ManaCost:no cost
+Types:Artifact Creature Clown Robot
+PT:1/1
+
+Name:Wall of Wood
+ManaCost:G
+Types:Creature Wall
+PT:0/3
+K:Defender
+
+Name:Stonebinder's Familiar
+ManaCost:W
+Types:Creature Spirit Dog
+PT:1/1
+T:Mode$ ChangesZoneAll | ValidCards$ Card.!token+!copiedSpell | Destination$ Exile | TriggerZones$ Battlefield | Execute$ TrigPutCounter | PlayerTurn$ True | ActivationLimit$ 1 | TriggerDescription$ Whenever one or more cards are put into exile during your turn, put a +1/+1 counter on CARDNAME. This ability triggers only once each turn.
+SVar:TrigPutCounter:DB$ PutCounter | CounterType$ P1P1 | Defined$ Self | CounterNum$ 1
+
+Name:Twins of Discord
+ManaCost:7
+Types:Creature Eldrazi
+PT:8/6
+T:Mode$ AttackersDeclared | AttackingPlayer$ You | Execute$ TrigGenericChoice | TriggerZones$ Battlefield | TriggerDescription$ Whenever you attack, choose odd or even. Creatures with mana value of that quality can't block this turn.
+SVar:TrigGenericChoice:DB$ GenericChoice | Choices$ Odd,Even | Defined$ You
+SVar:Odd:DB$ Effect | StaticAbilities$ CantBlockOdd | SpellDescription$ Odd
+SVar:CantBlockOdd:Mode$ Continuous | AffectedZone$ Battlefield | Affected$ Creature.cmcOdd | AddHiddenKeyword$ CARDNAME can't block. | Description$ Creatures with odd mana values can't block this turn.
+SVar:Even:DB$ Effect | StaticAbilities$ CantBlockEven | SpellDescription$ Even
+SVar:CantBlockEven:Mode$ Continuous | AffectedZone$ Battlefield | Affected$ Creature.cmcEven | AddHiddenKeyword$ CARDNAME can't block. | Description$ Creatures with even mana values can't block this turn.
+S:Mode$ Continuous | Affected$ Creature.Other+YouCtrl+Colorless | AddKeyword$ Bloodthirst:2 | Description$ Each other colorless creature you control has bloodthirst 2.
+
+Name:Land Equilibrium
+ManaCost:2 U U
+Types:Enchantment
+R:Event$ Moved | ActiveZones$ Battlefield | Destination$ Battlefield | ValidCard$ Land.OppCtrl+ControllerControlsAtLeastAsManyLand | ReplaceWith$ MoveToPlay | Description$ If an opponent who controls at least as many lands as you do would put a land onto the battlefield, that player instead puts that land onto the battlefield then sacrifices a land.
+SVar:MoveToPlay:DB$ ChangeZone | Origin$ All | Destination$ Battlefield | Defined$ ReplacedCard | SubAbility$ SacLand
+SVar:SacLand:DB$ Sacrifice | SacValid$ Land | Defined$ ReplacedCardController
+
+Name:Laboratory Drudge
+ManaCost:3 U
+Types:Creature Zombie Horror
+PT:3/4
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ At the beginning of each end step, draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard this turn.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1 | ConditionCheckSVar$ NumCast
+SVar:NumCast:Count$ThisTurnCast_Card.YouCtrl+wasCastFromGraveyard/Plus.NumAct
+SVar:NumAct:Count$ThisTurnActivated_Activated.YouCtrl+inZoneGraveyard
+
+Name:Latulla's Orders
+ManaCost:1 R
+Types:Enchantment Aura
+K:Flash
+K:Enchant:Creature
+T:Mode$ DamageDone | ValidSource$ Card.AttachedBy | ValidTarget$ Player.TriggeredDefendingPlayer | CombatDamage$ True | Execute$ TrigDestroy | OptionalDecider$ You | TriggerDescription$ Whenever enchanted creature deals combat damage to defending player, you may destroy target artifact that player controls.
+SVar:TrigDestroy:DB$ Destroy | ValidTgts$ Artifact.ControlledBy TriggeredTarget | TgtPrompt$ Select target artifact damaged player controls
+
+Name:Komainu Battle Armor
+ManaCost:2 R
+Types:Artifact Creature Equipment Dog
+PT:2/2
+K:Menace
+K:Reconfigure:4
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | AddKeyword$ Menace | Description$ Equipped creature gets +2/+2 and has menace.
+T:Mode$ DamageDone | ValidSource$ Card.Self,Creature.EquippedBy | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigGoad | TriggerDescription$ Whenever CARDNAME or equipped creature deals combat damage to a player, goad each creature that player controls.
+SVar:TrigGoad:DB$ Goad | Defined$ Valid Creature.ControlledBy Player.TriggeredTarget
+
+Name:Hurkyl's Final Meditation
+ManaCost:4 U U U
+Types:Instant
+S:Mode$ RaiseCost | Affected$ Card.Self | Type$ Spell | Condition$ NotPlayerTurn | EffectZone$ All | Amount$ 3 | Description$ As long as it's not your turn, this spell costs {3} more to cast.
+A:SP$ ChangeZoneAll | ChangeType$ Permanent.nonLand | Origin$ Battlefield | Destination$ Hand | SubAbility$ DBEndTurn | SpellDescription$ Return all nonland permanents to their owners' hands.
+SVar:DBEndTurn:DB$ EndTurn | SpellDescription$ End the turn. (Exile all spells and abilities from the stack, including this card. The player whose turn it is discards down to their maximum hand size. Damage wears off, and "this turn" and "until end of turn" effects end.)
+
+Name:Mana Short
+ManaCost:2 U
+Types:Instant
+A:SP$ TapAll | ValidTgts$ Player | ValidCards$ Land | SubAbility$ DrainMana | SpellDescription$ Tap all lands target player controls and that player loses all unspent mana.
+SVar:DrainMana:DB$ DrainMana | Defined$ Targeted
+
+Name:Curtain of Light
+ManaCost:1 W
+Types:Instant
+Text:Cast CARDNAME only during combat after blockers are declared.
+A:SP$ BecomesBlocked | ValidTgts$ Creature.attacking+unblocked | TgtPrompt$ Select target unblocked attacking creature | SubAbility$ Draw | ActivationPhases$ Declare Blockers->EndCombat | ActivationAfterBlockers$ True | SpellDescription$ Target unblocked attacking creature becomes blocked. (This spell works on creatures that can't be blocked.) Draw a card.
+SVar:Draw:DB$ Draw
+
+Name:Turnabout
+ManaCost:2 U U
+Types:Instant
+A:SP$ ChooseType | Type$ Card | ValidTypes$ Artifact,Creature,Land | AILogic$ Turnabout | SubAbility$ DBTapOrUntapAll | SpellDescription$ Choose artifact, creature, or land. Tap all untapped permanents of the chosen type target player controls, or untap all tapped permanents of that type that player controls.
+SVar:DBTapOrUntapAll:DB$ TapOrUntapAll | ValidTgts$ Player | ValidCards$ Card.ChosenType | ValidMessage$ permanents of the chosen type target player controls
+
+Name:Divine Intervention
+ManaCost:6 W W
+Types:Enchantment
+K:etbCounter:INTERVENTION:2
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigRemoveCtr | TriggerDescription$ At the beginning of your upkeep, remove an intervention counter from CARDNAME.
+SVar:TrigRemoveCtr:DB$ RemoveCounter | Defined$ Self | CounterType$ INTERVENTION | CounterNum$ 1
+T:Mode$ CounterRemoved | ValidCard$ Card.Self | ValidPlayer$ You | TriggerZones$ Battlefield | CounterType$ INTERVENTION | NewCounterAmount$ 0 | Execute$ GameIsADraw | TriggerDescription$ When you remove the last intervention counter from CARDNAME, the game is a draw.
+SVar:GameIsADraw:DB$ GameDrawn
+
+Name:Nessian Wilds Ravager
+ManaCost:4 G G
+Types:Creature Hydra
+PT:6/6
+K:Tribute:6
+SVar:TrigNotTribute:DB$ Fight | Optional$ True | Defined$ Self | ValidTgts$ Creature.Other | TgtPrompt$ Select another target creature | SpellDescription$ When CARDNAME enters, if tribute wasn't paid, you may have CARDNAME fight another target creature.
+SVar:TributeAILogic:Never
+
+Name:Dream Eater
+ManaCost:4 U U
+Types:Creature Nightmare Sphinx
+PT:4/3
+K:Flash
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigSurveil | TriggerDescription$ When CARDNAME enters, surveil 4. When you do, you may return target nonland permanent an opponent controls to its owner's hand.
+SVar:TrigSurveil:DB$ Surveil | Amount$ 4 | SubAbility$ TrigImmediate
+SVar:TrigImmediate:DB$ ImmediateTrigger | Execute$ TrigBounce | OptionalDecider$ You | TriggerDescription$ When you do, you may return target nonland permanent an opponent controls to its owner's hand.
+SVar:TrigBounce:DB$ ChangeZone | ValidTgts$ Permanent.nonLand+OppCtrl | TgtPrompt$ Select target nonland permanent an opponent controls | Origin$ Battlefield | Destination$ Hand
+
+Name:Varchild's Crusader
+ManaCost:3 R
+Types:Creature Human Knight
+PT:3/2
+A:AB$ Effect | Cost$ 0 | AtEOT$ Sacrifice | StaticAbilities$ KWPump | SpellDescription$ CARDNAME can't be blocked this turn except by Walls. Sacrifice CARDNAME at the beginning of the next end step.
+SVar:KWPump:Mode$ CantBlockBy | ValidAttacker$ Creature.EffectSource | ValidBlocker$ Creature.nonWall | Description$ EFFECTSOURCE can't be blocked this turn except by Walls.
+
+Name:Crimson Hellkite
+ManaCost:6 R R R
+Types:Creature Dragon
+PT:6/6
+A:AB$ DealDamage | Cost$ T X | XColor$ Red | ValidTgts$ Creature | NumDmg$ X | SpellDescription$ CARDNAME deals X damage to target creature. Spend only red mana on X.
+K:Flying
+SVar:X:Count$xPaid
+
+Name:Sigarda, Host of Herons
+ManaCost:2 G W W
+Types:Legendary Creature Angel
+PT:5/5
+K:Flying
+K:Hexproof
+S:Mode$ CantSacrifice | ValidCard$ Card.YouCtrl | ValidCause$ SpellAbility.OppCtrl | ForCost$ False | Description$ Spells and abilities your opponents control can't cause you to sacrifice permanents.
+
+Name:Diabolic Edict
+ManaCost:1 B
+Types:Instant
+A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+
+Name:Arena
+ManaCost:no cost
+Types:Land
+A:AB$ Tap | Cost$ 3 T | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBTap | AILogic$ Arena | SpellDescription$ Tap target creature you control and target creature of an opponent's choice they control. Those creatures fight each other. (Each deals damage equal to its power to the other.)
+SVar:DBTap:DB$ Tap | TargetingPlayer$ Player.Opponent | TargetingPlayerControls$ True | ValidTgts$ Creature | TgtPrompt$ Select target creature you control | SubAbility$ DBFight
+SVar:DBFight:DB$ Fight | Defined$ Targeted
+
+Name:Echoing Assault
+ManaCost:4 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.token+YouCtrl | AddKeyword$ Menace | Description$ Creature tokens you control have menace.
+T:Mode$ AttackersDeclaredOneTarget | ValidAttackers$ Creature.YouCtrl | AttackedTarget$ Player | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever you attack a player, choose target nontoken creature that's attacking that player. Create a token that's a copy of that creature, except it's 1/1. The token enters tapped and attacking that player. Sacrifice it at the beginning of the next end step.
+SVar:TrigCopy:DB$ CopyPermanent | ValidTgts$ Creature.!token+attacking TriggeredAttackedTarget | TgtPrompt$ Select target nontoken creature attacking that player | SetPower$ 1 | SetToughness$ 1 | TokenTapped$ True | TokenAttacking$ TriggeredAttackedTarget | AtEOT$ Sacrifice
+
+Name:Littjara Mirrorlake
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ U | SpellDescription$ Add {U}.
+A:AB$ CopyPermanent | Cost$ 2 G G U T Sac<1/CARDNAME> | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | WithCountersType$ P1P1 | SorcerySpeed$ True | SpellDescription$ Create a token that's a copy of target creature you control, except it enters with an additional +1/+1 counter on it. Activate only as a sorcery.
+
+Name:Domesticated Mammoth
+ManaCost:1 G
+Types:Snow Creature Mammoth
+PT:5/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigToken | Static$ True | TriggerDescription$ CARDNAME enters with a token copy of Pacifism attached to it.
+SVar:TrigToken:DB$ CopyPermanent | DefinedName$ Pacifism | AttachedTo$ Self
+
+Name:Wild Mongrel
+ManaCost:1 G
+Types:Creature Dog
+PT:2/2
+A:AB$ Pump | Cost$ Discard<1/Card> | Defined$ Self | NumAtt$ +1 | NumDef$ +1 | SubAbility$ ChangeColor | SpellDescription$ CARDNAME gets +1/+1 and becomes the color of your choice until end of turn.
+SVar:ChangeColor:DB$ ChooseColor | Defined$ You | SubAbility$ Animate
+SVar:Animate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | OverwriteColors$ True
+
+Name:Kutzil, Malamet Exemplar
+ManaCost:1 G W
+Types:Legendary Creature Cat Warrior
+PT:3/3
+S:Mode$ CantBeCast | ValidCard$ Card | Condition$ PlayerTurn | Caster$ Opponent | Description$ Your opponents can't cast spells during your turn.
+T:Mode$ DamageDoneOnce | CombatDamage$ True | ValidSource$ Creature.YouCtrl+powerGTbasePower | ValidTarget$ Player | Execute$ TrigDraw | TriggerZones$ Battlefield | TriggerDescription$ Whenever one or more creatures you control each with power greater than its base power deals combat damage to a player, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Kraul Harpooner
+ManaCost:1 G
+Types:Creature Insect Warrior
+PT:3/2
+K:Reach
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ Undergrowth — When CARDNAME enters, choose up to one target creature with flying you don't control. CARDNAME gets +X/+0 until end of turn, where X is the number of creature cards in your graveyard, then you may have CARDNAME fight that creature.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +X | SubAbility$ DBFight
+SVar:DBFight:DB$ Fight | Defined$ Self | ValidTgts$ Creature.withFlying+YouDontCtrl | TgtPrompt$ Select target creature with flying you don't control | TargetMin$ 0 | TargetMax$ 1 | Optional$ True
+SVar:X:Count$ValidGraveyard Creature.YouOwn
+
+Name:Trap Runner
+ManaCost:2 W W
+Types:Creature Human Soldier
+PT:2/3
+A:AB$ BecomesBlocked | Cost$ T | ValidTgts$ Creature.attacking+unblocked | TgtPrompt$ Select target unblocked attacking creature | ActivationPhases$ Declare Blockers->EndCombat | ActivationAfterBlockers$ True | SpellDescription$ Target unblocked attacking creature becomes blocked. Activate only during combat after blockers are declared. (This ability works on creatures that can't be blocked.)
+
+Name:Canopy Gargantuan
+ManaCost:5 G G
+Types:Creature Dragon
+PT:7/7
+K:Flying
+K:Ward:2
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ At the beginning of your upkeep, put a number of +1/+1 counters on each other creature you control equal to that creature's toughness.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Valid Creature.YouCtrl+Other | CounterType$ P1P1 | CounterNumPerDefined$ X
+SVar:X:Count$CardToughness
+
+Name:Swift Silence
+ManaCost:2 W U U
+Types:Instant
+A:SP$ Counter | Defined$ ValidStack Spell.Other | RememberCountered$ True | SubAbility$ DBDraw | SpellDescription$ Counter all other spells. Draw a card for each spell countered this way.
+SVar:DBDraw:DB$ Draw | NumCards$ X | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Remembered$Amount
+
+Name:Orgg
+ManaCost:3 R R
+Types:Creature Orgg
+PT:6/6
+K:Trample
+S:Mode$ CantAttack | ValidCard$ Card.Self | UnlessDefender$ !controlsCreature.untapped+powerGE3 | Description$ CARDNAME can't attack if defending player controls an untapped creature with power 3 or greater.
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.powerGE3 | ValidBlocker$ Creature.Self | Description$ CARDNAME can't block creatures with power 3 or greater.
+
+Name:Angelic Arbiter
+ManaCost:5 W W
+Types:Creature Angel
+PT:5/6
+K:Flying
+S:Mode$ CantAttack | ValidCard$ Creature.ControlledBy Opponent.castSpellThisTurn | Description$ Each opponent who cast a spell this turn can't attack with creatures.
+S:Mode$ CantBeCast | ValidCard$ Card | Caster$ Opponent.attackedWithCreaturesThisTurn | Description$ Each opponent who attacked with a creature this turn can't cast spells.
+
+Name:Grothama, All-Devouring
+ManaCost:3 G G
+Types:Legendary Creature Wurm
+PT:10/8
+S:Mode$ Continuous | Affected$ Creature.Other | AddTrigger$ GrothamaAttack | AddSVar$ HasAttackEffect | Description$ Other creatures have "Whenever this creature attacks, you may have it fight CARDNAME."
+SVar:GrothamaAttack:Mode$ Attacks | ValidCard$ Card.Self | Execute$ GrothamaFight | OptionalDecider$ You | TriggerDescription$ Whenever this creature attacks, ABILITY.
+SVar:GrothamaFight:DB$ Fight | Defined$ TriggeredAttackerLKICopy & OriginalHost | AILogic$ Grothama | SpellDescription$ You may have it fight ORIGINALHOST.
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigRepeat | TriggerDescription$ When NICKNAME leaves the battlefield, each player draws cards equal to the amount of damage dealt to NICKNAME this turn by sources they controlled.
+SVar:TrigRepeat:DB$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ TrigDraw
+SVar:TrigDraw:DB$ Draw | Defined$ Remembered | NumCards$ X
+SVar:X:TriggeredCard$TotalDamageThisTurn Card.RememberedPlayerCtrl
+SVar:HasAttackEffect:TRUE
+
+Name:Starfish Token
+ManaCost:no cost
+Colors:blue
+Types:Creature Starfish
+PT:0/1
+
+Name:Raft Security Officer
+ManaCost:1 W
+Types:Creature Human Soldier
+PT:1/3
+A:AB$ Tap | Cost$ 2 T | ValidTgts$ Creature | ReduceCost$ X | SpellDescription$ Tap target creature. This ability costs {1} less to activate if it targets a creature with power 3 or less.
+SVar:X:AllTargeted$Valid Creature.powerLE3
+
+Name:Cemetery Prowler
+ManaCost:1 G G
+Types:Creature Wolf
+PT:3/4
+K:Vigilance
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigExile | TriggerDescription$ When CARDNAME enters or attacks, exile a card from a graveyard.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigExile | Secondary$ True | TriggerDescription$ Whenever CARDNAME enters or attacks, exile a card from a graveyard.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card | ChangeNum$ 1 | SelectPrompt$ Select a card in a graveyard | Mandatory$ True | Hidden$ True | AILogic$ ExilePreference:MostProminentNonLandNonExiledOwnType
+S:Mode$ ReduceCost | ValidCard$ Card | Type$ Spell | Amount$ AffectedX | Activator$ You | Description$ Spells you cast cost {1} less to cast for each card type they share with cards exiled with CARDNAME.
+SVar:AffectedX:Count$TypesSharedWith ValidExile Card.ExiledWithSource
+
+Name:Spiny Starfish
+ManaCost:2 U
+Types:Creature Starfish
+PT:0/1
+A:AB$ Regenerate | Cost$ U | SpellDescription$ Regenerate CARDNAME.
+T:Mode$ Phase | Phase$ End of Turn | Execute$ TrigToken | CheckSVar$ X | TriggerDescription$ At the beginning of each end step, if CARDNAME regenerated this turn, create a 0/1 blue Starfish creature token for each time it regenerated this turn.
+SVar:TrigToken:DB$ Token | TokenAmount$ X | TokenScript$ u_0_1_starfish | TokenOwner$ You
+SVar:X:Count$RegeneratedThisTurn
+
+Name:Slaughter the Strong
+ManaCost:1 W W
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | WithTotalPower$ 4 | Reveal$ True | SubAbility$ SacAllOthers | AILogic$ NegativePowerFirst | SpellDescription$ Each player chooses any number of creatures they control with total power 4 or less, then sacrifices all other creatures they control.
+SVar:SacAllOthers:DB$ SacrificeAll | ValidCards$ Creature.!ChosenCard
+
+Name:Glyph of Delusion
+ManaCost:U
+Types:Instant
+A:SP$ TargetOnly | ValidTgts$ Wall.blockedThisTurn | TgtPrompt$ Select target Wall that blocked this turn | SubAbility$ DBPutCounter | StackDescription$ SpellDescription | SpellDescription$ Put X glyph counters on target creature that target Wall blocked this turn, where X is the power of that blocked creature. The creature gains "This creature doesn't untap during your untap step if it has a glyph counter on it" and "At the beginning of your upkeep, remove a glyph counter from this creature."
+SVar:DBPutCounter:DB$ PutCounter | CounterType$ GLYPH | CounterNum$ X | ValidTgts$ Creature.blockedByValidThisTurn ParentTarget | TgtPrompt$ Select target creature blocked by target Wall this turn to put counters on | SubAbility$ Delude | IsCurse$ True
+SVar:X:Targeted$CardPower
+SVar:Delude:DB$ Animate | Defined$ ParentTarget | Replacements$ Delusional | Triggers$ TrigGlyphUpkeep | Duration$ Permanent | StackDescription$ None
+SVar:Delusional:Event$ Untap | ValidCard$ Card.Self+counters_GE1_GLYPH | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ CARDNAME doesn't untap during your untap step if it has a glyph counter on it.
+SVar:TrigGlyphUpkeep:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ LoseGlyph | TriggerDescription$ At the beginning of your upkeep, remove a glyph counter from CARDNAME.
+SVar:LoseGlyph:DB$ RemoveCounter | CounterType$ GLYPH | CounterNum$ 1

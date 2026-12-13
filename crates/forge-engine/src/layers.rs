@@ -533,7 +533,7 @@ impl CardRules {
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
-        (self.plot, self.madness, self.suspend) = (None, None, None);
+        (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
         self.enchant = None;
@@ -786,7 +786,7 @@ impl Card {
 
 impl Game {
     /// Works out again what every card is.
-    pub(crate) fn refresh(&mut self) {
+    pub fn refresh(&mut self) {
         self.end_stale();
         // again if something changed sides, which can end other changes
         for _ in 0..10 {
@@ -1441,16 +1441,25 @@ impl Game {
         rules: &Arc<CardRules>,
         chosen: Option<&crate::state::Chosen>,
     ) -> Arc<CardRules> {
-        // only worth trying if something could make it another kind of card, and if something asks for that
+        let gives = |s: &Arc<Static>| match &**s {
+            Static::Continuous { modifiers: m, .. } => {
+                m.abilities.as_ref().is_some_and(|a| gives_replacements(&a.gain))
+            }
+            _ => false,
+        };
+        // only worth trying if something could make it another kind of card or give it what decides how it
+        // enters, and if something asks for that
         let changes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
                 m.types.is_some()
                     || m.colors.is_some()
                     || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+                    || gives(s)
             }
             _ => false,
         };
-        let about_entering = |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering());
+        let about_entering =
+            |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering()) || c.rules.statics.iter().any(gives);
         let counts = |(i, c): &(usize, &Card)| {
             *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
@@ -1490,6 +1499,10 @@ impl What {
             Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny | Self::Goad(_) => Layer::Rules,
         }
     }
+}
+
+fn gives_replacements(gain: &Gained) -> bool {
+    !gain.replacements.is_empty() || gain.named.iter().any(|n| gives_replacements(&n.gain))
 }
 
 fn gives_statics(gain: &Gained) -> bool {

@@ -4,8 +4,8 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::{Phase, Zone};
-use forge_engine::state::CardId;
+use forge_engine::rules::{Face, Phase, Zone};
+use forge_engine::state::{Attack, CardId, Combat, PlayerId, Target};
 use forge_engine::{Choice, Outcome};
 
 const LANDS: &[&str] =
@@ -949,4 +949,210 @@ fn a_land_is_not_played_for_another_cost() {
     let [forest, bears] = p.hand(ME, &["Forest", "Grizzly Bears"])[..] else { panic!() };
     p.run(0);
     assert_eq!((allowed(&mut p, forest).len(), allowed(&mut p, bears).len()), (1, 2));
+}
+
+/// Java: `Combat.isPlayerAttacked`, which is over once every attacker is gone.
+#[test]
+fn nobody_defends_once_the_attackers_are_dead() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Hill Giant"]);
+    let yare = p.hand(ME, &["Yare"])[0];
+    p.run(0);
+    let attack = Attack {
+        attacker: p.game.obj(bears),
+        defender: Target::Player(YOU),
+        band: 0,
+        blocked: false,
+        blockers: Vec::new(),
+    };
+    p.game.combat = Some(Combat { attacks: vec![attack], ..Combat::default() });
+    assert_eq!(allowed(&mut p, yare).len(), 1);
+    p.game.battlefield.retain(|id| *id != bears);
+    p.game.card_mut(bears).zone = Zone::Graveyard;
+    assert_eq!(allowed(&mut p, yare), []);
+}
+
+/// The second creature has to be controlled by the same player as the first. Java: `SpellAbility.setupTargets`.
+#[test]
+fn a_target_that_depends_on_another_has_to_exist_too() {
+    for (theirs, able) in [(1, 0), (2, 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        p.field(YOU, &vec!["Hill Giant"; theirs]);
+        let mutiny = p.hand(ME, &["Mutiny"])[0];
+        p.run(0);
+        assert_eq!(allowed(&mut p, mutiny).len(), able);
+    }
+}
+
+/// Java: `Overload` in `CardFactoryUtil.addSpellAbility` takes everything in the zone that the target is in.
+#[test]
+fn an_overloaded_spell_about_graveyards_looks_there() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain", "Mountain"]);
+    let shocks = p.put(ME, Zone::Graveyard, &["Shock", "Shock"]);
+    p.hand(ME, &["Mizzix's Mastery"]);
+    p.moves(ME, &["cast Mizzix's Mastery with Overload"]);
+    p.run(1);
+    assert!(shocks.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+}
+
+/// Java: `Card.getAllPossibleAbilities` asks the front, which loses its abilities like the rest.
+#[test]
+fn what_lost_its_abilities_cannot_be_turned_up_for_its_morph_cost() {
+    let mut p = with_lands();
+    let cleric = p.field(ME, &["Fallen Cleric"])[0];
+    p.run(0);
+    p.game.show_face(cleric, Face::FaceDown);
+    p.game.refresh();
+    assert_eq!(allowed(&mut p, cleric).len(), 1);
+    p.field(ME, &["Dress Down"]);
+    p.game.refresh();
+    assert_eq!(allowed(&mut p, cleric), []);
+}
+
+/// The fight in which these attack the other player, and the first of the blockers has to block the first of them.
+fn fight(p: &mut Position, attackers: &[CardId], whom: PlayerId, blockers: &[CardId]) {
+    let attack = |(band, id): (usize, &CardId)| Attack {
+        attacker: p.game.obj(*id),
+        defender: Target::Player(whom),
+        band,
+        blocked: false,
+        blockers: Vec::new(),
+    };
+    let attacks: Vec<_> = attackers.iter().enumerate().map(attack).collect();
+    let first = attacks[0].attacker;
+    p.game.card_mut(blockers[0]).marks.must_block.push((first, false));
+    p.game.combat = Some(Combat { attacks, ..Combat::default() });
+}
+
+/// `CombatUtil.validateBlocks` says the same about this position.
+#[test]
+fn nothing_has_to_join_two_others_that_block_already() {
+    let mut p = with_lands();
+    let lancer = p.field(ME, &["Rohirrim Lancer"])[0];
+    let own = p.field(YOU, &["Liberated Dwarf", "Ornithopter", "Elite Vanguard"]);
+    p.run(0);
+    fight(&mut p, &[lancer], YOU, &own);
+    let refused = |ids: &[CardId]| {
+        let blocks: Vec<_> = ids.iter().map(|id| (*id, lancer)).collect();
+        p.game.refuses_blocks(YOU, &blocks).is_some()
+    };
+    assert!(refused(&[]));
+    assert!(refused(&own[..1]));
+    assert!(!refused(&own[..2]));
+    assert!(!refused(&own[1..]));
+}
+
+/// Java refuses whatever is declared here, and a person could not go on.
+#[test]
+fn who_cannot_meet_a_requirement_may_go_on() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let own = p.field(YOU, &["Orcish Conscripts"]);
+    p.run(0);
+    fight(&mut p, &[bears], YOU, &own);
+    assert!(p.game.refuses_blocks(YOU, &[]).is_some());
+    assert!(p.game.changes_blocks(YOU, &[]).is_none());
+    // but it still cannot block alone
+    assert!(p.game.changes_blocks(YOU, &[(own[0], bears)]).is_some());
+}
+
+/// Java: `AttackConstraints` compares with the best attack, and something else that attacks is no worse than both.
+#[test]
+fn what_cannot_attack_alone_is_not_made_to_join_by_goading() {
+    let mut p = with_lands();
+    let brawler = p.field(ME, &["Sightless Brawler"])[0];
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let impetus = p.field(YOU, &["Martial Impetus"])[0];
+    p.run(0);
+    p.game.card_mut(impetus).attached_to = Some(brawler);
+    p.game.refresh();
+    let you = Target::Player(YOU);
+    let refused = |attacks: &[(CardId, Target)]| p.game.allowed_attack(ME, attacks).1.is_some();
+    assert!(refused(&[(brawler, you)]));
+    assert_eq!(refused(&[]), refused(&[(bears, you)]));
+    assert!(!refused(&[(brawler, you), (bears, you)]));
+}
+
+#[test]
+fn the_defending_player_needs_only_one_of_several_kinds() {
+    for (theirs, able) in [(&["Grizzly Bears"][..], 0), (&["Grizzly Bears", "Glorious Anthem"][..], 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Godhunter Octopus"]);
+        p.field(YOU, theirs);
+        p.run(0);
+        assert_eq!(p.game.may_attack(ME).len(), able);
+    }
+    let mut p = with_lands();
+    p.field(ME, &["Godhunter Octopus"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    let impetus = p.field(ME, &["Martial Impetus"])[0];
+    p.run(0);
+    p.game.card_mut(impetus).attached_to = Some(bears);
+    p.game.refresh();
+    assert_eq!(p.game.may_attack(ME).len(), 1);
+}
+
+/// Java asks what an Equipment is attached to for whom it attacks, and finds nobody.
+#[test]
+fn an_equipment_that_attacks_can_be_blocked_by_anybody() {
+    for (name, able) in [("Komainu Battle Armor", true), ("Grizzly Bears", false)] {
+        let mut p = with_lands();
+        let attacker = p.field(ME, &[name])[0];
+        let own = p.field(YOU, &["Hill Giant"]);
+        p.run(0);
+        // it attacks somebody else
+        fight(&mut p, &[attacker], ME, &own);
+        let combat = p.game.combat.clone().unwrap();
+        assert_eq!(p.game.defends(YOU, &combat, &combat.attacks[0]), able);
+    }
+}
+
+/// Game 88292: Java accepts this of a person too, as the only one that could help is busy.
+#[test]
+fn what_has_to_block_with_another_may_block_elsewhere_if_the_other_does() {
+    let mut p = with_lands();
+    let attackers = p.field(ME, &["Rohirrim Lancer", "Grizzly Bears", "Hill Giant"]);
+    let own = p.field(YOU, &["Liberated Dwarf", "Elite Vanguard"]);
+    p.run(0);
+    fight(&mut p, &attackers, YOU, &own);
+    let (lancer, bears, giant) = (attackers[0], attackers[1], attackers[2]);
+    assert!(p.game.refuses_blocks(YOU, &[(own[0], bears), (own[1], giant)]).is_none());
+    assert!(p.game.refuses_blocks(YOU, &[(own[0], bears)]).is_none());
+    assert!(p.game.refuses_blocks(YOU, &[]).is_some());
+    assert!(p.game.refuses_blocks(YOU, &[(own[0], lancer), (own[1], lancer)]).is_none());
+    // nothing that was declared is lost if adding to it is enough
+    assert!(matches!(p.game.changes_blocks(YOU, &[(own[0], lancer)]), Some((_, true))));
+    let kept = p.game.nearest_allowed_blocks(YOU, &[(own[0], lancer)]);
+    assert_eq!(kept, [(own[0], lancer), (own[1], lancer)]);
+}
+
+#[test]
+fn nothing_has_to_block_what_has_left() {
+    let mut p = with_lands();
+    let attackers = p.field(ME, &["Grizzly Bears", "Hill Giant"]);
+    let own = p.field(YOU, &["Elite Vanguard"]);
+    p.run(0);
+    fight(&mut p, &attackers, YOU, &own);
+    assert!(p.game.refuses_blocks(YOU, &[]).is_some());
+    // it is another object now, such as after it was exiled and came back
+    p.game.card_mut(attackers[0]).stay += 1;
+    assert!(p.game.refuses_blocks(YOU, &[]).is_none());
+}
+
+/// Game 88167. Nobody is asked again here, and Java then only takes back the blocks of creatures without the company
+/// they need: the end of `PhaseHandler.declareBlockersTurnBasedAction`. The others are not changed for that.
+#[test]
+fn a_block_without_company_is_taken_back_and_nothing_is_added() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let own = p.field(YOU, &["Orcish Conscripts", "Grizzly Bears", "Hill Giant"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["Orcish Conscripts blocks Craw Wurm", "Grizzly Bears blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+    let there: Vec<_> = own.iter().map(|id| p.zone(*id) == Zone::Battlefield).collect();
+    assert_eq!(there, [true, false, true], "{}", p.log());
 }

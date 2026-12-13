@@ -22,7 +22,7 @@ classes=${FORGE_CLASSES:-target/lockstep/classes}
 if [ -e "$classes/compiled" ] && [ -n "${FORGE_JAR:-}" ]; then
     mkdir -p target/recorder-check
     "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -nowarn -proc:none -d target/recorder-check -cp "$classes:$FORGE_JAR" \
-        tools/lockstep/Record.java tools/lockstep/RandomPlayer.java tools/lockstep/RecordTest.java
+        tools/lockstep/*.java
     echo "the recorder compiles"
     here=$PWD res=${FORGE_RES:-../forge/forge-gui/res}
     mkdir -p target/recorder-check/home

@@ -40,6 +40,8 @@ pub enum Question {
     PayAttack(CardId),
     /// What to tap to enlist it for this attacker.
     Enlist(CardId),
+    /// Which of its targets a spell or ability loses to something else.
+    OldTarget,
     /// What to target instead of `old`, after this many other new targets. Nothing at first keeps
     /// them all as they are.
     NewTarget {
@@ -262,8 +264,12 @@ pub enum Then {
     Change,
     /// Ask again, as Java asks a person (`InputAttack.onOk`, `InputBlock.onOk`).
     AskAgain,
-    /// Nobody has to block this attacker after all. The rules never allow it; it exists to follow recordings of
-    /// Forge's AI, whose blocks `PhaseHandler.declareBlockersFor` takes without looking at them.
+    /// These blocks stay although the rules do not allow them, except that those of creatures without the company they
+    /// need are still taken back. It only exists to follow recordings of Forge's AI, whose blocks
+    /// `PhaseHandler.declareBlockersFor` takes without looking at them.
+    Keep,
+    /// Nobody has to block this attacker after all, for older recordings that do not say whether Java would have
+    /// refused the blocks.
     LeaveUnblocked,
 }
 
