@@ -315,6 +315,9 @@ impl Follower {
             self.suspect = Some(format!("{AI_ODDITY}it divided less among its targets than there is"));
         }
         if differences.is_empty() {
+            differences.extend(self.never_asked(start));
+        }
+        if differences.is_empty() {
             self.states += 1;
             self.at = end;
             self.until =
@@ -340,6 +343,23 @@ impl Follower {
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Something that happened or was decided in Java before this state and that nobody here wanted to know,
+    /// although the states are equal.
+    ///
+    /// Java also writes down choices that were none, for example of one counter out of one, and not how many
+    /// there were to choose from. So only those kinds are here that are never about that.
+    fn never_asked(&self, start: usize) -> Option<String> {
+        let left = self.records[self.at.min(start)..start].iter().find(|r| {
+            let kind = match r.kind() {
+                // whether a cost can be paid at all is written down as well
+                "confirm" => !r.get(2).starts_with("unless"),
+                kind => ["act", "pass", "stack", "die", "coin", "shuffle", "scry", "sacrifice"].contains(&kind),
+            };
+            kind && !r.used
+        })?;
+        Some(format!("only in Java: {}", left.fields.join(" ")))
     }
 
     /// Counters on cards that are not on the battlefield, such as the time counters of suspended ones.
