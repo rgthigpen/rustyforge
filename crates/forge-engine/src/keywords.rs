@@ -138,6 +138,15 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              | TokenAttacking$ RememberedPlayer & Valid Planeswalker.ControlledBy Remembered \
              | ForEach$ OppNonDefendingPlayer | AtEOT$ ExileCombat | CleanupForEach$ True",
         ),
+        // a comma would begin another filter
+        K::PartnerWith => trigger(
+            ENTERS,
+            &format!(
+                "DB$ ChangeZone | ValidTgts$ Player | Origin$ Library | Destination$ Hand \
+                 | ChangeType$ Card.named{} | Hidden$ True | Chooser$ Targeted | Optional$ True",
+                n.replace(',', ";")
+            ),
+        ),
         K::Persist => returns("M1M1"),
         K::Poisonous => trigger(HITS_PLAYER, &format!("DB$ Poison | Defined$ TriggeredTarget | Num$ {n}")),
         K::Provoke => format!(

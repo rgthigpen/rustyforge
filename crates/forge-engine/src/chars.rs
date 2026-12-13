@@ -134,6 +134,7 @@ impl Game {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
             }
             Prop::EnteredThisTurn => card.entered_this_turn,
+            Prop::Commander => card.commander,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
@@ -384,6 +385,7 @@ impl Game {
                 let count = self.moves.iter().filter(|m| m.to == Zone::Graveyard && permanent(&m.after)).count();
                 i32::try_from(count).unwrap_or(i32::MAX)
             }
+            PlayerTrait::CommanderCasts => player.commanders.iter().map(|id| self.commander_casts(*id)).sum(),
             PlayerTrait::TopManaValue => player.library.first().map_or(0, |id| mana_value(&self.snap(*id))),
         }
     }
@@ -473,6 +475,7 @@ impl Game {
             Trait::ManaValue => mana_value(c),
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
+            Trait::CommanderCasts => self.commander_casts(c.obj.id),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
             Trait::X => c.x_paid,
             Trait::Symbols(colors) => c

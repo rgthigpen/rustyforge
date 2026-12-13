@@ -6,6 +6,7 @@ mod attach;
 mod cast;
 mod chars;
 mod combat;
+pub mod commander;
 mod continuous;
 pub mod decide;
 pub mod effects;

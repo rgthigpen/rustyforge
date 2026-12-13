@@ -78,6 +78,11 @@ pub struct Card {
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
     pub timestamp: u64,
+    /// Whether it is its owner's commander, and how often it was cast from the command zone.
+    pub commander: bool,
+    pub commander_casts: i32,
+    /// It has changed zones since its owner was last asked about the command zone.
+    pub just_moved: bool,
     /// Since when it is a world permanent.
     pub world_since: Option<u64>,
     pub x_paid: i32,
@@ -150,6 +155,7 @@ pub struct Snap {
     pub attacking: bool,
     pub blocking: bool,
     pub entered_this_turn: bool,
+    pub commander: bool,
     pub x_paid: i32,
     pub kicked: bool,
     pub remembered: Vec<Target>,
@@ -179,6 +185,10 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
+    pub command: Vec<CardId>,
+    pub commanders: Vec<CardId>,
+    /// Combat damage from each commander.
+    pub commander_damage: Vec<(CardId, i32)>,
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
@@ -409,6 +419,9 @@ impl Game {
             attached_to: None,
             entered_turn: 0,
             timestamp: 0,
+            commander: false,
+            commander_casts: 0,
+            just_moved: false,
             world_since: None,
             x_paid: 0,
             kicked: false,
@@ -531,6 +544,7 @@ impl Game {
             attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            commander: c.commander,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,
@@ -560,6 +574,7 @@ impl Game {
             Zone::Hand => &mut self.player_mut(owner).hand,
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
+            Zone::Command => &mut self.player_mut(owner).command,
             Zone::Battlefield => &mut self.battlefield,
             Zone::Stack | Zone::Nowhere => return None,
         })
@@ -572,6 +587,7 @@ impl Game {
             Zone::Hand => from(|p| &p.hand),
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
+            Zone::Command => from(|p| &p.command),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
@@ -615,7 +631,8 @@ impl Game {
     /// Checks that the state makes sense. Tests run this constantly.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = vec![0u32; self.cards.len()];
-        let zones = [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Battlefield, Zone::Stack];
+        let zones =
+            [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Battlefield, Zone::Stack];
         for zone in zones {
             for id in self.cards_in(zone) {
                 seen[id.0 as usize] += 1;

@@ -496,6 +496,7 @@ impl<'a> Lower<'a> {
             "CardsInGraveyard" => of(PlayerTrait::CardsIn(Zone::Graveyard)),
             "CardsInPlay" => of(PlayerTrait::CardsIn(Zone::Battlefield)),
             "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
+            "TotalCommanderCastFromCommandZone" => of(PlayerTrait::CommanderCasts),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
@@ -565,6 +566,12 @@ impl<'a> Lower<'a> {
                 .and_then(|f| count(Count::Of(Group::Left(Zone::Battlefield, f), Measure::Count))),
             "YouDrewThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Drawn))
+            }
+            "TotalCommanderCastFromCommandZone" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::CommanderCasts))
+            }
+            "CommanderCastFromCommandZone" if rest.is_empty() => {
+                count(Count::Of(Group::Defined(Defined::Source), Measure::Each(Fold::Sum, Trait::CommanderCasts)))
             }
             "TopOfLibraryCMC" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::TopManaValue))
@@ -759,6 +766,7 @@ impl<'a> Lower<'a> {
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
+            "IsCommander" => return yes(Prop::Commander),
             "HasCounters" => return yes(Prop::HasCounters),
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
@@ -1642,6 +1650,8 @@ impl<'a> Lower<'a> {
             (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
             }
+            // only matters when a deck is put together
+            (Keyword::Partner | Keyword::ChooseABackground | Keyword::DoctorsCompanion, _) => {}
             (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
             (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
             (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
@@ -1691,6 +1701,8 @@ impl<'a> Lower<'a> {
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
+            // only matters when a deck is put together
+            "CARDNAME can be your commander." => {}
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
             name if prevention(name).is_some() => {
                 rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));
@@ -1801,6 +1813,7 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
                 "CardManaCost" => Trait::ManaValue,
                 "CardNumColors" => Trait::Colors,
                 "CardCounters.ALL" => Trait::AllCounters,
+                "CommanderCastFromCommandZone" => Trait::CommanderCasts,
                 _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
                     Ok(kind) => Trait::Counters(kind),
                     Err(missing) => return Some(Err(missing)),
@@ -1932,6 +1945,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Graveyard" => Zone::Graveyard,
         "Exile" => Zone::Exile,
         "Stack" => Zone::Stack,
+        "Command" => Zone::Command,
         _ => return Err(format!("zone {name}")),
     })
 }

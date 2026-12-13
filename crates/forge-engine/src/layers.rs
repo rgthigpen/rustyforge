@@ -1171,6 +1171,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
             | Prop::Kicked
             | Prop::HasSourceAttached
             | Prop::EnteredThisTurn
+            | Prop::Commander
             | Prop::Color(_)
             | Prop::Colorless
             | Prop::Multicolor

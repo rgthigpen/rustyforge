@@ -145,6 +145,7 @@ impl Game {
         card.zone = to;
         card.timestamp = time;
         card.world_since = None;
+        card.just_moved = card.commander;
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
         card.changes.clear();
         card.altered = false;
@@ -175,6 +176,8 @@ impl Game {
         if let Some(list) = self.zone_list(owner, to) {
             match usize::try_from(how.position) {
                 Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
+                // commanders come before everything else there
+                _ if to == Zone::Command => list.insert(0, id),
                 _ => list.push(id),
             }
         }
@@ -450,6 +453,9 @@ impl Game {
                         continue;
                     }
                     self.player_mut(*p).life -= n;
+                    if combat {
+                        self.commander_damage(source, *p, *n);
+                    }
                     None
                 }
                 Target::Card(o) => {

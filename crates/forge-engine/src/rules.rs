@@ -98,6 +98,8 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
+    /// Where commanders wait.
+    Command,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -205,6 +207,7 @@ pub enum Prop {
     Enchanted,
     Equipped,
     EnteredThisTurn,
+    Commander,
     Power(Cmp, Amount),
     Toughness(Cmp, Amount),
     ManaValue(Cmp, Amount),
@@ -343,6 +346,8 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    /// How often commanders were cast from the command zone.
+    CommanderCasts,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -414,6 +419,8 @@ pub enum Trait {
     X,
     /// Symbols of any of these colors in its mana cost.
     Symbols(Colors),
+    /// How often it was cast from the command zone as a commander.
+    CommanderCasts,
 }
 
 #[derive(Clone, Debug, PartialEq)]

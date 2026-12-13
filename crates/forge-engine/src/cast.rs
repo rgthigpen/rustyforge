@@ -37,14 +37,17 @@ impl Game {
                 out.push(Choice::Cast(id));
             }
         }
+        let commanders = player.command.iter().copied().filter(|id| self.card(*id).commander);
+        out.extend(commanders.filter(|id| self.can_cast(p, *id)).map(Choice::Cast));
         let own = |zone: Zone| -> &[CardId] {
             match zone {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
+                Zone::Command => &player.command,
                 _ => &player.graveyard,
             }
         };
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
             for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
                     let mana = matches!(a.effect.op, Op::Mana(_));
@@ -111,6 +114,7 @@ impl Game {
     fn spell_cost(&self, id: CardId, kicked: bool) -> Cost {
         let rules = &self.card(id).rules;
         let mut cost = rules.extra_cost.clone();
+        cost.mana.generic += self.commander_tax(id);
         let kicker = rules.kicker.as_ref().filter(|_| kicked);
         for mana in rules.mana_cost.iter().chain(kicker.map(|k| &k.mana)) {
             cost.mana.generic += mana.generic;
@@ -138,6 +142,7 @@ impl Game {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
         let cost = self.spell_cost(id, ctx.kicked);
+        let from = self.card(id).zone;
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         self.move_cards(&[id], Zone::Stack);
         let card = self.card_mut(id);
@@ -158,6 +163,9 @@ impl Game {
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        if from == Zone::Command {
+            self.card_mut(id).commander_casts += 1;
+        }
         self.cast_event(id, p);
         self.targets_event();
         Ok(true)

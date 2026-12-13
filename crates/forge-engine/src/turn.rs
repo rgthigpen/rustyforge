@@ -301,7 +301,7 @@ impl Game {
         let mut changed = false;
         for p in self.alive() {
             let player = self.player(p);
-            if player.life <= 0 || player.drew_from_empty {
+            if player.life <= 0 || player.drew_from_empty || self.has_lost_to_commander(p) {
                 self.say(|g| format!("{} loses the game", g.player(p).name));
                 self.player_mut(p).lost = true;
                 changed = true;
@@ -363,6 +363,9 @@ impl Game {
                 self.add_counters(id, &CounterKind::M1M1, -n);
                 changed = true;
             }
+        }
+        if !changed {
+            changed = self.return_commanders(io)?;
         }
         Ok(changed)
     }
