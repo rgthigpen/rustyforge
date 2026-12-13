@@ -138,7 +138,8 @@ impl Game {
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
         let mut out = Vec::new();
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
-        let active = |id: CardId| self.card(id).rules.triggers.iter().any(|t| wanted(t));
+        let active =
+            |id: CardId| self.card(id).rules.triggers.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {

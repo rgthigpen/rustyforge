@@ -8,7 +8,7 @@ use crate::decide::Question;
 use crate::effects::Io;
 use crate::lasting::When;
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::{CounterKind, Event, Filter, Kw, Phase, Zone};
+use crate::rules::{Alternative, CounterKind, Event, Filter, Kw, Phase, Prop, Zone};
 use crate::state::{CardId, Cause, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
@@ -51,7 +51,40 @@ impl Happened {
     }
 }
 
+impl Happened {
+    /// The card that `ValidCard` and the like are about.
+    fn card(&self) -> Option<CardId> {
+        match self {
+            Self::Moved { card, .. }
+            | Self::Attacks { card, .. }
+            | Self::Cast { card, .. }
+            | Self::Drawn { card, .. }
+            | Self::Sacrificed { card, .. }
+            | Self::Tapped { card }
+            | Self::Discarded { card, .. } => Some(card.obj.id),
+            Self::Damage { source, .. } => Some(source.obj.id),
+            _ => None,
+        }
+    }
+}
+
 impl Event {
+    /// False if it only triggers on something happening to its own card, and this is about another.
+    pub(crate) fn could_be_for(&self, id: CardId, h: &Happened) -> bool {
+        let filter = match self {
+            Self::ZoneChange { card, .. } | Self::Attacks { card, .. } | Self::Tapped { card } => Some(card),
+            Self::SpellCast { card, .. }
+            | Self::Drawn { card, .. }
+            | Self::Sacrificed { card, .. }
+            | Self::Discarded { card, .. }
+            | Self::Damage { source: card, .. } => card.as_ref(),
+            _ => None,
+        };
+        let itself = |a: &Alternative| !a.negated && a.props.contains(&(false, Prop::SelfCard));
+        let (Some(filter), Some(card)) = (filter, h.card()) else { return true };
+        card == id || !filter.0.iter().all(itself)
+    }
+
     /// Whether this kind of event could trigger it. Only there to rule out most of them quickly.
     pub(crate) fn is_about(&self, h: &Happened) -> bool {
         matches!(

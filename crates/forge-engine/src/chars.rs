@@ -92,8 +92,8 @@ impl Game {
 
         // layer 7c: counters and everything that adds
         for &id in &ids {
-            let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1) - snap.counters(&CounterKind::M1M1);
+            let card = self.card(id);
+            let n = card.counters(&CounterKind::P1P1) - card.counters(&CounterKind::M1M1);
             let now = &mut self.card_mut(id).now;
             now.power += n;
             now.toughness += n;

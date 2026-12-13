@@ -384,6 +384,12 @@ impl Law {
 }
 
 impl Game {
+    /// Whether any card has a rule of this kind. Most games have few, so this is asked before anything
+    /// that takes longer.
+    fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
+        self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
+    }
+
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
     /// count wherever it is.
     fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
@@ -531,6 +537,9 @@ impl Game {
 
     /// `stays` is for something that is attached already.
     pub(crate) fn cant_attach(&self, id: CardId, to: CardId, stays: bool) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantAttach { .. })) {
+            return false;
+        }
         let (card, host) = (self.snap(id), self.snap(to));
         self.any_law(None, |rule, ctx| {
             let Rule::CantAttach { card: c, to: t, except, only_stays } = rule else { return false };
@@ -540,11 +549,17 @@ impl Game {
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantSacrifice(_))) {
+            return false;
+        }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::CantSacrifice(c) if self.fits(c, &card, ctx)))
     }
 
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantPutCounter { .. })) {
+            return false;
+        }
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantPutCounter { card: c, kind: k } => {
                 k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
@@ -554,6 +569,9 @@ impl Game {
     }
 
     pub(crate) fn untaps_with(&self, id: CardId, p: PlayerId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::UntapsWithOthers { .. })) {
+            return false;
+        }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
             Rule::UntapsWithOthers { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
@@ -575,6 +593,9 @@ impl Game {
         event: &Happened,
         before: &[Arc<Snap>],
     ) -> Option<usize> {
+        if !self.knows(|r| matches!(r, Rule::TriggersAgain(_) | Rule::NoTriggers(_))) {
+            return Some(0);
+        }
         let concerns = |about: &AboutTriggers, ctx: &Ctx| {
             let mode = trigger.event.mode();
             let cause = |c: &Arc<Snap>| self.fits(&about.cause, c, ctx);
@@ -625,6 +646,9 @@ impl Game {
     // --- spells and abilities ---
 
     pub(crate) fn cant_cast(&self, p: PlayerId, id: CardId, sorcery_time: bool) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantBeCast { .. })) {
+            return false;
+        }
         // Java has already put it on the stack when it asks
         let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(&self.snap(id)) };
         self.any_law(Some(id), |rule, ctx| match rule {
@@ -641,6 +665,9 @@ impl Game {
 
     /// Whether a spell can be cast as though it had flash.
     pub(crate) fn with_flash(&self, p: PlayerId, id: CardId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CastWithFlash { .. })) {
+            return false;
+        }
         let card = self.snap(id);
         self.any_law(Some(id), |rule, ctx| match rule {
             Rule::CastWithFlash { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
@@ -649,6 +676,9 @@ impl Game {
     }
 
     pub(crate) fn cant_play_land(&self, p: PlayerId, id: CardId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantPlayLand { .. })) {
+            return false;
+        }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantPlayLand { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
@@ -657,6 +687,9 @@ impl Game {
     }
 
     pub(crate) fn cant_activate(&self, p: PlayerId, id: CardId, mana: bool) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantActivate { .. })) {
+            return false;
+        }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantActivate { card: c, who, zones, kind } => {
@@ -670,6 +703,9 @@ impl Game {
     }
 
     pub(crate) fn cant_target(&self, t: Target, card: Option<&Snap>, by: &Ctx) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantTarget { .. })) {
+            return false;
+        }
         self.any_law(None, |rule, ctx| {
             let Rule::CantTarget { what, source, who, zones, kind } = rule else { return false };
             let affected = match (t, card) {
@@ -690,14 +726,23 @@ impl Game {
     // --- players and damage ---
 
     pub(crate) fn cant_gain_life(&self, p: PlayerId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantGainLife(_))) {
+            return false;
+        }
         self.any_law(None, |r, ctx| matches!(r, Rule::CantGainLife(f) if self.fits_player(f, p, ctx)))
     }
 
     pub(crate) fn cant_lose_life(&self, p: PlayerId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantLoseLife(_))) {
+            return false;
+        }
         self.any_law(None, |r, ctx| matches!(r, Rule::CantLoseLife(f) if self.fits_player(f, p, ctx)))
     }
 
     pub(crate) fn cant_pay_life(&self, p: PlayerId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantPayLife(_))) {
+            return false;
+        }
         self.any_law(None, |r, ctx| matches!(r, Rule::CantPayLife(f) if self.fits_player(f, p, ctx)))
     }
 
@@ -706,6 +751,9 @@ impl Game {
     }
 
     pub(crate) fn cant_prevent_damage(&self, from: &Snap, to: Target, combat: bool) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CantPreventDamage { .. })) {
+            return false;
+        }
         self.any_law(Some(from.obj.id), |rule, ctx| {
             let Rule::CantPreventDamage { source, to: whom, combat: c } = rule else { return false };
             let hit = || match to {

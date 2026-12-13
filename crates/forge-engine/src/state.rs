@@ -95,6 +95,12 @@ pub struct Card {
     pub shield: Option<i32>,
 }
 
+impl Card {
+    pub fn counters(&self, kind: &CounterKind) -> i32 {
+        self.counters.iter().find(|(k, _)| k == kind).map_or(0, |(_, n)| *n)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbilityRef {
     Activated(usize),

@@ -466,8 +466,8 @@ impl Game {
         }
         // CR 704.5q
         for id in self.battlefield.clone() {
-            let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1).min(snap.counters(&CounterKind::M1M1));
+            let card = self.card(id);
+            let n = card.counters(&CounterKind::P1P1).min(card.counters(&CounterKind::M1M1));
             if n > 0 {
                 self.put_counters(id, &CounterKind::P1P1, -n);
                 self.put_counters(id, &CounterKind::M1M1, -n);
