@@ -1171,6 +1171,13 @@ impl<'a> Lower<'a> {
                 if let Some(name) = r.get("Activation") {
                     conditions.push(self.named_condition(name)?);
                 }
+                if let Some(list) = r.get("ActivationPhases") {
+                    let value = Amount::Count(Box::new(Count::PhaseIs(phases(list)?)));
+                    conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+                }
+                if r.flag("OpponentTurn")? {
+                    conditions.push(self.named_condition("NotPlayerTurn")?);
+                }
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
                 let ability = Activated {
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
