@@ -45,6 +45,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     let cost = || match (&k.args, k.details.split_once(':')) {
         _ if own_cost => Ok(Cost::default()),
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
+        // only how to describe it, or a hint for the AI
+        (_, Some((first, _))) if matches!(keyword, Keyword::Craft | Keyword::Bestow) => l.cost(&paid(first, keyword)?),
         _ => Err(format!("keyword {keyword} with parameters")),
     };
     let way = |alt, cost, pays, from| AltCast {
@@ -526,6 +528,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         None => Permitted::You,
         Some("Player") => Permitted::Anyone,
         Some("CardOwner") => Permitted::Owner,
+        Some("ActivePlayer") => Permitted::Active,
         Some(p) => return Err(r.bad("MayPlayPlayer", p)),
     };
     let look = looker(r)?;
@@ -680,7 +683,7 @@ impl AltCast {
     /// Whether it can be cast for another cost at the same time. Java: only with a spell ability that
     /// has no `AlternativeCost`.
     pub(crate) fn takes_other_cost(&self) -> bool {
-        self.is_basic() || self.pays == Pays::Adds || matches!(self.alt, Alt::AltCost | Alt::FaceDown)
+        self.is_basic() || self.pays == Pays::Adds || matches!(self.alt, Alt::AltCost | Alt::Cleave | Alt::FaceDown)
     }
 
     /// Whether it can be cast without paying. Java: `SpellAbility.isBasicSpell`, or a cost on top.
@@ -783,7 +786,7 @@ impl Game {
             None => Price::Usual,
         };
         let by = if let Some(Permit::Static(id, _)) = permit { Some((id, p)) } else { None };
-        Some(Terms { price, alt: None, exile: m.exile, by, raise: m.raise, spend_as: m.spend_as })
+        Some(Terms { price, alt: None, exile: m.exile, by, raise: m.raise, spend_as: m.spend_as, less: None })
     }
 
     /// Every static ability that lets `p` play this card, looking like this, from where it is.
@@ -799,6 +802,7 @@ impl Game {
                     Permitted::You => s.controller == p,
                     Permitted::Anyone => true,
                     Permitted::Owner => card.owner == p,
+                    Permitted::Active => self.active == p,
                 };
                 if !whom {
                     continue;

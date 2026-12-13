@@ -464,6 +464,7 @@ impl Lower<'_> {
                 "Station" => SaProp::Tag(Tag::Station),
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
+                "Flashback" => SaProp::CastFor(Alt::Flashback),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
                 "YouCtrl" => SaProp::YouControl,

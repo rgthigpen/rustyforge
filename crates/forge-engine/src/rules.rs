@@ -2077,6 +2077,8 @@ pub enum Permitted {
     You,
     Anyone,
     Owner,
+    /// Whoever has the turn.
+    Active,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.

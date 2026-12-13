@@ -1920,6 +1920,11 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
         let alt = g.way_alt(card, way).map(|a| format!("{a:?}"));
         return Way { alt: None, ..way } == Way::default() && alt.as_deref() == extra;
     }
+    // with a permission, only the text says that it is the second spell of the card
+    let cleaves = g.way_alt(card, way) == Some(Alt::Cleave);
+    if r.get(2) == "cast" && cleaves != r.get(4).starts_with("(You may cast this spell for its cleave cost") {
+        return false;
+    }
     // with several permissions, Java says which card gives it
     let permitted = match (way.permit, r.get(9).parse::<JavaId>()) {
         (Some(Permit::Static(id, _)), Ok(java)) => ids.get(&java) == Some(&id),
