@@ -458,6 +458,15 @@ impl Follower {
             Question::PlayAs => {
                 // it is asked whether to play the card first, and can still fail to do it after that
                 self.next("confirm", |r| r.get(2).starts_with("action"));
+                let mut source = source;
+                if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
+                    // the copy of a card, which Java numbers when it is cast
+                    let new = |r: &Record| r.get(1) == "spell" && !self.ids.contains_key(&r.id(2));
+                    if let Some(i) = self.find("stack", new) {
+                        source = Some(self.records[i].id(2));
+                        self.ids.insert(self.records[i].id(2), copy);
+                    }
+                }
                 let wanted = self.find("stack", |r| r.get(1) == "spell" && Some(r.id(2)) == source).map(|i| {
                     let r = &self.records[i];
                     (r.get(9).to_owned(), r.get(10).to_owned())

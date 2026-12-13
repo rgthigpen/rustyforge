@@ -54,6 +54,8 @@ struct Play {
     amount: Option<Amount>,
     optional: bool,
     terms: Terms,
+    /// Casts copies and leaves the cards where they are.
+    copy: bool,
     remember: bool,
     forget: bool,
     forget_all: bool,
@@ -99,6 +101,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         optional: r.flag("Optional")?,
         terms: Terms { price, alt: None, exile, raise: None },
+        copy: r.flag("CopyCard")?,
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
@@ -157,8 +160,19 @@ impl Play {
             if ways.is_empty() {
                 continue;
             }
+            let before = g.clone();
+            let id = if self.copy {
+                let copy = g.create(Arc::clone(&g.card(id).whole), p, g.card(id).zone, true);
+                g.card_mut(copy).entered_turn = g.card(id).entered_turn;
+                copy
+            } else {
+                id
+            };
             let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
-            let Some(&i) = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first() else { continue };
+            let Some(&i) = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first() else {
+                *g = before;
+                continue;
+            };
             left -= 1;
             let way = ways[i];
             if g.as_face(id, way.face).rules.is(CoreType::Land) {
@@ -166,7 +180,6 @@ impl Play {
                 played.push(id);
                 continue;
             }
-            let before = g.clone();
             if g.cast(io, p, id, way, Some(&self.terms))? {
                 played.push(id);
             } else {
@@ -297,6 +310,7 @@ impl Play {
             amount: Some(Amount::Fixed(1)),
             optional: true,
             terms,
+            copy: false,
             remember: false,
             forget: false,
             forget_all: false,
