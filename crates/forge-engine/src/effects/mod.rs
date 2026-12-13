@@ -427,8 +427,12 @@ impl Game {
             let you = how.controller.unwrap_or(self.card(id).owner);
             let mut ctx = self.ctx(id);
             ctx.you = you;
+            // a copy can be a creature, and those are never attached
+            let creature = self.card(id).rules.is(forge_cards::CoreType::Creature);
             let fits = |h: &CardId| {
-                self.matches(&enchant, &self.snap(*h), &ctx) && !self.guarded_from_attachment(*h, id, false)
+                !creature
+                    && self.matches(&enchant, &self.snap(*h), &ctx)
+                    && !self.guarded_from_attachment(*h, id, false)
             };
             let hosts = before.iter().copied().filter(fits);
             let choices: Vec<_> = hosts.map(Choice::Card).collect();
