@@ -551,8 +551,14 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         let names = text.split(',').filter(|z| *z != "Sideboard");
         if text == "All" { crate::lower::zones(text) } else { names.map(crate::lower::zone).collect() }
     };
-    let affected_in = zones(r.need("AffectedZone")?)?;
+    // Java: `StaticAbilityContinuous.getAffectedCards`, which is the card itself then
+    let itself = r.get("CharacteristicDefining").is_some();
+    let affected_in = match r.get("AffectedZone") {
+        None if itself => crate::lower::zones("All")?,
+        _ => zones(r.need("AffectedZone")?)?,
+    };
     let active = match r.get("EffectZone") {
+        _ if itself => None,
         None | Some("Battlefield") => Some(Zone::Battlefield),
         // the card itself is looked at wherever it is
         Some("All") if r.get("Affected").is_some_and(|f| f.contains("Self")) => None,
@@ -581,7 +587,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         Some(z) => return Err(r.bad("ReplaceGraveyard", z)),
     };
     Ok(Static::MayPlay(Box::new(MayPlay {
-        affected: l.filter(r.need("Affected")?)?,
+        affected: l.filter(if itself { "Card.Self" } else { r.need("Affected")? })?,
         zones: affected_in,
         active,
         who,
@@ -1059,12 +1065,15 @@ impl Game {
                     format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
                 });
                 self.move_cards(io, &[id], Zone::Exile)?;
+                // before it is turned face down
+                self.run_static_triggers(io)?;
                 let card = self.card_mut(id);
                 card.foretold = kind == Special::Foretell;
                 if kind == Special::Plot {
                     self.make_plotted(id);
                 }
                 if kind == Special::Foretell {
+                    self.player_mut(p).foretold += 1;
                     // nothing that counts cards in exile knows what it is
                     self.show_face(id, Face::FaceDown);
                     self.card_mut(id).seen_by.push(p);

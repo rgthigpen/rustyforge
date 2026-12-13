@@ -1567,9 +1567,11 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn player_prop(self, name: &str) -> Lowered<Prop> {
         if let Some(what) = name.strip_prefix("controls") {
-            let (filter, compare) = what.split_once('_').unwrap_or((what, "GE1"));
+            // Java: `PlayerProperty`, where a `\\` before a `_` keeps it in the filter
+            let end = what.match_indices('_').map(|(i, _)| i).find(|i| !what[..*i].ends_with('\\'));
+            let (filter, compare) = end.map_or((what, "GE1"), |i| (&what[..i], &what[i + 1..]));
             let (cmp, n) = self.compare(compare)?;
-            return Ok(Prop::Controls(self.filter(filter)?, cmp, n));
+            return Ok(Prop::Controls(self.filter(&filter.replace("\\_", "_"))?, cmp, n));
         }
         if let Some(compare) = name.strip_prefix("life") {
             let (cmp, n) = self.compare(compare)?;
@@ -1993,7 +1995,8 @@ impl<'a> Lower<'a> {
         }
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
-        if let Some(name) = r.get("Condition") {
+        // Java only looks for names that it knows, and one script has its text there
+        if let Some(name) = r.get("Condition").filter(|name| !name.starts_with("Add one mana")) {
             let mut condition = self.named_condition(name)?;
             if name == "OptionalCost" && !r.flag("ConditionOptionalPaid")? {
                 condition.cmp = Cmp::Lt;
@@ -2033,7 +2036,17 @@ impl<'a> Lower<'a> {
         let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
-        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
+        let mana = a.cost.as_ref().and_then(|c| c.mana.as_ref());
+        let remember_mana = match (r.flag("RememberCostMana")?, mana) {
+            (false, _) => None,
+            (true, None) => return Err(format!("param {} RememberCostMana", a.api)),
+            (true, Some(mana)) => {
+                let xs = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count() as i32;
+                Some((mana.mana_value(), xs))
+            }
+        };
+        let effect = Effect { op, target, conditions, unless, remember_targets, remember_mana, forget_others, next };
+        let effect = Arc::new(effect);
         if a.kind == AbilityKind::Sub {
             r.finish()?;
         }
@@ -2328,6 +2341,7 @@ impl<'a> Lower<'a> {
                     repeat,
                     fresh,
                     random,
+                    optional: r.flag("Optional")?,
                 }
             }
             ApiType::Mana | ApiType::ManaReflected => {
@@ -2525,6 +2539,10 @@ impl<'a> Lower<'a> {
         {
             let (cmp, to) = self.compare(r.get("SecondSVarCompare").unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
+            if let Some(value) = r.get("CheckThirdSVar") {
+                let (cmp, to) = self.compare(r.get("ThirdSVarCompare").unwrap_or("GE1"))?;
+                out.push(Condition { value: self.amount(value)?, cmp, to });
+            }
         }
         Ok(out)
     }
@@ -3239,7 +3257,7 @@ impl<'a> Lower<'a> {
                 let back = "Origin$ Graveyard | Destination$ Hand | Defined$ Self";
                 let back = self.scripted_effect(ApiType::ChangeZone, back)?;
                 let library = Count::Cards(Zone::Library, self.filter("Card.YouOwn")?);
-                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false };
+                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false, first_extra: false };
                 rules.replacements.push(Arc::new(Replacement {
                     optional: Some(Defined::Players),
                     zones: Some(vec![Zone::Graveyard]),
@@ -3481,6 +3499,7 @@ impl Effect {
             conditions: Vec::new(),
             unless: None,
             remember_targets: false,
+            remember_mana: None,
             forget_others: false,
             next: None,
         }
@@ -3660,6 +3679,7 @@ fn paid(name: &str) -> Option<Paid> {
         "Exiled" => Paid::Exiled,
         "Collected" => Paid::Collected,
         "Returned" => Paid::Returned,
+        "Milled" | "MilledCards" => Paid::Milled,
         "Revealed" | "RevealedCards" => Paid::Revealed,
         "Tapped" | "TappedCards" => Paid::Tapped,
         "Untapped" | "UntappedCards" => Paid::Untapped,
@@ -3753,6 +3773,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         _ if name.contains(',') => return Err(format!("counter {name}")),
         // Java does not care how they are written
         "Verse" | "Quest" | "Time" | "Dread" | "Contract" => CounterKind::Named(name.to_uppercase().into()),
+        "Exalted" => CounterKind::Named(name.into()),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
         }

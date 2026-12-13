@@ -716,6 +716,7 @@ impl Game {
                 let milled = self.move_cards_with(io, &top, Zone::Graveyard, &how)?;
                 let cards: Vec<_> = milled.iter().map(|o| self.snap(o.id)).collect();
                 self.milled_event(p, &cards);
+                receipt.cards.extend(cards.iter().map(|c| (Paid::Milled, Arc::clone(c))));
                 if !cards.is_empty() {
                     self.deed_event(Deed::MillAll, p, cards, n);
                 }

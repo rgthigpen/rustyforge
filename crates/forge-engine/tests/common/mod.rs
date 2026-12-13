@@ -87,6 +87,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_1_1_a_clown_robot" => "Clown Robot Token",
             "c_a_food_sac" => "Food Token",
             "incubator_c_0_0_a_phyrexian" => "Incubator Token",
+            "volos_journal" => "Volo's Journal",
             "undercity" => "Undercity",
             "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",

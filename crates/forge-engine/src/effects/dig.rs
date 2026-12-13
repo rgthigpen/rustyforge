@@ -15,11 +15,16 @@ use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
+/// Java: `MagicColor.COLORPAIR`, white being the first bit and green the last.
+const PAIRS: [u8; 10] = [3, 6, 12, 24, 17, 5, 10, 20, 9, 18];
+
 #[derive(Debug)]
 enum Take {
     All,
     AnyNumber,
     Some(Amount),
+    /// One for each pair of colors that is exactly those colors.
+    Pairs,
 }
 
 /// Java: `DigEffect`.
@@ -54,6 +59,8 @@ struct Dig {
     imprint_moved: bool,
     forget_others: bool,
     hides: Hides,
+    /// No two of them with the same power.
+    powers: bool,
     /// Who counts as having exiled them.
     exiler: Option<Defined>,
 }
@@ -159,7 +166,9 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     let reader = Dig {
         who: aim.defined_first("You")?,
         look: l.amount(r.need("DigNum")?)?,
+        powers: r.flag("WithDifferentPowers")?,
         take: match r.get("ChangeNum") {
+            _ if r.flag("ForEachColorPair")? => Take::Pairs,
             None => Take::Some(Amount::Fixed(1)),
             Some(n) if n.eq_ignore_ascii_case("All") => Take::All,
             Some(n) if n.eq_ignore_ascii_case("Any") => Take::AnyNumber,
@@ -295,6 +304,25 @@ impl Act for Dig {
             let any = matches!(self.take, Take::AnyNumber);
             let mut taken = if matches!(self.take, Take::All) {
                 open
+            } else if matches!(self.take, Take::Pairs) {
+                let mut taken = Vec::new();
+                for pair in PAIRS {
+                    let mut such = open.clone();
+                    such.retain(|id| g.card(*id).rules.colors.0 == pair);
+                    if !such.is_empty() {
+                        taken.extend(g.ask_cards(io, chooser, question(), source, choices(&such), 1, 1)?);
+                    }
+                }
+                taken
+            } else if self.powers {
+                let mut taken: Vec<CardId> = Vec::new();
+                while !open.is_empty() && taken.len() < take {
+                    let picked = g.ask_cards(io, p, question(), source, choices(&open), 0, 1)?;
+                    let Some(&id) = picked.first() else { break };
+                    taken.push(id);
+                    open.retain(|o| g.snap(*o).now.power != g.snap(id).now.power);
+                }
+                taken
             } else if self.random {
                 g.at_random(io, p, &open, take)
             } else if let Some(left) = &mut left {

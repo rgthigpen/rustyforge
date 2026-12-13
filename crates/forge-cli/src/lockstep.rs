@@ -2906,7 +2906,7 @@ fn makes(a: &Activated, kind: usize) -> bool {
             Kinds::Like(_) => true,
             Kinds::Identity => false,
             // whether it can be this one depends on the game
-            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Symbols { .. } => true,
+            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Noted | Kinds::Symbols { .. } => true,
         },
         _ => false,
     })
@@ -2921,7 +2921,10 @@ fn is_modal(g: &Game, card: CardId) -> bool {
 /// Signet without a commander.
 fn makes_nothing(g: &Game, card: CardId) -> usize {
     let nothing = |a: &Activated| {
-        a.is_mana && a.effect.chain().any(|e| matches!(&e.op, Op::Mana(m) if m.kinds == Kinds::Identity))
+        a.is_mana
+            && a.effect.chain().any(
+                |e| matches!(&e.op, Op::Mana(m) if matches!(m.kinds, Kinds::Identity | Kinds::Each(0) | Kinds::Noted)),
+            )
     };
     let abilities = &g.card(card).rules.activated;
     abilities.iter().position(|a| nothing(a)).or_else(|| abilities.iter().position(|a| a.is_mana)).unwrap_or(usize::MAX)

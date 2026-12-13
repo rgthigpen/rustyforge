@@ -50,6 +50,8 @@ pub struct Arrival {
     pub with_spell: bool,
     /// Moved from the stack by something that does not stop the spell.
     pub spell_goes_on: bool,
+    /// What was found by searching a library.
+    pub found: Vec<CardId>,
     /// What chose haste when it entered.
     pub haste: Vec<CardId>,
     /// What was chosen for each of several cards.
@@ -1656,6 +1658,7 @@ impl Game {
             let step = i32::from(self.phase == Phase::Draw);
             let player = self.player_mut(p);
             (player.drawn, player.drawn_in_step) = (player.drawn + 1, player.drawn_in_step + step);
+            player.drawn_extra += i32::from(!(step == 1 && player.drawn_in_step == 1));
             let number = player.drawn;
             let new = self.obj(id);
             self.annals.drawn.push(new);

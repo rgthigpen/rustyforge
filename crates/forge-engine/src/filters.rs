@@ -28,6 +28,11 @@ pub enum Fact {
     /// Such counters can be put on it.
     Accepts(CounterKind),
     ExiledByYou,
+    /// It has a creature type that was noted for the source.
+    Noted,
+    /// Nothing keeps it from being turned face up.
+    CanTurnUp,
+    Never,
     BlockedThisTurn,
     SameController(Defined),
     /// The creature card that went to its owner's graveyard last.
@@ -192,6 +197,10 @@ impl Lower<'_> {
             _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
             _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
+            "NotedType" => Fact::Noted,
+            "canBeTurnedFaceUp" => Fact::CanTurnUp,
+            // nobody takes notes in a draft that did not happen
+            _ if name.starts_with("NotedName") => Fact::Never,
             "FullyUnlocked" => Fact::FullyUnlocked,
             "ExiledByYou" => Fact::ExiledByYou,
             _ if name.starts_with("canReceiveCounters ") => {
@@ -411,6 +420,9 @@ impl Game {
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
             }
+            Fact::Noted => self.chosen(ctx).noted.iter().any(|t| card.types().has_subtype(t)),
+            Fact::CanTurnUp => self.can_turn_up(card.obj.id),
+            Fact::Never => false,
             Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,
             Fact::Accepts(kind) => self.can_have_counters(Target::Card(card.obj), kind),
             Fact::ExiledByYou => {

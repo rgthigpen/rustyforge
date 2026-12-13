@@ -166,7 +166,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return out;
         }
         if bill.is_spell() && self.cast_from(bill) == Zone::Command {
@@ -242,7 +242,7 @@ impl Game {
                 owed.symbols.extend(more.symbols);
             }
         }
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return owed;
         }
         // Java: the part about power-up in `CostAdjustment.adjust`
@@ -305,6 +305,16 @@ impl Game {
                 && self.price_applies(*id, p, bill, false)
             {
                 owed.generic += (n - owed.mana_value()).max(0);
+            }
+        }
+        if cost.chosen_only {
+            // Java: `SpellAbility.allowsPayingWithShard`, which wants that color itself
+            let kinds = self.chosen_colors(bill.ctx);
+            let symbol =
+                [(1, "W"), (2, "U"), (4, "B"), (8, "R"), (16, "G")].into_iter().find(|(bit, _)| *bit == kinds.0);
+            if let Some(symbol) = symbol.and_then(|(_, name)| ManaSymbol::parse(name)) {
+                owed.symbols.extend(vec![symbol; usize::try_from(owed.generic).unwrap_or(0)]);
+                (owed.generic, owed.spend_as) = (0, SpendAs::default());
             }
         }
         owed
@@ -392,6 +402,7 @@ impl Game {
         }
         match (p.base, bill.of) {
             (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
+            (SaBase::Special, Of::Special(Special::Foretell)) => {}
             _ => return false,
         }
         let mut ctx = self.ctx(id);
@@ -407,7 +418,11 @@ impl Game {
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
-        if !holds || p.first && self.cast_one_before(p, bill.payer, &ctx) {
+        let not_first = || match p.base {
+            SaBase::Special => self.player(bill.payer).foretold > 0,
+            _ => self.cast_one_before(p, bill.payer, &ctx),
+        };
+        if !holds || p.first && not_first() {
             return false;
         }
         let Some((filter, wanted)) = &p.target else { return true };

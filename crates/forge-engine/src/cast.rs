@@ -1322,6 +1322,10 @@ impl Game {
                 }
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
+                let optional = matches!(&e.op, Op::Charm { optional: true, .. });
+                if optional && !self.ask_yes(io, p, Question::May("choose modes".to_owned()), source)? {
+                    return Ok(false);
+                }
                 // entwined spells have every mode without asking
                 let by_chance =
                     matches!(&e.op, Op::Charm { random: Some(conditions), .. } if self.all_hold(conditions, ctx));

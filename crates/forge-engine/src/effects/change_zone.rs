@@ -17,7 +17,7 @@ use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::replace::What as Attempted;
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Effect, Face, Filter, Op, Static, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Reign, Step, Target, UntilLeft};
 use crate::turn::Stop;
 use crate::watched::{Flag, Key, Thing};
 
@@ -352,6 +352,7 @@ impl Landing {
     }
 
     /// Moves the cards, and returns what each was and is now.
+    #[expect(clippy::too_many_arguments, reason = "where it goes, and how it was found")]
     fn land(
         &self,
         g: &mut Game,
@@ -360,6 +361,7 @@ impl Landing {
         steps: &[Step],
         (to, position): (Zone, i32),
         ids: &[CardId],
+        searched: &[CardId],
     ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
         let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let amount = g.amount(&self.counter_amount, ctx, steps);
@@ -387,6 +389,7 @@ impl Landing {
             },
             exiled_by: Some(ctx.you),
             spell_goes_on: !self.ends_spell,
+            found: searched.to_vec(),
             face: match (self.transformed, self.face_down) {
                 (true, _) => Some(Face::Backside),
                 (_, true) => Some(Face::FaceDown),
@@ -894,7 +897,7 @@ impl Act for Known {
                 ids.push(o.id);
             }
         }
-        let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
+        let moved = self.landing.land(g, io, ctx, steps, place, &ids, &[])?;
         for (old, zone, new) in &moved {
             if g.card(new.id).zone != *zone {
                 self.landing.memory.note(g, ctx, *old, *new);
@@ -935,6 +938,8 @@ struct Found {
     ids: Vec<CardId>,
     place: (Zone, i32),
     shuffle: bool,
+    /// It took a search of their library.
+    searched: bool,
 }
 
 impl Act for Search {
@@ -955,10 +960,14 @@ impl Act for Search {
             let target = steps.last().and_then(|s| s.targets.iter().find_map(|t| player_of(*t)));
             let p = if self.targeted && self.who.is_none() { target } else { Some(p) };
             if let Some(p) = p.filter(|p| !g.player(*p).lost) {
-                found.extend(self.find(g, io, ctx, steps, p, decider)?);
+                let reigns = g.player(p).reigns.len();
+                let here = self.find(g, io, ctx, steps, p, decider);
+                g.player_mut(p).reigns.truncate(reigns);
+                found.extend(here?);
             }
         }
         // everything that goes to the same place goes there at once
+        let searched: Vec<_> = found.iter().filter(|f| f.searched).flat_map(|f| f.ids.iter().copied()).collect();
         let same = found.windows(2).all(|f| f[0].place == f[1].place);
         let mut batches: Vec<((Zone, i32), Vec<CardId>)> = Vec::new();
         for f in &found {
@@ -968,7 +977,7 @@ impl Act for Search {
             }
         }
         for (place, ids) in batches {
-            let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
+            let moved = self.landing.land(g, io, ctx, steps, place, &ids, &searched)?;
             for (old, _, new) in &moved {
                 self.landing.memory.note(g, ctx, *old, *new);
                 if self.landing.counts_later(place.0) && g.card(new.id).zone == Zone::Exile {
@@ -1063,6 +1072,11 @@ impl Search {
             open.retain(|id| g.card(*id).zone != Zone::Library || seen.contains(id));
         }
         if looks && top.is_some() {
+            if decider == p
+                && let Some(by) = g.player(p).searches_by
+            {
+                g.player_mut(p).reigns.push(Reign { by, combat: false, begun: true });
+            }
             // only searches of one's own library count
             g.past_mut(p).searches += i32::from(decider == p);
             if self.remember_searcher {
@@ -1104,7 +1118,7 @@ impl Search {
             return Ok(None);
         }
         let shuffle = search && place.0 != Zone::Library || self.shuffle == Some(true);
-        Ok(Some(Found { whose: p, ids, place, shuffle }))
+        Ok(Some(Found { whose: p, ids, place, shuffle, searched: looks && top.is_some() }))
     }
 
     fn fitting(&self, g: &Game, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
@@ -1252,7 +1266,7 @@ impl Act for MoveAll {
                 _ => g.in_zone_order(io, &ids, to),
             };
         }
-        let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
+        let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids, &[])?;
         for (old, zone, new) in &moved {
             if g.card(new.id).zone != *zone {
                 self.landing.memory.note(g, ctx, *old, *new);

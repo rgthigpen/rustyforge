@@ -133,6 +133,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who_of("TokenOwner", "You")?,
             };
+            // Java looks at that only for what is activated
+            r.get("Planeswalker");
             // text changes are not a thing here, so there is nothing to lock
             r.get("LockTokenScript");
             let attached_to = r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?;
