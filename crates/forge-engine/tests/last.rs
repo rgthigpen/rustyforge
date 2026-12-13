@@ -687,6 +687,23 @@ fn madness_takes_turns_with_other_replacements() {
     }
 }
 
+/// What was unearthed is exiled wherever it would go. With a Voidwalker on the other side its controller chooses.
+#[test]
+fn unearth_takes_turns_with_other_replacements() {
+    let void = "If a card would be put into an opponent's graveyard from anywhere, instead exile it with a void \
+                counter on it.";
+    let own = "If Creature would leave the battlefield,  exile it instead of putting it anywhere else.";
+    for (choice, marked) in [(own, 0), (void, 1)] {
+        let mut p = with_lands();
+        let zombie = p.put(ME, Zone::Graveyard, &["Dregscape Zombie"])[0];
+        p.field(YOU, &["Dauthi Voidwalker"]);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["use Dregscape Zombie", "main2", "cast Shock", "Dregscape Zombie", &format!("then {choice}")]);
+        p.run(1);
+        assert_eq!((p.zone(zombie), counters(&p, zombie)), (Zone::Exile, marked), "{}", p.log());
+    }
+}
+
 #[test]
 fn what_one_effect_took_still_replaces() {
     let mut p = with_lands();
