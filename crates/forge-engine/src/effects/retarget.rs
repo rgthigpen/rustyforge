@@ -170,7 +170,7 @@ fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) 
         g.stack.pop();
     }
     let mut open: Vec<_> = legal.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();
-    open.sort_unstable_by_key(|t| if let Target::Player(p) = t { p.0 } else { u8::MAX });
+    open.sort_unstable_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { usize::MAX });
     open.extend(legal.into_iter().filter(|t| match t {
         Target::Card(o) => {
             let spell = g.card(o.id).zone == Zone::Stack;

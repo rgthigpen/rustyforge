@@ -236,6 +236,8 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     /// Also the type that the source has chosen.
     pub chosen_type: bool,
+    /// Also the creature types of the card that was imprinted last.
+    pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -535,7 +537,7 @@ impl CardRules {
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
-        (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
+        (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);
         (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
@@ -555,7 +557,6 @@ impl CardRules {
         self.statics.extend(rest.statics);
         self.replacements.extend(rest.replacements);
         self.enters.extend(rest.enters);
-        self.exiled_instead |= rest.exiled_instead;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
@@ -1090,8 +1091,17 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
-                let change =
+                let mut change =
                     if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
+                // Java: `StaticAbilityContinuous`, which takes the last of them
+                if m.imprinted_types {
+                    let cards = self.defined(&Defined::Imprinted, &self.ctx(l.host), &[]);
+                    if let Some(Target::Card(o)) = cards.last() {
+                        let card = self.snap(o.id);
+                        let add = &mut Arc::make_mut(&mut change).add;
+                        crate::chars::creature_types(&card).into_iter().for_each(|t| add.add(t));
+                    }
+                }
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();

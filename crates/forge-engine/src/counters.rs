@@ -54,7 +54,15 @@ pub(crate) static SHIELD: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
     let lose = simple(Op::Act(Arc::new(LoseShield)));
     let itself =
         || Some(Filter(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }]));
-    let damaged = Occasion::Damaged { source: None, target: itself(), combat: None, amount: None, to: None };
+    let damaged = Occasion::Damaged {
+        source: None,
+        target: itself(),
+        combat: None,
+        amount: None,
+        to: None,
+        cause: None,
+        like_source: None,
+    };
     let text = "If damage would be dealt to this permanent, prevent that damage and remove a shield counter from it.";
     let damage = Replacement {
         after: Some(Arc::clone(&lose)),
@@ -162,17 +170,17 @@ impl Game {
 
     /// The same, where `by` also says whether that is an effect, and not a cost, a special action or a rule.
     pub(crate) fn put_counters_by(&mut self, io: Io<'_, '_>, puts: Puts, by: (PlayerId, bool)) -> Result<(), Stop> {
-        self.put_counters_up_to(io, puts, by, None)
+        self.put_counters_up_to(io, puts, by, None).map(|_| ())
     }
 
-    /// The same, but nothing ends up with more than `most` counters of a kind because of it.
+    /// The same, but nothing ends up with more than `most` counters of a kind because of it. Returns what came of it.
     pub(crate) fn put_counters_up_to(
         &mut self,
         io: Io<'_, '_>,
         puts: Puts,
         (by, effect): (PlayerId, bool),
         most: Option<i32>,
-    ) -> Result<(), Stop> {
+    ) -> Result<Puts, Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
             let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
@@ -206,16 +214,18 @@ impl Game {
             self.counters_added(*t, kind, *n, by);
         }
         if together.is_empty() {
-            return Ok(());
+            return Ok(together);
         }
         for (t, ..) in &together {
             if let Target::Player(p) = t {
                 self.update_radiation(*p);
             }
         }
+        self.counters_together(together.clone(), by);
+        // what triggers on that is decided before the counters change what anything is. Java: `resetActiveTriggers`
+        self.collect_triggers(false);
         self.refresh();
-        self.counters_together(together, by);
-        Ok(())
+        Ok(together)
     }
 
     /// All counters of one effect, or those that something enters with. Java:
@@ -228,7 +238,11 @@ impl Game {
             }
         });
         for t in &each {
-            let cause = Cause::default().with(Key::Object, self.as_thing(*t));
+            // what was put there just now is in that list already
+            let now = together.iter().filter(|(u, ..)| u == t).count();
+            let ever = |g: &Self, id| g.counters_this_turn.iter().filter(|(_, card, ..)| card.obj.id == id).count();
+            let first = matches!(t, Target::Card(o) if ever(self, o.id) <= now);
+            let cause = Cause::default().with(Key::Object, self.as_thing(*t)).flag(Flag::FirstTime, first);
             self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
             let counters = together.iter().filter(|(u, ..)| u == t).cloned().collect();
@@ -253,7 +267,7 @@ impl Game {
                     && self.card(o.id).zone != Zone::PhasedOut
                     && !self.cant_put_counter(&self.snap(o.id), kind)
             }
-            Target::Player(p) => !self.player(p).lost,
+            Target::Player(p) => !self.player(p).lost && !self.cant_give_counter(p, kind),
             Target::Ability(_) => false,
         }
     }
@@ -291,7 +305,7 @@ impl Game {
         let t = Target::Card(self.obj(id));
         let had = self.count_on(t, kind);
         let n = n.min(had);
-        if n <= 0 || self.card(id).zone == Zone::PhasedOut {
+        if n <= 0 || self.card(id).zone == Zone::PhasedOut || self.keeps_counters(id, kind, had - n) {
             return 0;
         }
         let suspended = self.is_suspended(id);
@@ -316,6 +330,44 @@ impl Game {
         n
     }
 
+    /// Whether something says that these can't be removed. Java: `Card.canRemoveCounters`.
+    fn keeps_counters(&self, id: CardId, kind: &CounterKind, left: i32) -> bool {
+        let what = crate::replace::What::LoseCounters { kind: kind.clone(), damage: false, left };
+        self.could_be_replaced(&what) && self.cant_happen(&self.about_card(id, what))
+    }
+
+    /// Damage takes counters away. Java: `Card.subtractCounter` with `isDamage`.
+    pub(crate) fn damage_counters(
+        &mut self,
+        io: crate::effects::Io<'_, '_>,
+        id: CardId,
+        kind: &CounterKind,
+        n: i32,
+    ) -> Result<(), crate::turn::Stop> {
+        let had = self.count_on(Target::Card(self.obj(id)), kind);
+        let what = crate::replace::What::LoseCounters { kind: kind.clone(), damage: true, left: had - n.min(had) };
+        let mut left = had - n.min(had);
+        if had > 0 && self.could_be_replaced(&what) {
+            let mut event = self.about_card(id, what);
+            match self.replace(io, &mut event)? {
+                None | Some(crate::replace::Outcome::Updated) => left = event.amount(),
+                _ => return Ok(()),
+            }
+        }
+        self.remove_counters(id, kind, had - left, None);
+        Ok(())
+    }
+
+    pub(crate) fn about_card(&self, id: CardId, what: crate::replace::What) -> crate::replace::Attempt {
+        crate::replace::Attempt {
+            what,
+            affected: Target::Card(self.obj(id)),
+            card: Some(self.snap(id)),
+            outcome: None,
+            counting: None,
+        }
+    }
+
     pub(crate) fn remove_player_counters(&mut self, p: PlayerId, kind: &CounterKind, n: i32) -> i32 {
         let n = n.min(self.count_on(Target::Player(p), kind)).max(0);
         change(&mut self.player_mut(p).counters, kind, -n);
@@ -331,7 +383,9 @@ impl Game {
         if !self.can_untap(id, step) {
             return false;
         }
-        if self.remove_counters(id, &CounterKind::Stun, 1, None) > 0 {
+        // Java: `stunCounterReplaceUntap` in `Card.updateReplacementEffects`. It stays tapped even if the counter does
+        if self.card(id).counters(&CounterKind::Stun) > 0 {
+            self.remove_counters(id, &CounterKind::Stun, 1, None);
             return false;
         }
         // changes can last as long as it stays tapped

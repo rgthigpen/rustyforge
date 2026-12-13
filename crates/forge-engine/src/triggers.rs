@@ -126,6 +126,7 @@ impl Game {
     pub(crate) fn unfreeze(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.frozen = false;
         self.reset_triggers();
+        self.show_drawn();
         self.run_waiting(io).map(drop)
     }
 
@@ -133,6 +134,16 @@ impl Game {
     pub(crate) fn run_waiting_now(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let held = |w: &Waiting| matches!(w.event, Happened::Watched(TriggerType::SpellAbilityCast));
         let (held, now): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(held);
+        self.waiting = now;
+        self.run_waiting(io)?;
+        self.waiting.splice(0..0, held);
+        Ok(())
+    }
+
+    /// What triggers because something phased in, before anything else goes on.
+    pub(crate) fn run_phased_in(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let came = |w: &Waiting| matches!(w.event, Happened::PhasedIn { .. });
+        let (now, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(came);
         self.waiting = now;
         self.run_waiting(io)?;
         self.waiting.splice(0..0, held);
@@ -149,7 +160,7 @@ impl Game {
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
             for t in immediate {
                 if self.use_trigger(&t) {
-                    let (once, host) = (t.trigger.once, t.ctx.source.obj.id);
+                    let (once, host) = (self.is_over(&t), t.ctx.source.obj.id);
                     self.trigger_now(io, &t.trigger, t.ctx)?;
                     if once {
                         self.end_effect(host);
@@ -160,7 +171,7 @@ impl Game {
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
                 if self.use_trigger(&t) {
-                    if t.trigger.once {
+                    if self.is_over(&t) {
                         self.end_effect(t.ctx.source.obj.id);
                     }
                     self.add_pending(t, Some(&w));
@@ -221,6 +232,7 @@ impl Game {
                 Some(w) => {
                     let matches = self.event_matches(&d.trigger.event, &w.event, &ctx);
                     let cause = if matches { self.cause_for(&d.trigger, w, &ctx) } else { None };
+                    let cause = cause.map(|c| Arc::new(Cause { spawner: d.from.cause.clone(), ..Cause::clone(&c) }));
                     ctx.cause.clone_from(&cause);
                     cause.is_some()
                 }
@@ -424,6 +436,13 @@ impl Game {
         card.uses_ever.iter().find(|(a, _)| *a == ability).map_or(0, |(_, n)| *n)
     }
 
+    /// Whether the effect that has it is over now that it has triggered. Java: the end of
+    /// `TriggerHandler.runSingleTriggerInternal`, which has just counted this time.
+    fn is_over(&self, t: &PendingTrigger) -> bool {
+        let often = |a| self.trigger_uses_ever(t.ctx.source.obj, a);
+        t.trigger.once || t.trigger.lasts.is_some_and(|n| t.ability.is_some_and(|a| often(a) >= n))
+    }
+
     /// Counts a use of an ability that has a limit per turn. False if it was used up.
     fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
         let Some(ability) = t.ability else { return true };
@@ -433,7 +452,7 @@ impl Game {
         }
         let limit = match t.trigger.per_turn {
             Some(limit) => limit,
-            None if t.trigger.per_game.is_some() => u32::MAX,
+            None if t.trigger.per_game.or(t.trigger.lasts).is_some() => u32::MAX,
             None => return true,
         };
         if self.trigger_uses(source, ability) >= limit {

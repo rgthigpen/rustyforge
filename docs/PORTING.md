@@ -160,19 +160,49 @@ declarations on random boards full of cards that have rules about it, without pl
 decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
 with those first. The boards have no bands, no battles and at most three players.
 
+## Known differences
+
+What is not yet as in Java, and what it would take to see it.
+
+| What happens here | What Java does |
+|---|---|
+| Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+
 ## Suspected bugs in Java
 
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
 its AI belong in [AI_BUGS.md](AI_BUGS.md).
 
+An entry needs a recorded game that shows it, or a small Java test that runs the code. Reading the source is not
+enough: one entry that came from reading alone turned out to be wrong.
+
 | What happens | Java | Seen |
 |---|---|---|
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
+| "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Seed 7370000, game 567: two of them attack together in turn 8, one with another creature in turn 10. Nothing triggers and every attacker keeps its size |
+| Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
 | What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+
+## Refused for a reason
+
+Read this before you try these again.
+
+- Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
+  (`GainsStickerAbilitiesOf`). From reading the source,
+  `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time
+  it runs, and `TriggerHandler.registerActiveTrigger` tells triggers apart by their id. So the same
+  ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
+  often depends on how many of these calls happened in between. To play it as Java does means to copy each
+  place that calls either of them.
+- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
+  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
+  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
+  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
+  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
 
 ## Done
 

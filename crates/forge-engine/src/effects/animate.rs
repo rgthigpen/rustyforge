@@ -13,7 +13,7 @@ use crate::at_end::{self, AtEnd};
 use crate::continuous::{adds_chosen_type, color_change, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
-use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
+use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     AbilityChange, Activated, Amount, ColorChange, Cost, Defined, Duration, KwSet, Losing, Op, Tag, Zone,
 };
@@ -52,7 +52,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let (on, zones) = match api {
         ApiType::Animate => (On::These(aim.who("Self")?), Vec::new()),
         ApiType::AnimateAll => {
-            let zones = r.get("Zone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
+            let zones = crate::lower::zones(r.get("Zone").unwrap_or("Battlefield"))?;
             (On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?), zones)
         }
         _ => return Ok(None),

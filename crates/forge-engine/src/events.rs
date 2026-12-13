@@ -9,7 +9,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
 use crate::quirks::Quirk;
-use crate::replace::{Attempt, Outcome, What};
+use crate::replace::{Attempt, Doing, Outcome, What};
 use crate::rules::{
     AbilityChange, Alternative, CounterKind, Deed, Enters, Event, Extras, Face, Filter, Kw, Op, Phase, Prop, Trigger,
     Use, Zone,
@@ -41,6 +41,7 @@ pub struct Arrival {
     /// The card that let the land be played or the spell be cast.
     pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
+    pub exiled_by: Option<PlayerId>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
@@ -126,6 +127,9 @@ pub enum Happened {
         player: PlayerId,
         number: i32,
         first: bool,
+        /// Whether it can be shown, if it was drawn while paying for something: not yet, and then once that is
+        /// done. Java: `AbilityKey.CanReveal`.
+        can_reveal: Option<bool>,
     },
     Sacrificed {
         card: Arc<Snap>,
@@ -331,6 +335,8 @@ pub struct Table {
     pub before: Arc<Vec<Arc<Snap>>>,
     /// What was on the battlefield before any of them moved.
     pub there: Vec<Obj>,
+    /// A land was played.
+    pub land_play: bool,
 }
 
 impl Game {
@@ -448,7 +454,8 @@ impl Game {
                 player: Some(card.controller),
                 by,
                 ..Cause::default()
-            };
+            }
+            .with(Key::Cause, self.doing());
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= left && to == Zone::Graveyard && creature;
             let after = self.snap(new.id);
@@ -524,14 +531,7 @@ impl Game {
             self.end_effect(id);
             return Ok(());
         }
-        let card = self.card(id);
-        let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
         let to = if self.to_junkyard(id, to) { Zone::Junkyard } else { to };
-        let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
-            // a finality counter sends what would die into exile
-            || to == Zone::Graveyard && card.zone == Zone::Battlefield && card.counters(&finality()) > 0
-            || card.zone == Zone::Battlefield && card.unearthed;
-        let to = if exiled { Zone::Exile } else { to };
         let now = self.snap(id);
         let then = self.open_batch.as_ref().and_then(|b| b.field.iter().find(|s| s.obj == now.obj).cloned());
         let old = then.unwrap_or(now);
@@ -688,7 +688,8 @@ impl Game {
         card.changes.clear();
         card.altered = false;
         // CR 123.5
-        if matches!(to, Zone::Library | Zone::Hand | Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Nowhere) {
+        let hidden = [Zone::Library, Zone::Hand, Zone::AttractionDeck, Zone::ContraptionDeck, Zone::Sideboard];
+        if hidden.contains(&to) || to == Zone::Nowhere {
             card.stickers.clear();
         }
         card.rules = Arc::clone(&card.printed);
@@ -711,6 +712,7 @@ impl Game {
         card.got_counters.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
+        card.exiled_by = how.exiled_by.filter(|_| to == Zone::Exile && !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
@@ -807,7 +809,10 @@ impl Game {
         let (gone, rest): (Vec<UntilLeft>, _) =
             std::mem::take(&mut self.until_left).into_iter().partition(|u| u.host == host);
         self.until_left = rest;
-        self.returning.extend(gone.into_iter().flat_map(|u| u.cards));
+        self.returning.extend(gone.into_iter().flat_map(|u| {
+            let then = u.then;
+            u.cards.into_iter().map(move |(o, zone)| (o, zone, then.clone()))
+        }));
     }
 
     pub(crate) fn resolved_too_often(&self, trigger: &Trigger, ctx: &Ctx) -> bool {
@@ -844,7 +849,9 @@ impl Game {
         }
         let now = |g: &Self, o: Obj| g.known(o).unwrap_or_else(|| g.snap(o.id));
         let moves = table.moves.iter().map(|(from, to, old, new)| (*from, *to, Arc::clone(old), now(self, *new)));
-        let cause = Cause { moves: moves.collect(), ..Cause::default() };
+        let cause = Cause { moves: moves.collect(), ..Cause::default() }
+            .with(Key::Cause, self.doing())
+            .flag(Flag::LandPlay, table.land_play);
         self.happen_after(Happened::Moves, cause, table.before);
     }
 
@@ -945,10 +952,11 @@ impl Game {
             }
             (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
             (
-                Event::Drawn { card: f, player: by, number: n, first: is_first },
-                Happened::Drawn { card: c, player: p, number, first },
+                Event::Drawn { card: f, player: by, number: n, first: is_first, reveals },
+                Happened::Drawn { card: c, player: p, number, first, can_reveal },
             ) => {
-                card(f, c)
+                can_reveal.is_none_or(|can| can == *reveals)
+                    && card(f, c)
                     && player(by, *p)
                     && n.is_none_or(|n| n == *number)
                     && is_first.is_none_or(|is_first| is_first == *first)
@@ -1076,12 +1084,19 @@ impl Game {
     /// A player has paid for this ability, which need not be on the stack.
     pub(crate) fn activated_this(&mut self, item: &crate::state::StackItem) {
         // what was sacrificed for it is as it last was
-        let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        let mut card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        // Java: `GameAction.changeZone` tells the old card where it went, and only for what left the battlefield is
+        // there a copy of how it was (`addChangeZoneLKIInfo`). So what was discarded is in the graveyard.
+        if card.zone != Zone::Battlefield && !self.is_current(card.obj) {
+            let zone = self.card(card.obj.id).zone;
+            card = Arc::new(Snap { zone, ..Snap::clone(&card) });
+        }
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
-        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
-            .with(Key::Activator, [Thing::Player(item.ctx.you)])
-            .with(Key::Card, [Thing::Card(card)]);
+        let cause =
+            Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), amount: item.ctx.life_paid, ..Cause::default() }
+                .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
+                .with(Key::Activator, [Thing::Player(item.ctx.you)])
+                .with(Key::Card, [Thing::Card(card)]);
         self.activated_this_turn.push(ability);
         self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
@@ -1101,10 +1116,15 @@ impl Game {
         }
     }
 
+    /// The spell or ability that is resolving.
+    pub(crate) fn cause_now(&self) -> Option<Arc<Spell>> {
+        self.resolving_item.as_ref().map(|by| Arc::new(Spell::of(by, Arc::clone(&by.ctx.source))))
+    }
+
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
-        let by = self.resolving_item.clone();
-        let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
+        self.countered.push(Arc::new(item.clone()));
+        let by = self.cause_now().map(Thing::Spell);
         let spell = Spell::of(item, Arc::clone(&card));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
             .with(Key::Card, [Thing::Card(card)])
@@ -1318,6 +1338,9 @@ impl Game {
         let time = self.tick();
         let card = self.card_mut(id);
         (card.attached_to, card.marks.enchants, card.timestamp) = (Some(host), None, time);
+        if self.could_be_replaced(&What::Do { what: Doing::Attach, n: 1, to: None, cards: Vec::new() }) {
+            self.just_attached.push((self.obj(id), self.obj(host)));
+        }
         self.attached_event(id, host);
     }
 
@@ -1448,19 +1471,36 @@ impl Game {
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
 
-    pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
+    pub(crate) fn became_blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
         let attacker = self.snap(attacker);
         let blockers: Vec<_> = blockers.iter().map(|b| self.snap(*b)).collect();
         let cause =
             Cause { card: Some(Arc::clone(&attacker)), defender: self.defending_player(defender), ..Cause::default() }
                 .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
         self.happen(Happened::Blocked { attacker: Arc::clone(&attacker) }, cause);
-        for b in blockers {
-            let cause = Cause::default()
-                .with(Key::Attacker, [Thing::Card(Arc::clone(&attacker))])
-                .with(Key::Blocker, [Thing::Card(b)]);
-            self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
-        }
+    }
+
+    /// For each creature that blocks an attacker.
+    pub(crate) fn blocked_by_event(&mut self, attacker: CardId, blocker: CardId) {
+        let cause = Cause::default()
+            .with(Key::Attacker, [Thing::Card(self.snap(attacker))])
+            .with(Key::Blocker, [Thing::Card(self.snap(blocker))]);
+        self.happen_watched(TriggerType::AttackerBlockedByCreature, cause);
+    }
+
+    /// Creatures were declared as blockers of these attackers.
+    pub(crate) fn blockers_event(&mut self, blockers: &[CardId], attackers: &[CardId]) {
+        let all = |g: &Self, ids: &[CardId]| ids.iter().map(|id| Thing::Card(g.snap(*id))).collect::<Vec<_>>();
+        let cause =
+            Cause::default().with(Key::Blockers, all(self, blockers)).with(Key::Attackers, all(self, attackers));
+        self.happen_watched(TriggerType::BlockersDeclared, cause);
+    }
+
+    /// Nobody blocked attackers of these players and planeswalkers.
+    pub(crate) fn none_blocked_event(&mut self, attacking: PlayerId, defenders: &[Target]) {
+        let whom: Vec<_> = defenders.iter().filter_map(|t| self.as_thing(*t)).collect();
+        let cause = Cause::default().with(Key::AttackingPlayer, [Thing::Player(attacking)]).with(Key::Defenders, whom);
+        self.happen_watched(TriggerType::AttackerUnblockedOnce, cause);
     }
 
     pub(crate) fn unblocked_event(&mut self, attacker: CardId, defender: Target) {
@@ -1504,8 +1544,18 @@ impl Game {
     /// Something a player did with cards, after all of it. `n` is what abilities know as the amount.
     pub(crate) fn deed_event(&mut self, deed: Deed, player: PlayerId, cards: Vec<Arc<Snap>>, n: i32) {
         let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
-        let cause = Cause { player: Some(player), amount: n, ..Cause::default() };
+        let cause = Cause { player: Some(player), amount: n, ..Cause::default() }.with(Key::Cause, self.doing());
         self.happen(Happened::Did { deed, player, cards, first }, cause);
+    }
+
+    /// Cards that a player has milled at once. Java: the end of `Player.mill`.
+    pub(crate) fn milled_event(&mut self, p: PlayerId, cards: &[Arc<Snap>]) {
+        if !cards.is_empty() {
+            let cause = Cause { player: Some(p), amount: cards.len() as i32, ..Cause::default() }
+                .with(Key::Player, [Thing::Player(p)])
+                .with(Key::Cards, cards.iter().cloned().map(Thing::Card));
+            self.happen_watched(TriggerType::MilledOnce, cause);
+        }
     }
 
     pub(crate) fn used_event(&mut self, how: Use, by: &Arc<Snap>, card: &Arc<Snap>) {
@@ -1525,6 +1575,37 @@ impl Game {
     }
 
     // --- life, damage and cards ---
+
+    /// Lets replacement effects change what a player or a permanent is about to do. `None` if something else
+    /// happens instead, or how much of it.
+    pub(crate) fn does(&mut self, io: Io<'_, '_>, who: Target, what: Doing, n: i32) -> Result<Option<i32>, Stop> {
+        self.does_with(io, who, what, n, None, Vec::new())
+    }
+
+    /// What has to be chosen for something because it was just attached. Java: `Card.attachToEntity`.
+    pub(crate) fn settle_attached(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for (what, host) in std::mem::take(&mut self.just_attached) {
+            self.does_with(io, Target::Card(what), Doing::Attach, 1, Some(Target::Card(host)), Vec::new())?;
+            self.refresh();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn does_with(
+        &mut self,
+        io: Io<'_, '_>,
+        who: Target,
+        what: Doing,
+        n: i32,
+        to: Option<Target>,
+        cards: Vec<Target>,
+    ) -> Result<Option<i32>, Stop> {
+        let card = if let Target::Card(o) = who { self.known(o) } else { None };
+        let what = What::Do { what, n, to, cards };
+        let mut event = Attempt { what, affected: who, card, outcome: None, counting: None };
+        let outcome = self.replace(io, &mut event)?;
+        Ok(outcome.is_none_or(|o| o == Outcome::Updated).then(|| event.amount()))
+    }
 
     pub(crate) fn gain_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
         if n <= 0 || self.player(p).lost || self.cant_gain_life(p) {
@@ -1574,6 +1655,9 @@ impl Game {
 
     pub(crate) fn draw(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<Vec<Obj>, Stop> {
         let mut drawn = Vec::new();
+        if n > 0 && self.does(io, Target::Player(p), Doing::DrawCards, n)?.is_none() {
+            return Ok(drawn);
+        }
         for _ in 0..n {
             if self.can_draw(p, 1) < 1 {
                 break;
@@ -1606,9 +1690,27 @@ impl Game {
             if number == 1 {
                 self.offer_miracle(id);
             }
-            self.happen(Happened::Drawn { card, player: p, number, first }, cause);
+            let paying = self.frozen && self.resolving.is_none();
+            if paying {
+                self.drawn_to_pay.push((self.obj(id), number));
+            }
+            let can_reveal = paying.then_some(false);
+            self.happen(Happened::Drawn { card, player: p, number, first, can_reveal }, cause);
         }
         Ok(drawn)
+    }
+
+    /// What was drawn to pay for something can be shown now. Java: `Game.clearTopLibsCast`.
+    pub(crate) fn show_drawn(&mut self) {
+        for (o, number) in std::mem::take(&mut self.drawn_to_pay) {
+            if self.is_current(o) && self.card(o.id).zone == Zone::Hand {
+                let (card, player) = (self.snap(o.id), self.card(o.id).owner);
+                let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+                let first =
+                    self.phase == Phase::Draw && self.active == player && self.player(player).drawn_in_step == 1;
+                self.happen(Happened::Drawn { card, player, number, first, can_reveal: Some(true) }, cause);
+            }
+        }
     }
 
     pub(crate) fn sacrifice(&mut self, io: Io<'_, '_>, ids: &[CardId]) -> Result<(), Stop> {
@@ -1689,6 +1791,7 @@ impl Game {
                 let amount = own.len() as i32;
                 let cause = Cause { player: Some(p), amount, ..Cause::default() }
                     .with(Key::Player, [Thing::Player(p)])
+                    .with(Key::Cause, self.doing())
                     .with(Key::Cards, own);
                 self.happen_watched(TriggerType::DiscardedAll, cause);
             }
@@ -1777,8 +1880,4 @@ impl Game {
         self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
     }
-}
-
-fn finality() -> CounterKind {
-    CounterKind::Named("FINALITY".into())
 }

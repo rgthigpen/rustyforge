@@ -7,7 +7,7 @@ use forge_cards::{StaticMode, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::lower::{Lower, Lowered, Reader, any_zones};
 use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
@@ -34,6 +34,8 @@ pub enum Rule {
         whom: Option<Filter>,
         /// Not if this describes the defending player.
         unless: Option<Filter>,
+        /// Not if it is the next opponent in the chosen direction, or if no direction was chosen.
+        unless_nearest: bool,
     },
     CantBlock(Option<Filter>),
     /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
@@ -67,6 +69,8 @@ pub enum Rule {
     },
     MinMaxBlockers {
         card: Option<Filter>,
+        /// All creatures of the defending player have to block it, or none.
+        everyone: bool,
         min: Option<Amount>,
         max: Option<Amount>,
     },
@@ -122,6 +126,8 @@ pub enum Rule {
         optional: bool,
     },
     MustBlock(Option<Filter>),
+    /// Every creature of this kind that can block the source does. Java: the keyword `MustBeBlockedByAll`.
+    LuresAll(Filter),
     CantSacrifice {
         card: Option<Filter>,
         /// Only because of a spell or ability of one of these players that is resolving.
@@ -139,6 +145,11 @@ pub enum Rule {
         player: Option<Filter>,
         card: Option<Filter>,
     },
+    /// These players don't discard because of a spell or ability of one of those that is resolving.
+    CantDiscard {
+        player: Option<Filter>,
+        by: Option<Filter>,
+    },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -151,6 +162,8 @@ pub enum Rule {
     },
     CantPutCounter {
         card: Option<Filter>,
+        /// On these instead.
+        player: Option<Filter>,
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
@@ -252,6 +265,8 @@ pub struct AboutTriggers {
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
     pub cause: Option<Filter>,
+    /// What becomes a target or is dealt damage.
+    pub target: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
     /// Where the card with the ability is.
@@ -336,6 +351,7 @@ impl Lower<'_> {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
                     unless: r.get("UnlessDefender").map(|p| self.defender_is(p)).transpose()?,
+                    unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
@@ -363,10 +379,13 @@ impl Lower<'_> {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
                 }
                 M::MinMaxBlocker => {
-                    if r.get("Min") == Some("All") {
-                        return Err("value MinMaxBlocker Min$ All".to_owned());
-                    }
-                    vec![Rule::MinMaxBlockers { card: filter("ValidCard")?, min: amount("Min")?, max: amount("Max")? }]
+                    let everyone = r.get("Min") == Some("All");
+                    vec![Rule::MinMaxBlockers {
+                        card: filter("ValidCard")?,
+                        everyone,
+                        min: if everyone { None } else { amount("Min")? },
+                        max: amount("Max")?,
+                    }]
                 }
                 M::AssignNoCombatDamage => vec![Rule::NoCombatDamage(filter("ValidCard")?)],
                 M::CombatDamageToughness => vec![Rule::DamageByToughness(filter("ValidCard")?)],
@@ -385,11 +404,15 @@ impl Lower<'_> {
                     let about = AboutTriggers {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
+                        target: filter("ValidTarget")?,
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
                         zones: zones("ValidZone")?.unwrap_or_else(|| vec![Zone::Battlefield]),
                     };
+                    if *mode != M::Panharmonicon && about.target.is_some() {
+                        return Err("param DisableTriggers ValidTarget".to_owned());
+                    }
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
                 M::UntapOtherPlayer => {
@@ -404,6 +427,13 @@ impl Lower<'_> {
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
+                M::CantDiscard => {
+                    let by = match (r.get("ValidCause"), r.get("ForCost")) {
+                        (Some("SpellAbility.OppCtrl"), Some("False")) => Some(self.filter("Opponent")?),
+                        _ => return Err("param CantDiscard ValidCause".to_owned()),
+                    };
+                    vec![Rule::CantDiscard { player: filter("ValidPlayer")?, by }]
+                }
                 M::CantSacrifice => {
                     let by = match (r.get("ValidCause"), r.get("ForCost")) {
                         (None, None) => None,
@@ -417,9 +447,10 @@ impl Lower<'_> {
                     vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
                 }
                 M::CantPutCounter => {
-                    // players do not get counters yet
-                    let kind = r.get("CounterType").map(counter_kind).transpose()?;
-                    vec![Rule::CantPutCounter { card: Some(self.filter(r.need("ValidCard")?)?), kind }]
+                    let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
+                    // Java does not look at that here
+                    r.get("AffectedZone");
+                    vec![Rule::CantPutCounter { card: filter("ValidCard")?, player: filter("ValidPlayer")?, kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
@@ -708,8 +739,13 @@ impl Game {
         // that is always about a player: whose planeswalker it is, or who protects the battle
         let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantAttack { card: c, whom, unless } => {
+            Rule::CantAttack { card: c, whom, unless, unless_nearest } => {
+                let next = || self.chosen(ctx).left.map(|left| Target::Player(self.next_to(card.controller, left)));
+                let battle =
+                    matches!(defender, Target::Card(o) if self.card(o.id).rules.is(forge_cards::CoreType::Battle));
+                let near = || battle || next().is_none_or(|next| player == Some(next));
                 self.fits(c, &card, ctx)
+                    && !(*unless_nearest && near())
                     && self.fits_target(whom, defender, ctx)
                     && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }
@@ -769,15 +805,24 @@ impl Game {
 
     /// How many creatures have to block an attacker if any does, and how many can.
     pub(crate) fn blocker_limits(&self, attacker: CardId) -> (usize, usize) {
+        let attack = self.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == attacker);
+        self.blocker_limits_for(attacker, attack.and_then(|a| self.defending_player(a.defender)))
+    }
+
+    /// The same if this player is the one to block. Java: `getMinMaxBlocker`.
+    pub(crate) fn blocker_limits_for(&self, attacker: CardId, defender: Option<PlayerId>) -> (usize, usize) {
         let card = self.snap(attacker);
         let mut limits = (if card.now.kws.has(Kw::Menace) { 2 } else { 1 }, usize::MAX);
         let size = |n: i32| usize::try_from(n).unwrap_or(0);
         self.each_law(
             |r| matches!(r, Rule::MinMaxBlockers { .. }),
             |rule, ctx| {
-                if let Rule::MinMaxBlockers { card: c, min, max } = rule
+                if let Rule::MinMaxBlockers { card: c, everyone, min, max } = rule
                     && self.fits(c, &card, ctx)
                 {
+                    if let Some(p) = defender.filter(|_| *everyone) {
+                        limits.0 = self.creatures_of(p);
+                    }
                     min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
                     max.iter().for_each(|n| limits.1 = size(self.amount(n, ctx, &[])));
                 }
@@ -808,6 +853,14 @@ impl Game {
             })
         };
         (rule(false), rule(true))
+    }
+
+    /// Whether this creature is of a kind that the attacker's own text makes block it.
+    pub(crate) fn is_lured(&self, blocker: &Snap, attacker: CardId) -> bool {
+        self.card(attacker).rules.statics.iter().any(|s| match &**s {
+            Static::Law(Law { rule: Rule::LuresAll(f), .. }) => self.matches(f, blocker, &self.ctx(attacker)),
+            _ => false,
+        })
     }
 
     /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.
@@ -861,13 +914,34 @@ impl Game {
         })
     }
 
+    /// Java: `Player.canDiscardBy` for an effect of `by`.
+    pub(crate) fn cant_discard(&self, p: PlayerId, by: PlayerId) -> bool {
+        self.knows(|r| matches!(r, Rule::CantDiscard { .. }))
+            && self.any_law(None, |rule, ctx| match rule {
+                Rule::CantDiscard { player, by: whose } => {
+                    whose.as_ref().is_none_or(|f| self.player_matches(f, by, ctx))
+                        && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
+                }
+                _ => false,
+            })
+    }
+
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantPutCounter { .. })) {
             return false;
         }
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPutCounter { card: c, kind: k } => {
+            Rule::CantPutCounter { card: c, player: None, kind: k } => {
                 k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_give_counter(&self, p: PlayerId, kind: &CounterKind) -> bool {
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantPutCounter { card: None, player, kind: k } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.fits_player(player, p, ctx)
             }
             _ => false,
         })
@@ -1020,6 +1094,19 @@ impl Game {
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
                     Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Damage { target, snap, .. } => {
+                        about.target.as_ref().is_none_or(|f| match (target, snap) {
+                            (Target::Player(p), _) => self.player_matches(f, *p, own),
+                            (_, Some(card)) => self.matches(f, card, own),
+                            _ => false,
+                        })
+                    }
+                    Happened::Watched(
+                        TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce | TriggerType::DamageDoneOnce,
+                    ) => about.target.as_ref().is_none_or(|f| {
+                        let mut targets = cause.under(Key::Target).chain(cause.under(Key::Targets));
+                        targets.any(|t| self.thing_matches(f, t, own))
+                    }),
                     _ => true,
                 };
             if again {

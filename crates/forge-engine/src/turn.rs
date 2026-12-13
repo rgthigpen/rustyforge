@@ -199,6 +199,7 @@ impl Game {
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
+        self.piles_this_turn = 0;
         for card in &mut self.cards {
             card.detained.retain(|by| *by != p);
             card.must_attack = None;
@@ -352,6 +353,14 @@ impl Game {
         let able: Vec<_> = own.iter().copied().filter(able).collect();
         for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                // only in this step does anything happen instead
+                let what = crate::replace::What::Untap(Some(p));
+                if self.card(id).tapped && self.could_be_replaced(&what) {
+                    let mut event = self.about_card(id, what);
+                    if self.replace(io, &mut event)?.is_some_and(|o| o != crate::replace::Outcome::Updated) {
+                        continue;
+                    }
+                }
                 self.untap(id, Some(p));
             }
         }
@@ -680,7 +689,6 @@ impl Game {
                 None => {}
             }
         }
-        dying.extend(self.old_worlds());
         let (mut fallen, loose) = self.loose_attachments();
         changed |= loose;
         // of several Roles one player controls on a permanent, only the newest stays
@@ -695,7 +703,16 @@ impl Game {
         );
         self.bless();
         changed |= self.start_engines();
-        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).chain(walkers).collect::<Vec<_>>());
+        // all of these are there until the last of them has been found. Java: `noRegCreats`
+        let legends = self.spare_legends(io)?;
+        let mut gone = Vec::new();
+        for id in dying.into_iter().chain(fallen).chain(legends).chain(walkers).chain(self.old_worlds()) {
+            if !gone.contains(&id) {
+                gone.push(id);
+            }
+        }
+        let gone = self.in_graveyard_order(io, &gone);
+        destroyed.retain(|id| !gone.contains(id));
         let destroyed = self.in_graveyard_order(io, &destroyed);
         if !gone.is_empty() || !destroyed.is_empty() {
             let opened = self.open_batch(&[&gone[..], &destroyed].concat());
@@ -713,7 +730,6 @@ impl Game {
             self.sacrifice(io, &sagas)?;
             changed = true;
         }
-        changed |= self.legend_rule(io)?;
         self.moves_event();
 
         // CR 704.5d: tokens outside the battlefield stop existing
@@ -771,27 +787,31 @@ impl Game {
         worlds.into_iter().filter(|id| tied || since(id) != newest).collect()
     }
 
-    fn legend_rule(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        let legends: Vec<_> = self
-            .battlefield
-            .iter()
-            .copied()
-            .filter(|id| self.card(*id).rules.types.supertypes.contains(&Supertype::Legendary))
-            .filter(|id| !self.no_legend_rule(*id))
-            .collect();
-        for &id in &legends {
-            let (p, name) = (self.card(id).controller, self.name(id).to_owned());
-            let same: Vec<_> =
-                legends.iter().copied().filter(|o| self.card(*o).controller == p && self.name(*o) == name).collect();
-            if same.len() > 1 {
-                let choices = same.iter().copied().map(Choice::Card).collect();
-                let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
-                let gone: Vec<_> = same.into_iter().filter(|o| !kept.contains(o)).collect();
-                self.move_cards(io, &gone, Zone::Graveyard)?;
-                return Ok(true);
+    /// CR 704.5j: legends of the same name that their controller does not keep, for all names at once.
+    ///
+    /// Java: `GameAction.handleLegendRule`.
+    fn spare_legends(&self, io: Io<'_, '_>) -> Result<Vec<CardId>, Stop> {
+        let mut spare = Vec::new();
+        for p in self.alive() {
+            let mut own = self.battlefield.clone();
+            own.retain(|id| {
+                let card = self.card(*id);
+                let legendary = card.rules.types.supertypes.contains(&Supertype::Legendary);
+                // a face-down card has no name, and shares that with nothing
+                card.controller == p && legendary && !self.name(*id).is_empty() && !self.no_legend_rule(*id)
+            });
+            while let Some(&first) = own.first() {
+                let name = self.name(first).to_owned();
+                let (same, others): (Vec<_>, Vec<_>) = own.into_iter().partition(|id| self.name(*id) == name);
+                own = others;
+                if same.len() > 1 {
+                    let choices = same.iter().copied().map(Choice::Card).collect();
+                    let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
+                    spare.extend(same.into_iter().filter(|o| !kept.contains(o)));
+                }
             }
         }
-        Ok(false)
+        Ok(spare)
     }
 
     /// Java: `Player.loseConditionMet`. False if the player can't lose now.

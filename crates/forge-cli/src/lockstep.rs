@@ -780,7 +780,8 @@ impl Follower {
             Zone::Battlefield => {
                 // called what the permanent was at that time, even if it has mutated since
                 let copy = g.card(card.prepared?);
-                Some(format!("{}'s Prepared Spell of p{}", called(&copy.whole.name), copy.owner.0))
+                let name = g.stickered_name(&copy.whole.name, id, copy.timestamp);
+                Some(format!("{}'s Prepared Spell of p{}", called(&name), copy.owner.0))
             }
             _ => None,
         }
@@ -845,6 +846,7 @@ impl Follower {
             (10, "attraction deck", &me.attraction_deck, true),
             (11, "junkyard", &me.junkyard, true),
             (12, "contraption deck", &me.contraption_deck, true),
+            (14, "sideboard", &me.sideboard, false),
         ] {
             if i >= r.fields.len() && here.is_empty() {
                 continue;
@@ -933,14 +935,7 @@ impl Follower {
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
-            let face = match &c.specialized {
-                // it has been face down, and is its front again or stays like that
-                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
-                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
-                Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
-                None => format!("{:?}", java_face(c.rules.face)),
-            };
-            field("face", r.get(12), &face);
+            field("face", r.get(12), &java_state(c, c.rules.face));
         }
     }
 
@@ -1200,6 +1195,12 @@ impl Follower {
             }
             // something turned face up for X. Only what was paid says how much
             Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
+            // life that is paid as something enters is only to be seen in what is left
+            Question::X if self.find("stack", |r| Some(r.id(2)) == source).is_none() => {
+                let next = self.records.get(self.until..)?.iter();
+                let mut lives = next.filter(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
+                number(g.player(d.player).life - lives.next()?.get(2).parse::<i32>().ok()?)
+            }
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
@@ -1327,7 +1328,9 @@ impl Follower {
                     .collect();
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
-                for (text, cause) in [(true, true), (true, false), (false, true), (false, false)] {
+                // a recording can also know only one of the things that it is about, such as the blocker
+                let sure = [(true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
+                for (text, cause) in sure {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
                     {
@@ -1343,7 +1346,14 @@ impl Follower {
                             let Choice::Trigger { source, about, text: t } = c else { return false };
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
-                                && (!cause || about.iter().all(|t| causes.contains(&plain(g, *t))))
+                                && match cause {
+                                    2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
+                                    1 => {
+                                        let about: Vec<_> = about.iter().map(|t| plain(g, *t)).collect();
+                                        !causes.is_empty() && causes.iter().all(|t| about.contains(t))
+                                    }
+                                    _ => true,
+                                }
                         };
                         let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
                         places[place] = (0..d.choices.len()).find(open);
@@ -1497,9 +1507,9 @@ impl Follower {
                     (r.get(9).to_owned(), r.get(10).to_owned())
                 });
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
-                // a card that was discovered does not go to the hand if it turns out that it can't be cast
-                let tried = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
-                if tried && wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                // a card that was discovered does not go to the hand if it turns out that it can't be cast, whether or
+                // not it was on the stack already
+                if wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
                     return Some(vec![0]);
                 }
                 let picked = d.choices.iter().position(|c| {
@@ -1532,7 +1542,23 @@ impl Follower {
                 None => self.moved(g, d),
             },
             Question::Reveal | Question::Who => self.picked(d)?,
-            Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
+            Question::KeepLegend => {
+                // Java asks for no card in particular, and newer recordings have what was chosen
+                let i = self
+                    .find("choose", |r| (r.get(2), r.get(3)) == ("-1", "entity") && player(r.get(1)) == Some(d.player));
+                let kept = i.and_then(|i| {
+                    let id = self.records[i].id(4);
+                    d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))
+                });
+                match (i, kept) {
+                    (Some(i), Some(kept)) => {
+                        self.records[i].used = true;
+                        Some(vec![kept])
+                    }
+                    _ => self.moved(g, d),
+                }
+            }
+            Question::Sacrifice => self.moved(g, d),
             // `AiController.chooseSingleReplacementEffect` takes the first, and effects in the command zone
             // come before spells on the stack in `Game.forEachCardInGame`
             Question::DiscardInstead => {
@@ -1796,7 +1822,10 @@ impl Follower {
             Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
-        player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
+        // a token that enters as a copy has not been seen yet
+        let unseen = |s: CardId| self.java(s).is_none() && !self.ids.contains_key(&r.id(2));
+        let source = d.source.is_none_or(|s| self.is(r.id(2), s) || unseen(s));
+        player(r.get(1)) == Some(d.player) && r.get(3) == kind && source
     }
 
     /// Whether an ability was activated with a target that had been in the zone it looks at but is gone.
@@ -2652,7 +2681,8 @@ impl Follower {
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         // it can want to pay, find nothing to do that with that it does not need, and leave it
-        let wanted = wanted && self.next("cost", mine)?.get(3) == "yes";
+        // there is no such line for one that costs nothing
+        let wanted = wanted && self.next("cost", mine).is_none_or(|r| r.get(3) == "yes");
         Some(wanted && (!self.has_payments || self.find("paying", mine).is_some()))
     }
 
@@ -3174,6 +3204,17 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
     targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
 }
 
+/// What Java calls the state that a card is in with this face.
+fn java_state(c: &forge_engine::state::Card, face: Face) -> String {
+    match &c.specialized {
+        // it has been face down, and is its front again or stays like that
+        Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(face)),
+        Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
+        Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
+        None => format!("{:?}", java_face(face)),
+    }
+}
+
 /// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
     match face {
@@ -3243,7 +3284,8 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     // a person only decides while casting it whether to offer something
     let told = if r.get(8) == "-" && extra == Some("Offering") { "Offering" } else { r.get(8) };
     let alt_fits = told == alt || alt == "-" && told == "OtherCost" && one_of();
-    r.get(7) == format!("{face:?}") && alt_fits && (host != "-") == way.permit.is_some() && permitted
+    let face = if face == Face::Original { java_state(g.card(card), face) } else { format!("{face:?}") };
+    r.get(7) == face && alt_fits && (host != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.
@@ -3813,7 +3855,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let end = records.len() - 1;
         records.drain(state + act..end);
     }
-    let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
+    let first = records.iter().position(|r| r.kind() == "state").ok_or(NO_STATE)?;
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");
     let players = state_players(&records[first..]).count();
@@ -3849,6 +3891,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
             "AttractionDeck" => Zone::AttractionDeck,
+            "Sideboard" => Zone::Sideboard,
             "ContraptionDeck" => Zone::ContraptionDeck,
             "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
@@ -3887,7 +3930,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
-        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        let own =
+            [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets), (14, Zone::Sideboard)];
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
@@ -4067,6 +4111,9 @@ struct Compared {
     cut_short: bool,
 }
 
+/// What is wrong with a recording that ends before there was anything to compare. It says nothing about the engine.
+const NO_STATE: &str = "no state was recorded";
+
 /// Replays every game in these folders.
 fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
     let mut files = Vec::new();
@@ -4135,7 +4182,11 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
     }
     let count = |how: &str| playable.iter().filter(|n| wanted(how, n)).count();
     let matching = games.iter().filter(|g| g.problem.is_none());
-    println!("{} of {} games match Java completely", matching.clone().count(), games.len());
+    let empty = games.iter().filter(|g| g.problem.as_deref() == Some(NO_STATE)).count();
+    println!("{} of {} games match Java completely", matching.clone().count(), games.len() - empty);
+    if empty > 0 {
+        println!("{empty} more have no state to compare");
+    }
     println!("{} of these only up to where the recording breaks off early", matching.filter(|g| g.cut_short).count());
     println!("{} of {all} playable cards were used in them:", count("--used"));
     println!("  {} by a player who chooses at random", count("--random"));
@@ -4148,6 +4199,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd) = (0, 0, 0);
+    let mut empty = Vec::new();
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -4163,6 +4215,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         exercised.extend(cards);
         match problem {
             None => same += 1,
+            Some(p) if p == NO_STATE => empty.push(name),
             Some(p) if p.starts_with(AI_ODDITY) => {
                 odd += 1;
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(AI_ODDITY);
@@ -4186,7 +4239,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     if verbose {
         details::tell_kinds(&differing);
     }
-    println!("{same} of {all} games match Java completely; {states} states compared equal");
+    println!("{same} of {} games match Java completely; {states} states compared equal", all - empty.len());
+    if !empty.is_empty() {
+        println!("{} more have no state to compare: game {}", empty.len(), empty.join(", "));
+    }
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
     offers.tell(verbose);
     details::tell(&notes, verbose);

@@ -92,6 +92,10 @@ impl Act for Phases {
                 g.remember(ctx, [Target::Card(*o)]);
             }
         }
+        if self.both_ways {
+            // recordings show that what watches this does so before another effect of the same kind goes on
+            g.run_phased_in(io)?;
+        }
         if self.remember_all {
             g.remember(ctx, cards.into_iter().map(Target::Card));
         }

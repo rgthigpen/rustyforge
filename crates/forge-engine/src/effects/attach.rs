@@ -41,7 +41,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     if api != ApiType::Attach {
         return Ok(None);
     }
-    if r.peek("SP").is_some() {
+    // an Aura spell that moves itself
+    if r.peek("SP").is_some() && r.peek("Object").is_none() {
         return Err("value Attach of a spell".to_owned());
     }
     let from = || zone(r.get("ChoiceZone").unwrap_or("Battlefield"));
@@ -110,21 +111,6 @@ impl Game {
         }
     }
 
-    /// The same to a player, which no trigger asks for.
-    fn attach_to_player(&mut self, id: CardId, p: PlayerId) {
-        let c = self.card(id);
-        if c.rules.is(CoreType::Creature) || c.marks.enchants == Some(p) || !self.can_enchant_player(id, p) {
-            return;
-        }
-        if let Some(old) = c.attached_to {
-            self.unattached_event(id, self.snap(old));
-        }
-        let time = self.tick();
-        let card = self.card_mut(id);
-        (card.attached_to, card.marks.enchants, card.timestamp) = (None, Some(p), time);
-        self.refresh();
-    }
-
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
     pub(crate) fn attach(&mut self, id: CardId, host: CardId, you: PlayerId) {
         if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
@@ -172,6 +158,14 @@ impl Act for Attach {
         }
         let open = match &self.to {
             Where::Defined(d) => g.defined(d, ctx, steps),
+            Where::Player(d) => {
+                let mut open = g.defined(d, ctx, steps);
+                open.retain(|t| {
+                    let Target::Player(p) = t else { return false };
+                    what.iter().all(|o| g.can_enchant(g.card(o.id).controller, o.id, None, *p))
+                });
+                open
+            }
             Where::Choose(from, f, moving) => {
                 let mut open = found(g, *from, f);
                 open.retain(|t| {
@@ -180,11 +174,6 @@ impl Act for Attach {
                         .all(|o| g.may_attach(o.id, host.id) && !(*moving && g.card(o.id).attached_to == Some(host.id)))
                 });
                 open
-            }
-            Where::Player(whom) => {
-                let players = g.defined_players(whom, ctx, steps).into_iter();
-                let free = |p: &PlayerId| what.iter().all(|o| g.can_enchant_player(o.id, *p));
-                players.filter(free).map(Target::Player).collect()
             }
         };
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
@@ -204,6 +193,7 @@ impl Act for Attach {
                 }
                 _ => false,
             };
+            g.settle_attached(io)?;
             if self.remember && there {
                 g.remember(ctx, [Target::Card(o)]);
             }

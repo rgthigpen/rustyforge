@@ -78,7 +78,8 @@ struct Repeat {
 #[derive(Debug)]
 struct Generic {
     who: Defined,
-    choices: Vec<(Arc<Effect>, String)>,
+    /// What each does and says, and when it can be chosen.
+    choices: Vec<(Arc<Effect>, String, Vec<Condition>)>,
     fallback: Option<Arc<Effect>>,
     amount: Amount,
     remember_chooser: bool,
@@ -90,6 +91,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let op: Arc<dyn Act> = match api {
         ApiType::Branch => {
             aim.mark();
+            // Java does not look at that
+            r.get("Defined");
             let (cmp, to) = l.compare(r.get("BranchConditionSVarCompare").unwrap_or("GE1"))?;
             let condition = Condition { value: l.amount(r.need("BranchConditionSVar")?)?, cmp, to };
             Arc::new(Branch { condition, yes: nested("TrueSubAbility")?, no: nested("FalseSubAbility")? })
@@ -203,8 +206,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None => aim.who("You")?,
             };
             let choices = r.need("Choices")?.split(',').map(|name| {
-                let effect = l.nested(name)?;
-                Ok((effect, l.description(name)))
+                let (effect, conditions) = l.restricted(name)?;
+                Ok((effect, l.description(name), conditions))
             });
             Arc::new(Generic {
                 who,
@@ -384,7 +387,7 @@ impl Act for AssignGroup {
         let mut groups: Vec<Vec<Target>> = vec![Vec::new(); self.choices.len()];
         let mut affected = g.defined(&self.who, ctx, steps);
         // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
-        affected.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+        affected.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
         for t in affected {
             let choices = self.choices.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
             let source = Some(ctx.source.obj.id);
@@ -456,9 +459,11 @@ impl Act for Generic {
                     cost.mana = Default::default();
                     g.can_pay(&cost, &Bill { ctx, payer: p, of: Of::Effect, steps: Some(steps) })
                 };
-                let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
+                let mut open: Vec<_> = self.choices.iter().collect();
+                // Java: `SpellAbilityRestriction.checkOtherRestrictions`
+                open.retain(|(e, _, c)| e.unless.as_ref().is_none_or(payable) && g.all_hold_in(c, ctx, steps));
                 let n = n.min(open.len());
-                let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
+                let choices = open.iter().map(|(_, text, _)| Choice::Mode(text.clone())).collect();
                 let picked = g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?;
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
@@ -579,6 +584,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
             let pool = match (r.get("DefinedPiles"), with("DefinedCards")?) {
                 (Some(piles), _) => {
+                    // Java knows where they are
+                    r.get("Zone");
                     let (a, b) = piles.split_once(',').ok_or_else(|| r.bad("DefinedPiles", piles))?;
                     Pool::Piles(l.defined_with(a, aim.targets)?, l.defined_with(b, aim.targets)?)
                 }
@@ -654,10 +661,19 @@ impl Act for Store {
 impl Act for Vote {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
-        let objects = match &self.options {
+        let mut objects = match &self.options {
             Options::Effects(_) => Vec::new(),
-            Options::Objects(d) => g.defined(d, ctx, steps),
+            Options::Objects(d) => {
+                let mut all = g.defined(d, ctx, steps);
+                if all.iter().all(|t| matches!(t, Target::Player(_))) {
+                    // Java has the players in the order they sit here, whoever has the turn
+                    all.sort_by_key(|t| if let Target::Player(p) = t { Some(*p) } else { None });
+                }
+                all
+            }
         };
+        // players are offered as they sit (`Game.getPlayersInTurnOrder`), whoever's turn it is
+        objects.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
         let choices: Vec<_> = match &self.options {
             Options::Effects(list) => list.iter().map(|(_, text)| Choice::Mode(text.clone())).collect(),
             Options::Objects(_) => {
@@ -835,6 +851,7 @@ impl Act for Piles {
         if !self.keep && !self.remember {
             g.forget_all(ctx);
         }
+        g.piles_this_turn += 1;
         Ok(())
     }
 }

@@ -202,11 +202,12 @@ public final class Record {
                             : line.equalsIgnoreCase("[Commander]") ? DeckSection.Commander
                             : line.equalsIgnoreCase("[Attractions]") ? DeckSection.Attractions
                             : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions
+                            : line.equalsIgnoreCase("[Sideboard]") ? DeckSection.Sideboard
                             : line.equalsIgnoreCase("[Stickers]") ? DeckSection.Stickers : null;
                 } else if (section != null && !line.isBlank()) {
                     int space = line.indexOf(' ');
                     String name = line.substring(space + 1);
-                    PaperCard card = section == DeckSection.Main || section == DeckSection.Commander ? StaticData.instance().getCommonCards().getCard(name)
+                    PaperCard card = section == DeckSection.Main || section == DeckSection.Commander || section == DeckSection.Sideboard ? StaticData.instance().getCommonCards().getCard(name)
                             : printing(name, game + deck.getOrCreate(section).countAll());
                     // cards without a printing cannot be in a deck; the recording lists what was used
                     if (card != null) {
@@ -594,7 +595,7 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
                         line("card", c.getId(), who(p), c.getName(), "Battlefield");
                     }
-                    for (ZoneType z : List.of(ZoneType.ContraptionDeck, ZoneType.StickerSheets)) {
+                    for (ZoneType z : List.of(ZoneType.ContraptionDeck, ZoneType.StickerSheets, ZoneType.Sideboard)) {
                         for (Card c : p.getCardsIn(z)) {
                             line("card", c.getId(), who(p), c.getName(), z);
                         }
@@ -643,7 +644,8 @@ public final class Record {
                         ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
                         p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")),
                         ids(p.getCardsIn(ZoneType.AttractionDeck)), ids(p.getCardsIn(ZoneType.Junkyard)),
-                        ids(p.getCardsIn(ZoneType.ContraptionDeck)), ids(p.getCardsIn(ZoneType.StickerSheets)));
+                        ids(p.getCardsIn(ZoneType.ContraptionDeck)), ids(p.getCardsIn(ZoneType.StickerSheets)),
+                        ids(p.getCardsIn(ZoneType.Sideboard)));
             }
             for (Player p : game.getPlayers()) {
                 if (!p.getCommanders().isEmpty()) {
@@ -1030,7 +1032,7 @@ public final class Record {
 
         @Override
         public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
-            if (sa.getApi() != ApiType.ChooseNumber) {
+            if (sa.getApi() != ApiType.ChooseNumber && sa.getApi() != ApiType.BidLife) {
                 return super.announceRequirements(sa, min, max, title);
             }
             return chose(sa, "number", new int[] { max - min + 1, 1, 1 }, () -> super.announceRequirements(sa, min, max, title), n -> n == null ? 0 : n);
@@ -1278,6 +1280,11 @@ public final class Record {
         @Override
         public boolean confirmTrigger(WrappedAbility sa) {
             return yes("trigger " + sa.getHostCard().getId(), sa.getHostCard(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public boolean confirmBidAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, int bid, Player winner) {
+            return yes("action " + sa.getHostCard().getId(), sa.getHostCard(), super.confirmBidAction(sa, mode, message, bid, winner));
         }
 
         @Override

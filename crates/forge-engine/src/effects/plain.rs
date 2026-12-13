@@ -79,7 +79,7 @@ impl Act for Plain {
                     let (new, defender) = (!attack.blocked, attack.defender);
                     attack.blocked = true;
                     if new {
-                        g.blocked_event(o.id, defender, &[]);
+                        g.became_blocked_event(o.id, defender, &[]);
                     }
                 }
             }

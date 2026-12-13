@@ -6,7 +6,7 @@ use forge_cards::ability::{Ability, SVar};
 use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
-use forge_cards::{ApiType, StaticMode};
+use forge_cards::{ApiType, StaticMode, TriggerType};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
 use crate::amounts::Measured;
@@ -40,10 +40,10 @@ impl Lower<'_> {
         match c.mana_restriction.as_deref() {
             None => {}
             Some(name) if self.x_names.contains(&name) => out.times_x = Some(std::mem::take(&mut out.mana)),
-            // so often as the script says
-            Some("NumTimes") => {
-                out.x = Some(self.amount("NumTimes")?);
+            // or something counts how often
+            Some(name) if self.face.svars.get(name).is_some() => {
                 out.times_x = Some(std::mem::take(&mut out.mana));
+                out.x = Some(self.amount(name)?);
             }
             // and the mana cost of what this is attached to
             Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),
@@ -272,6 +272,15 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
+                    if let Some(of) = text.strip_suffix("+WithDifferentNames") {
+                        What::Named(self.filter(&list(of))?, false)
+                    } else if let Some(of) = text.strip_suffix("+WithSameName") {
+                        What::Named(self.filter(&list(of))?, true)
+                    } else {
+                        What::Cards(self.filter(&list(text))?)
+                    }
+                }
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };
@@ -430,7 +439,8 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
+        let known = [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command];
+        if from.is_some_and(|z| z != zone) || !known.contains(&zone) {
             return Err("param ActivationZone".to_owned());
         }
         // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does
@@ -477,6 +487,15 @@ impl Lower<'_> {
                     all.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
                 }
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
+                if let Some(list) = r.get("ActivationGameTypes") {
+                    // there is no other kind of game with commanders here
+                    if !list.split(',').any(|t| t == "Commander") {
+                        return Err(r.bad("ActivationGameTypes", list));
+                    }
+                    let value = Measured::Rare(crate::rarities::Rare::Commanders);
+                    let value = Amount::Count(Box::new(Count::Measured(value)));
+                    all.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+                }
                 all
             },
             ..activated(cost, effect, text)
@@ -506,6 +525,14 @@ impl Lower<'_> {
                 return Err(r.bad("AddsCounters", text));
             };
             spec.counters = Some((self.filter(valid)?, counter_kind(kind)?, self.amount(n)?));
+            // Java: `GameActionUtil.createETBCountersEffect`
+            spec.counters_later = Some(self.recalling().effect_of_lines(&format!(
+                "SVar:KwEffect:DB$ Effect | ReplacementEffects$ KwMoved | Duration$ Permanent | ForgetOnMoved$ Stack \
+                 | RememberObjects$ DelayTriggerRememberedLKI\n\
+                 SVar:KwMoved:Event$ Moved | ValidCard$ Card.IsRemembered | Destination$ Battlefield | ReplaceWith$ KwPut \
+                 | ReplacementResult$ Updated | Description$ It enters with counters on it.\n\
+                 SVar:KwPut:DB$ PutCounter | Defined$ ReplacedCard | CounterType$ {kind} | ETB$ True | CounterNum$ {n}"
+            ))?);
         }
         if let Some(text) = r.get("AddsKeywords") {
             let valid = self.sa_filter(r.need("AddsKeywordsValid")?)?;
@@ -520,12 +547,17 @@ impl Lower<'_> {
             let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };
             let mut trigger = self.recalling().trigger(t)?;
             // only on what the mana was spent on, which the trigger remembers
-            let Event::SpellCast { card, .. } = &mut trigger.event else {
-                return Err("param Mana TriggersWhenSpent on something else".to_owned());
-            };
-            let any = || Filter(vec![crate::lower::alternative(crate::rules::Base::Card)]);
-            for a in &mut card.get_or_insert_with(any).0 {
-                a.props.push((false, Prop::In(Defined::Recalled)));
+            match &mut trigger.event {
+                Event::SpellCast { card, .. } => {
+                    let any = || Filter(vec![crate::lower::alternative(crate::rules::Base::Card)]);
+                    for a in &mut card.get_or_insert_with(any).0 {
+                        a.props.push((false, Prop::In(Defined::Recalled)));
+                    }
+                }
+                Event::Watched(TriggerType::SpellAbilityCast) => {
+                    trigger.tests.push(crate::watched::Test::AboutRecalled);
+                }
+                _ => return Err("param Mana TriggersWhenSpent on something else".to_owned()),
             }
             spec.trigger = Some(Arc::new(trigger));
         }
@@ -709,6 +741,7 @@ impl Lower<'_> {
                     let itself = |d: &Defined| *d == Defined::OriginalHost;
                     match tally {
                         Some(Tally::ChosenColors(d)) if itself(d) => Times::ChosenColors,
+                        _ if crate::rarities::is_about_target(&n) => Times::AboutTarget(n),
                         _ => Times::Relative(n),
                     }
                 }

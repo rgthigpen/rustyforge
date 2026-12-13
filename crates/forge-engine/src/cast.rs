@@ -62,6 +62,7 @@ impl Game {
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        let own = own.chain(&player.sideboard);
         let commanders = player.command.iter().filter(|id| self.card(**id).commander);
         // what only a permission lets somebody else play
         let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
@@ -552,6 +553,7 @@ impl Game {
         self.happen_watched(TriggerType::LandPlayed, cause);
         self.run_waiting(io)?;
         self.waiting.splice(0..0, held);
+        self.table.land_play = true;
         self.moves_event();
         Ok(())
     }
@@ -722,6 +724,18 @@ impl Game {
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.marks.gift = gift;
+        // CR 400.7g: the keyword that something gave it to be cast with stays. Java: `GameAction.changeZone`
+        if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
+            let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));
+            let given = listed.named.iter().find(has);
+            let given = given.filter(|n| !self.card(id).printed.named.iter().any(|own| own.name == n.name));
+            if let Some(n) = given.cloned() {
+                let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
+                let change = crate::rules::AbilityChange { gain, ..Default::default() };
+                let spell = self.obj(id);
+                self.alter(vec![spell], vec![crate::layers::What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
         if let Some((by, you)) = terms.filter(|t| t.exile).and_then(|t| t.by) {
             self.exiled_when_done(id, by, you);
         }
@@ -751,7 +765,11 @@ impl Game {
             ctx.source = self.snap(id);
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Spell, steps: Some(&steps) };
-        let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
+        let outer = self.paying_for(Some(id), &ctx, &steps, &rules.name);
+        let Some(receipt) = self.pay(io, &cost, &bill, None)? else {
+            self.paying_item = outer;
+            return Ok(false);
+        };
         self.spent_on(&receipt.mana, &bill);
         let spent = i32::try_from(receipt.mana.len()).unwrap_or(0);
         ctx.spent = Arc::new(receipt.mana);
@@ -759,6 +777,7 @@ impl Game {
         ctx.paid = receipt.cards;
         self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem {
@@ -791,6 +810,7 @@ impl Game {
         self.moves_event();
         self.table = moved;
         self.moves_event();
+        self.paying_item = outer;
         self.unfreeze(io)?;
         Ok(true)
     }
@@ -802,6 +822,22 @@ impl Game {
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
         }
+    }
+
+    /// From now on this is being paid for. Returns what was before.
+    fn paying_for(&mut self, spell: Option<CardId>, ctx: &Ctx, steps: &[Step], text: &str) -> Option<Arc<StackItem>> {
+        self.paying_item.replace(Arc::new(StackItem {
+            spell,
+            lost_card: false,
+            ctx: ctx.clone(),
+            steps: steps.to_vec(),
+            trigger: None,
+            loyalty: false,
+            tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
+            text: text.to_owned(),
+        }))
     }
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
@@ -818,16 +854,26 @@ impl Game {
             ctx.x = self.amount(x, &ctx, &steps).max(0);
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(&ability), steps: Some(&steps) };
-        let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
+        let outer = self.paying_for(None, &ctx, &steps, &ability.text);
+        let Some(receipt) = self.pay(io, &cost, &bill, None)? else {
+            self.paying_item = outer;
+            return Ok(false);
+        };
+        // mana abilities do not go on the stack, which is where Java looks at that
+        if !ability.immediate {
+            self.spent_on_ability(io, &receipt.mana, &bill)?;
+        }
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
             self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            self.paying_item = outer;
             return Ok(true);
         }
         // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
@@ -862,6 +908,7 @@ impl Game {
         self.dilemma_event();
         self.targets_event();
         self.moves_event();
+        self.paying_item = outer;
         self.refresh();
         self.unfreeze(io)?;
         Ok(true)
@@ -906,6 +953,28 @@ impl Game {
                 self.card_mut(id).gains.push((*kws, *duration == Duration::EndOfTurn));
             }
         }
+    }
+
+    /// The same for an ability. Java does not ask whether it is a spell, so a creature whose ability was paid for
+    /// with mana that gives creatures counters has one the next time it enters.
+    fn spent_on_ability(&mut self, io: Io<'_, '_>, mana: &[Mana], bill: &Bill<'_>) -> Result<(), Stop> {
+        let about = bill.ctx.source.obj;
+        for m in mana {
+            let Some(spec) = &m.spec else { continue };
+            let ctx = self.ctx_of(Arc::clone(&m.source));
+            let mut from = Ctx { recalled: vec![Target::Card(about)], ..ctx.clone() };
+            if let Some(trigger) = &spec.trigger {
+                let (number, trigger, from) = (self.tick(), Arc::clone(trigger), from.clone());
+                self.delayed.push(Delayed { trigger, from, this_turn: true, starts: Starts::Now, number });
+            }
+            if let (Some((f, ..)), Some(effect)) = (&spec.counters, &spec.counters_later)
+                && self.matches(f, &self.snap(about.id), &ctx)
+            {
+                from.you = bill.payer;
+                self.run_nested(io, effect, &mut from, &[])?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn choose_x(
@@ -1375,7 +1444,19 @@ impl Game {
             legal.iter().map(choice).collect::<Vec<_>>()
         };
         if spec.at_random && total.is_none() && !io[self.who_decides(p)].chooses_random_targets() {
-            return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
+            let least = min.max(1);
+            let n = if spec.random_number && max.min(legal.len()) > least {
+                least + self.roll("TargetSelection", max.min(legal.len()) - least + 1)
+            } else {
+                min
+            };
+            let mut chosen = Vec::new();
+            for _ in 0..n {
+                let Some(t) = self.random_one("TargetSelection", &legal) else { break };
+                legal.retain(|l| *l != t);
+                chosen.push(t);
+            }
+            return Ok(Some((chosen, Vec::new())));
         }
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
@@ -1428,7 +1509,7 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
     let certain = |what: &What| match what {
-        What::Cards(f) => *f != Filter::any_card(),
+        What::Cards(f) | What::Named(f, _) => *f != Filter::any_card(),
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };

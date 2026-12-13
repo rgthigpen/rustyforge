@@ -7,18 +7,20 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, Reader, counter_kind};
 use crate::replace::{Attempt, What};
-use crate::rules::{Amount, CounterKind, Op};
+use crate::rules::{Amount, CounterKind, Filter, Op};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
 
 #[derive(Debug)]
 enum Enters {
     Tapped(bool),
-    /// Counters of each of these kinds, or of so many kinds that the player chooses.
+    /// Counters of each of these kinds, or of so many kinds that the player chooses, perhaps only if it
+    /// is something like that.
     Counters {
         of: Vec<CounterKind>,
         chosen: Option<usize>,
         n: Amount,
+        only: Option<Filter>,
     },
 }
 
@@ -27,10 +29,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
     if !matches!(api, ApiType::Tap | ApiType::Untap | ApiType::PutCounter) || !r.flag("ETB")? {
         return Ok(None);
     }
-    match r.get("Defined") {
+    let defined = r.get("Defined");
+    // only if it is something like that. Java: `AbilityUtils.filterByAdditionalConditions`
+    let only = defined.and_then(|d| d.strip_prefix("ReplacedNewCard.").or_else(|| d.strip_prefix("ReplacedCard.")));
+    let only = only.map(|f| l.filter(&format!("Card.{f}"))).transpose()?;
+    match defined {
+        Some(_) if only.is_some() => {}
         Some("ReplacedCard") => {}
         None | Some("Self") if l.replaces_self => {}
         d => return Err(format!("value {api} ETB Defined$ {}", d.unwrap_or_default())),
+    }
+    if api == ApiType::PutCounter
+        && only.is_none()
+        && let Some(op) = super::put_kinds::lower_entering(l, r)?
+    {
+        return Ok(Some(op));
     }
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::PutCounter => {
@@ -45,7 +58,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                     (names(r.need("CounterType")?)?, Some(kinds))
                 }
             };
-            Enters::Counters { of, chosen, n: l.amount(r.get("CounterNum").unwrap_or("1"))? }
+            Enters::Counters { of, chosen, n: l.amount(r.get("CounterNum").unwrap_or("1"))?, only }
         }
         _ => Enters::Tapped(api == ApiType::Tap),
     }))))
@@ -55,7 +68,11 @@ impl Act for Enters {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut chosen = Vec::new();
         let n = match self {
-            Self::Counters { of, chosen: several, n } => {
+            Self::Counters { of, chosen: several, n, only } => {
+                let card = ctx.attempt.as_ref().and_then(|e| e.card.clone());
+                if !only.as_ref().is_none_or(|f| card.is_some_and(|c| g.matches(f, &c, ctx))) {
+                    return Ok(());
+                }
                 let mut open = of.clone();
                 if several.is_none() {
                     chosen = std::mem::take(&mut open);
@@ -93,6 +110,6 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
     Arc::new(Enters::Tapped(true))
 }
 
-pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Counters { of: vec![kind], chosen: None, n })
+pub(crate) fn enters_with(kinds: Vec<CounterKind>, n: Amount) -> Arc<dyn Act> {
+    Arc::new(Enters::Counters { of: kinds, chosen: None, n, only: None })
 }

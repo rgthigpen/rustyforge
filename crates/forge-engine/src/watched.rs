@@ -40,6 +40,7 @@ pub enum Key {
     Blocker,
     Blockers,
     Defender,
+    Defenders,
     DefendingPlayer,
     Object,
     Objects,
@@ -67,6 +68,7 @@ impl Key {
             "Blocker" => Self::Blocker,
             "Blockers" => Self::Blockers,
             "Defender" => Self::Defender,
+            "Defenders" => Self::Defenders,
             "DefendingPlayer" => Self::DefendingPlayer,
             "Object" => Self::Object,
             "Objects" => Self::Objects,
@@ -84,6 +86,7 @@ impl Key {
                 | Self::Attackers
                 | Self::OtherAttackers
                 | Self::Blockers
+                | Self::Defenders
                 | Self::Objects
                 | Self::AttackedTarget
         )
@@ -166,6 +169,12 @@ enum SpellProp {
     /// Can only be activated once.
     Exhaust,
     PowerUp,
+    Modular,
+    Craft,
+    /// At least so many counters were removed to pay for it, or however many the script says.
+    CountersPaid(Cmp, i32),
+    /// Not the one that is resolving.
+    Other,
     /// Activated by a keyword such as equip.
     Tag(Tag),
     NumTargets(Cmp, i32),
@@ -186,6 +195,8 @@ pub enum Flag {
     /// It was the library of whoever searched it.
     /// Or: the ability belongs to what made it trigger.
     Own,
+    /// A land was played, which is no effect.
+    LandPlay,
 }
 
 /// What a trigger can ask about a die.
@@ -232,6 +243,18 @@ pub enum Test {
     Spell(Key, SpellFilter),
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
+    /// It is a spell or an ability of a card that the trigger remembers.
+    AboutRecalled,
+    /// An ability of the same card with this test did not do it. Java: `NotThisAbility`.
+    NotByItself,
+    /// Nothing else like this has gone to that zone this turn.
+    FirstMove(Option<Vec<Zone>>, Filter),
+    /// Nothing like this was discarded before by that player this turn.
+    FirstDiscard(Filter),
+    /// To pay for something like this.
+    WhilePaying(SpellFilter),
+    /// The player says so who did it.
+    ByThatPlayer,
     Amount(Cmp, i32),
     Flag(Flag, bool),
     Sticker(Vec<StickerKind>),
@@ -257,6 +280,10 @@ pub enum Test {
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
     SingleTarget,
+    /// What was damaged, from the point of view of what caused that.
+    LikeCause(Filter),
+    /// The same for its source.
+    LikeSource(Filter),
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
 }
@@ -278,6 +305,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
         T::AttackerBlockedByCreature => &[Key::Attacker, Key::Blocker],
         T::AttackerUnblocked => &[Key::Attacker, Key::Defender, Key::DefendingPlayer],
+        T::AttackerUnblockedOnce => &[Key::AttackingPlayer, Key::Defenders],
+        T::BlockersDeclared => &[Key::Blockers, Key::Attackers],
         T::CounterAdded | T::CounterAddedOnce => &[Key::Card, Key::Player],
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
@@ -293,7 +322,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast | T::SpellAbilityCopy => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
-        T::DiscardedAll => &[Key::Player, Key::Cards],
+        T::DiscardedAll | T::MilledOnce => &[Key::Player, Key::Cards],
+        T::PayLife => &[Key::Player],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
@@ -311,11 +341,14 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
     use TriggerType as T;
     Some(match mode {
         T::DamageDoneOnce | T::DamageDealtOnce | T::DamageAll => "DamageAmount",
-        T::ChangesZoneAll | T::CounterAddedOnce | T::CounterAddedAll | T::CounterRemovedOnce | T::DiscardedAll => {
-            "Amount"
-        }
+        T::ChangesZoneAll
+        | T::CounterAddedOnce
+        | T::CounterAddedAll
+        | T::CounterRemovedOnce
+        | T::DiscardedAll
+        | T::MilledOnce => "Amount",
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost => "LifeAmount",
+        T::LifeLost | T::PayLife | T::AbilityCast => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
@@ -383,6 +416,11 @@ impl Lower<'_> {
             }
             T::ChangesZoneAll => {
                 tests.push(Test::Moved(zones_of(r, "Origin")?, zones_of(r, "Destination")?));
+                if r.flag("FirstTime")? {
+                    let cards = self.filter(r.get("ValidCards").unwrap_or("Card"))?;
+                    tests.push(Test::FirstMove(zones_of(r, "Destination")?, cards));
+                }
+                self.done_by(r, &mut tests)?;
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
@@ -514,12 +552,25 @@ impl Lower<'_> {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidBlocker", Key::Blocker)?;
             }
+            T::AttackerUnblockedOnce => {
+                any(&mut tests, "ValidDefenders", Key::Defenders)?;
+                any(&mut tests, "ValidAttackingPlayer", Key::AttackingPlayer)?;
+            }
+            T::BlockersDeclared => {}
             T::AttackerUnblocked => {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidDefender", Key::Defender)?;
             }
+            T::MilledOnce => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                only(&mut tests, "ValidCard", Key::Cards)?;
+            }
             T::DiscardedAll => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
+                self.done_by(r, &mut tests)?;
+                if r.flag("FirstTime")? {
+                    tests.push(Test::FirstDiscard(self.filter(r.get("ValidCard").unwrap_or("Card"))?));
+                }
                 only(&mut tests, "ValidCard", Key::Cards)?;
             }
             T::RolledDie => {
@@ -562,7 +613,13 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
+            T::PayLife
+            | T::LifeLost
+            | T::RolledDieOnce
+            | T::Proliferate
+            | T::Investigated
+            | T::CommitCrime
+            | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             // only says which opponents people get to see
@@ -590,7 +647,8 @@ impl Lower<'_> {
         {
             tests.push(Test::Amount(cmp, n));
         }
-        let first = matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost);
+        let first =
+            matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost | T::CounterTypeAddedAll);
         if first && r.flag("FirstTime")? {
             tests.push(Test::Flag(Flag::FirstTime, true));
         }
@@ -632,6 +690,10 @@ impl Lower<'_> {
                 }
             }
             T::ChangesZone => {
+                self.done_by(r, &mut tests)?;
+                if r.flag("NotThisAbility")? {
+                    tests.push(Test::NotByItself);
+                }
                 if let Some(text) = r.get("CheckOnTriggeredCard") {
                     let (value, compare) = text.split_once(' ').unwrap_or((text, "GE1"));
                     let (cmp, to) = self.compare(compare)?;
@@ -665,6 +727,15 @@ impl Lower<'_> {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else { return Err(r.bad("DamageAmount", text)) };
                     tests.push(Test::Amount(cmp, n));
                 }
+                if let Some(f) = r.get("ValidCause") {
+                    tests.push(Test::Spell(Key::Cause, self.spell_filter(f)?));
+                }
+                if let Some(f) = r.get("TargetRelativeToCause") {
+                    tests.push(Test::LikeCause(self.filter(f)?));
+                }
+                if let Some(f) = r.get("TargetRelativeToSource") {
+                    tests.push(Test::LikeSource(self.filter(f)?));
+                }
             }
             _ => {}
         }
@@ -675,6 +746,17 @@ impl Lower<'_> {
             }
         }
         Ok(tests)
+    }
+
+    /// `ValidCause`
+    fn done_by(self, r: &Reader<'_>, tests: &mut Vec<Test>) -> Lowered<()> {
+        match (r.get("ValidCause"), r.flag("InvertValidCause")?) {
+            (None, false) => {}
+            (Some("LandAbility"), other) => tests.push(Test::Flag(Flag::LandPlay, !other)),
+            (Some(f), false) => tests.push(Test::Spell(Key::Cause, self.spell_filter(f)?)),
+            (f, true) => return Err(r.bad("InvertValidCause", f.unwrap_or_default())),
+        }
+        Ok(())
     }
 
     pub(crate) fn spell_filter(self, text: &str) -> Lowered<SpellFilter> {
@@ -704,6 +786,16 @@ impl Lower<'_> {
                     "Equip" => SpellProp::Tag(Tag::Equip),
                     "Exhaust" => SpellProp::Exhaust,
                     "PowerUp" => SpellProp::PowerUp,
+                    "Modular" => SpellProp::Modular,
+                    "Craft" => SpellProp::Craft,
+                    "otherAbility" => SpellProp::Other,
+                    "YouDontOwn" => SpellProp::Source(self.filter("Card.YouDontOwn")?),
+                    _ if name.starts_with("CountersRemovedToPay") => {
+                        match self.compare(&name["CountersRemovedToPay".len()..])? {
+                            (cmp, Amount::Fixed(n)) => SpellProp::CountersPaid(cmp, n),
+                            _ => return Err(format!("spell filter {name}")),
+                        }
+                    }
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
                     _ if name.starts_with("IsTargeting ") => {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
@@ -883,12 +975,18 @@ impl Game {
         }
     }
 
-    fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
+    pub(crate) fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
         match t {
             Thing::Card(s) => self.matches(f, s, ctx),
             Thing::Player(p) => self.player_matches(f, *p, ctx),
             Thing::Spell(_) => false,
         }
+    }
+
+    /// The spell or ability that is being paid for, or else the one that is resolving. Java: `AbilityKey.Cause`.
+    pub(crate) fn doing(&self) -> Option<Thing> {
+        let item = self.paying_item.as_ref().or(self.resolving_item.as_ref())?;
+        Some(Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&item.ctx.source)))))
     }
 
     /// What a permanent was while it was cast. It has no targets any more.
@@ -945,7 +1043,14 @@ impl Game {
                         chapter.is_some_and(|n| n == s.source.rules.chapters)
                     }
                     SpellProp::Exhaust => s.item.exhaust,
+                    SpellProp::Modular => s.item.trigger.as_ref().is_some_and(|t| t.text.starts_with("Modular")),
                     SpellProp::PowerUp => s.item.power_up,
+                    SpellProp::Craft => s.item.text == "Craft",
+                    SpellProp::CountersPaid(cmp, n) => cmp.test(s.item.ctx.counters_paid, *n),
+                    SpellProp::Other => {
+                        let now = self.resolving_item.as_ref().map(|i| i.ctx.item);
+                        s.item.spell.is_some() || s.item.ctx.item == 0 || now != Some(s.item.ctx.item)
+                    }
                     SpellProp::Tag(tag) => s.item.tag == *tag,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
@@ -963,6 +1068,10 @@ impl Game {
                 .under(Key::SpellAbility)
                 .find_map(|t| if let Thing::Spell(s) = t { Some(Arc::clone(s)) } else { None })
         };
+        let doer = |cause: &Cause| {
+            cause.under(Key::Cause).find_map(|t| if let Thing::Spell(s) = t { Some(Arc::clone(s)) } else { None })
+        };
+        let card_of = |t: &Thing| if let Thing::Card(s) = t { Some(s.obj) } else { None };
         for test in tests {
             let pass = match test {
                 Test::Any { key, filter, inverted } => {
@@ -990,6 +1099,30 @@ impl Game {
                     // Java: `matchesValidParam(String, Object, Card)`
                     self.spell_matches(f, &s, &self.ctx_of(Arc::clone(&s.source)))
                 }),
+                Test::AboutRecalled => {
+                    spell(&cause).is_some_and(|s| ctx.recalled.contains(&Target::Card(s.source.obj)))
+                }
+                Test::NotByItself => !doer(&cause).is_some_and(|s| {
+                    let same = |t: &Arc<crate::rules::Trigger>| t.tests.contains(&Test::NotByItself);
+                    s.source.obj.id == ctx.source.obj.id && s.item.trigger.as_ref().is_some_and(same)
+                }),
+                Test::FirstMove(to, f) => {
+                    // `Test::Moved` comes first and has found them
+                    let now: Vec<_> = cause.under(Key::Cards).filter_map(card_of).map(|o| o.id).collect();
+                    let there = |m: &crate::state::MoveNote| to.as_ref().is_none_or(|to| to.contains(&m.to));
+                    let before = self.moves.iter().filter(|m| there(m) && !now.contains(&m.after.obj.id));
+                    !before.into_iter().any(|m| self.matches(f, &m.after, ctx))
+                }
+                Test::FirstDiscard(f) => {
+                    let now: Vec<_> = cause.under(Key::Cards).filter_map(card_of).collect();
+                    let earlier = cause.player.map(|p| &self.player(p).discarded_this_turn[..]).unwrap_or_default();
+                    !earlier.iter().any(|s| !now.contains(&s.obj) && self.matches(f, s, ctx))
+                }
+                Test::WhilePaying(f) => self
+                    .paying_item
+                    .as_ref()
+                    .is_some_and(|i| self.spell_matches(f, &Spell::of(i, Arc::clone(&i.ctx.source)), ctx)),
+                Test::ByThatPlayer => doer(&cause).is_some_and(|s| Some(s.you) == cause.player),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
                 Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
@@ -1041,6 +1174,16 @@ impl Game {
                     !left.is_empty()
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
+                Test::LikeCause(f) => {
+                    let by = cause.under(Key::Cause).find_map(|t| if let Thing::Spell(s) = t { Some(s) } else { None });
+                    by.is_some_and(|s| {
+                        let theirs = Ctx { targets: s.targets.clone(), ..s.item.ctx.clone() };
+                        self.target_fits(&cause, f, &theirs)
+                    })
+                }
+                Test::LikeSource(f) => {
+                    cause.card.as_ref().is_some_and(|s| self.target_fits(&cause, f, &self.ctx_of(Arc::clone(s))))
+                }
                 Test::YourTurn(yours) => (self.active == ctx.you) == *yours,
             };
             if !pass {
@@ -1050,7 +1193,15 @@ impl Game {
         Some(cause)
     }
 
-    /// Keeps only what matches under a key and says how many that are.
+    /// Whether the other object of an event matches.
+    fn target_fits(&self, cause: &Cause, f: &Filter, ctx: &Ctx) -> bool {
+        match (cause.target, &cause.target_snap) {
+            (Some(Target::Player(p)), _) => self.player_matches(f, p, ctx),
+            (_, Some(card)) => self.matches(f, card, ctx),
+            _ => false,
+        }
+    }
+
     /// Whether what moved in this cause is what an ability about cards moving together looks for, however
     /// many it wants.
     pub(crate) fn caused_by(&self, tests: &[Test], mut cause: Cause, ctx: &Ctx) -> bool {
@@ -1061,6 +1212,7 @@ impl Game {
         })
     }
 
+    /// Keeps only what matches under a key and says how many that are.
     fn narrow(&self, cause: &mut Cause, key: Key, filter: &Filter, ctx: &Ctx) -> i32 {
         let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == key) else { return 0 };
         list.retain(|(t, _)| self.thing_matches(filter, t, ctx));
