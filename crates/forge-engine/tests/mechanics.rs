@@ -1000,3 +1000,40 @@ fn an_aura_can_move_from_one_card_in_a_graveyard_to_another() {
     assert_eq!((p.life(YOU), p.zone(shock)), (18, Zone::Exile), "{}", p.log());
     assert_eq!(p.game.card(volute).attached_to, Some(grace), "{}", p.log());
 }
+
+#[test]
+fn what_returns_as_an_aura_chooses_what_it_enchants() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Forest"]);
+    let treefolk = p.field(ME, &["Harold and Bob, First Numens"])[0];
+    p.game.card_mut(treefolk).damage = 1;
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Harold and Bob, First Numens"]);
+    p.run(1);
+    let c = p.game.card(treefolk);
+    assert_eq!(c.zone, Zone::Battlefield, "{}", p.log());
+    assert_eq!(c.attached_to.map(|h| p.game.name(h)), Some("Forest"), "{}", p.log());
+    let forest = c.attached_to.map(|h| p.game.card(h).rules.activated.len());
+    assert_eq!(forest, Some(2), "the Forest has its own ability and the one for three mana");
+}
+
+#[test]
+fn sunburst_from_something_else_goes_by_what_has_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Lux Artillery", "Forest", "Mountain", "Plains"]);
+    let golem = p.hand(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["cast Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!(p1p1(&p, golem), 3, "{}", p.log());
+}
+
+#[test]
+fn the_blessing_comes_between_the_parts_of_an_effect() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 8]);
+    p.field(ME, &["Ocelot Pride"]);
+    p.moves(ME, &["attack Ocelot Pride"]);
+    p.run(1);
+    // the first Cat is the tenth permanent, so that it is copied at once
+    assert_eq!(p.log().matches("Cat Token").count(), 2, "{}", p.log());
+}

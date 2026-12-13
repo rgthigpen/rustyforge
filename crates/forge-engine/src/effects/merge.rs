@@ -110,6 +110,9 @@ impl Act for Mutate {
         c.mutated = Some((time, Arc::new(rules)));
         c.token = token;
         c.times_mutated += 1;
+        // its abilities are new ones to Java, which counts what each of them was used (`ActivationTable`)
+        c.uses.clear();
+        c.uses_ever.clear();
         if at == 0 && c.face.is_down() {
             // what counts is whether the card on top is
             g.show_face(below, Face::Original);

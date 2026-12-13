@@ -689,10 +689,14 @@ impl Follower {
                 if let Some(n) = taken.into_iter().find(|n| *n > 0) {
                     return number(n);
                 }
-                let exiled = |r: &&Record| r.kind() == "move" && (r.get(2), r.get(3)) == ("Battlefield", "Exile");
-                let exiled = now.iter().filter(exiled).count();
-                if exiled > 0 {
-                    return number(exiled as i32);
+                // what left between the decision to pay and the mana, which comes last
+                let cost = now.iter().position(|r| r.kind() == "cost" && Some(r.id(2)) == source);
+                let given = now.iter().skip(cost.map_or(now.len(), |i| i + 1));
+                let given = given.take_while(|r| r.kind() != "paying");
+                let given = given.filter(|r| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard"));
+                let given = given.count();
+                if given > 0 {
+                    return number(given as i32);
                 }
                 let next = self.records[self.until..].iter();
                 let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
@@ -703,6 +707,8 @@ impl Follower {
                 };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
+            // something turned face up for X. Only what was paid says how much
+            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
@@ -1292,6 +1298,8 @@ impl Follower {
                     // older recordings call it the same when something cloaked is turned up for its mana cost
                     let named = match r.get(8) {
                         "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                        // `StaticAbilityContinuous.buildIgnoreEffectAbility` makes one that belongs to no face
+                        "-" if r.get(7) == "null" => "Ignore",
                         named => named,
                     };
                     *id == card && named == format!("{kind:?}")
@@ -1887,6 +1895,22 @@ impl Follower {
             && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
+    /// How much mana was paid beyond what else a special action of this card costs, if it has X in its cost.
+    fn special_paid(&self, source: Option<JavaId>) -> Option<i32> {
+        let own = |r: &Record| Some(r.id(2)) == source;
+        let act = self.records[self.at..self.until].iter().rfind(|r| r.kind() == "act" && r.used)?;
+        if act.get(2) != "special" || Some(act.id(3)) != source {
+            return None;
+        }
+        let now = &self.records[self.at..self.until];
+        let cost = now.iter().find(|r| r.kind() == "paying" && own(r) && r.get(3).contains("{X}"))?.get(3).to_owned();
+        let paid = now.iter().find(|r| r.kind() == "paid" && own(r) && r.get(3) == "yes")?.get(4);
+        let symbols = cost.split(['{', '}']).filter(|s| !s.is_empty());
+        let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
+        let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
+        Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
@@ -2182,7 +2206,9 @@ impl Follower {
         let mut picked = Vec::new();
         for i in self.at..self.until {
             let r = &self.records[i];
-            if r.used || r.kind() != "move" || picked.len() == d.max {
+            // all but one legend go
+            let enough = picked.len() == d.max && d.question != Question::KeepLegend;
+            if r.used || r.kind() != "move" || enough {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {
