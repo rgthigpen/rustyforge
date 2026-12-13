@@ -1238,3 +1238,14 @@ fn warp_from_the_graveyard() {
     assert_eq!(p.zone(culler), Zone::Exile, "{}", p.log());
     assert_eq!(p.life(ME), 18);
 }
+
+#[test]
+fn a_card_that_left_the_graveyard_has_no_size_of_its_own_making() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Forest"]);
+    p.put(YOU, Zone::Graveyard, &["Umbra Stalker"]);
+    p.hand(ME, &["Morbid Bloom"]);
+    p.moves(ME, &["cast Morbid Bloom", "Umbra Stalker"]);
+    p.run(1);
+    assert!(!p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}

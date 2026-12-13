@@ -783,6 +783,7 @@ impl Game {
                 }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
+                        Target::Card(o) if *d == Defined::TargetedCards => cards.extend(self.targeted(o)),
                         Target::Card(o) => cards.extend(self.known(o)),
                         Target::Player(p) => players.push(p),
                         Target::Ability(a) => cards.extend(self.known(a.source)),
@@ -1335,6 +1336,18 @@ impl Game {
         }
     }
 
+    /// A card that was targeted. Java only keeps copies of what leaves the battlefield. Of anything else it has the
+    /// card that is in no zone any more, where nothing says how large it is (`Game.getChangeZoneLKIInfo`).
+    fn targeted(&self, o: Obj) -> Option<Arc<Snap>> {
+        let card = self.known(o)?;
+        if self.is_current(o) || matches!(card.zone, Zone::Battlefield | Zone::Stack) {
+            return Some(card);
+        }
+        let mut then = Snap::clone(&card);
+        (then.now.power, then.now.toughness) = (card.base.power, card.base.toughness);
+        Some(Arc::new(then))
+    }
+
     /// The cards as they were when it happened, if this is about an event, or else as they are.
     pub(crate) fn as_they_were(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         let cause = ctx.cause.as_deref();
@@ -1355,6 +1368,10 @@ impl Game {
                 things.filter_map(card).collect()
             }
             Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
+            Defined::TargetedCards => {
+                let cards = self.defined(d, ctx, steps).into_iter();
+                cards.filter_map(|t| if let Target::Card(o) = t { self.targeted(o) } else { None }).collect()
+            }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
     }
