@@ -514,6 +514,7 @@ impl Follower {
             Wanted::Number => "number",
             Wanted::Type => "type",
             Wanted::Counter => "counter",
+            Wanted::Name => "name",
             Wanted::Colors => "colors",
             Wanted::Ability => "ability",
             Wanted::Vote => "vote",
@@ -540,6 +541,10 @@ impl Follower {
             Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
             Wanted::Type | Wanted::Counter => {
                 Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
+            }
+            Wanted::Name => {
+                let named = find(&|c| *c == Choice::Text(text.to_owned()));
+                Some(vec![named.unwrap_or(d.choices.len() - 1)])
             }
             Wanted::Colors => {
                 let mask: u8 = text.parse().ok()?;

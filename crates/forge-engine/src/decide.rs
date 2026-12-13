@@ -61,6 +61,8 @@ pub enum Wanted {
     /// A card type or subtype.
     Type,
     Counter,
+    /// The name of a card.
+    Name,
     Colors,
     /// One of several things to do.
     Ability,

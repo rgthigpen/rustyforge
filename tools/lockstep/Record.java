@@ -467,6 +467,16 @@ public final class Record {
         }
 
         @Override
+        public String chooseCardName(SpellAbility sa, List<forge.card.ICardFace> faces, String message) {
+            return chose(sa, "name", () -> super.chooseCardName(sa, faces, message), n -> n);
+        }
+
+        @Override
+        public String chooseCardName(SpellAbility sa, java.util.function.Predicate<forge.card.ICardFace> cpp, String valid, String message) {
+            return chose(sa, "name", () -> super.chooseCardName(sa, cpp, valid, message), n -> n);
+        }
+
+        @Override
         public boolean chooseCardsPile(SpellAbility sa, CardCollectionView pile1, CardCollectionView pile2, String faceUp) {
             return chose(sa, "binary", () -> super.chooseCardsPile(sa, pile1, pile2, faceUp), first -> first ? "yes" : "no");
         }

@@ -67,6 +67,13 @@ struct ChooseNumber {
     max: Amount,
 }
 
+/// Java: `ChooseCardNameEffect`.
+#[derive(Debug)]
+struct Name {
+    who: Defined,
+    valid: Option<Filter>,
+}
+
 /// Java: `CleanUpEffect`.
 #[derive(Debug)]
 struct Cleanup {
@@ -125,6 +132,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 imprint: r.get("ImprintChosen").is_some(),
                 forget: r.get("ForgetChosen").is_some(),
             })
+        }
+        ApiType::NameCard => {
+            r.get("ValidDescription");
+            r.get("SelectPrompt");
+            Arc::new(Name { who: aim.who("You")?, valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()? })
         }
         ApiType::Cleanup => {
             let on = |key: &str| r.get(key).is_some();
@@ -282,6 +294,37 @@ impl Act for ChooseCard {
         }
         if self.forget {
             chosen.iter().for_each(|t| g.forget(ctx, *t));
+        }
+        Ok(())
+    }
+}
+
+impl Act for Name {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // Only names of cards in this game make a difference, so any other is the same as none of them.
+        // A player who should not know what the others brought has to be shown more than these.
+        let mut names = Vec::new();
+        for (i, c) in g.cards.iter().enumerate().filter(|(_, c)| !c.token) {
+            let mut snap = crate::state::Snap::clone(&g.snap(CardId(i as u32)));
+            snap.rules = Arc::clone(&c.printed);
+            if self.valid.as_ref().is_none_or(|f| g.matches(f, &snap, ctx)) {
+                names.push(c.printed.name.clone());
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names.push(String::new());
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = names.iter().map(|n| match n.as_str() {
+                "" => Choice::Text("another card".to_owned()),
+                n => Choice::Text(n.to_owned()),
+            });
+            let question = Question::Choose(Wanted::Name);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices.collect(), 1, 1)?;
+            if let Some(i) = picked.first() {
+                g.say(|g| format!("{} names {}", g.player(p).name, names[*i]));
+                g.chosen_mut(ctx).names.push(names[*i].clone());
+            }
         }
         Ok(())
     }
