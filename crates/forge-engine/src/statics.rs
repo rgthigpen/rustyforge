@@ -6,8 +6,8 @@ use std::sync::Arc;
 use forge_cards::StaticMode;
 
 use crate::events::Happened;
-use crate::lower::{Lower, Lowered, Reader, any_zones};
-use crate::rules::{Amount, Condition, Filter, Kw, Static, Trigger, Zone};
+use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::rules::{Amount, Condition, CounterKind, Filter, Kw, Static, Trigger, Zone};
 use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +87,11 @@ pub enum Rule {
         optional: bool,
     },
     MustBlock(Option<Filter>),
+    CantSacrifice(Option<Filter>),
+    CantPutCounter {
+        card: Option<Filter>,
+        kind: Option<CounterKind>,
+    },
     CantGainLife(Option<Filter>),
     CantLoseLife(Option<Filter>),
     CantPayLife(Option<Filter>),
@@ -223,6 +228,12 @@ impl Lower<'_> {
                 }
                 M::AssignCombatDamageAsUnblocked => {
                     vec![Rule::AsUnblocked { card: filter("ValidCard")?, optional: r.get("Optional").is_some() }]
+                }
+                M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
+                M::CantPutCounter => {
+                    // players do not get counters yet
+                    let kind = r.get("CounterType").map(counter_kind).transpose()?;
+                    vec![Rule::CantPutCounter { card: Some(self.filter(r.need("ValidCard")?)?), kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CantPlayLand => {
@@ -408,6 +419,20 @@ impl Game {
 
     pub(crate) fn must_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
+    }
+
+    pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| matches!(rule, Rule::CantSacrifice(c) if self.fits(c, &card, ctx)))
+    }
+
+    pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantPutCounter { card: c, kind: k } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
+            }
+            _ => false,
+        })
     }
 
     pub(crate) fn untaps_with(&self, id: CardId, p: PlayerId) -> bool {

@@ -228,7 +228,7 @@ impl Agent for Simple {
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
             Question::X => sorted(true, 1),
-            Question::Find(_) | Question::KeepLegend => sorted(true, most),
+            Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom => Vec::new(),
             // the first amount offered is the usual one

@@ -167,7 +167,9 @@ impl Game {
                 return false;
             }
         }
-        if cost.sacrifice_source && !on_battlefield || cost.exile_from_grave && c.zone != Zone::Graveyard {
+        if cost.sacrifice_source && (!on_battlefield || self.cant_sacrifice(id))
+            || cost.exile_from_grave && c.zone != Zone::Graveyard
+        {
             return false;
         }
         if let Some(life) = &cost.life
@@ -205,6 +207,7 @@ impl Game {
         let Some((_, filter)) = &cost.sacrifice else { return Vec::new() };
         let mut list = self.find(Zone::Battlefield, filter, ctx);
         list.retain(|id| self.card(*id).controller == p && !(cost.sacrifice_source && *id == ctx.source.obj.id));
+        list.retain(|id| !self.cant_sacrifice(*id));
         list
     }
 

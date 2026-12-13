@@ -228,6 +228,13 @@ pub enum Prop {
     Blocking,
     Kicked,
     Historic,
+    InZone(Zone),
+    ControlledBy(Whose),
+    OwnedBy(Whose),
+    ActivePlayerControls,
+    ChosenPlayerControls,
+    /// Its controller is the player the source attacks.
+    DefenderControls,
     /// The source is attached to it.
     HasSourceAttached,
     Enchanted,
@@ -238,6 +245,13 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+}
+
+/// Certain players, described or referred to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Whose {
+    Filter(Filter),
+    Defined(Box<Defined>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

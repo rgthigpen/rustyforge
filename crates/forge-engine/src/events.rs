@@ -262,7 +262,9 @@ impl Game {
             }
         }
         for (kind, n) in how.counters {
-            self.put_counters(id, &kind, n);
+            if !self.cant_put_counter(&self.snap(id), &kind) {
+                self.put_counters(id, &kind, n);
+            }
         }
         let new = self.obj(id);
         if old.zone == Zone::Battlefield {
@@ -445,6 +447,8 @@ impl Game {
     }
 
     pub(crate) fn sacrifice(&mut self, io: Io<'_, '_>, ids: &[CardId]) -> Result<(), Stop> {
+        let ids: Vec<_> = ids.iter().copied().filter(|id| !self.cant_sacrifice(*id)).collect();
+        let ids = &ids[..];
         let snaps: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
         for s in &snaps {
             self.say(|g| format!("{} sacrifices {}", g.player(s.controller).name, s.rules.name));
@@ -503,7 +507,7 @@ impl Game {
         kind: &CounterKind,
         n: i32,
     ) -> Result<(), Stop> {
-        if n <= 0 {
+        if n <= 0 || self.cant_put_counter(&self.snap(id), kind) {
             return Ok(());
         }
         let mut event = Attempt {

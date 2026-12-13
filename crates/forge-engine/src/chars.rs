@@ -8,7 +8,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::replace::What;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
-    Static, Zone,
+    Static, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
@@ -227,6 +227,15 @@ impl Game {
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
+            Prop::ControlledBy(whose) => self.is_theirs(whose, card.controller, ctx),
+            Prop::OwnedBy(whose) => self.is_theirs(whose, card.owner, ctx),
+            Prop::ActivePlayerControls => card.controller == self.active,
+            Prop::ChosenPlayerControls => self.chosen(ctx).player == Some(card.controller),
+            Prop::DefenderControls => {
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                attacks.filter(|a| a.attacker.id == ctx.source.obj.id).any(|a| a.defender == card.controller)
+            }
+            Prop::InZone(zone) => card.zone == *zone,
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
@@ -246,6 +255,13 @@ impl Game {
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
+        }
+    }
+
+    fn is_theirs(&self, whose: &Whose, p: PlayerId, ctx: &Ctx) -> bool {
+        match whose {
+            Whose::Filter(f) => self.player_matches(f, p, ctx),
+            Whose::Defined(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
         }
     }
 

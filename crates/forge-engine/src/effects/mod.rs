@@ -19,6 +19,7 @@ mod fight;
 mod replacing;
 mod shield;
 mod turns;
+mod untap;
 
 pub(crate) use choose::forget_chosen;
 pub(crate) use effect::effect_rules;
@@ -46,7 +47,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower];
+const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower, untap::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -331,7 +332,8 @@ impl Game {
                 // nobody can sacrifice what arrived because of an earlier player's sacrifice
                 let before = self.find(Zone::Battlefield, filter, ctx);
                 for p in self.defined_players(who, ctx, steps) {
-                    let own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+                    let mut own: Vec<_> = before.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+                    own.retain(|id| !self.cant_sacrifice(*id));
                     let n = n.min(own.len());
                     let choices = own.into_iter().map(Choice::Card).collect();
                     let chosen = self.ask_cards(io, p, Question::Sacrifice, source, choices, n, n)?;

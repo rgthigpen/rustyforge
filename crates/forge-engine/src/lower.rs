@@ -22,7 +22,7 @@ use crate::replace::{Occasion, Replacement};
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op, Phase,
-    Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    Produced, Prop, Static, TargetSpec, Trigger, Unless, Whose, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -46,6 +46,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         replaces_self: false,
         in_effect: false,
         recalls: false,
+        targeting: false,
     }
     .face()
 }
@@ -173,6 +174,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) replaces_self: bool,
     /// Whether this is about an effect in the command zone and not the card itself.
     pub(crate) in_effect: bool,
+    /// Whether this says what can be targeted.
+    pub(crate) targeting: bool,
     /// Whether this is what a delayed trigger does.
     pub(crate) recalls: bool,
 }
@@ -476,6 +479,9 @@ impl<'a> Lower<'a> {
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
             "Historic" => return yes(Prop::Historic),
+            "ActivePlayerCtrl" => return yes(Prop::ActivePlayerControls),
+            "ChosenCtrl" => return yes(Prop::ChosenPlayerControls),
+            "DefenderCtrl" => return yes(Prop::DefenderControls),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
@@ -492,6 +498,16 @@ impl<'a> Lower<'a> {
                 let (cmp, to) = self.compare(rest)?;
                 return yes(make(cmp, to));
             }
+        }
+        for (prefix, make) in [("ControlledBy ", Prop::ControlledBy as fn(Whose) -> Prop), ("OwnedBy ", Prop::OwnedBy)]
+        {
+            if let Some(who) = name.strip_prefix(prefix) {
+                return yes(make(self.whose(who)?));
+            }
+        }
+        if let Some(zone) = name.strip_prefix("inZone") {
+            let [zone] = any_zones(zone)?[..] else { return Err(format!("filter {name}")) };
+            return yes(Prop::InZone(zone));
         }
         if let Some(rest) = name.strip_prefix("counters_") {
             let (compare, kind) = rest.split_once('_').ok_or_else(|| format!("filter {name}"))?;
@@ -512,6 +528,20 @@ impl<'a> Lower<'a> {
             return no(p);
         }
         Err(format!("filter {}", name.split(' ').next().unwrap_or(name)))
+    }
+
+    /// The players in `ControlledBy X`: a filter, or else what `Defined$ X` would be.
+    fn whose(self, text: &str) -> Lowered<Whose> {
+        if ["Player", "You", "Opponent"].contains(&text.split('.').next().unwrap_or_default()) {
+            return Ok(Whose::Filter(self.filter(text)?));
+        }
+        let d = self.defined(text)?;
+        // nothing is targeted yet while targets are chosen
+        let targets = text.contains("Target") && !text.starts_with("Triggered");
+        if targets && (self.targeting || !text.starts_with("Targeted")) {
+            return Err(format!("filter ControlledBy {text}"));
+        }
+        Ok(Whose::Defined(Box::new(d)))
     }
 
     fn player_prop(self, name: &str) -> Lowered<Prop> {
@@ -723,7 +753,7 @@ impl<'a> Lower<'a> {
         let target = match r.get("ValidTgts") {
             None => None,
             Some(filter) => Some(TargetSpec {
-                filter: self.filter(filter)?,
+                filter: Self { targeting: true, ..self }.filter(filter)?,
                 zone: match (a.api, r.get("TgtZone")) {
                     (ApiType::Counter, _) => Zone::Stack,
                     (_, Some(z)) => zone(z)?,
@@ -861,7 +891,7 @@ impl<'a> Lower<'a> {
                 None => return Err("param Sacrifice without SacValid".to_owned()),
             },
             ApiType::Tap => Op::Tap { what: who("Self")? },
-            ApiType::Untap => Op::Untap { what: who("Self")? },
+            ApiType::Untap if r.params.get("UntapUpTo").is_none() => Op::Untap { what: who("Self")? },
             ApiType::TapAll | ApiType::UntapAll => Op::TapAll {
                 whose: whose()?,
                 filter: self.filter(r.need("ValidCards")?)?,
