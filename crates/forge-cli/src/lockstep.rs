@@ -326,6 +326,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{odd}"));
         } else if self.milled_for_other_x(start, &differences) {
             self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
+        } else if self.animated_in_thought(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}it counted what it only thought about among what it had animated"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -397,6 +399,24 @@ impl Follower {
             let lethal = toughness.unwrap_or(0) - last(blocker, 7).parse().unwrap_or(0);
             n.parse().is_ok_and(|n: i32| n < lethal) && !last(r.get(1), 11).contains("Deathtouch")
         })
+    }
+
+    /// `AnimateAi.becomeAnimated` tries an effect out on a copy of each permanent that it could target, and with
+    /// `RememberAnimated$` the spell then remembers all of them. Whether more got counters than it should.
+    fn animated_in_thought(&self, g: &Game, until: usize, differences: &[String]) -> bool {
+        let resolved = |id: &CardId| {
+            let Some(java) = self.java(*id) else { return false };
+            let mut now = self.records[self.at..until].iter();
+            now.any(|r| r.kind() == "move" && r.id(1) == java && r.get(2) == "Stack")
+        };
+        let remembers = |id: &CardId| {
+            let spell = g.card(*id).rules.spell.as_ref().map(|e| format!("{:?}", e.op));
+            spell.is_some_and(|op| op.contains("Animate {") && op.contains("remember: true"))
+        };
+        let more = |l: &str| l.contains(" counters: Java ") && l.ends_with(", here -");
+        !self.acting.is_some_and(|p| self.is_random(p))
+            && differences.iter().flat_map(|d| d.lines()).all(more)
+            && self.ids.values().any(|id| resolved(id) && remembers(id))
     }
 
     /// Forge's AI chooses the cards for every part of a cost before it pays any, and can choose the

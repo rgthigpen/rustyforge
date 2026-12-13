@@ -162,11 +162,13 @@ impl Agent for Scripted {
                 Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
                 _ => next.strip_prefix("then ").unwrap_or(next),
             };
-            // `use Nicol Bolas, Planeswalker #2` is its third ability
-            let nth =
-                |c: &Choice| matches!(c, Choice::Activate(id, n) if wanted == format!("use {} #{n}", g.name(*id)));
-            let fits = |c: &Choice| describe(g, c) == wanted || nth(c);
-            let found = (0..d.choices.len()).find(|i| !picked.contains(i) && fits(&d.choices[*i]));
+            // `Shock #1` is the second one, and `use Nicol Bolas, Planeswalker #1` the second ability that can be used
+            let (name, skip) = match wanted.rsplit_once(" #").map(|(name, n)| (name, n.parse())) {
+                Some((name, Ok(n))) => (name, n),
+                _ => (wanted, 0),
+            };
+            let mut fits = (0..d.choices.len()).filter(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == name);
+            let found = fits.nth(skip);
             let Some(i) = found else { break };
             moves.pop_front();
             picked.push(i);

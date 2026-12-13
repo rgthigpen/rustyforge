@@ -24,6 +24,8 @@ use crate::watched::{Flag, Key, Thing};
 #[derive(Debug)]
 struct Landing {
     to: Zone,
+    /// Whether the cards were looked for (Java: hidden origin).
+    found: bool,
     /// Where in a library: 0 for the top, -1 for the bottom.
     position: Amount,
     tapped: bool,
@@ -191,6 +193,7 @@ impl Landing {
             }
         };
         Ok(Self {
+            found: false,
             at_end: at_end::lower(r)?,
             to: zone(r.need("Destination")?)?,
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
@@ -293,13 +296,15 @@ impl Landing {
         (to, position): (Zone, i32),
         ids: &[CardId],
     ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
+        // `changeHiddenOriginResolve` remembers what it exiled before it counts how many counters that gets
+        let later = self.found && to == Zone::Exile;
         let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let amount = g.amount(&self.counter_amount, ctx, steps);
         let how = Arrival {
             controller: control,
             tapped: self.tapped,
             position,
-            counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
+            counters: self.counters.iter().filter(|_| !later).map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
             spell_goes_on: !self.ends_spell,
             face: match (self.transformed, self.face_down) {
@@ -617,7 +622,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             different.push(what);
         }
     }
-    let landing = Landing { ends_spell: false, ..Landing::read(l, r)? };
+    let landing = Landing { ends_spell: false, found: true, ..Landing::read(l, r)? };
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
@@ -824,6 +829,12 @@ impl Act for Search {
             let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
             for (old, _, new) in &moved {
                 self.landing.memory.note(g, ctx, *old, *new);
+                if place.0 == Zone::Exile && g.is_current(*new) {
+                    let n = g.amount(&self.landing.counter_amount, ctx, steps);
+                    for kind in &self.landing.counters {
+                        g.add_counters(io, ctx.you, new.id, kind, n)?;
+                    }
+                }
             }
             self.landing.expect_return(g, ctx, &moved);
         }

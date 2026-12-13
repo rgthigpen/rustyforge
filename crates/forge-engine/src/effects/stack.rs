@@ -263,7 +263,10 @@ impl Game {
     /// A copy of a spell stops existing instead of going anywhere.
     pub(crate) fn end_spell_copy(&mut self, id: CardId) {
         self.stack.retain(|s| s.spell != Some(id));
+        // whoever had it can still matter to what countered it
+        let last = self.snap(id);
         let card = self.card_mut(id);
+        card.last = Some(last);
         card.zone = Zone::Nowhere;
         card.stay += 1;
     }

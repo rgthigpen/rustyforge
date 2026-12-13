@@ -4567,7 +4567,7 @@ fn a_nicol_bolas_makes_a_player_sacrifice_seven() {
     p.game.card_mut(bolas).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
     let scouts = p.field(YOU, &["Gladecover Scout"; 9]);
     p.hand(YOU, &["Shock", "Murder"]);
-    p.moves(ME, &["use Nicol Bolas, Planeswalker #2", "you"]);
+    p.moves(ME, &["use Nicol Bolas, Planeswalker #1", "you"]);
     p.run(1);
     let left = scouts.iter().filter(|id| p.zone(**id) == Zone::Battlefield).count();
     assert_eq!((p.life(YOU), p.game.player(YOU).hand.len(), left), (13, 0, 2), "{}", p.log());
@@ -4684,4 +4684,34 @@ fn a_person_need_not_pay_for_what_an_omen_machine_casts() {
     p.game.player_mut(YOU).library.rotate_right(1);
     p.run(2);
     assert_eq!((p.zone(id), p.life(ME)), (Zone::Exile, 20), "{}", p.log());
+}
+
+#[test]
+fn a_glen_elendra_guardian_lets_who_copied_a_spell_draw() {
+    let mut p = with_lands();
+    let guardian = p.field(ME, &["Glen Elendra Guardian"])[0];
+    p.game.card_mut(guardian).counters = vec![(forge_engine::rules::CounterKind::M1M1, 1)];
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Reverberate"]);
+    p.moves(ME, &["cast Shock", "you", "respond", "respond", "respond", "use Glen Elendra Guardian", "Shock #1"]);
+    p.moves(YOU, &["respond", "cast Reverberate"]);
+    p.run(1);
+    assert!(p.log().contains("you draws a card") && !p.log().contains("me draws a card"), "{}", p.log());
+}
+
+#[test]
+fn an_eleventh_doctor_suspends_a_card_from_the_hand() {
+    let mut p = with_lands();
+    p.field(ME, &["The Eleventh Doctor"]);
+    let bears = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["attack The Eleventh Doctor", "then Grizzly Bears"]);
+    p.run(2);
+    let time = |p: &Position| p.game.card(bears).counters.iter().map(|(_, n)| n).sum::<i32>();
+    assert_eq!((p.zone(bears), time(&p)), (Zone::Exile, 2), "{}", p.log());
+    p.run(1);
+    assert_eq!((p.zone(bears), time(&p)), (Zone::Exile, 1), "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }
