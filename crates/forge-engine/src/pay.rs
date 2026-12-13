@@ -64,8 +64,9 @@ impl Game {
                     && (allow_sacrifice || !a.cost.sacrifice_source)
                 {
                     let amount = self.amount(&made.amount, &ctx, &[]);
-                    if amount > 0 {
-                        options.push(MadeBy { ability, kinds: made.kinds, amount });
+                    let kinds = made.kinds_for(&c.rules);
+                    if amount > 0 && kinds != 0 {
+                        options.push(MadeBy { ability, kinds, amount });
                         sacrifices |= a.cost.sacrifice_source;
                     }
                 }
@@ -257,6 +258,9 @@ impl Game {
             let choices = choose(self.discardable(cost, p, ctx));
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
             self.discard(&cards);
+        }
+        if cost.discard_source {
+            self.discard(&[id]);
         }
         if cost.sacrifice_source {
             self.sacrifice(&[id]);

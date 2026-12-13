@@ -625,3 +625,65 @@ fn x_is_asked_for_if_only_life_is_paid_with_it() {
     p.run(1);
     assert_eq!((p.life(ME), p.zone(elf), p.zone(wurm)), (18, Zone::Graveyard, Zone::Battlefield), "{}", p.log());
 }
+
+#[test]
+fn cycling_discards_the_card_before_anything_is_sacrificed() {
+    let mut p = Position::new();
+    let forest = p.field(ME, &["Forest"])[0];
+    let edge = p.hand(ME, &["Edge of Autumn"])[0];
+    p.moves(ME, &["main2", "use Edge of Autumn"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).graveyard, [edge, forest], "{}", p.log());
+}
+
+#[test]
+fn hone_counters_make_the_equipped_creature_stronger() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 4]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Cobbled Wings"]);
+    p.hand(ME, &["Dwalin, Weaponmaster"]);
+    p.moves(ME, &["cast Dwalin, Weaponmaster", "use Cobbled Wings", "Grizzly Bears"]);
+    p.run(1);
+    let now = p.game.card(bears).now;
+    assert_eq!((now.power, now.toughness), (3, 2), "{}", p.log());
+}
+
+#[test]
+fn anybody_may_pay_even_if_somebody_has() {
+    let mut p = Position::new();
+    let prison = p.field(ME, &["Icy Prison"])[0];
+    p.field(ME, &["Island"; 3]);
+    let theirs = p.field(YOU, &["Forest"; 3]);
+    p.moves(ME, &["yes"]);
+    p.moves(YOU, &["yes"]);
+    p.run(1);
+    assert_eq!(p.zone(prison), Zone::Battlefield, "{}", p.log());
+    assert!(theirs.iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn manabond_counters_turn_creatures_into_lands() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Forest", "Forest"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Wrath of Sod"]);
+    p.moves(ME, &["cast Wrath of Sod"]);
+    p.run(1);
+    let types = |p: &Position, t| p.game.card(bears).rules.is(t);
+    assert!(types(&p, forge_cards::CoreType::Land) && !types(&p, forge_cards::CoreType::Creature), "{}", p.log());
+    assert_eq!(p.game.card(bears).rules.activated.len(), 1);
+}
+
+#[test]
+fn a_card_exiled_to_pay_for_its_own_ability_stays_there() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Assemble from Parts"]);
+    p.moves(ME, &["cast Assemble from Parts", "use Grizzly Bears"]);
+    p.run(1);
+    // Java loses track of it, but still makes the token
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    assert_eq!(p.game.battlefield.len(), 5, "{}", p.log());
+}

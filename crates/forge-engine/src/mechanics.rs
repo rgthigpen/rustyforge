@@ -23,6 +23,8 @@ pub struct Marks {
     pub ring_bearer: bool,
     /// Levels a Class has reached beyond the first.
     pub levels_gained: i32,
+    /// When it last got a manabond counter.
+    pub manabonded: u64,
     /// The creature it is paired with, as long as both stay creatures of one player.
     pub paired: Option<Obj>,
     /// The opponent who was promised a gift.

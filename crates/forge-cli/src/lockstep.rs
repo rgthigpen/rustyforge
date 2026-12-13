@@ -88,6 +88,24 @@ impl Follower {
         self.problem.get_or_insert(problem);
     }
 
+    /// Forge's AI may break Forge's rules. Players that choose at random may not: then something is
+    /// wrong, if only with the recorder.
+    fn excuse(&mut self, p: PlayerId, what: &str) {
+        let random = self.records.iter().take(500).any(|r| r.kind() == "random" && player(r.get(1)) == Some(p));
+        self.fail(if random {
+            format!("a random player broke the rules: {what}")
+        } else {
+            format!("{AI_ODDITY}{what}")
+        });
+    }
+
+    /// The same for whoever this record is about.
+    fn excuse_for(&mut self, record: usize, what: &str) {
+        if let Some(p) = player(self.records[record].get(1)) {
+            self.excuse(p, what);
+        }
+    }
+
     /// The next unused choice of this kind that fits.
     fn find(&self, kind: &str, fits: impl Fn(&Record) -> bool) -> Option<usize> {
         (self.at..self.until).find(|i| {
@@ -418,7 +436,7 @@ impl Follower {
                     && needs_power_x(g, d.source?)
                     && g.card(o.id).now.power != x
                 {
-                    self.fail(format!("{AI_ODDITY}it chose a target for another X than it paid"));
+                    self.excuse(d.player, "it chose a target for another X than it paid");
                 }
                 number(x)
             }
@@ -533,7 +551,7 @@ impl Follower {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::PayUnless(_) => {
+            Question::PayUnless { .. } => {
                 let r =
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
@@ -650,7 +668,7 @@ impl Follower {
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
             let for_mana = (self.at..self.until).any(|i| gone(i) && self.records[i - 1].kind() == "tap");
             if for_mana {
-                self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
+                self.excuse(d.player, "it paid a sacrifice with something already sacrificed for mana");
             }
         }
         answer
@@ -668,7 +686,7 @@ impl Follower {
             found = true;
             let (how, ids) = (r.get(3).to_owned(), r.get(4).to_owned());
             if how == "refused" && d.min > 0 {
-                self.fail(format!("{AI_ODDITY}it chose nothing although it was told that it had to"));
+                self.excuse(d.player, "it chose nothing although it was told that it had to");
             }
             for id in ids.split(',').filter(|id| !id.is_empty()) {
                 let Some(target) = self.target(id) else { return Some(None) };
@@ -747,7 +765,7 @@ impl Follower {
         let menace = attackers().any(|id| g.has(id, Kw::Menace));
         let other = attackers().any(|id| !g.has(id, Kw::Menace));
         if d.min > 0 && menace && other {
-            self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
+            self.excuse(d.player, "it left out a creature that had to block");
         }
     }
 
@@ -763,7 +781,7 @@ impl Follower {
                 .any(|r| r[0].kind() == "tap" && r[0].id(1) == *id && matches!(r[1].kind(), "mana" | "color"))
         };
         if enlisted.iter().any(for_mana) {
-            self.fail(format!("{AI_ODDITY}it enlisted a creature already tapped for mana"));
+            self.excuse_for(cost, "it enlisted a creature already tapped for mana");
         }
     }
 
@@ -777,7 +795,7 @@ impl Follower {
             same_text(g, card, &a.text, r.get(4)) && !a.conditions.is_empty()
         };
         if g.phase == Phase::DeclareBlockers && blocks && g.card(card).rules.activated.iter().any(limited) {
-            self.fail(format!("{AI_ODDITY}it used an ability of a blocker that its conditions do not allow"));
+            self.excuse_for(act, "it used an ability of a blocker that its conditions do not allow");
         }
     }
 
@@ -796,7 +814,7 @@ impl Follower {
                 && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack" && r.get(1) != "trigger")
                 && self.records[i].get(5) != "mana"
             {
-                self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
+                self.excuse(p, "it paid part of a cost and then gave up");
                 return failed;
             }
             if acted || first != Some(i) || self.until == self.records.len() {
@@ -884,7 +902,7 @@ impl Follower {
         if d.question == Question::Sacrifice && picked.len() < d.min {
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
             if (self.at + 1..self.until).any(|i| gone(i) && self.records[i - 1].kind() == "tap") {
-                self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
+                self.excuse(d.player, "it paid a sacrifice with something already sacrificed for mana");
             }
         }
         if d.question == Question::KeepLegend {
@@ -1050,7 +1068,7 @@ impl Agent for Seat {
         }
     }
 
-    fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<ManaSource>> {
+    fn mana_sources(&mut self, _: &Game, p: PlayerId) -> Option<Vec<ManaSource>> {
         let mut f = self.0.borrow_mut();
         let end = f.find("stack", |_| true).unwrap_or(f.until);
         let mut out: Vec<ManaSource> = Vec::new();
@@ -1061,6 +1079,8 @@ impl Agent for Seat {
             }
             match f.records[i].kind() {
                 "tap" => tapped = Some(i),
+                // several players can pay, one after the other
+                "mana" if player(f.records[i].get(1)) != Some(p) => tapped = None,
                 // a tap that makes no mana pays for something else
                 "mana" => {
                     let Some(tap) = tapped.take() else { continue };
@@ -1342,7 +1362,12 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         exercised.extend(cards);
         match problem {
             None => same += 1,
-            Some(p) if p.starts_with(AI_ODDITY) => odd += 1,
+            Some(p) if p.starts_with(AI_ODDITY) => {
+                odd += 1;
+                if verbose {
+                    println!("game {name}: {p}\n");
+                }
+            }
             Some(p) => {
                 // one example of each kind is enough
                 let first = p.lines().next().unwrap_or_default();

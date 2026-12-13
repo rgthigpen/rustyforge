@@ -8,6 +8,7 @@ mod cast;
 mod chars;
 mod combat;
 mod continuous;
+mod counters;
 pub mod decide;
 pub mod designations;
 pub mod effects;

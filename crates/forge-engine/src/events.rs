@@ -220,6 +220,9 @@ impl Game {
             None => counters.push((kind.clone(), n)),
         }
         counters.retain(|(_, n)| *n > 0);
+        if n > 0 && crate::counters::is_manabond(kind) {
+            self.card_mut(id).marks.manabonded = self.tick();
+        }
     }
 
     /// Counts a use of an ability that has a limit per turn. False if it was used up, which is

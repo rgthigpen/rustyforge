@@ -295,6 +295,13 @@ pub enum Amount {
     Math(Box<Amount>, Vec<MathOp>),
 }
 
+impl Produced {
+    /// What a card with these rules can make with this.
+    pub(crate) fn kinds_for(&self, rules: &CardRules) -> u8 {
+        if self.kinds == OWN_COLORS { rules.colors.0 } else { self.kinds }
+    }
+}
+
 impl Amount {
     pub(crate) fn is_x_paid(&self) -> bool {
         matches!(self, Self::Count(c) if **c == Count::XPaid)
@@ -643,6 +650,8 @@ pub struct Produced {
 
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
+/// Any color that the card itself has.
+pub const OWN_COLORS: u8 = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -756,6 +765,7 @@ pub struct Cost {
     pub sacrifice_source: bool,
     pub sacrifice: Option<(usize, Filter)>,
     pub discard: Option<(usize, Filter)>,
+    pub discard_source: bool,
     pub remove_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
 }
@@ -772,7 +782,6 @@ pub struct Activated {
     pub cost: Cost,
     pub effect: Arc<Effect>,
     pub zone: Zone,
-    pub discard_source: bool,
     pub sorcery_speed: bool,
     pub your_turn: bool,
     pub per_turn: Option<u32>,

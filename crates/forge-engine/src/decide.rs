@@ -53,7 +53,11 @@ pub enum Question {
     OrderTriggers,
     /// Whether to use a "may" ability.
     May(String),
-    PayUnless(String),
+    PayUnless {
+        text: String,
+        /// Somebody else has paid already, which is enough.
+        paid: bool,
+    },
     /// Whether to pay for what a triggered ability does, if that has a cost.
     PayTrigger(String),
     Discard,

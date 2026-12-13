@@ -1740,8 +1740,9 @@ impl<'a> Lower<'a> {
             }
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
-                let cycle = activated(self.cost(c)?, draw, format!("Cycling {}", k.details));
-                rules.activated.push(Arc::new(Activated { zone: Zone::Hand, discard_source: true, ..cycle }));
+                let cost = Cost { discard_source: true, ..self.cost(c)? };
+                let cycle = activated(cost, draw, format!("Cycling {}", k.details));
+                rules.activated.push(Arc::new(Activated { zone: Zone::Hand, ..cycle }));
             }
             (Keyword::Prowess, KeywordArgs::None) => {
                 let one = Amount::Fixed(1);
@@ -1876,7 +1877,6 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         cost,
         effect,
         zone: Zone::Battlefield,
-        discard_source: false,
         sorcery_speed: false,
         your_turn: false,
         per_turn: None,

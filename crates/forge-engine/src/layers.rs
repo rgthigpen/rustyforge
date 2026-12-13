@@ -11,6 +11,7 @@ use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
+use crate::counters;
 use crate::lower::{activated, simple};
 use crate::rules::{
     Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, Kw, KwSet, Op,
@@ -624,7 +625,7 @@ impl Game {
         let mut live: Vec<Live> = Vec::new();
         for (i, c) in self.cards.iter().enumerate() {
             let counts = c.zone == Zone::Battlefield || c.altered || c.rules.works_elsewhere;
-            if counts && c.zone != Zone::Nowhere && !c.rules.statics.is_empty() {
+            if counts && c.zone != Zone::Nowhere && !(c.rules.statics.is_empty() && c.counters.is_empty()) {
                 live.extend(self.statics_of(CardId(i as u32)));
             }
         }
@@ -639,13 +640,13 @@ impl Game {
     fn statics_of(&self, id: CardId) -> Vec<Live> {
         let c = self.card(id);
         let mut out: Vec<Live> = Vec::new();
-        for s in &c.rules.statics {
+        for (s, time) in c.rules.statics.iter().map(|s| (s, c.timestamp)).chain(counters::statics(c)) {
             if let Static::Continuous { zones, cda, .. } = &**s
                 && (*cda || zones.contains(&c.zone))
             {
                 let nth = out.iter().filter(|l| Arc::ptr_eq(&l.ability, s)).count();
                 let ability = Arc::clone(s);
-                out.push(Live { host: id, ability, nth, time: c.timestamp, order: 0, cda: *cda, affects: None });
+                out.push(Live { host: id, ability, nth, time, order: 0, cda: *cda, affects: None });
             }
         }
         out
@@ -653,7 +654,9 @@ impl Game {
 
     /// Whether its host still has it. An earlier layer can take it away.
     fn is_there(&self, l: &Live) -> bool {
-        self.card(l.host).rules.statics.iter().filter(|s| Arc::ptr_eq(s, &l.ability)).count() > l.nth
+        // what a counter does is no ability of the card
+        counters::is_own(&l.ability)
+            || self.card(l.host).rules.statics.iter().filter(|s| Arc::ptr_eq(s, &l.ability)).count() > l.nth
     }
 
     fn applies(&self, l: &Live) -> bool {

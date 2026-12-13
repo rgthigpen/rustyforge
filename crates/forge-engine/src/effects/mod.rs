@@ -170,9 +170,10 @@ impl Game {
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
                 for p in self.defined_players(&unless.payer, &item.ctx, steps) {
-                    if !paid && self.can_pay(&unless.cost, item.ctx.x, p, &item.ctx) {
-                        let question = Question::PayUnless(item.text.clone());
-                        paid = self.ask_yes(io, p, question, Some(item.ctx.source.obj.id))?
+                    // the others may pay as well, for nothing
+                    if self.can_pay(&unless.cost, item.ctx.x, p, &item.ctx) {
+                        let question = Question::PayUnless { text: item.text.clone(), paid };
+                        paid |= self.ask_yes(io, p, question, Some(item.ctx.source.obj.id))?
                             && self.pay(io, &unless.cost, item.ctx.x, p, &item.ctx)?;
                     }
                 }
@@ -351,7 +352,8 @@ impl Game {
             }
             Op::Mana(made) => {
                 let n = amount(self, &made.amount);
-                let kinds: Vec<_> = (0..6).filter(|k| made.kinds & (1 << k) != 0).collect();
+                let made = made.kinds_for(&self.card(ctx.source.obj.id).rules);
+                let kinds: Vec<_> = (0..6).filter(|k| made & (1 << k) != 0).collect();
                 let names = ["white", "blue", "black", "red", "green", "colorless"];
                 let choices = kinds.iter().map(|k| Choice::Text(names[*k].to_owned())).collect();
                 let picked = self.ask(io, ctx.you, Question::ManaColor, source, choices, 1, 1)?;

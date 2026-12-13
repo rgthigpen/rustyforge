@@ -14,7 +14,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, Condition, CounterKind, Defined, Filter, Op, Zone};
-use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Root, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
 /// What happens to the cards that are moved, whichever way they were found.
@@ -530,6 +530,15 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     })))
 }
 
+/// Whether a card that moved to pay for its own ability would be moved. It is another card then, so
+/// nothing is.
+///
+/// Java: `equalsWithGameTimestamp` in both ways to resolve a `ChangeZoneEffect`. A triggered ability
+/// refers to the card as it was when that triggered, which is after it moved.
+fn lost_itself(g: &Game, ctx: &Ctx, what: &Defined) -> bool {
+    *what == Defined::Source && matches!(ctx.root, Some(Root::Activated(_))) && !g.is_current(ctx.source.obj)
+}
+
 impl Act for Known {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         if self.landing.is_too_late(g, ctx) {
@@ -538,6 +547,9 @@ impl Act for Known {
         let source = Some(ctx.source.obj.id);
         let place = self.landing.place(g, io, ctx, steps, ctx.you)?;
         let mut cards = g.defined_cards(&self.what, ctx, steps);
+        if lost_itself(g, ctx, &self.what) {
+            cards.clear();
+        }
         let owners = g.defined(&self.what, ctx, steps).into_iter().filter_map(|t| match t {
             Target::Card(o) => Some(g.card(o.id).owner),
             Target::Player(_) => None,
@@ -710,6 +722,7 @@ impl Search {
         }
 
         let mut open: Vec<CardId> = match &self.what {
+            Some(d) if lost_itself(g, ctx, d) => Vec::new(),
             Some(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
                 from.iter().flat_map(|z| g.cards_in(*z)).collect()

@@ -142,7 +142,8 @@ class RandomPlayer extends PlayerControllerAi {
             phase = ph.getPhase();
             failed.clear();
         }
-        if (actions >= MAX_ACTIONS) {
+        // the recorder ends games that take too long
+        if (actions >= MAX_ACTIONS || getGame().isGameOver()) {
             return null;
         }
         List<SpellAbility> lands = new ArrayList<>();
@@ -244,7 +245,8 @@ class RandomPlayer extends PlayerControllerAi {
             }
         }
         if (open.isEmpty() || !allowRepeat && open.size() < min) {
-            return new ArrayList<>();
+            // then it turns out when choosing targets that it cannot be played
+            open = new ArrayList<>(possible);
         }
         if (!allowRepeat) {
             return some(open, between(min, Math.min(num, open.size())));
@@ -494,8 +496,16 @@ class RandomPlayer extends PlayerControllerAi {
             super(p, sa, effect);
         }
 
+        /**
+         * Never what it targets, although a person may do that: {@code MagicStack.abortIllegalAddition} takes back a
+         * spell without a legal target, but not what was paid for it.
+         */
         private PaymentDecision of(CardCollectionView from, int n) {
-            return from.size() < n ? null : PaymentDecision.card(new CardCollection(some(from, n)));
+            CardCollection left = new CardCollection(from);
+            for (TargetChoices targets : ability.getAllTargetChoices()) {
+                targets.getTargetCards().forEach(left::remove);
+            }
+            return left.size() < n ? null : PaymentDecision.card(new CardCollection(some(left, n)));
         }
 
         @Override

@@ -229,9 +229,10 @@ impl Agent for Simple {
             | Question::PayAttack(_)
             | Question::Enlist(_)
             | Question::May(_)
-            | Question::PayUnless(_)
+            | Question::PayUnless { paid: false, .. }
             | Question::PayTrigger(_)
             | Question::DiscardInstead => vec![0],
+            Question::PayUnless { paid: true, .. } => vec![1],
             Question::X | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),

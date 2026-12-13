@@ -291,6 +291,11 @@ public final class Record {
                     }
                 }
                 line("writes", "effects");
+                for (Player p : game.getPlayers()) {
+                    if (p.getController() instanceof RandomPlayer r && r.isRandom()) {
+                        line("random", who(p));
+                    }
+                }
             }
             if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
                 game.setGameOver(GameEndReason.Draw);
@@ -429,14 +434,15 @@ public final class Record {
             // what could not be finished never happened, if Java managed to take everything back, and the player is
             // asked again in the same state
             List<String> before = out.snapshot();
-            if (!playLikeAPerson(sa)) {
+            boolean done = playLikeAPerson(sa);
+            if (!done) {
                 boolean same = before.equals(out.snapshot());
                 out.forget(out.asked);
                 if (!same) {
                     throw new IllegalStateException("taking back " + sa + " left something behind");
                 }
             }
-            return true;
+            return done;
         }
 
         @Override

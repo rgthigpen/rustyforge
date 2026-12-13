@@ -231,9 +231,6 @@ impl Game {
         if !self.pay(io, &ability.cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
-        if ability.discard_source {
-            self.discard(&[id]);
-        }
         self.count_use(id, used);
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
