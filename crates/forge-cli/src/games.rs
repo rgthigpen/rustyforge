@@ -220,6 +220,17 @@ fn one_stress_game(
     (seed, result)
 }
 
+/// Lands that can make mana of any color.
+const ANY_COLOR: [&str; 7] = [
+    "City of Brass",
+    "Forbidden Orchard",
+    "Gateway Plaza",
+    "Mana Confluence",
+    "Rupture Spire",
+    "Transguild Promenade",
+    "Vivid Meadow",
+];
+
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
 /// What opens Attractions or assembles Contraptions comes with a deck of twelve of them.
 /// With a `focus`, its cards decide the colours and half of the deck comes from them.
@@ -256,7 +267,12 @@ fn random_deck(
     let mut deck = spells;
     let basic = 60 - deck.len() - lands.len();
     deck.extend(lands);
-    deck.extend((0..basic).map(|i| Arc::clone(&basics[colors[i % colors.len()]])));
+    // more than two colours are hard to get from basic lands alone
+    let any: Vec<_> = pool.iter().filter(|c| colors.len() > 2 && ANY_COLOR.contains(&c.name.as_str())).collect();
+    deck.extend((0..basic).map(|i| match any.len() {
+        n if n > 0 && i % 2 == 0 => Arc::clone(any[rng.below(n)]),
+        _ => Arc::clone(&basics[colors[i / 2 % colors.len()]]),
+    }));
     for own in [Zone::AttractionDeck, Zone::ContraptionDeck, Zone::StickerSheets] {
         if deck.iter().any(|c| c.needs_decks.contains(&own)) {
             let from: Vec<_> = pool.iter().filter(|c| c.own_deck() == Some(own)).collect();
