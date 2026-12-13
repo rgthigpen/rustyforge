@@ -1,0 +1,110 @@
+Name:Static Orb
+ManaCost:3
+Types:Artifact
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ UntapAdjust:Permanent:2 | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, players can't untap more than two permanents during their untap steps.
+AI:RemoveDeck:All
+AI:RemoveDeck:Random
+SVar:NonStackingEffect:True
+Oracle:As long as Static Orb is untapped, players can't untap more than two permanents during their untap steps.
+
+Name:Winter Orb
+ManaCost:2
+Types:Artifact
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ UntapAdjust:Land:1 | IsPresent$ Card.Self+untapped | Description$ As long as CARDNAME is untapped, players can't untap more than one land during their untap steps.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+DeckHints:Type$Artifact
+Oracle:As long as Winter Orb is untapped, players can't untap more than one land during their untap steps.
+
+Name:Homeward Path
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ GainControlVariant | Cost$ T | AILogic$ GainControlOwns | AllValid$ Creature | ChangeController$ CardOwner | SpellDescription$ Each player gains control of all creatures they own.
+Oracle:{T}: Add {C}.\n{T}: Each player gains control of all creatures they own.
+
+Name:Mogg Flunkies
+ManaCost:1 R
+Types:Creature Goblin
+PT:3/3
+K:CARDNAME can't attack or block alone.
+Oracle:Mogg Flunkies can't attack or block alone.
+
+Name:Wake the Reflections
+ManaCost:W
+Types:Sorcery
+A:SP$ CopyPermanent | Populate$ True
+DeckNeeds:Ability$Token
+Oracle:Populate. (Create a token that's a copy of a creature token you control.)
+
+Name:Blade of Selves
+ManaCost:2
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Myriad | Description$ Equipped creature has myriad. (Whenever it attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)
+K:Equip:4
+AI:RemoveDeck:Random
+DeckHas:Ability$Token
+Oracle:Equipped creature has myriad. (Whenever it attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)\nEquip {4}
+
+Name:Leyline of Sanctity
+ManaCost:2 W W
+Types:Enchantment
+K:MayEffectFromOpeningHand:FromHand
+SVar:FromHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SpellDescription$ If CARDNAME is in your opening hand, you may begin the game with it on the battlefield.
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Hexproof | Description$ You have hexproof. (You can't be the target of spells or abilities your opponents control.)
+SVar:NonStackingEffect:True
+Oracle:If Leyline of Sanctity is in your opening hand, you may begin the game with it on the battlefield.\nYou have hexproof. (You can't be the target of spells or abilities your opponents control.)
+
+Name:Cathedral of Serra
+ManaCost:no cost
+Types:Land
+S:Mode$ Continuous | Affected$ Creature.White+Legendary+YouCtrl | AddKeyword$ Bands with other:Creature.Legendary:legendary creatures | Description$ White legendary creatures you control have "bands with other legendary creatures." (Any legendary creatures can attack in a band as long as at least one has "bands with other legendary creatures." Bands are blocked as a group. If at least two legendary creatures you control, one of which has "bands with other legendary creatures," are blocking or being blocked by the same creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+SVar:NonStackingEffect:True
+DeckHas:Keyword$Bands with other
+DeckNeeds:Type$Legendary & Color$White
+Oracle:White legendary creatures you control have "bands with other legendary creatures." (Any legendary creatures can attack in a band as long as at least one has "bands with other legendary creatures." Bands are blocked as a group. If at least two legendary creatures you control, one of which has "bands with other legendary creatures," are blocking or being blocked by the same creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+
+Name:Static Discharge
+ManaCost:1 R
+Types:Sorcery
+K:Starting intensity:3
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | SubAbility$ DBIntensify | SpellDescription$ CARDNAME deals damage equal to its intensity to any target, then perpetually increase the intensity of all cards you own named Static Discharge by 1.
+SVar:DBIntensify:DB$ Intensify | AllDefined$ Card.YouOwn+namedStatic Discharge | DefinedDesc$ all cards they own named Static Discharge
+SVar:X:Count$Intensity
+Oracle:Starting intensity 3\nStatic Discharge deals damage equal to its intensity to any target, then perpetually increase the intensity of all cards you own named Static Discharge by 1.
+
+Name:Loyal Drake
+ManaCost:2 U
+Types:Creature Drake
+PT:2/2
+K:Flying
+T:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ You | TriggerZones$ Battlefield | IsPresent$ Card.IsCommander+YouOwn+YouCtrl | Execute$ TrigDraw | TriggerDescription$ Lieutenant — At the beginning of combat on your turn, if you control your commander, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+AI:RemoveDeck:Random
+Oracle:Flying\nLieutenant — At the beginning of combat on your turn, if you control your commander, draw a card.
+
+Name:Angelic Field Marshal
+ManaCost:2 W W
+Types:Creature Angel
+PT:3/3
+K:Flying
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddKeyword$ Vigilance | IsPresent$ Card.IsCommander+YouOwn+YouCtrl | Description$ Lieutenant — As long as you control your commander, CARDNAME gets +2/+2 and creatures you control have vigilance.
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 2 | AddToughness$ 2 | IsPresent$ Card.IsCommander+YouOwn+YouCtrl
+SVar:BuffedBy:Card.IsCommander
+AI:RemoveDeck:NonCommander
+Oracle:Flying\nLieutenant — As long as you control your commander, Angelic Field Marshal gets +2/+2 and creatures you control have vigilance.
+
+Name:Genasi Rabble-Rouser
+ManaCost:1 R
+Types:Creature Elemental Shaman
+PT:1/3
+K:Double team
+A:AB$ PumpAll | Cost$ 1 R | ValidCards$ Creature.YouCtrl+namedGenasi Rabble-Rouser | NumAtt$ +1 | SpellDescription$ Creatures you control named Genasi Rabble-Rouser get +1/+0 until end of turn.
+DeckHints:Name$Genasi Rabble-Rouser
+Oracle:Double team\n{1}{R}: Creatures you control named Genasi Rabble-Rouser gets +1/+0 until end of turn.
+
+Name:Torsten Von Ursus
+ManaCost:3 G G W
+Types:Legendary Creature Human Soldier
+PT:5/5
+Oracle:

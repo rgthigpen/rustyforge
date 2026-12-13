@@ -15,13 +15,15 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\n[ArtifactTypes]\nEquipment\nBook\n\
-    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\n";
+    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nHuman\nDog\nAngel\nMinotaur\nGenasi\nBarbarian\nDrake\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 2] = [include_str!("cards.txt"), include_str!("layers.txt")];
+const CARDS: [&str; 3] = [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("batch2.txt")];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
+/// Only in positions made with [`Position::with_players`].
+pub const THIRD: PlayerId = PlayerId(2);
 
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
@@ -64,7 +66,8 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Cast(id) => format!("cast {}", g.name(*id)),
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
-        Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
+        Choice::Player(p) => g.player(*p).name.clone(),
+        Choice::Attack(id, THIRD) => format!("attack {} at third", g.name(*id)),
         Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
         Choice::Number(n) => n.to_string(),
         Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
@@ -117,15 +120,19 @@ impl Agent for Scripted {
 
 pub struct Position {
     pub game: Game,
-    moves: [Rc<RefCell<VecDeque<String>>>; 2],
+    moves: Vec<Rc<RefCell<VecDeque<String>>>>,
 }
 
 impl Position {
     /// Both players have ten lands' worth of library and nothing else. It is about to be my turn.
     pub fn new() -> Self {
-        let filler = || vec![rules("Forest"); 10];
-        let game = Game::new(vec![("me".to_owned(), filler()), ("you".to_owned(), filler())], 1, true);
-        Self { game, moves: Default::default() }
+        Self::with_players(2)
+    }
+
+    pub fn with_players(n: usize) -> Self {
+        let names = ["me", "you", "third"].into_iter().take(n);
+        let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
+        Self { game: Game::new(decks, 1, true), moves: (0..n).map(|_| Rc::default()).collect() }
     }
 
     pub fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {
