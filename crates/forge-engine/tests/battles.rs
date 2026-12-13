@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ME, Position, YOU};
+use common::{ME, Position, THIRD, YOU};
 use forge_engine::rules::{CounterKind, Face, Zone};
 use forge_engine::state::CardId;
 
@@ -89,4 +89,47 @@ fn a_battle_without_defense_is_put_into_the_graveyard() {
     p.game.card_mut(siege).counters.clear();
     p.run(1);
     assert_eq!(p.zone(siege), Zone::Graveyard, "{}", p.log());
+}
+
+/// Three players. I cast a siege, and the third player protects it.
+fn with_third(moves: &[&str]) -> (Position, CardId) {
+    let mut p = Position::with_players(3);
+    p.field(ME, LANDS);
+    p.field(ME, &["Craw Wurm"]);
+    let siege = p.hand(ME, &["Invasion of Zendikar"])[0];
+    p.moves(ME, &["cast Invasion of Zendikar", "third"]);
+    p.moves(ME, moves);
+    (p, siege)
+}
+
+#[test]
+fn of_three_players_only_the_protector_blocks() {
+    let (mut p, siege) = with_third(&["attack Craw Wurm at Invasion of Zendikar"]);
+    let bystander = p.field(YOU, &["Grizzly Bears"])[0];
+    let blocker = p.field(THIRD, &["Grizzly Bears"])[0];
+    p.moves(THIRD, &["Grizzly Bears blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.game.card(siege).marks.protector, Some(THIRD), "{}", p.log());
+    assert_eq!((p.zone(bystander), p.zone(blocker)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    assert_eq!(defense(&p, siege), 3, "{}", p.log());
+}
+
+#[test]
+fn somebody_else_can_attack_it_too() {
+    let (mut p, siege) = with_third(&[]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(YOU, &["attack Craw Wurm at Invasion of Zendikar"]);
+    p.run(2);
+    assert!(defense(&p, siege) < 3, "{}", p.log());
+    assert_eq!((p.life(ME), p.life(THIRD)), (20, 20), "{}", p.log());
+}
+
+#[test]
+fn another_player_protects_it_when_the_protector_has_lost() {
+    let (mut p, siege) = with_third(&[]);
+    p.run(1);
+    p.game.player_mut(THIRD).life = 0;
+    p.run(1);
+    assert!(p.game.player(THIRD).lost, "{}", p.log());
+    assert_eq!(p.game.card(siege).marks.protector, Some(YOU), "{}", p.log());
 }
