@@ -26,23 +26,81 @@ pub(crate) struct Arrival {
 }
 
 enum Happened<'a> {
-    Moved { from: Zone, to: Zone, card: &'a Snap },
-    Attacks { card: &'a Snap, alone: bool },
-    Blocks { blocker: &'a Snap, attacker: &'a Snap },
-    Blocked { attacker: &'a Snap },
-    Phase { phase: Phase, player: PlayerId },
-    Cast { card: &'a Snap, player: PlayerId },
-    Damage { source: &'a Snap, target: Target, snap: Option<&'a Snap>, combat: bool },
-    LifeGained { player: PlayerId },
-    Drawn { card: &'a Snap, player: PlayerId, number: i32, first: bool },
-    Sacrificed { card: &'a Snap, player: PlayerId },
-    Tapped { card: &'a Snap },
-    Discarded { card: &'a Snap, player: PlayerId },
-    TappedForMana { card: &'a Snap, player: PlayerId, made: u8 },
-    Expended { player: PlayerId, amount: i32 },
-    Exerted { card: &'a Snap, player: PlayerId },
-    Did { deed: Deed, player: PlayerId, cards: &'a [Arc<Snap>], first: bool },
-    Explored { explorer: &'a Snap, found: Option<&'a Snap> },
+    Moved {
+        from: Zone,
+        to: Zone,
+        card: &'a Snap,
+    },
+    Attacks {
+        card: &'a Snap,
+        alone: bool,
+    },
+    Blocks {
+        blocker: &'a Snap,
+        attacker: &'a Snap,
+    },
+    Blocked {
+        attacker: &'a Snap,
+    },
+    Phase {
+        phase: Phase,
+        player: PlayerId,
+    },
+    Cast {
+        card: &'a Snap,
+        player: PlayerId,
+    },
+    Damage {
+        source: &'a Snap,
+        target: Target,
+        snap: Option<&'a Snap>,
+        combat: bool,
+    },
+    LifeGained {
+        player: PlayerId,
+    },
+    Drawn {
+        card: &'a Snap,
+        player: PlayerId,
+        number: i32,
+        first: bool,
+    },
+    Sacrificed {
+        card: &'a Snap,
+        player: PlayerId,
+    },
+    Tapped {
+        card: &'a Snap,
+    },
+    Discarded {
+        card: &'a Snap,
+        player: PlayerId,
+    },
+    /// `attached` was attached to it before that was paid for.
+    TappedForMana {
+        card: &'a Snap,
+        player: PlayerId,
+        made: u8,
+        attached: &'a [CardId],
+    },
+    Expended {
+        player: PlayerId,
+        amount: i32,
+    },
+    Exerted {
+        card: &'a Snap,
+        player: PlayerId,
+    },
+    Did {
+        deed: Deed,
+        player: PlayerId,
+        cards: &'a [Arc<Snap>],
+        first: bool,
+    },
+    Explored {
+        explorer: &'a Snap,
+        found: Option<&'a Snap>,
+    },
 }
 
 impl Game {
@@ -162,10 +220,17 @@ impl Game {
         card.paid_to_untap = false;
         card.exerted_by.clear();
         let gifts = (std::mem::take(&mut card.enters_with), std::mem::take(&mut card.gains));
-        if !(from_stack && to == Zone::Battlefield) {
+        if from_stack && to == Zone::Battlefield {
+            // CR 607.2q: what was exiled to pay for the spell is exiled with the permanent
+            let now = Obj { id, stay: card.stay };
+            for other in self.cards.iter_mut().filter(|c| c.exiled_with == Some(old.obj)) {
+                other.exiled_with = Some(now);
+            }
+        } else {
             (card.x_paid, card.extras) = (0, Extras::default());
             card.spent = Arc::default();
         }
+        let card = self.card_mut(id);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
@@ -348,7 +413,13 @@ impl Game {
             (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
-            (event, Happened::TappedForMana { card, player, made }) => {
+            (event, Happened::TappedForMana { card, player, made, attached }) => {
+                // also if it is gone, sacrificed for the mana
+                if ctx.source.attached_to.is_none() && attached.contains(&ctx.source.obj.id) {
+                    let source = Snap { attached_to: Some(card.obj.id), ..Snap::clone(&ctx.source) };
+                    let ctx = Ctx { source: Arc::new(source), ..ctx.clone() };
+                    return self.tapped_for_mana_matches(event, card, *player, *made, &ctx);
+                }
                 self.tapped_for_mana_matches(event, card, *player, *made, ctx)
             }
             _ => false,
@@ -410,10 +481,13 @@ impl Game {
         ctx: &mut Ctx,
         made: u8,
     ) -> Result<(), Stop> {
+        let attached = std::mem::take(&mut ctx.attached);
         let card = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let cause = self.tapped_for_mana_cause(&card, ctx.you, made);
         let before = self.pending.len();
-        self.happen(&Happened::TappedForMana { card: &card, player: ctx.you, made }, &cause);
+        let event = Happened::TappedForMana { card: &card, player: ctx.you, made, attached: &attached };
+        self.happen(&event, &cause);
+        ctx.attached = attached;
         let new = self.pending.split_off(before);
         let (now, later): (Vec<_>, Vec<_>) = new.into_iter().partition(|t| t.trigger.at_once);
         self.pending.extend(later);

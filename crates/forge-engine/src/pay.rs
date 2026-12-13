@@ -477,6 +477,8 @@ impl Game {
             return Ok(false);
         }
         let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
+        let attached = |id: &CardId| self.card(*id).attached_to == Some(u.card);
+        ctx.attached = self.battlefield.iter().copied().filter(attached).collect();
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;

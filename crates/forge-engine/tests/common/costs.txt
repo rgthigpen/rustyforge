@@ -243,3 +243,27 @@ A:SP$ Charm | Choices$ DBThunder,DBThundara,DBThundaga
 SVar:DBThunder:DB$ DealDamage | PrecostDesc$ Thunder | ModeCost$ 0 | ValidTgts$ Creature | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to target creature.
 SVar:DBThundara:DB$ DealDamage | PrecostDesc$ Thundara | ModeCost$ 3 | ValidTgts$ Creature | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to target creature.
 SVar:DBThundaga:DB$ DealDamage | PrecostDesc$ Thundaga | ModeCost$ 5 R | ValidTgts$ Creature | NumDmg$ 8 | SpellDescription$ CARDNAME deals 8 damage to target creature.
+
+Name:Geothermal Crevice
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ R | SpellDescription$ Add {R}.
+A:AB$ Mana | Cost$ T Sac<1/CARDNAME> | Produced$ B G | SpellDescription$ Add {B}{G}.
+
+Name:Market Festival
+ManaCost:3 G
+Types:Enchantment Aura
+K:Enchant:Land
+T:Mode$ TapsForMana | ValidCard$ Card.AttachedBy | Execute$ TrigMana | Static$ True | TriggerDescription$ Whenever enchanted land is tapped for mana, its controller adds an additional two mana in any combination of colors.
+SVar:TrigMana:DB$ Mana | Produced$ Combo Any | Amount$ 2 | Defined$ TriggeredCardController
+
+Name:Ethereal Forager
+ManaCost:4 U U
+Types:Creature Elemental Whale
+PT:3/3
+K:Delve
+K:Flying
+T:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigReturn | OptionalDecider$ You | TriggerDescription$ Whenever CARDNAME attacks, you may return an instant or sorcery card exiled with CARDNAME to its owner's hand.
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Exile | Destination$ Hand | Hidden$ True | ChangeType$ Instant.ExiledWithSource,Sorcery.ExiledWithSource | ChangeNum$ 1

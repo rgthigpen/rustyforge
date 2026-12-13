@@ -377,3 +377,26 @@ fn mana_like_that_of_other_cards() {
     p.run(1);
     assert_eq!((p.zone(hand[0]), p.zone(hand[1])), (Zone::Battlefield, Zone::Hand), "{}", p.log());
 }
+
+#[test]
+fn a_land_sacrificed_for_mana_was_still_tapped_for_it() {
+    // {B}{G} from the Crevice, which is gone by then, and two more from the Festival
+    let mut p = with(&["Geothermal Crevice", "Market Festival"]);
+    let (crevice, festival) = (p.game.battlefield[0], p.game.battlefield[1]);
+    p.game.card_mut(festival).attached_to = Some(crevice);
+    p.hand(ME, &["Illusionary Forces"]);
+    p.moves(ME, &["cast Illusionary Forces"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Illusionary Forces"), "{}", p.log());
+    assert_eq!((p.zone(crevice), p.zone(festival)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn cards_exiled_to_pay_for_a_spell_stay_with_the_permanent() {
+    let mut p = with(&["Island", "Island"]);
+    let grave = p.put(ME, Zone::Graveyard, &["Shock", "Forest", "Forest", "Forest"]);
+    p.hand(ME, &["Ethereal Forager"]);
+    p.moves(ME, &["cast Ethereal Forager", "attack Ethereal Forager", "yes", "Shock"]);
+    p.run(3);
+    assert_eq!((p.zone(grave[0]), p.zone(grave[1])), (Zone::Hand, Zone::Exile), "{}", p.log());
+}

@@ -683,12 +683,17 @@ impl Follower {
                     && g.card(card).rules.activated[*n].cost_text == r.get(6))
             })
         };
-        let picked = picked.or_else(same_cost).or_else(any);
-        let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
-        if answer.is_none() && self.dying_blocker(g, d.player, r) {
+        let picked = picked.or_else(same_cost);
+        if picked.is_none() && self.dying_blocker(g, d.player, r) {
             self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
             return None;
         }
+        if self.x_below_minimum(i) {
+            self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
+            return None;
+        }
+        let picked = picked.or_else(any);
+        let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
             self.fail(format!("{AI_ODDITY}{OTHER_X}"));
             return None;
@@ -920,6 +925,15 @@ impl Follower {
                 (self.records[i].get(4).parse::<i32>().ok()? + left - left.signum()).to_string();
         }
         Some(i)
+    }
+
+    /// Whether X is less than the `XMin` of what is cast or used here, which `Cost` does not allow.
+    fn x_below_minimum(&self, act: usize) -> bool {
+        let least = self.records[act].get(6).split(' ').find_map(|part| part.strip_prefix("XMin"));
+        let Some(least) = least.and_then(|n| n.parse::<i32>().ok()) else { return false };
+        let source = self.records[act].id(3);
+        let stack = (act..self.until).find(|i| self.records[*i].kind() == "stack" && self.records[*i].id(2) == source);
+        stack.and_then(|i| self.records[i].get(4).parse::<i32>().ok()).is_some_and(|x| x < least)
     }
 
     /// Whether what this card's ability targets does not fit the X that was paid.

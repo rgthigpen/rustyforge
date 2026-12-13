@@ -31,6 +31,7 @@ impl Game {
             spent: Arc::default(),
             choose: Vec::new(),
             tapped_for_mana: false,
+            attached: Vec::new(),
         }
     }
 

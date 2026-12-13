@@ -232,6 +232,8 @@ pub struct Ctx {
     pub choose: Vec<usize>,
     /// For a mana ability: whether its cost included tapping.
     pub tapped_for_mana: bool,
+    /// What was attached to the source before a mana ability was paid for.
+    pub attached: Vec<CardId>,
 }
 
 /// What happened to a card to pay a cost.
