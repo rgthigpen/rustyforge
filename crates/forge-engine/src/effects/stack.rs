@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::chars::mana_value;
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
@@ -40,6 +41,9 @@ struct Counter {
     bottom: bool,
     optional: bool,
     remember: bool,
+    /// Whether it can be countered or not.
+    remember_anyway: bool,
+    remember_cost: bool,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -98,7 +102,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 to,
                 bottom,
                 optional: r.get("Optional").is_some(),
-                remember: r.get("RememberCountered").is_some() || r.get("RememberForCounter").is_some(),
+                remember: r.get("RememberCountered").is_some(),
+                remember_anyway: r.get("RememberForCounter").is_some(),
+                remember_cost: r.get("RememberCounteredCMC").is_some(),
             })
         }
         _ => return Ok(None),
@@ -213,6 +219,14 @@ impl Act for Counter {
                 && !g.ask_yes(io, ctx.you, Question::May("Counter it".to_owned()), Some(ctx.source.obj.id))?
             {
                 return Ok(());
+            }
+            if self.remember_cost {
+                let cost = mana_value(&g.snap(id));
+                g.chosen_mut(ctx).numbers.push(cost);
+            }
+            if self.remember_anyway {
+                let card = Target::Card(g.obj(id));
+                g.remember(ctx, [card]);
             }
             let there = g.stack.iter().any(|s| s.spell == Some(id));
             if !there || g.card(id).rules.cant_be_countered {

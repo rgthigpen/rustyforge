@@ -1165,9 +1165,16 @@ impl<'a> Lower<'a> {
                 }
             }
             ApiType::Counter
-                if ["Defined", "Destination", "Optional", "RememberCountered", "RememberForCounter"]
-                    .iter()
-                    .any(|key| r.peek(key).is_some()) =>
+                if [
+                    "Defined",
+                    "Destination",
+                    "Optional",
+                    "RememberCountered",
+                    "RememberForCounter",
+                    "RememberCounteredCMC",
+                ]
+                .iter()
+                .any(|key| r.peek(key).is_some()) =>
             {
                 crate::effects::richer(self, api, r, &aim)?.ok_or("effect Counter")?
             }
