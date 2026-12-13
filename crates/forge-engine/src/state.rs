@@ -445,6 +445,7 @@ pub struct Player {
     pub drawn: i32,
     pub drawn_in_step: i32,
     pub surveilled: i32,
+    pub scried: i32,
     pub discarded: i32,
     pub drew_from_empty: bool,
     pub life_gained_this_turn: i32,
@@ -782,6 +783,8 @@ pub struct Game {
     pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
     /// Damage dealt this turn: by what, to what, and how much.
     pub damage_this_turn: Vec<(Obj, Target, i32)>,
+    /// The combat damage among that, by sources as they were.
+    pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
     /// How much more the last damage did to each permanent than it took to destroy it.
@@ -867,6 +870,7 @@ impl Game {
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
+            combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
             last_excess: Vec::new(),
             blocked_this_turn: Vec::new(),

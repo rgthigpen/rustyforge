@@ -413,7 +413,13 @@ impl Game {
                 let after = self.snap(new.id);
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
+            let created = old.zone == Zone::Nowhere && to == Zone::Battlefield && card.token;
+            let token = created.then(|| Arc::clone(&card));
             self.happen_later(Happened::Moved { from: old.zone, to, card }, cause, Arc::clone(&batch.field));
+            if let Some(token) = token {
+                let creator = token.owner;
+                self.card_event(TriggerType::TokenCreated, token, Some(creator));
+            }
             // it went to its owner's side
             if left && old.controller != old.owner {
                 let (card, from) = (Arc::clone(&old), old.controller);

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Cmp, Defined, Filter, KwSet, Zone};
+use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
 use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +82,17 @@ pub enum Fact {
         cmp: Cmp,
         by: i32,
     },
+    /// About players: something like this dealt combat damage to them this turn, so often.
+    HitBy {
+        by: Filter,
+        cmp: Cmp,
+        n: Amount,
+    },
+    /// About players: the source attacked them this turn.
+    AttackedBySource,
+    CreatedToken,
+    /// It dealt combat damage this turn to something like this.
+    Hit(Filter),
     /// About players: an opponent of all of these.
     OpponentOf(Defined),
     /// Has one of these creature types.
@@ -181,6 +192,8 @@ impl Lower<'_> {
                     Fact::Blocks { by_it: true, what: self.filter(f)? }
                 } else if let Some(f) = name.strip_prefix("blockedByValidThisTurn ") {
                     Fact::Blocks { by_it: false, what: self.filter(f)? }
+                } else if let Some(f) = name.strip_prefix("dealtCombatDamageThisTurn ") {
+                    Fact::Hit(self.filter(f)?)
                 } else if let Some(d) = name.strip_prefix("attacking ") {
                     Fact::Attacking(of(d)?)
                 } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
@@ -248,7 +261,18 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
-            Fact::LostLife | Fact::Criminal | Fact::MostLife | Fact::OpponentOf(_) | Fact::Compared { .. } => false,
+            Fact::LostLife
+            | Fact::Criminal
+            | Fact::MostLife
+            | Fact::OpponentOf(_)
+            | Fact::Compared { .. }
+            | Fact::HitBy { .. }
+            | Fact::AttackedBySource => false,
+            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::Hit(f) => {
+                let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
+                hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))
+            }
             Fact::Tough => card.now.power < card.now.toughness,
             // Java: `Card.hasNoAbilities`
             Fact::Vanilla => {

@@ -494,6 +494,10 @@ pub enum Count {
     ChosenNumber,
     /// The same to compare something with, which nothing is equal to if there is none.
     ChosenToCompare,
+    /// How often you scried this turn.
+    Scried,
+    /// Damage dealt to the source this turn.
+    DamageReceived,
     /// Damage dealt to these players this turn.
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
@@ -1801,6 +1805,7 @@ pub struct Trigger {
     pub recheck: bool,
     pub per_turn: Option<u32>,
     /// How often it may resolve each turn.
+    pub per_game: Option<u32>,
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
     /// Which chapter of a Saga it is.
@@ -1845,6 +1850,7 @@ impl Trigger {
             conditions: Vec::new(),
             recheck: true,
             per_turn: None,
+            per_game: None,
             resolves_per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),

@@ -323,6 +323,16 @@ impl Game {
                         let mine = self.owned(what, p, ctx);
                         than.is_some_and(|q| cmp.test(mine, self.owned(what, q, ctx).saturating_add(*by)))
                     }
+                    Prop::Fact(Fact::AttackedBySource) => {
+                        let hit = |(s, t): &(Arc<Snap>, Target)| s.obj == ctx.source.obj && *t == Target::Player(p);
+                        self.attacked_this_turn.iter().any(hit)
+                    }
+                    Prop::Fact(Fact::HitBy { by, cmp, n }) => {
+                        // Java counts how often, not how many
+                        let hits = self.combat_damage_this_turn.iter().filter(|(_, t, _)| *t == Target::Player(p));
+                        let hits = hits.filter(|(s, ..)| self.matches(by, s, ctx)).count() as i32;
+                        cmp.test(hits, self.amount(n, ctx, &[]))
+                    }
                     Prop::Fact(Fact::MostLife) => {
                         self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
                     }
@@ -507,6 +517,11 @@ impl Game {
             Count::Crimes => self.player(ctx.you).crimes,
             Count::ChosenSize => len(&self.chosen(ctx).cards),
             Count::ImprintedSize => len(&self.imprinted(ctx)),
+            Count::Scried => self.player(ctx.you).scried,
+            Count::DamageReceived => {
+                let to_it = Target::Card(ctx.source.obj);
+                self.damage_this_turn.iter().filter(|(_, t, _)| *t == to_it).map(|(.., n)| n).sum()
+            }
             Count::ChosenToCompare => self.chosen(ctx).number.unwrap_or(i32::MIN),
             Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
             Count::Matching(d, f) => {

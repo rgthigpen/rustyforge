@@ -628,6 +628,8 @@ impl<'a> Lower<'a> {
                         }
                         "xPaid" => count(Count::XPaid),
                         "ChosenNumber" => count(Count::ChosenNumber),
+                        "YouScryThisTurn" => count(Count::Scried),
+                        "TotalDamageReceivedThisTurn" => count(Count::DamageReceived),
                         "ResolvedThisTurn" => count(Count::Resolved),
                         "RememberedSize" => count(Count::RememberedSize),
                         "RememberedNumber" => count(Count::RememberedNumber),
@@ -1122,6 +1124,8 @@ impl<'a> Lower<'a> {
             "MonoColor" => return yes(Prop::Monocolor),
             "tapped" => return yes(Prop::Tapped),
             "untapped" => return no(Prop::Tapped),
+            // copies of permanent spells become tokens without having been created as such
+            "tokenCreated" => return yes(Prop::Fact(Fact::CreatedToken)),
             "token" => return yes(Prop::Token),
             "nonToken" => return no(Prop::Token),
             "attacking" => return yes(Prop::Attacking),
@@ -1359,6 +1363,14 @@ impl<'a> Lower<'a> {
             "hasInitiative" => Prop::Initiative,
             "VenturedThisTurn" => Prop::Ventured,
             "BeenAttackedThisCombat" => Prop::Attacked,
+            "attackedBySourceThisTurn" => Prop::Fact(Fact::AttackedBySource),
+            _ if name.starts_with("wasDealtCombatDamageThisTurnBy") => {
+                let by = name["wasDealtCombatDamageThisTurnBy".len()..].trim();
+                let (by, compare) = by.rsplit_once(' ').unwrap_or((by, "GE1"));
+                let (cmp, n) = self.compare(compare)?;
+                let by = self.filter(if by == "Source" { "Card.Self" } else { by })?;
+                Prop::Fact(Fact::HitBy { by, cmp, n })
+            }
             "withMostLife" => Prop::Fact(Fact::MostLife),
             _ if name.starts_with("OpponentOf ") => {
                 Prop::Fact(Fact::OpponentOf(self.defined(&name["OpponentOf ".len()..])?))
@@ -2061,6 +2073,10 @@ impl<'a> Lower<'a> {
         names: [&str; 5],
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
+        if !prefix.is_empty() && r.flag("ConditionFirstCombat")? {
+            let value = Amount::Count(Box::new(Count::CombatsOver));
+            out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+        }
         if prefix.is_empty() {
             for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
             {
@@ -2309,6 +2325,10 @@ impl<'a> Lower<'a> {
                 let (from, to) = (zones_of(r, "Origin")?, zones_of(r, "Destination")?);
                 Event::ZoneChange { from, to, card: need("ValidCard")? }
             }
+            T::Exiled => {
+                let to = Some(vec![Zone::Exile]);
+                Event::ZoneChange { from: zones_of(r, "Origin")?, to, card: need("ValidCard")? }
+            }
             T::Attacks => {
                 if r.get("Alone").is_some_and(|a| a != "True") {
                     return Err("value Attacks Alone$ False".to_owned());
@@ -2517,6 +2537,10 @@ impl<'a> Lower<'a> {
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ResolvedLimit", n))?),
             },
             conditions,
+            per_game: match r.get("GameActivationLimit") {
+                None => None,
+                Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
+            },
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),

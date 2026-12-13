@@ -30,6 +30,8 @@ struct Pump {
     zones: Vec<Zone>,
     remember: bool,
     at_end: Option<AtEnd>,
+    /// The controller can also leave it.
+    optional: bool,
 }
 
 /// What an effect changes: certain cards, or all that match in certain zones.
@@ -96,6 +98,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         zones: zones.collect::<Lowered<_>>()?,
         remember: r.flag("RememberPumped")?,
         at_end: at_end::lower(r)?,
+        optional: {
+            r.get("OptionQuestion");
+            r.flag("Optional")?
+        },
     };
     // targets can be players, and so can what was damaged
     let players = |f: &str| ["Player", "Opponent", "You", "Any"].iter().any(|p| f.split(['.', ',']).any(|w| w == *p));
@@ -146,6 +152,12 @@ impl Act for Pump {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
         let time = g.tick();
         let affected = self.on.cards(&self.zones, g, ctx, steps);
+        let question = || {
+            Question::May(format!("change {}", affected.iter().map(|o| g.name(o.id)).collect::<Vec<_>>().join(", ")))
+        };
+        if self.optional && !g.ask_yes(io, ctx.you, question(), Some(ctx.source.obj.id))? {
+            return Ok(());
+        }
         if let On::These(what) = &self.on {
             let players = g.defined_players(what, ctx, steps);
             g.alter_players(players, &self.gain, until.clone());

@@ -202,7 +202,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::BecomesTarget => &[Key::Source, Key::SourceSA, Key::Target],
         T::BecomesTargetOnce => &[Key::Source, Key::SourceSA, Key::Targets],
         T::ChangesZoneAll | T::TapAll => &[Key::Cards],
-        T::Cycled | T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
+        T::Cycled => &[Key::Card, Key::Player],
+        T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
         T::AttackerBlockedByCreature => &[Key::Attacker, Key::Blocker],
         T::AttackerUnblocked => &[Key::Attacker, Key::Defender, Key::DefendingPlayer],
         T::CounterAdded | T::CounterAddedOnce => &[Key::Card, Key::Player],
@@ -211,6 +212,9 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
         T::LosesGame | T::TurnBegin => &[Key::Player],
+        T::ExcessDamage => &[Key::Target],
+        T::ExcessDamageAll => &[Key::Targets],
+        T::TokenCreated => &[Key::Player, Key::Card],
         T::PayCumulativeUpkeep => &[Key::Card],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
@@ -237,6 +241,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         }
         T::CounterPlayerAddedAll => "Amount",
         T::LifeLost => "LifeAmount",
+        T::ExcessDamage => "DamageAmount",
         T::RolledDie => "Result",
         _ => return None,
     })
@@ -307,7 +312,10 @@ impl Lower<'_> {
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
             T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
-                any(&mut tests, "ValidCard", Key::Card)?
+                any(&mut tests, "ValidCard", Key::Card)?;
+                if mode == T::Cycled {
+                    any(&mut tests, "ValidPlayer", Key::Player)?;
+                }
             }
             T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
                 any(&mut tests, "ValidCard", Key::Card)?;
@@ -369,6 +377,16 @@ impl Lower<'_> {
                 // `Lower::rooms` has the number of the room there
                 let room = r.need("ValidRoom")?;
                 tests.push(Test::Amount(Cmp::Eq, room.parse().map_err(|_| r.bad("ValidRoom", room))?));
+            }
+            T::TokenCreated => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                any(&mut tests, "ValidToken", Key::Card)?;
+            }
+            T::ExcessDamage | T::ExcessDamageAll => {
+                any(&mut tests, "ValidTarget", if mode == T::ExcessDamage { Key::Target } else { Key::Targets })?;
+                if let Some(c) = r.get("CombatDamage") {
+                    tests.push(Test::Combat(c.eq_ignore_ascii_case("True")));
+                }
             }
             T::PayCumulativeUpkeep => {
                 any(&mut tests, "ValidCard", Key::Card)?;

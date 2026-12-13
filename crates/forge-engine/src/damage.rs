@@ -174,6 +174,9 @@ impl Game {
                 sum += n;
                 self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
                 self.damage_this_turn.push((source.obj, *target, *n));
+                if combat {
+                    self.combat_damage_this_turn.push((Arc::clone(&source), *target, *n));
+                }
                 let cause = Cause {
                     card: Some(Arc::clone(&source)),
                     target: Some(*target),
@@ -219,10 +222,25 @@ impl Game {
             self.add_counters(io, by, id, &CounterKind::M1M1, n)?;
         }
         self.damaged_once_events(&dealt, combat);
+        self.excess_events(combat);
         if combat {
             self.run_waiting(io)?;
         }
         Ok(dealt.iter().map(|d| (d.0.obj.id, d.1)).collect())
+    }
+
+    /// Java: `CardDamageTable.triggerExcessDamage`.
+    fn excess_events(&mut self, combat: bool) {
+        let much: Vec<_> = self.last_excess.iter().copied().filter(|(_, n)| *n > 0).collect();
+        let all: Vec<_> = much.iter().filter_map(|(o, _)| self.known(*o)).map(Thing::Card).collect();
+        for ((_, amount), card) in much.iter().zip(&all) {
+            let cause = Cause { amount: *amount, combat, ..Cause::default() }.with(Key::Target, [card.clone()]);
+            self.happen_watched(TriggerType::ExcessDamage, cause);
+        }
+        if !all.is_empty() {
+            let cause = Cause { combat, ..Cause::default() }.with(Key::Targets, all);
+            self.happen_watched(TriggerType::ExcessDamageAll, cause);
+        }
     }
 
     /// Damage it takes to destroy a permanent. Java: `Card.getExcessDamageValue`.

@@ -480,3 +480,60 @@ fn an_effect_can_stop_at_a_number_of_counters() {
     p.run(1);
     assert_eq!((p.game.card(toy).now.power, p.life(ME)), (4, 25), "{}", p.log());
 }
+
+#[test]
+fn a_delayed_trigger_can_remember_the_numbers_of_its_source() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Forest", "Forest"]);
+    let wurm = p.hand(ME, &["Craw Wurm"])[0];
+    p.hand(YOU, &["Draining Wisdom"]);
+    p.moves(ME, &["cast Craw Wurm"]);
+    p.moves(YOU, &["respond", "cast Draining Wisdom", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.life(YOU)), (Zone::Graveyard, 20), "{}", p.log());
+    p.run(1);
+    assert_eq!(p.life(YOU), 26, "{}", p.log());
+}
+
+#[test]
+fn being_exiled_is_an_event_of_its_own() {
+    let mut p = with_lands();
+    let watcher = p.field(ME, &["Exile Watcher"])[0];
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Gust Away"]);
+    p.moves(ME, &["cast Gust Away", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.game.snap(watcher).counters(&CounterKind::P1P1), 1, "{}", p.log());
+}
+
+/// Java: `LifeExchangeVariantEffect`.
+#[test]
+fn life_can_be_exchanged_with_toughness() {
+    let mut p = with_lands();
+    let tree = p.field(ME, &["Tree of Trades"])[0];
+    p.moves(ME, &["use Tree of Trades"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.card(tree).now.toughness), (13, 20), "{}", p.log());
+}
+
+/// Java: `CardDamageTable.triggerExcessDamage`.
+#[test]
+fn more_damage_than_needed_is_an_event() {
+    let mut p = with_lands();
+    p.field(ME, &["Overkill Cheerer", "Mountain"]);
+    p.field(YOU, &["Exile Watcher"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Exile Watcher"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+}
+
+#[test]
+fn every_token_that_is_created_is_an_event() {
+    let mut p = with_lands();
+    p.field(ME, &["Token Counter", "Mountain"]);
+    p.hand(ME, &["Krenko's Command"]);
+    p.moves(ME, &["cast Krenko's Command"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+}

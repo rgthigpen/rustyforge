@@ -80,6 +80,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::FlipCoin => {
             aim.mark();
             let no_call = r.get("NoCall").is_some();
+            // Java only looks at who flips
+            r.get("Defined");
             let (won, lost) =
                 if no_call { ("HeadsSubAbility", "TailsSubAbility") } else { ("WinSubAbility", "LoseSubAbility") };
             let amount = r.get("Amount");

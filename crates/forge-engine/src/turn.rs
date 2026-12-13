@@ -158,6 +158,7 @@ impl Game {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
+            p.scried = 0;
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
         }
@@ -169,6 +170,7 @@ impl Game {
         self.blocks_this_turn.clear();
         self.activated_this_turn.clear();
         self.damage_this_turn.clear();
+        self.combat_damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();

@@ -249,7 +249,10 @@ impl Game {
             // triggers that do the same thing share the limit
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
             let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
-            let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
+            let used_up = || {
+                trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n)
+                    || trigger.per_game.is_some_and(|n| self.trigger_uses_ever(now.obj, ability) >= n)
+            };
             if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
                 // what happens at once is not a triggered ability
                 let more =
@@ -313,10 +316,23 @@ impl Game {
         before + since
     }
 
+    fn trigger_uses_ever(&self, source: Obj, ability: AbilityRef) -> u32 {
+        let card = self.card(source.id);
+        card.uses_ever.iter().find(|(a, _)| *a == ability).map_or(0, |(_, n)| *n)
+    }
+
     /// Counts a use of an ability that has a limit per turn. False if it was used up.
     fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
-        let (Some(limit), Some(ability)) = (t.trigger.per_turn, t.ability) else { return true };
+        let Some(ability) = t.ability else { return true };
         let source = t.ctx.source.obj;
+        if t.trigger.per_game.is_some_and(|n| self.trigger_uses_ever(source, ability) >= n) {
+            return false;
+        }
+        let limit = match t.trigger.per_turn {
+            Some(limit) => limit,
+            None if t.trigger.per_game.is_some() => u32::MAX,
+            None => return true,
+        };
         if self.trigger_uses(source, ability) >= limit {
             return false;
         }
