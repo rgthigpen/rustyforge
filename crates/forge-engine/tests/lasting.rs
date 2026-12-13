@@ -217,3 +217,63 @@ fn landwalk_depends_on_the_lands_of_the_defender() {
         assert_eq!(p.life(YOU), life, "{land}\n{}", p.log());
     }
 }
+
+#[test]
+fn a_shield_only_works_against_the_chosen_source() {
+    for (source, life) in [("Shock", 20), ("Raging Goblin", 18)] {
+        let mut p = Position::new();
+        // one land, so that nothing else can be done before the source is chosen
+        p.field(ME, &["Plains", "Circle of Protection: Red"]);
+        p.field(YOU, &["Mountain", "Raging Goblin"]);
+        p.hand(YOU, &["Shock"]);
+        p.moves(ME, &["respond", "use Circle of Protection: Red", source]);
+        p.moves(YOU, &["cast Shock", "me"]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{source}\n{}", p.log());
+    }
+}
+
+#[test]
+fn damage_can_be_dealt_to_something_else_instead() {
+    let mut p = with_lands();
+    let nomads = p.field(ME, &["Nomads en-Kor"])[0];
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(YOU, &["Shock"]);
+    // each shield moves 1 damage
+    p.moves(ME, &["respond", "use Nomads en-Kor", "Grizzly Bears", "use Nomads en-Kor", "Grizzly Bears"]);
+    p.moves(YOU, &["cast Shock", "Nomads en-Kor"]);
+    p.run(1);
+    assert_eq!((p.zone(nomads), p.zone(bears)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn more_counters_are_put_than_the_spell_says() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears", "Hardened Scales"])[0];
+    p.hand(ME, &["Battlegrowth"]);
+    p.moves(ME, &["cast Battlegrowth", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(bear).now.power, 4, "{}", p.log());
+}
+
+#[test]
+fn an_extra_combat_phase_is_followed_by_an_extra_main_phase() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Aggravated Assault", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    let moves = ["attack Grizzly Bears", "main2", "use Aggravated Assault", "attack Grizzly Bears", "main2"];
+    p.moves(ME, &moves);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}
+
+#[test]
+fn dredge_replaces_a_draw_if_the_library_is_big_enough() {
+    let mut p = with_lands();
+    let imp = p.put(ME, Zone::Graveyard, &["Stinkweed Imp"])[0];
+    p.moves(ME, &["yes"]);
+    p.run(3);
+    assert_eq!(p.zone(imp), Zone::Hand, "{}", p.log());
+    assert_eq!((p.game.player(ME).library.len(), p.game.player(ME).graveyard.len()), (5, 5));
+}
