@@ -54,6 +54,8 @@ evergreen! {
     CantAttack = "can't attack",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
+    StaysTapped = "doesn't untap during its controller's next untap step",
+    MayStayTapped = "may stay tapped",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,6 +251,8 @@ pub enum Count {
     RecalledToughness,
     RecalledManaValue,
     ChosenNumber,
+    /// How many card types there are among the cards of yours in this zone.
+    CardTypes(Zone),
     /// What is left of a shield that starts with this much.
     Shield(i32),
     /// How much of something is about to happen, for what replaces it.

@@ -294,8 +294,12 @@ impl Game {
         }
     }
 
-    /// Untaps a permanent, in the untap step of `step` if that is why. False if it stays tapped.
-    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
+    /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
+    pub(crate) fn can_untap(&self, id: CardId, step: Option<PlayerId>) -> bool {
+        let card = self.card(id);
+        if !card.tapped || step.is_some() && card.stays_tapped {
+            return false;
+        }
         let event = Attempt {
             what: What::Untap(step),
             affected: Target::Card(self.obj(id)),
@@ -303,7 +307,12 @@ impl Game {
             outcome: None,
             counting: None,
         };
-        if !self.card(id).tapped || self.cant_happen(&event) {
+        !self.cant_happen(&event)
+    }
+
+    /// Untaps a permanent if it can. False if it stays tapped.
+    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
+        if !self.can_untap(id, step) {
             return false;
         }
         self.moment(When::Untaps(self.obj(id)));

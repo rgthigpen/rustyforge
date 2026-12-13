@@ -132,6 +132,8 @@ impl Follower {
         while self.records.get(end).is_some_and(|r| STATE[1..].contains(&r.kind())) {
             end += 1;
         }
+        self.until = start;
+        self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         let mut differences = Vec::new();
         for r in &self.records[start..end] {
@@ -151,7 +153,9 @@ impl Follower {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
         }
         if self.records.iter().take(50).any(|r| r.kind() == "writes") {
-            let java = self.records[start..end].iter().filter(|r| r.kind() == "effect");
+            // Forge keeps the keywords of a player on a card there
+            let own = |r: &&Record| r.kind() == "effect" && r.get(2) != "Keyword Effects";
+            let java = self.records[start..end].iter().filter(own);
             let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
             let here = g.cards_in(Zone::Command).into_iter();
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
@@ -162,6 +166,15 @@ impl Follower {
             }
         }
         self.compare_stack(g, start, end, &mut differences);
+        // AttachAi answers nothing at all if it no longer likes the target, which no person could
+        let unattached = |r: &Record| {
+            let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
+            r.kind() == "choose" && r.get(3) == "-" && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
+        };
+        if self.records[self.at..start].iter().any(unattached) {
+            self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
+            return;
+        }
         if differences.is_empty() {
             self.states += 1;
             self.at = end;
@@ -272,7 +285,13 @@ impl Follower {
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them
-        let own = |k: &Kw| !matches!(k, Kw::CantBlock | Kw::CantAttack | Kw::MustAttack | Kw::Unblockable);
+        let own = |k: &Kw| {
+            use Kw as K;
+            !matches!(
+                k,
+                K::CantBlock | K::CantAttack | K::MustAttack | K::Unblockable | K::StaysTapped | K::MayStayTapped
+            )
+        };
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
@@ -485,6 +504,13 @@ impl Follower {
                 };
                 let find = |same| d.choices.iter().position(|c| of(c, same));
                 Some(vec![find(true).or_else(|| find(false))?])
+            }
+            // what it decided is written down with the next state
+            Question::Untap => {
+                let id = source?;
+                let next = self.records[self.until..].iter();
+                let tapped = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == id)?.get(5) == "tapped";
+                yes_no(!tapped)
             }
             Question::DamageSource => {
                 let wanted = self.next("choose", |r| Some(r.id(2)) == source)?.id(3);

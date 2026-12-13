@@ -361,6 +361,16 @@ impl Game {
             Count::RecalledPower => recalled().iter().map(|c| c.now.power).sum(),
             Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
+            Count::CardTypes(zone) => {
+                let own = self.cards_in(*zone).into_iter().filter(|id| self.card(*id).owner == ctx.you);
+                let mut types: Vec<CoreType> = Vec::new();
+                for t in own.flat_map(|id| self.card(id).rules.types.core.clone()) {
+                    if !types.contains(&t) {
+                        types.push(t);
+                    }
+                }
+                len(&types)
+            }
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),

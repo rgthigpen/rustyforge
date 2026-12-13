@@ -54,6 +54,8 @@ pub struct Card {
     pub token: bool,
     pub now: Chars,
     pub tapped: bool,
+    /// It does not untap in its controller's next untap step.
+    pub stays_tapped: bool,
     /// Under its controller's control since their turn began.
     pub settled: bool,
     pub damage: i32,
@@ -367,6 +369,7 @@ impl Game {
             token,
             now,
             tapped: false,
+            stays_tapped: false,
             settled: false,
             damage: 0,
             deathtouched: false,

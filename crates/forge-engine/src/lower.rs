@@ -704,8 +704,8 @@ impl<'a> Lower<'a> {
         };
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
-        if r.get("Condition").is_some_and(|c| c != "Kicked") {
-            return Err(format!("condition {}", r.get("Condition").unwrap_or_default()));
+        if let Some(c) = r.get("Condition").filter(|c| *c != "Kicked") {
+            conditions.push(self.named_condition(c)?);
         } else if r.get("Condition").is_some() {
             let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
             conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
@@ -979,7 +979,31 @@ impl<'a> Lower<'a> {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
         }
+        if prefix.is_empty() {
+            for name in ["Threshold", "Hellbent", "Metalcraft", "Delirium", "FatefulHour"] {
+                if r.flag(name)? {
+                    out.push(self.named_condition(name)?);
+                }
+            }
+        }
         Ok(out)
+    }
+
+    /// What an ability word stands for.
+    fn named_condition(self, name: &str) -> Lowered<Condition> {
+        let cards = |zone, filter: &str| -> Lowered<Count> { Ok(Count::Cards(zone, self.filter(filter)?)) };
+        let (value, cmp, to) = match name {
+            "PlayerTurn" => (Count::YourTurn, Cmp::Eq, 1),
+            "NotPlayerTurn" => (Count::YourTurn, Cmp::Eq, 0),
+            "Threshold" => (cards(Zone::Graveyard, "Card.YouOwn")?, Cmp::Ge, 7),
+            "Hellbent" => (Count::CardsInHand(Defined::You), Cmp::Eq, 0),
+            "Metalcraft" => (cards(Zone::Battlefield, "Artifact.YouCtrl")?, Cmp::Ge, 3),
+            "Ferocious" => (cards(Zone::Battlefield, "Creature.YouCtrl+powerGE4")?, Cmp::Ge, 1),
+            "Delirium" => (Count::CardTypes(Zone::Graveyard), Cmp::Ge, 4),
+            "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
+            _ => return Err(format!("condition {name}")),
+        };
+        Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(to) })
     }
 
     // --- abilities ---
@@ -1007,7 +1031,10 @@ impl<'a> Lower<'a> {
             }
             AbilityKind::Activated => {
                 let cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
-                let conditions = self.conditions(&r, "")?;
+                let mut conditions = self.conditions(&r, "")?;
+                if let Some(name) = r.get("Activation") {
+                    conditions.push(self.named_condition(name)?);
+                }
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
                 let ability = Activated {
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
@@ -1167,12 +1194,7 @@ impl<'a> Lower<'a> {
         let mut conditions = self.conditions(&r, "")?;
         match r.get("Condition") {
             None => {}
-            Some(c @ ("PlayerTurn" | "NotPlayerTurn")) => conditions.push(Condition {
-                value: Amount::Count(Box::new(Count::YourTurn)),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(i32::from(c == "PlayerTurn")),
-            }),
-            Some(c) => return Err(format!("condition {c}")),
+            Some(c) => conditions.push(self.named_condition(c)?),
         }
         if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
             r.finish()?;
@@ -1303,6 +1325,9 @@ impl<'a> Lower<'a> {
                 rules.kws = rules.kws.with(Kw::MustAttack);
             }
             "CARDNAME can't block." => rules.kws = rules.kws.with(Kw::CantBlock),
+            "You may choose not to untap CARDNAME during your untap step." => {
+                rules.kws = rules.kws.with(Kw::MayStayTapped);
+            }
             "Unblockable" | "CARDNAME can't be blocked." => rules.kws = rules.kws.with(Kw::Unblockable),
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
@@ -1387,6 +1412,10 @@ pub(crate) fn keywords(text: &str) -> Lowered<KwSet> {
             "Unblockable" => Some(Kw::Unblockable),
             "CARDNAME can't block." => Some(Kw::CantBlock),
             "CARDNAME can't attack." => Some(Kw::CantAttack),
+            "CARDNAME can't attack or block." => {
+                return Ok(set.with(Kw::CantAttack).with(Kw::CantBlock));
+            }
+            "This card doesn't untap during your next untap step." => Some(Kw::StaysTapped),
             "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => Some(Kw::MustAttack),
             plain => evergreen(plain),
         };

@@ -238,6 +238,7 @@ impl Game {
         card.now.kws = card.rules.kws;
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);
         card.attached_to = None;
+        card.stays_tapped = false;
         card.counters.clear();
         card.uses.clear();
         card.remembered.clear();

@@ -8,7 +8,7 @@ use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet, Op, Zone};
+use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, Kw, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -541,6 +541,14 @@ impl Game {
     }
 
     fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
+        // this only lasts until it has kept the permanent tapped once
+        if kws.has(Kw::StaysTapped) {
+            for o in &affected {
+                if self.on_battlefield(*o) {
+                    self.card_mut(o.id).stays_tapped = true;
+                }
+            }
+        }
         let until_end_of_turn = duration == Duration::EndOfTurn;
         self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
     }

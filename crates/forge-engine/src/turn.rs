@@ -101,12 +101,7 @@ impl Game {
         }
 
         self.phase = Phase::Untap;
-        for id in self.battlefield.clone() {
-            if self.card(id).controller == p {
-                self.card_mut(id).settled = true;
-                self.untap(id, Some(p));
-            }
-        }
+        self.untap_step(io, p)?;
         self.moment(When::UntapOver(p));
 
         self.step(io, Phase::Upkeep)?;
@@ -123,6 +118,25 @@ impl Game {
         self.step(io, Phase::Main2)?;
         self.step(io, Phase::End)?;
         self.cleanup(io)
+    }
+
+    /// Java: `Untap.doUntap`.
+    fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
+        let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
+        for id in &own {
+            self.card_mut(*id).settled = true;
+        }
+        // decided for all of them before any untaps
+        let able: Vec<_> = own.iter().copied().filter(|id| self.can_untap(*id, Some(p))).collect();
+        for id in able {
+            if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                self.untap(id, Some(p));
+            }
+        }
+        for id in own {
+            self.card_mut(id).stays_tapped = false;
+        }
+        Ok(())
     }
 
     /// A step in which players get priority.
