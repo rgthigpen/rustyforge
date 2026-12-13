@@ -219,16 +219,20 @@ impl Act for Heal {
 
 impl Act for Regeneration {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut tapped = Vec::new();
         for o in g.defined_cards(&self.what, ctx, steps) {
             let card = g.card_mut(o.id);
             (card.damage, card.deathtouched) = (0, false);
-            g.tap(o.id);
+            if g.tap(o.id) {
+                tapped.push(o.id);
+            }
             g.remove_from_combat(o);
             if g.card(ctx.source.obj.id).effect_of.is_some() {
                 let effect = g.card_mut(ctx.source.obj.id);
                 effect.remembered.retain(|t| !matches!(t, Target::Card(r) if r.id == o.id));
             }
         }
+        g.tapped_together(&tapped);
         Ok(())
     }
 }

@@ -114,7 +114,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(n) => Some(Amount::Fixed(n.parse().map_err(|_| r.bad("PlayReduceCost", n))?)),
     };
     // these are only shown to whoever chooses
-    (r.get("ShowCards"), r.get("ShowCardToActivator"));
+    for shown in ["ShowCards", "ShowCardToActivator"] {
+        r.get(shown);
+    }
     let exile = match r.get("ReplaceGraveyard") {
         None => false,
         Some("Exile") => true,
@@ -366,7 +368,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.put_counters(o.id, &time(), -1);
+            g.remove_counters(o.id, &time(), 1);
         }
         Ok(())
     }
@@ -728,7 +730,7 @@ impl Game {
             self.line_up(id, act, &text, Vec::new());
             if let Some(t) = self.pending.last_mut() {
                 t.ctx = ctx;
-                Arc::make_mut(&mut t.trigger).optional = when == Phase::Upkeep;
+                Arc::make_mut(&mut t.trigger).optional = (when == Phase::Upkeep).then_some(Defined::You);
             }
         }
     }

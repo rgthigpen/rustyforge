@@ -28,7 +28,8 @@ pub(crate) struct Granted {
 
 impl<'a> Lower<'a> {
     pub(crate) fn continuous(self, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
-        let cda = r.flag("CharacteristicDefining")?;
+        // Java: `hasParam`, so Fallaji Wayfarer has one although its script says "False"
+        let cda = r.get("CharacteristicDefining").is_some();
         let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list);
         // an effect is never anywhere else
         let zones = if self.in_effect { vec![Zone::Command] } else { zones? };

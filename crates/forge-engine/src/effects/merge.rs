@@ -66,12 +66,20 @@ impl Act for Meld {
         g.zone_list(owner, Zone::Exile).into_iter().for_each(|l| l.retain(|c| *c != other));
         let c = g.card_mut(other);
         (c.zone, c.stay) = (Zone::Nowhere, c.stay + 1);
-        let how = Arrival { face: Some(Face::Meld), tapped: self.tapped, controller: Some(you), ..Arrival::default() };
-        let moved = g.arrive(io, &[source.id], Zone::Battlefield, how)?;
-        g.card_mut(source.id).merged = vec![source.id, other];
-        if let Some(o) = moved.first().filter(|_| self.attacking) {
-            g.joins_attack(io, ctx, *o)?;
+        let mut attacks = Vec::new();
+        if self.attacking {
+            let rules = Arc::clone(&g.as_face(source.id, Face::Meld).rules);
+            attacks.extend(g.attack_on_arrival(io, ctx, &rules, you, None)?.map(|t| (source.id, t)));
         }
+        let how = Arrival {
+            face: Some(Face::Meld),
+            tapped: self.tapped,
+            controller: Some(you),
+            attacks,
+            ..Arrival::default()
+        };
+        g.arrive(io, &[source.id], Zone::Battlefield, how)?;
+        g.card_mut(source.id).merged = vec![source.id, other];
         Ok(())
     }
 }
@@ -128,7 +136,7 @@ impl Game {
             let has = rules.triggers.len();
             rules.gain_all(part);
             for t in &mut rules.triggers[has..] {
-                let same = |o: &&Arc<Trigger>| o.execute.is_some() && o.execute == t.execute;
+                let same = |o: &&Arc<Trigger>| !o.name.is_empty() && o.name == t.name;
                 let same = on_top.iter().find(same).filter(|o| !Arc::ptr_eq(&o.effect, &t.effect));
                 if let Some(same) = same.cloned() {
                     Arc::make_mut(t).mixed_up = Some(same);

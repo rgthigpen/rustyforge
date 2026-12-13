@@ -306,6 +306,83 @@ Colors:green
 Types:Creature Beast
 PT:3/3
 
+Name:Jace Beleren
+ManaCost:1 U U
+Types:Legendary Planeswalker Jace
+Loyalty:3
+A:AB$ Draw | Cost$ AddCounter<2/LOYALTY> | Defined$ Player | Planeswalker$ True | SpellDescription$ Each player draws a card.
+A:AB$ Draw | Cost$ SubCounter<1/LOYALTY> | ValidTgts$ Player | Planeswalker$ True | SpellDescription$ Target player draws a card.
+A:AB$ Mill | Cost$ SubCounter<10/LOYALTY> | NumCards$ 20 | ValidTgts$ Player | Planeswalker$ True | Ultimate$ True | SpellDescription$ Target player mills twenty cards.
+
+Name:History of Benalia
+ManaCost:1 W W
+Types:Enchantment Saga
+K:Chapter:3:DBToken,DBToken,DBPump
+SVar:DBToken:DB$ Token | TokenScript$ w_2_2_knight_vigilance | TokenOwner$ You | SpellDescription$ Create a 2/2 white Knight creature token with vigilance.
+SVar:DBPump:DB$ PumpAll | ValidCards$ Knight.YouCtrl | NumAtt$ +2 | NumDef$ +1 | SpellDescription$ Knights you control get +2/+1 until end of turn.
+
+Name:Boon of Safety
+ManaCost:W
+Types:Instant
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ SHIELD | SubAbility$ DBScry | SpellDescription$ Put a shield counter on target creature. (If that creature would be dealt damage or destroyed, remove a shield counter from it instead.)
+SVar:DBScry:DB$ Scry | SpellDescription$ Scry 1.
+
+Name:Procrastinate
+ManaCost:X U
+Types:Sorcery
+A:SP$ Tap | ValidTgts$ Creature | SubAbility$ DBPutCounter | SpellDescription$ Tap target creature. Put twice X stun counters on it. (If a permanent with a stun counter would become untapped, remove one from it instead.)
+SVar:DBPutCounter:DB$ PutCounter | Defined$ Targeted | CounterType$ STUN | CounterNum$ Y
+SVar:X:Count$xPaid
+SVar:Y:SVar$X/Twice
+
+Name:Reverberate
+ManaCost:R R
+Types:Instant
+A:SP$ CopySpellAbility | ValidTgts$ Instant,Sorcery | TargetType$ Spell | MayChooseTarget$ True | SpellDescription$ Copy target instant or sorcery spell. You may choose new targets for the copy.
+
+Name:Steady Progress
+ManaCost:2 U
+Types:Instant
+A:SP$ Proliferate | SpellDescription$ Proliferate. Draw a card. | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw
+
+Name:Relic Putrescence
+ManaCost:2 B
+Types:Enchantment Aura
+K:Enchant:Artifact
+SVar:AttachAILogic:Curse
+T:Mode$ Taps | ValidCard$ Card.AttachedBy | TriggerZones$ Battlefield | Execute$ TrigPoison | TriggerDescription$ Whenever enchanted artifact becomes tapped, its controller gets a poison counter.
+SVar:TrigPoison:DB$ Poison | Defined$ TriggeredCardController | Num$ 1
+
+Name:Repay in Kind
+ManaCost:5 B B
+Types:Sorcery
+A:SP$ SetLife | Defined$ Player | LifeAmount$ X | SpellDescription$ Each player's life total becomes the lowest life total among all players.
+SVar:X:PlayerCountPlayers$LowestLifeTotal
+
+Name:Knight Token
+ManaCost:no cost
+Colors:white
+Types:Creature Knight
+PT:2/2
+K:Vigilance
+
+Name:Disrupt Decorum
+ManaCost:2 R R
+Types:Sorcery
+A:SP$ Goad | Defined$ Valid Creature.YouDontCtrl | SpellDescription$ Goad all creatures you don't control. (Until your next turn, those creatures attack each combat if able and attack a player other than you if able.)
+
+Name:Inaction Injunction
+ManaCost:1 U
+Types:Sorcery
+A:SP$ Detain | ValidTgts$ Creature.OppCtrl | ValidTgtsDesc$ creature an opponent controls | SubAbility$ DBDraw | SpellDescription$ Detain target creature an opponent controls. (Until your next turn, that creature can't attack or block and its activated abilities can't be activated.)
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+
+Name:Mirror Universe
+ManaCost:6
+Types:Artifact
+A:AB$ ExchangeLife | Cost$ T Sac<1/CARDNAME> | ValidTgts$ Opponent | ActivationPhases$ Upkeep | PlayerTurn$ True | SpellDescription$ Exchange life totals with target opponent. Activate only during your upkeep.
+
 Name:Rimrock Knight
 ManaCost:1 R
 Types:Creature Dwarf Knight
@@ -329,6 +406,20 @@ Name:Away
 ManaCost:2 B
 Types:Instant
 A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+
+Name:Toil
+ManaCost:2 B
+Types:Sorcery
+K:Fuse
+A:SP$ Draw | NumCards$ 2 | ValidTgts$ Player | SubAbility$ DBLoseLife | SpellDescription$ Target player draws two cards and loses 2 life.
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 2 | Defined$ Targeted
+AlternateMode:Split
+ALTERNATE
+Name:Trouble
+ManaCost:2 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Player | NumDmg$ X | SpellDescription$ CARDNAME deals damage equal to the number of cards in target player's hand to that player.
+SVar:X:TargetedPlayer$CardsInHand
 
 Name:Dusk
 ManaCost:2 W W
@@ -595,6 +686,33 @@ Types:Instant
 A:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Choose target creature you control | CounterType$ P1P1 | CounterNum$ 1 | ConditionDefined$ ThisTargetedCard | ConditionPresent$ Legendary | AILogic$ Fight | SubAbility$ DBFight | SpellDescription$ Put a +1/+1 counter on target creature you control if it's legendary. Then it fights target creature an opponent controls. (Each deals damage equal to its power to the other.)
 SVar:DBFight:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.OppCtrl | AILogic$ Always | TgtPrompt$ Choose target creature an opponent controls
 
+Name:Tyrant's Choice
+ManaCost:1 B
+Types:Sorcery
+A:SP$ Vote | Defined$ Player | Choices$ TyrantsChoiceSac,TyrantsChoiceLoseLife | VoteTiedAbility$ TyrantsChoiceLoseLife | AILogic$ Torture | SpellDescription$ Will of the Council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature. If torture gets more votes or the vote is tied, each opponent loses 4 life.
+SVar:TyrantsChoiceSac:DB$ Sacrifice | Defined$ Player.Opponent | SacValid$ Creature | SpellDescription$ Death
+SVar:TyrantsChoiceLoseLife:DB$ LoseLife | Defined$ Player.Opponent | LifeAmount$ 4 | SpellDescription$ Torture
+
+Name:Fact or Fiction
+ManaCost:3 U
+Types:Instant
+A:SP$ PeekAndReveal | PeekAmount$ 5 | RememberRevealed$ True | NoPeek$ True | SubAbility$ DBTwoPiles | SpellDescription$ Reveal the top five cards of your library. An opponent separates those cards into two piles. Put one pile into your hand and the other into your graveyard.
+SVar:DBTwoPiles:DB$ TwoPiles | Defined$ You | DefinedCards$ Remembered | Separator$ Opponent | ChosenPile$ DBHand | UnchosenPile$ DBGrave | StackDescription$ An opponent separates those cards into two piles. {p:You} puts one pile into their hand and the other into their graveyard.
+SVar:DBHand:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Hand
+SVar:DBGrave:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Graveyard
+
+Name:Synod Centurion
+ManaCost:4
+Types:Artifact Creature Construct
+PT:4/4
+T:Mode$ Always | TriggerZones$ Battlefield | IsPresent$ Artifact.Other+YouCtrl | PresentCompare$ EQ0 | Execute$ TrigSac | TriggerDescription$ When you control no other artifacts, sacrifice CARDNAME.
+SVar:TrigSac:DB$ Sacrifice
+
+Name:Wrath of Sod
+ManaCost:2 W G
+Types:Sorcery
+A:SP$ PutCounterAll | ValidCards$ Creature | CounterType$ MANABOND | CounterNum$ 1 | SpellDescription$ Put a manabond counter on all creatures. (They lose all other abilities and become lands with "{T}: Add one mana of this card's color.")
+
 Name:Mist Lesson
 ManaCost:R
 Types:Sorcery
@@ -607,6 +725,76 @@ PT:1/1
 K:Flying
 T:Mode$ ChangesZone | Origin$ Library | Destination$ Graveyard | ValidCard$ Card.Self | OptionalDecider$ You | Execute$ TrigChange | TriggerDescription$ When CARDNAME is put into your graveyard from your library, you may put it onto the battlefield.
 SVar:TrigChange:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCardLKICopy
+
+Name:Kurkesh, Onakke Ancient
+ManaCost:2 R R
+Types:Legendary Creature Ogre Spirit
+PT:4/3
+T:Mode$ AbilityCast | ValidCard$ Artifact | ValidSA$ SpellAbility.!ManaAbility | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigCopyAbility | TriggerDescription$ Whenever you activate an ability of an artifact, if it isn't a mana ability, you may pay {R}. If you do, copy that ability. You may choose new targets for the copy.
+SVar:TrigCopyAbility:AB$ CopySpellAbility | Cost$ R | Defined$ TriggeredSpellAbility | MayChooseTarget$ True
+
+Name:Aeolipile
+ManaCost:2
+Types:Artifact
+A:AB$ DealDamage | Cost$ 1 T Sac<1/CARDNAME> | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ It deals 2 damage to any target.
+
+Name:Runic Armasaur
+ManaCost:1 G G
+Types:Creature Dinosaur
+PT:2/5
+T:Mode$ AbilityCast | ValidActivatingPlayer$ Opponent | ValidCard$ Creature.inZoneBattlefield,Land.inZoneBattlefield | ValidSA$ SpellAbility.!ManaAbility | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigDraw | TriggerDescription$ Whenever an opponent activates an ability of a creature or land that isn't a mana ability, you may draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Captain America, Living Legend
+ManaCost:1 W U
+Types:Legendary Creature Human Soldier Hero
+PT:3/4
+K:Vigilance
+T:Mode$ Taps | ValidCard$ Creature.YouCtrl | FirstTime$ True | PlayerTurn$ True | Execute$ TrigUntap | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature you control becomes tapped during your turn, if it's the first time that creature has become tapped this turn, untap it.
+SVar:TrigUntap:DB$ Untap | Defined$ TriggeredCardLKICopy
+
+Name:Mythweaver Poq
+ManaCost:3 G
+Types:Legendary Creature Cat Shaman
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the number of lands you control.
+SVar:X:Count$Valid Land.YouCtrl
+T:Mode$ ChangesZoneAll | ValidCards$ Land.YouCtrl+!token | Destination$ Battlefield | TriggerZones$ Battlefield | ActivationLimit$ 1 | Execute$ TrigConjure | TriggerDescription$ Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.
+SVar:TrigConjure:DB$ MakeCard | Conjure$ True | DefinedName$ TriggeredCards | Zone$ Battlefield
+
+Name:Greater Werewolf
+ManaCost:4 B
+Types:Creature Werewolf
+PT:2/4
+T:Mode$ Phase | Phase$ EndCombat | Execute$ TrigCounter | TriggerZones$ Battlefield | TriggerDescription$ At end of combat, put a -0/-2 counter on each creature blocking or blocked by CARDNAME.
+SVar:TrigCounter:DB$ PutCounterAll | CounterType$ M0M2 | CounterNum$ 1 | ValidCards$ Creature.blockingSource,Creature.blockedBySource
+
+Name:Topan Freeblade
+ManaCost:1 W
+Types:Creature Human Soldier
+PT:2/2
+K:Vigilance
+K:Renown:1
+
+Name:Frost Titan
+ManaCost:4 U U
+Types:Creature Giant
+PT:6/6
+T:Mode$ BecomesTarget | ValidSource$ SpellAbility.OppCtrl | ValidTarget$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever CARDNAME becomes the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {2}.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigTap | TriggerDescription$ Whenever CARDNAME enters or attacks, tap target permanent. It doesn't untap during its controller's next untap step.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigTap | Secondary$ True | TriggerDescription$ Whenever CARDNAME enters or attacks, tap target permanent. It doesn't untap during its controller's next untap step.
+SVar:TrigTap:DB$ Tap | ValidTgts$ Permanent | SubAbility$ DBPump
+SVar:DBPump:DB$ Pump | Defined$ Targeted | Duration$ Permanent | KW$ HIDDEN This card doesn't untap during your next untap step.
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSourceSA | UnlessCost$ 2 | UnlessPayer$ TriggeredSourceSAController
+SVar:HasAttackEffect:TRUE
+
+Name:Amulet of Safekeeping
+ManaCost:2
+Types:Artifact
+T:Mode$ BecomesTarget | ValidSource$ SpellAbility.OppCtrl | ValidTarget$ You | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever you become the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {1}.
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSourceSA | UnlessCost$ 1 | UnlessPayer$ TriggeredSourceSAController
+S:Mode$ Continuous | Affected$ Creature.token | AddPower$ -1 | Description$ Creature tokens get -1/-0.
+SVar:PlayMain1:TRUE
 
 Name:Startled Awake
 ManaCost:2 U U
@@ -1143,3 +1331,12 @@ K:Delve
 K:Trample
 S:Mode$ ManaRestriction | ValidSource$ Card,Emblem | InvertValidSource$ True | EffectZone$ All | Description$ You can't spend mana to cast this spell.
 S:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard | Description$ You may cast CARDNAME from your graveyard.
+
+Name:Private Research
+ManaCost:U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+T:Mode$ ChangesZone | ValidCard$ Card.AttachedBy | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigPrivateResearchDraw | TriggerDescription$ When enchanted creature dies, draw a card for each page counter on CARDNAME.
+SVar:TrigPrivateResearchDraw:DB$ Draw | NumCards$ PrivateResearchX
+SVar:PrivateResearchX:Count$CardCounters.PAGE

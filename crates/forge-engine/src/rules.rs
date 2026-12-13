@@ -8,10 +8,12 @@ use std::sync::Arc;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
 use forge_cards::types::TypeLine;
-use forge_cards::{CoreType, Supertype};
+use forge_cards::{CoreType, Supertype, TriggerType};
 
+use crate::amounts::Measured;
 use crate::crew::Ridden;
 use crate::effects::Act;
+use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
 };
@@ -19,6 +21,7 @@ use crate::protection::Guard;
 use crate::replace::Replacement;
 use crate::state::{CardId, Paid};
 use crate::statics::Law;
+use crate::watched::{Key, Test};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -138,15 +141,45 @@ pub enum Phase {
 pub enum CounterKind {
     P1P1,
     M1M1,
+    Loyalty,
+    Lore,
+    Stun,
+    /// Gives the permanent this keyword.
+    Keyword(Kw),
     Named(Arc<str>),
 }
 
 impl CounterKind {
-    /// The name in scripts.
+    /// What one adds to power and toughness.
+    pub fn size(&self) -> (i32, i32) {
+        match self {
+            Self::P1P1 => (1, 1),
+            Self::M1M1 => (-1, -1),
+            Self::Named(n) => match n.as_bytes() {
+                [a @ (b'P' | b'M'), p @ b'0'..=b'9', b @ (b'P' | b'M'), t @ b'0'..=b'9'] => {
+                    let signed = |sign: &u8, n: &u8| i32::from(n - b'0') * if *sign == b'P' { 1 } else { -1 };
+                    (signed(a, p), signed(b, t))
+                }
+                _ => (0, 0),
+            },
+            _ => (0, 0),
+        }
+    }
+
+    /// The kind with this name.
+    pub fn named(name: &str) -> Self {
+        crate::lower::counter_kind(name).unwrap_or_else(|_| Self::Named(name.into()))
+    }
+
+    /// As Forge writes it.
     pub fn name(&self) -> &str {
         match self {
             Self::P1P1 => "P1P1",
             Self::M1M1 => "M1M1",
+            Self::Loyalty => "LOYALTY",
+            Self::Lore => "LORE",
+            Self::Stun => "STUN",
+            Self::Keyword(k) => k.name(),
             Self::Named(n) => n,
         }
     }
@@ -215,6 +248,8 @@ pub enum Base {
 pub enum Prop {
     /// The same card as the source, even if it has moved since.
     SelfCard,
+    /// The source, and it has not been anywhere else since.
+    Strictly,
     Other,
     /// The source haunts it.
     Haunted,
@@ -222,8 +257,6 @@ pub enum Prop {
     Suspended,
     /// Owned by the owner of the source.
     SharesOwner,
-    /// Not the very object that the source is.
-    StrictlyOther,
     YouControl,
     YouDontControl,
     YouOwn,
@@ -239,9 +272,6 @@ pub enum Prop {
     Recalled,
     /// The card that the effect in the command zone comes from.
     EffectSource,
-    /// It has a colour, or the type, that was chosen for the source.
-    ChosenColor,
-    ChosenType,
     /// Chosen for the source. `true` if it must not have moved since.
     ChosenCard(bool),
     /// For players: chosen for the source.
@@ -266,7 +296,6 @@ pub enum Prop {
     /// Its controller has not had an upkeep with it yet.
     NewSinceUpkeep,
     Historic,
-    ChosenPlayerControls,
     /// Its controller is the player the source attacks.
     DefenderControls,
     /// The source is attached to it.
@@ -280,6 +309,10 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+    ChosenType,
+    /// Of the first chosen colour, or of any of them.
+    ChosenColor(bool),
+    Fact(Fact),
     /// It shows its back.
     BackSide,
     Transformed,
@@ -408,13 +441,36 @@ pub enum Count {
     SourceToughness,
     SourceCounters(CounterKind),
     AllSourceCounters,
-    TargetPower,
-    TargetToughness,
-    TargetManaValue,
     TriggerCardPower,
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
     Remembered,
+    /// A number an effect has given a name, and what the script says it is otherwise.
+    Var(String, Option<Amount>),
+    Compare {
+        a: Amount,
+        cmp: Cmp,
+        b: Amount,
+        yes: Amount,
+        no: Amount,
+    },
+    /// How often this ability has resolved this turn.
+    Resolved,
+    /// The numbers among what is remembered.
+    RememberedNumber,
+    /// Damage the source has dealt this turn.
+    DamageDealt,
+    Crimes,
+    /// Things remembered, players included.
+    RememberedSize,
+    ChosenSize,
+    ImprintedSize,
+    /// Something about groups of cards or players.
+    Measured(Measured),
+    /// How many of these match.
+    Matching(Defined, Filter),
+    /// Card types among matching cards.
+    TypesAmong(Zone, Filter),
     LifeLostThisWay,
     /// How many cards a delayed trigger remembers.
     Recalled,
@@ -474,8 +530,6 @@ pub enum Count {
     Morbid(Amount, Amount),
     /// Something about several cards or players.
     Of(Group, Measure),
-    /// Whether one amount compares to another chooses between two more.
-    Compare(Box<Condition>, Amount, Amount),
     /// How many of the cards in a zone share their most frequent name.
     MostCardName(Vec<Zone>, Filter),
     /// A number these players have, put together.
@@ -726,6 +780,14 @@ pub enum MathOp {
     HalfUp,
     HalfDown,
     Max(Amount),
+    Min(Amount),
+    /// Nothing, if divided by zero.
+    DivideUp(Amount),
+    DivideDown(Amount),
+    Remainder(Amount),
+    ThirdUp,
+    ThirdDown,
+    Absolute,
     NotNegative,
     Negate,
 }
@@ -784,6 +846,15 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// What the event has under this name.
+    Event(Key),
+    ActivePlayer,
+    ChosenCards,
+    ChosenPlayer,
+    /// All players without some of them.
+    Except(Box<Defined>, Box<Defined>),
+    /// The first card among them.
+    First(Box<Defined>),
     /// The cards the cost was paid with, as they were then.
     PaidWith(Paid),
     /// The card or player that the event a replacement effect changes is about.
@@ -794,8 +865,6 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
-    ChosenPlayer,
-    ChosenCard,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -842,6 +911,12 @@ pub struct TargetSpec {
     pub max: Amount,
     /// Not something an earlier part of the same spell targets.
     pub unique: bool,
+    /// How much the targets share between them, each getting at least one.
+    pub divide: Option<Amount>,
+    /// Who chooses them, if that is not whoever the spell or ability belongs to.
+    pub chooser: Option<Defined>,
+    /// A spell only counts if it targets something like this.
+    pub targeting: Option<Filter>,
     pub limits: Vec<TargetLimit>,
 }
 
@@ -860,6 +935,8 @@ pub enum TargetLimit {
     DifferentManaValue,
     DifferentNames,
     SameCreatureType,
+    NoSharedCreatureType,
+    SameToughness,
     SameCardType,
     /// Has a card type in common with these, maybe only one of some.
     TypeOf(Defined, Vec<CoreType>),
@@ -1088,7 +1165,13 @@ fn mana_named(text: &str) -> Option<u8> {
 }
 
 /// As the least number of modes of a [`Op::Charm`]: every mode that is possible.
-pub const ALL_MODES: usize = usize::MAX;
+pub const ALL_MODES: i32 = i32::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fresh {
+    ThisTurn,
+    EverSince,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -1166,26 +1249,19 @@ pub enum Op {
         filter: Filter,
         untap: bool,
     },
-    Token {
-        token: Arc<CardRules>,
-        amount: Amount,
-        owner: Defined,
-        tapped: bool,
-    },
     CounterSpell,
     Charm {
         modes: Vec<(Arc<Effect>, String)>,
-        min: usize,
-        max: usize,
+        min: Amount,
+        max: Amount,
+        /// The same mode may be chosen more than once.
+        repeat: bool,
+        /// Not a mode that was chosen before, this turn or ever.
+        fresh: Option<Fresh>,
     },
     /// Attach the source to the target.
     AttachSource,
     Mana(Produced),
-    Energy {
-        who: Defined,
-        amount: Amount,
-    },
-    ForgetRemembered,
     /// An effect from one of the files in `effects/`.
     Act(Arc<dyn Act>),
 }
@@ -1480,6 +1556,10 @@ pub struct Activated {
     /// Not after the first combat of the turn.
     pub first_combat: bool,
     pub per_turn: Option<u32>,
+    /// A planeswalker's: only one of them each turn.
+    pub loyalty: bool,
+    /// It costs that much less in the turn the card entered.
+    pub power_up: bool,
     pub per_game: Option<u32>,
     /// Who may activate it, if not just its controller.
     pub activator: Option<Filter>,
@@ -1553,6 +1633,15 @@ pub enum Event {
         card: Option<Filter>,
         from: Option<Filter>,
     },
+    /// Whenever its conditions hold, unless it is on the stack already.
+    State,
+    /// Cards that one effect moved together.
+    Moves {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+    },
+    /// Described by [`Trigger::tests`] alone.
+    Watched(TriggerType),
     /// As soon as the stack is free, for triggers that a spell or ability makes while it resolves.
     Reflexive,
     /// Something its source remembers went from one of these zones to another, and became something
@@ -1634,8 +1723,7 @@ pub enum Deed {
     Surveil,
     Shuffle,
     Seek,
-    /// Discarded or milled everything that had to be.
-    DiscardAll,
+    /// Milled everything that had to be.
     MillAll,
     BecomeMonarch,
     /// Day became night, or night day.
@@ -1661,16 +1749,23 @@ pub enum Use {
 pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
-    pub optional: bool,
     /// Who controls the triggered ability, if not who controls its source.
     pub controller: Option<Defined>,
-    /// Who decides whether an optional one does anything.
-    pub decider: Defined,
-    /// Paid as it resolves, or else nothing happens. Nobody has to.
-    pub cost: Option<Cost>,
-    /// Checked when the event happens and again on resolution.
+    /// Who may decide that it does nothing.
+    pub optional: Option<Defined>,
+    /// Checked when the event happens and, with `recheck`, again on resolution.
     pub conditions: Vec<Condition>,
+    pub recheck: bool,
     pub per_turn: Option<u32>,
+    /// How often it may resolve each turn.
+    pub resolves_per_turn: Option<u32>,
+    pub tests: Vec<Test>,
+    /// Which chapter of a Saga it is.
+    pub chapter: Option<i32>,
+    /// What the script calls its ability. Triggers that share it share its limits.
+    pub name: String,
+    /// Paid when it resolves, or nothing happens.
+    pub cost: Option<Cost>,
     pub text: String,
     /// Where the card has to be. `None` is anywhere.
     pub zones: Option<Vec<Zone>>,
@@ -1678,14 +1773,14 @@ pub struct Trigger {
     pub once: bool,
     /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
     pub immediate: bool,
-    /// The script variable with its effect.
-    pub execute: Option<Arc<str>>,
     /// For a trigger of a mutated permanent: the one of the card on top whose effect has the same name.
     ///
     /// Java: `CardState.copyFrom` looks effects up by that name, and only finds those of the card on top. So
     /// whatever uses a copy, such as last known information, gets the wrong one: if Cubwarden is on top of
     /// Museum Nightwatch, the trigger that says that it makes a Detective makes two Cats.
     pub mixed_up: Option<Arc<Trigger>>,
+    /// Whether an Aura that has it is looked for in the graveyard. Java goes by the words of the script.
+    pub finds_aura: bool,
 }
 
 impl Trigger {
@@ -1693,30 +1788,35 @@ impl Trigger {
     pub(crate) fn in_copies(this: &Arc<Self>) -> Arc<Self> {
         let Some(top) = &this.mixed_up else { return Arc::clone(this) };
         let (effect, cost) = (Arc::clone(&top.effect), top.cost.clone());
-        let optional = this.optional || cost.is_some();
+        let optional = this.optional.clone().or_else(|| cost.as_ref().map(|_| Defined::You));
         Arc::new(Self { effect, cost, optional, mixed_up: None, ..Self::clone(this) })
     }
 
     /// An ability of a permanent that triggers every time.
-    pub fn new(event: Event, effect: Arc<Effect>, text: String) -> Self {
+    pub fn new(event: Event, effect: Arc<Effect>, text: impl Into<String>) -> Self {
         Self {
             event,
             effect,
-            optional: false,
+            optional: None,
             controller: None,
-            decider: Defined::You,
-            cost: None,
             conditions: Vec::new(),
+            recheck: true,
             per_turn: None,
-            text,
+            resolves_per_turn: None,
+            tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
+            chapter: None,
+            name: String::new(),
+            cost: None,
+            text: text.into(),
             once: false,
             immediate: false,
-            execute: None,
             mixed_up: None,
+            finds_aura: false,
         }
     }
 
+    /// Whether it does anything while its card is in this zone.
     pub fn works_in(&self, zone: Zone) -> bool {
         self.zones.as_ref().is_none_or(|z| z.contains(&zone))
     }
@@ -2168,6 +2268,8 @@ pub struct CardRules {
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
     pub enters: Vec<Enters>,
+    /// The last chapter of a Saga.
+    pub chapters: i32,
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
@@ -2236,7 +2338,6 @@ impl Event {
                 Deed::Surveil => "Surveil",
                 Deed::Shuffle => "Shuffled",
                 Deed::Seek => "SeekAll",
-                Deed::DiscardAll => "DiscardedAll",
                 Deed::MillAll => "MilledAll",
                 Deed::BecomeMonarch => "BecomeMonarch",
                 Deed::ChangeTime => "DayTimeChanges",
@@ -2268,6 +2369,9 @@ impl Event {
             Self::Exerted { .. } => "Exerted",
             Self::TappedForMana { .. } => "TapsForMana",
             Self::Reflexive => "Immediate",
+            Self::State => "Always",
+            Self::Moves { .. } => "ChangesZoneAll",
+            Self::Watched(mode) => mode.name(),
         }
     }
 
@@ -2275,7 +2379,7 @@ impl Event {
     pub fn looks_back(&self) -> bool {
         match self {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
-            Self::ZoneChange { from, to, .. } => {
+            Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)
                     || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])
@@ -2301,7 +2405,7 @@ impl Op {
 impl Effect {
     /// Whether it has modes that all happen.
     pub(crate) fn is_all_modes(&self) -> bool {
-        matches!(self.op, Op::Charm { min: ALL_MODES, .. })
+        matches!(&self.op, Op::Charm { min: Amount::Fixed(ALL_MODES), .. })
     }
 
     /// This effect with another one after everything that is chained to it.

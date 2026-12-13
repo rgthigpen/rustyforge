@@ -222,6 +222,23 @@ fn an_aura_falls_off_and_rancor_returns() {
     assert_eq!(p.zone(rancor), Zone::Hand, "{}", p.log());
 }
 
+/// Java: `MagicStack.adjustAuraHost` only looks for an Aura in the graveyard if its script says
+/// `EnchantedBy`. With `AttachedBy` it counts what was on it.
+#[test]
+fn an_aura_remembers_its_counters_when_the_creature_dies() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let aura = p.hand(ME, &["Private Research"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Private Research", "Grizzly Bears"]);
+    p.run(1);
+    p.game.card_mut(aura).counters.push((CounterKind::Named("PAGE".into()), 2));
+    let before = p.game.player(ME).hand.len();
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(aura), p.game.player(ME).hand.len()), (Zone::Graveyard, before + 2), "{}", p.log());
+}
+
 #[test]
 fn an_aura_whose_target_died_never_enters() {
     let mut p = with_lands();
@@ -274,6 +291,278 @@ fn hexproof_stops_only_opponents() {
     p.moves(YOU, &["cast Shock", "me"]);
     p.run(1);
     assert_eq!(p.life(ME), 18);
+}
+
+// --- counters, planeswalkers and Sagas ---
+
+fn counters(p: &Position, id: forge_engine::state::CardId) -> Vec<(String, i32)> {
+    p.game.card(id).counters.iter().map(|(k, n)| (k.name().to_owned(), *n)).collect()
+}
+
+#[test]
+fn a_planeswalker_is_used_once_a_turn_and_attacked() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    let jace = p.hand(ME, &["Jace Beleren"])[0];
+    p.field(YOU, &["Serra Angel"]);
+    p.moves(ME, &["cast Jace Beleren", "use Jace Beleren"]);
+    p.run(1);
+    assert_eq!(counters(&p, jace), [("LOYALTY".to_owned(), 5)], "3 and 2 more\n{}", p.log());
+    // a loyalty ability does not work in the turn of somebody else
+    p.moves(YOU, &["attack Serra Angel at Jace Beleren"]);
+    p.run(1);
+    assert_eq!((counters(&p, jace), p.life(ME)), (vec![("LOYALTY".to_owned(), 1)], 20), "{}", p.log());
+    p.run(1);
+    p.moves(YOU, &["attack Serra Angel at Jace Beleren"]);
+    p.run(1);
+    assert_eq!((p.zone(jace), p.life(ME)), (Zone::Graveyard, 20), "{}", p.log());
+}
+
+#[test]
+fn a_saga_tells_its_chapters_and_ends() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains"]);
+    let saga = p.hand(ME, &["History of Benalia"])[0];
+    p.moves(ME, &["cast History of Benalia"]);
+    p.run(1);
+    let knights = |p: &Position| p.board(ME).iter().filter(|n| **n == "Knight Token").count();
+    assert_eq!((knights(&p), counters(&p, saga)), (1, vec![("LORE".to_owned(), 1)]), "{}", p.log());
+    p.run(2);
+    assert_eq!((knights(&p), counters(&p, saga)), (2, vec![("LORE".to_owned(), 2)]), "{}", p.log());
+    p.moves(ME, &["attack Knight Token"]);
+    p.run(2);
+    // chapter III gives them +2/+1 before the Saga goes
+    assert_eq!((p.zone(saga), p.life(YOU)), (Zone::Graveyard, 16), "{}", p.log());
+}
+
+#[test]
+fn stun_counters_go_before_it_untaps() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Procrastinate"]);
+    p.moves(ME, &["cast Procrastinate", "1", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!((p.game.card(bear).tapped, counters(&p, bear)), (true, vec![("STUN".to_owned(), 1)]), "{}", p.log());
+    p.run(2);
+    assert_eq!((p.game.card(bear).tapped, counters(&p, bear)), (true, vec![]), "{}", p.log());
+    p.run(2);
+    assert!(!p.game.card(bear).tapped);
+}
+
+#[test]
+fn a_shield_counter_takes_one_hit() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Boon of Safety"]);
+    p.hand(YOU, &["Shock", "Murder"]);
+    p.field(YOU, &["Swamp"]);
+    p.moves(ME, &["cast Boon of Safety", "Grizzly Bears"]);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), counters(&p, bear)), (Zone::Battlefield, vec![]), "{}", p.log());
+    p.moves(YOU, &["cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Graveyard);
+}
+
+#[test]
+fn a_copied_spell_can_aim_elsewhere() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.field(ME, &["Mountain"]);
+    p.hand(ME, &["Shock", "Reverberate"]);
+    p.moves(ME, &["cast Shock", "you", "cast Reverberate", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, 18), "{}", p.log());
+    // the copy is gone, not in a graveyard
+    assert_eq!(p.game.player(ME).graveyard.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn proliferate_adds_one_of_each_kind() {
+    let mut p = with_lands();
+    let jace = p.field(ME, &["Jace Beleren"])[0];
+    p.game.card_mut(jace).counters = vec![(CounterKind::Loyalty, 3), (CounterKind::Named("OIL".into()), 1)];
+    p.hand(ME, &["Steady Progress"]);
+    p.moves(ME, &["cast Steady Progress", "Jace Beleren"]);
+    p.run(1);
+    assert_eq!(counters(&p, jace), [("LOYALTY".to_owned(), 4), ("OIL".to_owned(), 2)], "{}", p.log());
+}
+
+#[test]
+fn ten_poison_counters_lose_the_game() {
+    let mut p = Position::new();
+    p.game.player_mut(YOU).counters = vec![(CounterKind::Named("POISON".into()), 10)];
+    assert_eq!(p.run(1), Outcome::Finished(Some(ME)));
+}
+
+#[test]
+fn life_totals_can_be_set_at_once() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp"]);
+    p.game.player_mut(ME).life = 4;
+    p.hand(ME, &["Repay in Kind"]);
+    p.moves(ME, &["cast Repay in Kind"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (4, 4), "{}", p.log());
+}
+
+#[test]
+fn goaded_creatures_attack() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Disrupt Decorum"]);
+    p.moves(ME, &["cast Disrupt Decorum"]);
+    p.run(2);
+    // it did not choose to, and the next turn it does not have to
+    assert_eq!((p.game.card(bear).tapped, p.life(ME)), (true, 18), "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+}
+
+#[test]
+fn a_detained_creature_does_nothing() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    p.hand(ME, &["Inaction Injunction"]);
+    p.moves(ME, &["cast Inaction Injunction", "Grizzly Bears"]);
+    p.run(1);
+    assert!(!p.game.can_block(bear, goblin), "{}", p.log());
+    // until my next turn
+    p.run(2);
+    assert!(p.game.can_block(bear, goblin), "{}", p.log());
+}
+
+#[test]
+fn life_totals_change_places_only_in_the_upkeep() {
+    let mut p = with_lands();
+    p.field(ME, &["Mirror Universe"]);
+    p.game.player_mut(ME).life = 3;
+    p.moves(ME, &["upkeep", "use Mirror Universe"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 3), "{}", p.log());
+}
+
+#[test]
+fn a_tied_vote_has_an_outcome_of_its_own() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Tyrant's Choice"]);
+    p.moves(ME, &["cast Tyrant's Choice", "Death"]);
+    p.moves(YOU, &["Torture"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear)), (16, Zone::Battlefield), "{}", p.log());
+
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Tyrant's Choice"]);
+    p.moves(ME, &["cast Tyrant's Choice", "Death"]);
+    p.moves(YOU, &["Death"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear)), (20, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn an_opponent_makes_two_piles() {
+    let mut p = with_lands();
+    p.hand(ME, &["Fact or Fiction"]);
+    p.put(ME, Zone::Library, &["Shock", "Murder"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["cast Fact or Fiction"]);
+    p.moves(YOU, &["Shock"]);
+    p.run(1);
+    // with nothing said, I take the first pile, which is Shock alone
+    let names =
+        |list: &[forge_engine::state::CardId]| list.iter().map(|id| p.game.name(*id).to_owned()).collect::<Vec<_>>();
+    let me = p.game.player(ME);
+    assert!(names(&me.hand).contains(&"Shock".to_owned()), "{}", p.log());
+    assert_eq!(names(&me.graveyard).len(), 5, "four cards and the spell\n{}", p.log());
+}
+
+#[test]
+fn a_state_triggers_once_until_it_resolves() {
+    let mut p = with_lands();
+    let centurion = p.field(ME, &["Synod Centurion"])[0];
+    p.run(1);
+    assert_eq!(p.zone(centurion), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.log().matches("Synod Centurion triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn manabond_counters_make_lands_of_creatures() {
+    let mut p = with_lands();
+    let angel = p.field(YOU, &["Serra Angel"])[0];
+    p.hand(ME, &["Wrath of Sod"]);
+    p.moves(ME, &["cast Wrath of Sod"]);
+    p.run(1);
+    let angel = p.game.card(angel);
+    let types: Vec<_> = angel.rules.types.core.iter().map(|t| t.name()).collect();
+    assert_eq!((types, angel.now.kws), (vec!["Land"], forge_engine::rules::KwSet::EMPTY), "{}", p.log());
+    assert_eq!(angel.rules.activated.len(), 1, "it makes white mana");
+}
+
+#[test]
+fn an_activated_ability_is_copied() {
+    let mut p = with_lands();
+    p.field(ME, &["Kurkesh, Onakke Ancient", "Aeolipile"]);
+    let armasaur = p.field(YOU, &["Runic Armasaur"]);
+    p.moves(ME, &["use Aeolipile", "you", "yes", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "the ability and its copy\n{}", p.log());
+    // it only notices creatures and lands, and no mana abilities
+    assert!(!p.log().contains("Runic Armasaur triggers"), "{}", p.log());
+    assert_eq!(p.zone(armasaur[0]), Zone::Battlefield);
+}
+
+#[test]
+fn a_land_that_is_played_enters_like_any_other() {
+    let mut p = with_lands();
+    p.field(ME, &["Mythweaver Poq"]);
+    p.hand(ME, &["Forest"]);
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!(p.log().matches("Mythweaver Poq triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn only_the_first_time_it_is_tapped_counts() {
+    let mut p = with_lands();
+    p.field(ME, &["Captain America, Living Legend", "Prodigal Sorcerer"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you", "use Prodigal Sorcerer", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "untapped once\n{}", p.log());
+    assert_eq!(p.log().matches("Living Legend triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_creature_becomes_renowned_only_once() {
+    let mut p = with_lands();
+    let blade = p.field(ME, &["Topan Freeblade"])[0];
+    p.moves(ME, &["attack Topan Freeblade", "attack Topan Freeblade"]);
+    p.run(3);
+    assert_eq!(p.game.card(blade).now.power, 3, "{}", p.log());
+    assert!(p.game.card(blade).renowned, "{}", p.log());
+}
+
+#[test]
+fn an_ability_is_countered_unless_its_price_is_paid() {
+    // nothing is left to pay with
+    let mut p = Position::new();
+    let mage = p.field(ME, &["Prodigal Sorcerer"])[0];
+    let titan = p.field(YOU, &["Frost Titan"])[0];
+    p.moves(ME, &["use Prodigal Sorcerer", "Frost Titan"]);
+    p.run(1);
+    assert_eq!(p.game.card(titan).damage, 0, "{}", p.log());
+    assert!(p.log().contains("is countered"), "{}", p.log());
+    assert_eq!(p.zone(mage), Zone::Battlefield);
+
+    let mut p = Position::new();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    p.field(YOU, &["Amulet of Safekeeping"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
 }
 
 // --- triggers ---
@@ -713,6 +1002,20 @@ fn a_fused_spell_does_both_halves() {
     p.moves(ME, &["cast Far // Away with Fuse", "Craw Wurm", "you"]);
     p.run(1);
     assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+}
+
+/// Java: `SpellAbility.getSATargetingPlayer` finds the nearest part that targets a player. But what
+/// happens to `Targeted` happens to the targets of both halves (`getAllTargetChoices`), so you lose the
+/// 2 life of Toil as well, which the card does not say. A recorded game did the same.
+#[test]
+fn half_a_fused_spell_counts_only_the_player_it_targets() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Toil"]);
+    p.hand(YOU, &["Craw Wurm", "Craw Wurm", "Craw Wurm"]);
+    p.moves(ME, &["cast Toil // Trouble with Fuse", "me", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 20 - 2 - 3), "{}", p.log());
 }
 
 #[test]

@@ -180,6 +180,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
                 unique: false,
+                divide: None,
+                chooser: None,
+                targeting: None,
                 limits: Vec::new(),
             };
             let mutate =
@@ -205,7 +208,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             // it is put in line by hand
             let event = Event::Phase { phases: vec![Phase::Upkeep], player: l.filter("You")?, second_main: false };
             rules.when_cast.push(Arc::new(Trigger {
-                optional: true,
+                optional: Some(Defined::You),
                 zones: None,
                 ..Trigger::new(event, effect, text)
             }));
@@ -297,6 +300,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 max: Amount::Fixed(1),
                 unique: false,
                 limits: Vec::new(),
+                divide: None,
+                chooser: None,
+                targeting: None,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,
@@ -581,7 +587,7 @@ fn entwined(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let spell = Ability { params, targets: None, kind: AbilityKind::Sub, ..spell.clone() };
     let mut effect = Arc::unwrap_or_clone(l.effect(&spell)?);
     if let Op::Charm { min, max, .. } = &mut effect.op {
-        (*min, *max) = (ALL_MODES, ALL_MODES);
+        (*min, *max) = (Amount::Fixed(ALL_MODES), Amount::Fixed(ALL_MODES));
     }
     Ok(Arc::new(effect))
 }
@@ -649,7 +655,7 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
             toughness,
             ..card.clone()
         };
-        Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false }
+        crate::effects::tokens::one(token)
     };
     let cost = cost.with(Pay::exile_source(Zone::Graveyard), 1);
     let ability = activated(cost, simple(effect), format!("{kind:?}"));
