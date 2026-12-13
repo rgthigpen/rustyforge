@@ -255,6 +255,7 @@ impl Game {
             }
         }
         (card.adventurer, card.transformed) = (None, 0);
+        card.parts.clear();
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.seen_by.clear();
@@ -374,6 +375,18 @@ impl Game {
                     && !self.use_trigger(now.obj, AbilityRef::trigger(&source.rules, i), limit)
                 {
                     continue;
+                }
+                // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
+                // card of a merged permanent.
+                if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, happened)
+                    && from.as_deref() != Some(&[Zone::Battlefield])
+                {
+                    for part in self.other_parts(card.obj) {
+                        let cause = ctx.cause.as_deref().cloned().unwrap_or_default();
+                        let cause = Cause { card: Some(self.snap(part.id)), moved: Some(part), ..cause };
+                        let ctx = Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() };
+                        self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx, ask_first: false });
+                    }
                 }
                 self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx, ask_first: false });
             }

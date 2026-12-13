@@ -126,14 +126,17 @@ impl Memory {
         if self.remember_before {
             g.remember(ctx, [Target::Card(before)]);
         }
+        let others = g.other_parts(after);
         if self.remember {
             g.remember(ctx, [Target::Card(after)]);
+            g.remember(ctx, others.iter().copied().map(Target::Card));
         }
         if self.forget {
             g.change_memory(ctx, |remembered, _| remembered.retain(|t| !is_card(*t, after.id)));
         }
         if self.imprint {
             g.imprint(ctx, [after]);
+            g.imprint(ctx, others);
         }
     }
 }
@@ -333,6 +336,15 @@ impl Landing {
         let after = g.arrive(io, &entering, to, how)?;
         for o in &after {
             self.hides.hide(g, *o, ctx.you);
+            g.arrange_parts(io, o.id, position)?;
+            let parts = g.other_parts(*o);
+            for part in &parts {
+                self.counters.iter().for_each(|kind| g.add_counters(part.id, kind, amount));
+            }
+            // what was remembered as one permanent
+            if !parts.is_empty() && !self.memory.remember_before && g.memory(ctx).iter().any(|t| is_card(*t, o.id)) {
+                g.remember(ctx, parts.into_iter().map(Target::Card));
+            }
         }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
@@ -361,7 +373,11 @@ impl Landing {
             return;
         }
         let gone = moved.iter().filter(|(_, from, o)| g.card(o.id).zone != *from && !g.card(o.id).token);
-        let cards: Vec<_> = gone.map(|(_, from, o)| (*o, *from)).collect();
+        let gone = gone.flat_map(|(_, from, o)| {
+            let others = g.other_parts(*o).into_iter().filter(|o| !g.card(o.id).token);
+            std::iter::once(*o).chain(others).map(|o| (o, *from))
+        });
+        let cards: Vec<_> = gone.collect();
         if g.on_battlefield(ctx.source.obj) {
             g.until_left.push(UntilLeft { host: ctx.source.obj, cards });
         } else {

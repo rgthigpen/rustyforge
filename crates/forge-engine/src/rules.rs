@@ -553,6 +553,8 @@ pub enum Defined {
     /// Who gets its gift.
     Promised,
     TriggerCard,
+    /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
+    NewTriggerCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1267,7 +1269,8 @@ pub struct CardRules {
     pub foretell: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
-    pub miracle: Option<Cost>,
+    /// One for each time it has miracle.
+    pub miracle: Vec<Cost>,
     pub rebound: bool,
     /// Abilities of the spell itself that trigger when it is cast.
     pub when_cast: Vec<Arc<Trigger>>,

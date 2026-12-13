@@ -289,8 +289,11 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                for o in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.add_counters(o, kind, n);
+                // in whatever zone they are
+                for o in self.defined_cards(what, ctx, steps) {
+                    if self.is_current(o) {
+                        self.add_counters(o.id, kind, n);
+                    }
                 }
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {

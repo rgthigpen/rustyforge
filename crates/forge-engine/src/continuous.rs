@@ -345,7 +345,7 @@ impl Gained {
             cost.own_mana = true;
             return true;
         }
-        let others = gain.casting.madness.is_some() || gain.casting.miracle.is_some();
+        let others = gain.casting.madness.is_some() || !gain.casting.miracle.is_empty();
         !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty())
     }
 

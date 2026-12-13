@@ -158,7 +158,10 @@ impl Game {
 
     /// The face a card has on the stack when it is cast this way.
     pub fn face_cast(&self, id: CardId, way: Way) -> Face {
-        way.alt.and_then(|i| self.as_face(id, way.face).rules.ways[i].face).unwrap_or(way.face)
+        let face = way.alt.and_then(|i| self.as_face(id, way.face).rules.ways[i].face).unwrap_or(way.face);
+        // Java copies the spell for whatever lets it be played, and `CardTraitBase.copyHelper` drops the
+        // `FaceDownKeyword$` that `putParam` had added: no ward for disguise then
+        if face == Face::Cloaked && way.permit.is_some() { Face::FaceDown } else { face }
     }
 
     /// What a player gets to read about one way to play a card.
@@ -287,6 +290,11 @@ impl Game {
         let alt = card.cast.and_then(|c| c.alt);
         let spent =
             rules.aftermath || card.exile_after || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::JumpStart));
+        // together with another cost
+        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+            && alt != Some(Alt::Retrace)
+            && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
+        let spent = spent || jumps;
         let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));

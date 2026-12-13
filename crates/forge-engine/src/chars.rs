@@ -655,11 +655,12 @@ impl Game {
         let cause = ctx.cause.as_deref();
         let players = |list: Vec<PlayerId>| list.into_iter().map(Target::Player).collect();
         let targeted = |steps: &[Step]| -> Vec<Target> {
-            steps
-                .iter()
-                .rev()
-                .find(|s| s.effect.target.is_some())
-                .map_or_else(Vec::new, |s| s.targets.iter().map(|t| self.follow(*t)).collect())
+            steps.iter().rev().find(|s| s.effect.target.is_some()).map_or_else(Vec::new, |s| {
+                // what came apart since it was chosen
+                let left = |t: &&Target| matches!(t, Target::Card(o) if !self.is_current(*o));
+                let parts = s.targets.iter().filter(left).flat_map(|t| self.with_parts(vec![*t]).split_off(1));
+                s.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
+            })
         };
         let snap = |t: &Target| match t {
             Target::Card(o) => self.known(*o),
@@ -759,6 +760,15 @@ impl Game {
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
+            }
+            Defined::NewTriggerCard => {
+                let card = self.defined(&Defined::TriggerCard, ctx, steps);
+                // Java does not do that for melded permanents
+                let melded = |t: &Target| {
+                    let Target::Card(o) = t else { return false };
+                    self.card(o.id).last.as_ref().is_some_and(|l| l.rules.face == Face::Meld)
+                };
+                if card.iter().any(melded) { card } else { self.with_parts(card) }
             }
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()

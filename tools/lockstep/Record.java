@@ -368,7 +368,7 @@ public final class Record {
             } else if (sa.hasParam("Prototype")) {
                 return "Prototype";
             } else if (sa.isTurnFaceUp()) {
-                return sa.isManifestUp() ? "Unmanifest" : "TurnUp";
+                return sa.isManifestUp() || sa.isCloakUp() ? "Unmanifest" : "TurnUp";
             }
             if (sa.getApi() == ApiType.UnlockDoor) {
                 return sa.getCardStateName() == forge.card.CardStateName.LeftSplit ? "UnlockLeft" : "UnlockRight";

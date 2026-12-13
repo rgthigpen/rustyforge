@@ -67,7 +67,7 @@ pub struct Casting {
     pub has_suspend: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
-    pub miracle: Option<Cost>,
+    pub miracle: Vec<Cost>,
     pub enchant: Option<Filter>,
 }
 
@@ -85,7 +85,7 @@ impl Casting {
             has_suspend: take(&mut rules.has_suspend),
             plot: rules.plot.take(),
             madness: rules.madness.take(),
-            miracle: rules.miracle.take(),
+            miracle: take(&mut rules.miracle),
             enchant: rules.enchant.take(),
         }
     }
@@ -113,7 +113,7 @@ impl Casting {
         let first = |have: &mut Option<Cost>, new: &Option<Cost>| *have = have.take().or_else(|| new.clone());
         first(&mut rules.plot, plot);
         first(&mut rules.madness, madness);
-        first(&mut rules.miracle, miracle);
+        rules.miracle.extend(miracle.iter().cloned());
         if enchant.is_some() {
             rules.enchant.clone_from(enchant);
         }
@@ -138,7 +138,11 @@ impl Casting {
         };
         lose(&mut rules.plot, plot);
         lose(&mut rules.madness, madness);
-        lose(&mut rules.miracle, miracle);
+        for lost in miracle {
+            if let Some(i) = rules.miracle.iter().position(|have| have == lost) {
+                rules.miracle.remove(i);
+            }
+        }
         if enchant.is_some() && rules.enchant == *enchant {
             rules.enchant = None;
         }
@@ -441,7 +445,8 @@ impl CardRules {
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
-        (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
+        (self.plot, self.madness, self.suspend) = (None, None, None);
+        self.miracle.clear();
         self.cant_be_countered = false;
         self.enchant = None;
     }

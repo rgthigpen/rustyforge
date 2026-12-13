@@ -124,7 +124,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             way(Alt::Sneak, cost, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Miracle => {
-            rules.miracle = Some(cost()?);
+            rules.miracle.push(cost()?);
             return Ok(true);
         }
         Keyword::Buyback | Keyword::Entwine | Keyword::Mayflashcost => {

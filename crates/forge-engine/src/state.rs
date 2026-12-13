@@ -120,6 +120,9 @@ pub struct Card {
     pub manifested: bool,
     /// The cards that make up a melded or mutated permanent, this one included, the one on top first.
     pub merged: Vec<CardId>,
+    /// Everything that the permanent was made of with which it left the battlefield, in the same order.
+    /// Java: `AbilityKey.MergedCards`.
+    pub parts: Vec<CardId>,
     /// What it is since it last mutated.
     pub mutated: Option<(u64, Arc<CardRules>)>,
     pub times_mutated: i32,
@@ -540,6 +543,7 @@ impl Game {
             seen_by: Vec::new(),
             manifested: false,
             merged: Vec::new(),
+            parts: Vec::new(),
             mutated: None,
             times_mutated: 0,
             own_token: false,

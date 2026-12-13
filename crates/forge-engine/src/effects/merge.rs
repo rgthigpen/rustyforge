@@ -10,7 +10,7 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{CardRules, Face, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
 use crate::turn::Stop;
 
 /// The spell becomes one creature with its target.
@@ -160,6 +160,47 @@ impl Game {
             c.came_from = Some(Zone::Battlefield);
             c.counters.clear();
         }
+        self.card_mut(id).parts.clone_from(&parts);
         parts
+    }
+
+    /// What else the permanent was made of that left as this card, wherever that is now.
+    pub(crate) fn other_parts(&self, o: Obj) -> Vec<Obj> {
+        let c = self.card(o.id);
+        let lately = c.stay == o.stay || c.stay == o.stay + 1;
+        c.parts.iter().filter(|part| lately && **part != o.id).map(|part| self.obj(*part)).collect()
+    }
+
+    /// Adds the other cards of merged permanents to what was chosen as one. Java:
+    /// `TargetChoices.replaceTargetCard`.
+    pub(crate) fn with_parts(&self, list: Vec<Target>) -> Vec<Target> {
+        let parts = |t: Target| match t {
+            Target::Card(o) => self.other_parts(o),
+            Target::Player(_) => Vec::new(),
+        };
+        list.into_iter().flat_map(|t| std::iter::once(t).chain(parts(t).into_iter().map(Target::Card))).collect()
+    }
+
+    /// CR 729.3c: its owner chooses the order in which the cards of a merged permanent are put into a
+    /// library.
+    pub(crate) fn arrange_parts(&mut self, io: Io<'_, '_>, id: CardId, position: i32) -> Result<(), Stop> {
+        let parts = self.card(id).parts.clone();
+        if parts.len() < 2 || self.card(id).zone != Zone::Library {
+            return Ok(());
+        }
+        let owner = self.card(id).owner;
+        let choices = parts.iter().copied().map(Choice::Card).collect();
+        let order = self.ask_cards(io, owner, Question::Arrange, Some(id), choices, parts.len(), parts.len())?;
+        for part in order {
+            let Some(list) = self.zone_list(self.card(part).owner, Zone::Library) else { continue };
+            if let Some(at) = list.iter().position(|c| *c == part) {
+                list.remove(at);
+                match usize::try_from(position) {
+                    Ok(at) => list.insert(at.min(list.len()), part),
+                    _ => list.push(part),
+                }
+            }
+        }
+        Ok(())
     }
 }

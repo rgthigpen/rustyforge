@@ -397,7 +397,7 @@ impl Game {
 
     /// The first card a player draws in a turn can be revealed and cast.
     pub(crate) fn offer_miracle(&mut self, id: CardId) {
-        if let Some(cost) = self.card(id).rules.miracle.clone() {
+        for cost in self.card(id).rules.miracle.clone() {
             let text = format!("{} - Miracle", self.name(id));
             self.line_up(id, Arc::new(Miracle(cost)), &text, Vec::new());
             self.pending.iter_mut().next_back().into_iter().for_each(|t| t.ask_first = true);
@@ -620,7 +620,8 @@ impl Game {
             Some(Alt::Warp) => Departure::Warp,
             _ => return,
         };
-        if self.card(id).zone == Zone::Battlefield {
+        // Forge puts an Aura there in another way, and forgets about this
+        if self.card(id).zone == Zone::Battlefield && self.card(id).rules.enchant.is_none() {
             self.leave_later(id, &[id], how, you);
         }
     }

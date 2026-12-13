@@ -11,8 +11,8 @@ use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Prop, Shared,
-    Static, TargetLimit, TargetSpec, Way, Whose, Zone,
+    ALL_MODES, Activated, Affected, Alt, AltCast, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit,
+    Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Ctx, Game, PlayerId, Root, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -140,6 +140,8 @@ impl Game {
             }
             if warped && !rules.is(CoreType::Land) {
                 out.push(Way { permit: Some(Permit::Warped), ..way });
+                let spells = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell() && alt.alt != Alt::Warp);
+                out.extend(spells.map(|(i, _)| Way { alt: Some(i), permit: Some(Permit::Warped), ..way }));
             }
             if adventurer {
                 out.push(Way { permit: Some(Permit::Adventure), ..way });
@@ -152,11 +154,72 @@ impl Game {
     pub fn as_face(&self, id: CardId, face: Face) -> Arc<Snap> {
         let snap = self.snap(id);
         let c = self.card(id);
-        if c.face == face || c.original().face(face).is_none() {
-            return snap;
+        let mut snap = if c.face == face || c.original().face(face).is_none() {
+            snap
+        } else {
+            let c = c.with_face(face);
+            Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
+        };
+        if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
+            let more = self.more_ways(&snap);
+            if !more.is_empty() {
+                Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).ways.extend(more);
+            }
         }
-        let c = c.with_face(face);
-        Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
+        snap
+    }
+
+    /// Ways to cast a card that it only has in combination, or only would have as a spell.
+    fn more_ways(&self, card: &Snap) -> Vec<Arc<AltCast>> {
+        let mut out = Vec::new();
+        // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
+        let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner };
+        let mut spell = None;
+        for source in self.battlefield.iter().copied().chain(self.cards_in(Zone::Command)) {
+            for s in &self.card(source).rules.statics {
+                let Static::Continuous {
+                    affected: Affected::Filter(f),
+                    modifiers,
+                    conditions,
+                    affected_zones,
+                    zones,
+                    ..
+                } = &**s
+                else {
+                    continue;
+                };
+                let Some(change) = modifiers.abilities.as_ref().filter(|_| affected_zones.contains(&Zone::Stack))
+                else {
+                    continue;
+                };
+                let ways =
+                    change.gain.casting.ways.iter().chain(change.gain.named.iter().flat_map(|n| &n.gain.casting.ways));
+                let ways: Vec<_> = ways.filter(|w| w.is_spell()).cloned().collect();
+                if ways.is_empty() || !zones.contains(&self.card(source).zone) {
+                    continue;
+                }
+                let spell =
+                    spell.get_or_insert_with(|| Snap { zone: Zone::Stack, cast: Some(cast), ..Snap::clone(card) });
+                let ctx = self.ctx(source);
+                if self.all_hold(conditions, &ctx) && self.matches(f, spell, &ctx) {
+                    out.extend(ways);
+                }
+            }
+        }
+        // what is paid in addition to cast it from a graveyard goes with every other cost
+        if card.zone == Zone::Graveyard {
+            let adds = card.rules.ways.iter().filter(|w| w.pays == Pays::Adds && w.from == Zone::Graveyard);
+            for more in adds {
+                let others = card.rules.ways.iter().chain(&out).filter(|w| w.is_spell() && w.pays != Pays::Adds);
+                let both: Vec<_> = others
+                    .map(|w| {
+                        Arc::new(AltCast { cost: w.cost.and(&more.cost), from: Zone::Graveyard, ..AltCast::clone(w) })
+                    })
+                    .collect();
+                out.extend(both);
+            }
+        }
+        out
     }
 
     /// Whether the player can play one more land this turn.

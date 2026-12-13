@@ -230,8 +230,9 @@ impl Follower {
             }
             Zone::Battlefield if card.unearthed => Some(format!("Unearth Effect of p{}", card.owner.0)),
             Zone::Battlefield => {
-                let by = g.card(card.prepared?).owner;
-                Some(format!("{}'s Prepared Spell of p{}", called(g.name(id)), by.0))
+                // called what the permanent was at that time, even if it has mutated since
+                let copy = g.card(card.prepared?);
+                Some(format!("{}'s Prepared Spell of p{}", called(&copy.whole.name), copy.owner.0))
             }
             _ => None,
         }
@@ -723,7 +724,14 @@ impl Follower {
             ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
                 *id == card && way_fits(g, r, &self.ids, card, *way)
             }
-            ("special", Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
+            ("special", Choice::Special(id, kind)) => {
+                // older recordings call it the same when something cloaked is turned up for its mana cost
+                let named = match r.get(8) {
+                    "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                    named => named,
+                };
+                *id == card && named == format!("{kind:?}")
+            }
             ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
             ("use", Choice::Activate(id, n)) if *id == card => {
                 let a = &g.card(card).rules.activated[*n];
@@ -1075,7 +1083,7 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, w
     };
     let face = match g.face_cast(card, way) {
         // Java names the face that has the ability
-        Face::FaceDown => Face::Original,
+        face if face.is_down() => Face::Original,
         face => java_face(face),
     };
     r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted

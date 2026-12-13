@@ -1446,3 +1446,76 @@ fn cards_in_exile_are_turned_face_up() {
     // a sorcery or instant is no permanent once it can be seen
     assert_eq!((p.zone(shock), p.game.card(shock).face), (Zone::Exile, Face::Original));
 }
+
+#[test]
+fn a_card_can_be_given_suspend() {
+    let mut p = with_lands();
+    let construct = p.field(ME, &["Epochrasite"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Epochrasite"]);
+    p.run(1);
+    let card = p.game.card(construct);
+    assert!(
+        card.zone == Zone::Exile && card.rules.has_suspend && !card.counters.is_empty(),
+        "{:?} {}",
+        card.changes,
+        p.log()
+    );
+    p.moves(ME, &["cast Epochrasite"]);
+    p.run(6);
+    assert_eq!(p.zone(construct), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn retrace_goes_with_another_cost() {
+    let mut p = with_lands();
+    p.field(ME, &["Six"]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let heron = p.put(ME, Zone::Graveyard, &["Dreamtail Heron"])[0];
+    let forest = p.hand(ME, &["Forest"])[0];
+    p.moves(ME, &["cast Dreamtail Heron with Mutate", "Craw Wurm", "Dreamtail Heron"]);
+    p.run(1);
+    assert_eq!((p.zone(heron), p.zone(forest)), (Zone::Nowhere, Zone::Graveyard), "{}", p.log());
+    assert!(p.game.card(wurm).now.kws.has(Kw::Flying));
+}
+
+#[test]
+fn spells_can_be_given_another_cost() {
+    let mut p = with_lands();
+    p.field(ME, &["Hunting Velociraptor"]);
+    let raptors = p.hand(ME, &["Thrash of Raptors"])[0];
+    p.moves(ME, &["attack Hunting Velociraptor", "cast Thrash of Raptors with Prowl"]);
+    p.run(1);
+    assert_eq!(p.zone(raptors), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_trigger_finds_every_card_of_a_mutated_creature() {
+    let mut p = with_lands();
+    let construct = p.field(ME, &["Epochrasite"])[0];
+    let heron = p.hand(ME, &["Dreamtail Heron"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Dreamtail Heron with Mutate", "Epochrasite"]);
+    p.moves(YOU, &["main2", "cast Shock", "Epochrasite"]);
+    p.run(1);
+    // both are exiled, and both are suspended
+    for card in [construct, heron] {
+        let card = p.game.card(card);
+        assert!(card.zone == Zone::Exile && card.rules.has_suspend && !card.counters.is_empty(), "{}", p.log());
+    }
+}
+
+#[test]
+fn every_card_of_a_mutated_creature_goes_into_the_library() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let heron = p.hand(YOU, &["Dreamtail Heron"])[0];
+    p.moves(YOU, &["cast Dreamtail Heron with Mutate", "Dreamtail Heron"]);
+    p.run(2);
+    p.hand(ME, &["Roil Spout"]);
+    p.moves(ME, &["cast Roil Spout", "Dreamtail Heron"]);
+    p.run(1);
+    let mut top = p.game.player(YOU).library[..2].to_vec();
+    top.sort_unstable();
+    assert_eq!(top, [bear, heron], "{}", p.log());
+}
