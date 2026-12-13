@@ -76,7 +76,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some("Parent") => What::Itself,
                 Some("EffectSource") if r.flag("Epic")? => What::Epic,
                 Some(d) if d.starts_with("ValidStack ") => What::Valid(l.spell_filter(&d["ValidStack ".len()..])?),
-                Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
+                Some(
+                    d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted" | "Spawner>TriggeredSpellAbility"),
+                ) => {
                     aim.mark();
                     What::Spells(l.defined_with(d, aim.targets)?)
                 }
@@ -177,7 +179,12 @@ impl Game {
         };
         if let Defined::Event(key) = event {
             let things = ctx.cause.iter().flat_map(|c| c.under(*key));
-            return things.filter_map(spell_item).collect();
+            // as it is on the stack now, if it is there: what triggered had no targets yet
+            let now = |item: StackItem| {
+                let same = |i: &&StackItem| item.spell.is_none() && item.ctx.item != 0 && i.ctx.item == item.ctx.item;
+                self.stack.iter().find(same).cloned().unwrap_or(item)
+            };
+            return things.filter_map(spell_item).map(now).collect();
         }
         self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
     }

@@ -10,7 +10,7 @@ use forge_cards::mana::Colors;
 
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
-use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Filter, Prop, Zone};
 use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +42,8 @@ pub enum Measured {
     Attackers,
     /// How often this ability was activated this turn.
     ActivationsOfThis,
+    /// Any number from one to the other, and another one each time that somebody looks.
+    Random(Box<(Amount, Amount)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +154,9 @@ impl Lower<'_> {
                 }
                 if let Some(filter) = what.strip_prefix("CreaturesAttackedThisTurn ") {
                     return cards(Group::Attacked(self.filter(filter)?), measure);
+                }
+                if let Some((low, high)) = body.strip_prefix("Random.").and_then(|r| r.split_once('.')) {
+                    return Ok(Some(Measured::Random(Box::new((self.amount(low)?, self.amount(high)?)))));
                 }
                 if let Some(filter) = what.strip_prefix("Devoured ") {
                     return cards(Group::Devoured(self.filter(filter)?), measure);
@@ -415,6 +420,11 @@ impl Game {
                 added.map(|(.., n)| n).sum()
             }
             Measured::Turns => self.player(ctx.you).turns,
+            Measured::Random(range) => {
+                // Java: `AbilityUtils.xCount`, which asks for another number every time
+                let (low, high) = (self.amount(&range.0, ctx, steps), self.amount(&range.1, ctx, steps));
+                low + self.roll("Count", usize::try_from(1 + high - low).unwrap_or(1).max(1)) as i32
+            }
             Measured::First => i32::from(self.first == Some(ctx.you)),
             Measured::Attackers => {
                 let mut seen = Vec::new();

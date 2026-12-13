@@ -889,3 +889,86 @@ fn myriad_knows_whom_a_creature_attacked_that_was_removed_from_combat() {
     assert_eq!(p.life(YOU), 20, "{}", p.log());
     assert_eq!(p.board(ME).iter().filter(|n| **n == "Many Faces").count(), 1, "{}", p.log());
 }
+
+/// Java: `Count$Random` in `AbilityUtils.xCount` draws again for toughness.
+#[test]
+fn a_number_at_random_is_drawn_every_time() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..20 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed);
+        let elephant = p.hand(ME, &["Odd Elephant"])[0];
+        p.moves(ME, &["cast Odd Elephant"]);
+        p.run(1);
+        let now = &p.game.card(elephant).now;
+        assert!((3..=7).contains(&now.power) && (3..=7).contains(&now.toughness), "{}", p.log());
+        seen.insert((now.power, now.toughness));
+    }
+    assert!(seen.len() > 5 && seen.iter().any(|(power, toughness)| power != toughness), "{seen:?}");
+}
+
+/// Java: `TriggerAbilityTriggered`.
+#[test]
+fn an_ability_that_triggers_can_be_countered_unless_its_controller_pays() {
+    for (pays, life) in [("yes", 19), ("no", 20)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Stern Proctor"]);
+        p.hand(ME, &["Welcome Bolt"]);
+        p.moves(ME, &["cast Welcome Bolt", "you", pays]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{pays} {}", p.log());
+    }
+}
+
+#[test]
+fn an_ability_that_triggers_can_be_copied_with_its_targets() {
+    let mut p = with_lands();
+    p.field(ME, &["Echoing Fish"]);
+    p.hand(ME, &["Welcome Bolt"]);
+    p.moves(ME, &["cast Welcome Bolt", "you", "yes", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 18), "{}", p.log());
+}
+
+#[test]
+fn only_the_last_chapter_is_the_last_one() {
+    let mut p = with_lands();
+    p.field(ME, &["Final Page"]);
+    p.hand(ME, &["Short Saga"]);
+    p.moves(ME, &["cast Short Saga"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 27, "{}", p.log());
+}
+
+/// Java: `MakeCardEffect` works out the position again for every card.
+#[test]
+fn cards_that_are_made_each_get_their_own_place_in_a_library() {
+    let mut apart = 0;
+    for seed in 0..10 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed);
+        p.hand(ME, &["Desert Maker"]);
+        p.moves(ME, &["cast Desert Maker"]);
+        p.run(1);
+        let library = &p.game.player(ME).library;
+        let at: Vec<_> = (0..library.len()).filter(|i| p.game.name(library[*i]) == "Grizzly Bears").collect();
+        assert_eq!(at.len(), 3, "{}", p.log());
+        apart += usize::from(at[2] - at[0] > 2);
+    }
+    assert!(apart > 5, "{apart} of 10 are not next to each other");
+}
+
+#[test]
+fn an_exploited_creature_is_measured_as_it_was() {
+    // whose toughness is four, and one that has three
+    let mut p = with_lands();
+    p.field(ME, &["Many Faces"]);
+    let theirs = p.field(YOU, &["Stern Proctor", "Dragon Orator"]);
+    p.hand(ME, &["Grim Profaner"]);
+    p.moves(ME, &["cast Grim Profaner", "yes", "Many Faces"]);
+    p.run(1);
+    let there = |i: usize| p.zone(theirs[i]) == Zone::Battlefield;
+    assert_eq!((there(0), there(1)), (false, true), "{}", p.log());
+}

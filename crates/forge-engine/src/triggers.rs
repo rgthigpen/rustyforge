@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use forge_cards::TriggerType;
+
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
@@ -13,6 +15,7 @@ use crate::state::{
     AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
 };
 use crate::turn::Stop;
+use crate::watched::{Flag, Key, Spell, Thing};
 
 /// Something that happened and whose triggers are not in line for the stack yet.
 #[derive(Clone, Debug)]
@@ -149,7 +152,7 @@ impl Game {
                     if t.trigger.once {
                         self.end_effect(t.ctx.source.obj.id);
                     }
-                    self.pending.push(t);
+                    self.add_pending(t, Some(&w));
                     changed = true;
                 }
             }
@@ -157,6 +160,44 @@ impl Game {
         }
         self.run_delayed(io, None)?;
         Ok(changed)
+    }
+
+    /// Puts a triggered ability in line for the stack, which can trigger others.
+    ///
+    /// Java: `TriggerHandler.runSingleTriggerInternal` and `TriggerAbilityTriggered.getRunParams`.
+    fn add_pending(&mut self, mut t: PendingTrigger, w: Option<&Waiting>) {
+        let mode = TriggerType::AbilityTriggered;
+        if self.anything_triggers(|e| *e == Event::Watched(mode)) {
+            let number = self.tick();
+            t.ctx.item = number;
+            self.lined_up.push(number);
+            let source = self.known(t.ctx.source.obj).unwrap_or_else(|| Arc::clone(&t.ctx.source));
+            let spell = Spell::waiting(&t, Arc::clone(&source));
+            let (causes, moves): (Vec<_>, Vec<_>) = match w.map(|w| (&w.event, &w.cause)) {
+                Some((Happened::Moved { from, to, card, after }, _)) => {
+                    (vec![Thing::Card(Arc::clone(after))], vec![(*from, *to, Arc::clone(card), Arc::clone(after))])
+                }
+                Some((Happened::Moves, cause)) => {
+                    (cause.moves.iter().map(|(.., new)| Thing::Card(Arc::clone(new))).collect(), cause.moves.clone())
+                }
+                Some((Happened::Attacks { card, .. }, _)) => (vec![Thing::Card(Arc::clone(card))], Vec::new()),
+                Some((
+                    Happened::Watched(TriggerType::AttackersDeclared | TriggerType::AttackersDeclaredOneTarget),
+                    _,
+                )) => {
+                    // those that the trigger was about
+                    (t.ctx.cause.iter().flat_map(|c| c.under(Key::Attackers)).cloned().collect(), Vec::new())
+                }
+                _ => (Vec::new(), Vec::new()),
+            };
+            let own = causes.iter().any(|c| matches!(c, Thing::Card(s) if s.obj.id == source.obj.id));
+            let cause = Cause { player: Some(t.ctx.you), moves, ..Cause::default() }
+                .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
+                .with(Key::Source, [Thing::Card(source)])
+                .with(Key::Cause, causes);
+            self.happen_watched(mode, cause.flag(Flag::Own, own));
+        }
+        self.pending.push(t);
     }
 
     /// Delayed triggers for this event, or the ones that were only waiting for the stack.
@@ -181,7 +222,7 @@ impl Game {
                 if d.trigger.immediate {
                     self.trigger_now(io, &d.trigger, ctx)?;
                 } else {
-                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
+                    self.add_pending(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false }, w);
                 }
             }
         }

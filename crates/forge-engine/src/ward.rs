@@ -48,7 +48,11 @@ impl Game {
                 targets.push(*o);
             }
         }
-        let item = self.tick();
+        let known = self.lined_up.iter().position(|n| *n == top.ctx.item);
+        let item = match known {
+            Some(i) => self.lined_up.remove(i),
+            None => self.tick(),
+        };
         if let Some(top) = self.stack.last_mut() {
             top.ctx.item = item;
         }

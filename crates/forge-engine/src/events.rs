@@ -1616,6 +1616,7 @@ impl Game {
         if self.pending.is_empty() {
             return Ok(false);
         }
+        let before = self.lined_up.clone();
         for p in self.alive() {
             // what triggered because of an earlier player's abilities can join in here already
             self.run_waiting(io)?;
@@ -1666,6 +1667,8 @@ impl Game {
                 }
             }
         }
+        // those that never got there
+        self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
     }
 }

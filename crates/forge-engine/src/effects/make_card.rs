@@ -27,6 +27,8 @@ struct MakeCard {
     imprint: bool,
     /// Which some abilities notice.
     conjures: bool,
+    /// Whoever makes it can also leave it.
+    optional: bool,
 }
 
 #[derive(Debug)]
@@ -86,6 +88,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         remember: r.flag("RememberMade")?,
         imprint: r.flag("ImprintMade")?,
         conjures: r.flag("Conjure")?,
+        // Java only asks if there is a question
+        optional: r.get("Optional").is_some() && r.get("OptionPrompt").is_some(),
     }))))
 }
 
@@ -140,6 +144,10 @@ impl MakeCard {
 impl Act for MakeCard {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.defined_players(&self.who, ctx, steps) {
+            let question = || Question::May("make a card".to_owned());
+            if self.optional && !g.ask_yes(io, p, question(), Some(ctx.source.obj.id))? {
+                return Ok(());
+            }
             let cards = self.cards(g, io, ctx, steps, p)?;
             let n = g.amount(&self.amount, ctx, steps);
             let made: Vec<_> = cards
@@ -151,14 +159,19 @@ impl Act for MakeCard {
             for id in &made {
                 g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));
             }
-            let how = Arrival {
-                tapped: self.tapped,
-                position: self.position.as_ref().map_or(0, |n| g.amount(n, ctx, steps)),
-                counters: counters.into_iter().collect(),
-                exiled_with: None,
-                ..Arrival::default()
+            let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
+            let made = match &self.position {
+                None => g.arrive(io, &made, self.to, how)?,
+                // each of them can go to another place
+                Some(n) => {
+                    let mut all = Vec::new();
+                    for id in made {
+                        let how = Arrival { position: g.amount(n, ctx, steps), ..how.clone() };
+                        all.extend(g.arrive(io, &[id], self.to, how)?);
+                    }
+                    all
+                }
             };
-            let made = g.arrive(io, &made, self.to, how)?;
             if self.remember {
                 g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
             }

@@ -826,6 +826,8 @@ pub struct Game {
     /// are not waiting for the stack yet.
     pub waiting: Vec<Waiting>,
     pub delayed: Vec<Delayed>,
+    /// Numbers of abilities in line for the stack that something else has triggered on. They keep them there.
+    pub lined_up: Vec<u64>,
     /// While something resolves or is paid for, triggers have to wait.
     pub frozen: bool,
     /// Uses this turn of triggers whose source is gone.
@@ -935,6 +937,7 @@ impl Game {
             last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),
+            lined_up: Vec::new(),
             frozen: false,
             gone_uses: Vec::new(),
             open_batch: None,

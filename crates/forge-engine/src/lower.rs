@@ -1653,6 +1653,9 @@ impl<'a> Lower<'a> {
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,
+            // a spell is what it was when it was cast
+            "TriggeredCardLKILKICopy" if self.trigger == Some(T::SpellCast) => Defined::TriggerCard,
+            "TriggeredExploitedLKICopy" if self.trigger == Some(T::Exploited) => Defined::TriggerTarget,
             "TriggeredCard" => now(Defined::TriggerCard),
             "TriggeredCardController" => controller(Defined::TriggerCard),
             "TriggeredCardOpponent" => {
@@ -3070,7 +3073,8 @@ impl<'a> Lower<'a> {
                     if names[..i].contains(name) {
                         continue;
                     }
-                    let effect = self.sub(name)?;
+                    // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
+                    let effect = Self { trigger: Some(TriggerType::CounterAdded), ..self }.sub(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");

@@ -12,7 +12,7 @@ use forge_cards::TriggerType;
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
-use crate::state::{Cause, Ctx, Game, PlayerId, Root, Snap, StackItem, Target};
+use crate::state::{Cause, Ctx, Game, PendingTrigger, PlayerId, Root, Snap, StackItem, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +140,8 @@ enum SpellProp {
     /// That much of it was made by such cards.
     ManaFrom(Filter, Amount),
     TapCost,
+    /// The last chapter ability of a Saga.
+    LastChapter,
     /// Can only be activated once.
     Exhaust,
     PowerUp,
@@ -159,6 +161,7 @@ pub enum Flag {
     /// Cumulative upkeep.
     Paid,
     /// It was the library of whoever searched it.
+    /// Or: the ability belongs to what made it trigger.
     Own,
 }
 
@@ -180,6 +183,10 @@ pub enum Test {
         n: Amount,
     },
     Moved(Option<Vec<Zone>>, Option<Vec<Zone>>),
+    /// Something went to one of these zones.
+    SomeMovedTo(Vec<Zone>),
+    /// The kind of event that made another ability trigger, as scripts call it.
+    TriggeredBy(Vec<String>),
     Spell(Key, SpellFilter),
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
@@ -234,6 +241,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::TokenCreated => &[Key::Player, Key::Card],
         T::PayCumulativeUpkeep => &[Key::Card],
         T::SearchedLibrary => &[Key::Player, Key::Target],
+        T::AbilityTriggered => &[Key::Source, Key::SpellAbility, Key::Cause],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
@@ -421,6 +429,23 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Paid, paid == "True"));
                 }
             }
+            T::AbilityTriggered => {
+                if let Some(modes) = r.get("ValidMode") {
+                    tests.push(Test::TriggeredBy(modes.split(',').map(str::to_owned).collect()));
+                }
+                if let Some(f) = r.get("ValidSpellAbility") {
+                    tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
+                }
+                any(&mut tests, "ValidSource", Key::Source)?;
+                any(&mut tests, "ValidCause", Key::Cause)?;
+                // Java only looks whether it is there
+                if r.get("TriggeredOwnAbility").is_some() {
+                    tests.push(Test::Flag(Flag::Own, true));
+                }
+                if let Some(to) = zones_of(r, "ValidDestination")? {
+                    tests.push(Test::SomeMovedTo(to));
+                }
+            }
             T::SearchedLibrary => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
                 // Java only looks whether it is there
@@ -595,6 +620,7 @@ impl Lower<'_> {
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
                     "hasTapCost" => SpellProp::TapCost,
+                    "LastChapter" => SpellProp::LastChapter,
                     "Equip" => SpellProp::Tag(Tag::Equip),
                     "Exhaust" => SpellProp::Exhaust,
                     "PowerUp" => SpellProp::PowerUp,
@@ -713,6 +739,23 @@ impl Spell {
         if self.kind == SpellKind::Spell { &self.source.spent } else { &self.item.ctx.spent }
     }
 
+    /// A triggered ability that is in line for the stack. Nobody has chosen targets for it yet.
+    pub(crate) fn waiting(t: &PendingTrigger, source: Arc<Snap>) -> Self {
+        let item = StackItem {
+            spell: None,
+            lost_card: false,
+            ctx: t.ctx.clone(),
+            steps: Vec::new(),
+            trigger: Some(Arc::clone(&t.trigger)),
+            loyalty: false,
+            tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
+            text: t.trigger.text.clone(),
+        };
+        Self::of(&item, source)
+    }
+
     pub(crate) fn of(item: &StackItem, source: Arc<Snap>) -> Self {
         let kind = match (item.spell, &item.trigger) {
             (Some(_), _) => SpellKind::Spell,
@@ -801,6 +844,10 @@ impl Game {
                     SpellProp::TapCost => {
                         matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.cost.has(&crate::rules::Pay::Tap))
                     }
+                    SpellProp::LastChapter => {
+                        let chapter = s.item.trigger.as_ref().and_then(|t| t.chapter);
+                        chapter.is_some_and(|n| n == s.source.rules.chapters)
+                    }
                     SpellProp::Exhaust => s.item.exhaust,
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Tag(tag) => s.item.tag == *tag,
@@ -834,6 +881,11 @@ impl Game {
                     cmp.test(found, self.amount(n, ctx, &[]))
                 }
                 Test::Moved(from, to) => moved(&mut cause, from, to),
+                Test::SomeMovedTo(zones) => cause.moves.iter().any(|(_, to, ..)| zones.contains(to)),
+                Test::TriggeredBy(modes) => spell(&cause).is_some_and(|s| {
+                    let mode = s.item.trigger.as_ref().map(|t| t.event.mode());
+                    modes.iter().any(|m| mode == Some(m.as_str()))
+                }),
                 Test::Spell(key, f) => cause.under(*key).any(|t| match t {
                     Thing::Spell(s) => self.spell_matches(f, s, ctx),
                     _ => false,
