@@ -112,7 +112,7 @@ impl Lower<'_> {
                 let types: Vec<_> = k.details.split(',').map(|t| format!("{t}.YouCtrl+Other")).collect();
                 let exile = format!(
                     "DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | Hidden$ True \
-                     | Optional$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
+                     | Optional$ True | Champion$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
                      SVar:Sacrifice:DB$ Sacrifice | ConditionDefined$ Remembered | ConditionPresent$ Card \
                      | ConditionCompare$ EQ0",
                     types.join(",")

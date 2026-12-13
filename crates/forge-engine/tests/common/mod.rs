@@ -20,7 +20,7 @@ const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[Lan
     Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\n[WalkerTypes]\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 11] = [
+const CARDS: [&str; 12] = [
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
@@ -32,6 +32,7 @@ const CARDS: [&str; 11] = [
     include_str!("mechanics.txt"),
     include_str!("batch2.txt"),
     include_str!("seldom.txt"),
+    include_str!("watchers.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);

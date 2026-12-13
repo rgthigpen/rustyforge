@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// What becomes of them.
@@ -139,11 +139,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 impl Game {
     /// Sacrifices or destroys cards, and says which of them that worked on, as they were.
-    fn get_rid_of(&mut self, io: Io<'_, '_>, ids: &[CardId], how: Fate) -> Result<Vec<Obj>, Stop> {
+    fn get_rid_of(&mut self, io: Io<'_, '_>, ids: &[CardId], how: Fate, by: PlayerId) -> Result<Vec<Obj>, Stop> {
         let before: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         match how {
             Fate::Sacrificed => self.sacrifice(io, ids)?,
-            Fate::Destroyed { regenerate } => self.destroy(io, ids, regenerate)?,
+            Fate::Destroyed { regenerate } => self.destroy(io, ids, regenerate, Some(by))?,
         }
         Ok(before.into_iter().filter(|o| !self.is_current(*o)).collect())
     }
@@ -158,7 +158,7 @@ impl Act for Sacrifice {
                 && g.card(source.id).controller == ctx.you
                 && (!self.optional || g.ask_yes(io, ctx.you, question, Some(source.id))?)
             {
-                let gone = g.get_rid_of(io, &[source.id], Fate::Sacrificed)?;
+                let gone = g.get_rid_of(io, &[source.id], Fate::Sacrificed, ctx.you)?;
                 if self.remember {
                     g.remember(ctx, gone.into_iter().map(Target::Card));
                 }
@@ -184,7 +184,7 @@ impl Act for Sacrifice {
             let choices = own.into_iter().map(Choice::Card).collect();
             let chosen = g.ask_cards(io, p, Question::Sacrifice, Some(source.id), choices, min.min(most), most)?;
             let chosen = g.in_graveyard_order(io, &chosen);
-            let gone = g.get_rid_of(io, &chosen, self.fate)?;
+            let gone = g.get_rid_of(io, &chosen, self.fate, ctx.you)?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }
@@ -245,7 +245,7 @@ impl Act for Combination {
                 chosen.extend(picked);
             }
             let chosen = g.in_graveyard_order(io, &chosen);
-            let gone = g.get_rid_of(io, &chosen, Fate::Sacrificed)?;
+            let gone = g.get_rid_of(io, &chosen, Fate::Sacrificed, ctx.you)?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }
@@ -281,7 +281,7 @@ impl Act for All {
             return Ok(());
         }
         let cards = g.in_graveyard_order(io, &cards);
-        let gone = g.get_rid_of(io, &cards, self.fate)?;
+        let gone = g.get_rid_of(io, &cards, self.fate, ctx.you)?;
         if self.imprint {
             g.imprint(ctx, gone.clone());
         }

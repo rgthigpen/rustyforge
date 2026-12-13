@@ -429,7 +429,7 @@ impl Act for Counter {
                 continue;
             }
             if self.destroy && item.spell.is_none() && g.on_battlefield(item.ctx.source.obj) {
-                g.destroy(io, &[host], true)?;
+                g.destroy(io, &[host], true, Some(ctx.you))?;
             }
             if self.remember {
                 let card = Target::Card(g.obj(host));

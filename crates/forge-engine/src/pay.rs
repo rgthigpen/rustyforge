@@ -2,17 +2,15 @@
 
 use std::sync::Arc;
 
-use forge_cards::CoreType;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
+use forge_cards::{CoreType, TriggerType};
 
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
-use crate::rules::{
-    Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone,
-};
+use crate::rules::{Amount, Cost, CounterKind, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone};
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
 };
@@ -674,9 +672,7 @@ impl Game {
                 let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
                 let milled = self.move_cards_with(io, &top, Zone::Graveyard, &how)?;
                 let cards: Vec<_> = milled.iter().map(|o| self.snap(o.id)).collect();
-                if !cards.is_empty() {
-                    self.deed_event(Deed::MillAll, p, cards, n);
-                }
+                self.milled_event(p, cards);
             }
             Pay::Draw(who) => {
                 for q in self.alive().into_iter().filter(|q| self.player_matches(who, *q, bill.ctx)).collect::<Vec<_>>()
@@ -755,6 +751,7 @@ impl Game {
                     let food = self.pick(io, bill, Question::Sacrifice, foods, 1, None)?;
                     self.sacrifice(io, &food)?;
                 }
+                self.player_event(TriggerType::Forage, p, 0, None);
             }
             Pay::Exert(what) => {
                 let mut cards = self.payable_with(part, bill);
@@ -899,6 +896,7 @@ impl Game {
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }
+                self.player_event(TriggerType::CollectEvidence, p, 0, None);
             }
         }
         self.refresh();

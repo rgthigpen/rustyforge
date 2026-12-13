@@ -269,14 +269,17 @@ impl Act for ExchangePower {
 
 impl Act for BecomesBlocked {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut all = Vec::new();
         for o in g.defined_cards(&self.0, ctx, steps) {
             let Some(combat) = &mut g.combat else { return Ok(()) };
             let Some(a) = combat.attacks.iter_mut().find(|a| a.attacker == o) else { continue };
             let defender = a.defender;
             if !std::mem::replace(&mut a.blocked, true) {
                 g.blocked_event(o.id, defender, &[]);
+                all.push(o.id);
             }
         }
+        g.all_blocked_event(&all);
         Ok(())
     }
 }

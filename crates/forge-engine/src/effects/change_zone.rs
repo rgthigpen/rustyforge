@@ -105,6 +105,8 @@ pub(super) struct Memory {
     pub imprint: bool,
     pub forget_others: bool,
     pub unimprint: bool,
+    /// They are championed with the source.
+    pub champion: bool,
 }
 
 impl Memory {
@@ -116,6 +118,7 @@ impl Memory {
             imprint: r.flag("Imprint")?,
             forget_others: r.flag("ForgetOtherRemembered")?,
             unimprint: r.flag("Unimprint")?,
+            champion: r.get("Champion").is_some(),
         })
     }
 
@@ -132,6 +135,13 @@ impl Memory {
 
     /// Notes one card that moved.
     pub fn note(&self, g: &mut Game, ctx: &mut Ctx, before: Obj, after: Obj) {
+        if self.champion
+            && let Some(card) = g.known(before)
+        {
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+            let cause = Cause::default().with(Key::Championed, [Thing::Card(card)]);
+            g.happen_watched(TriggerType::Championed, cause.with(Key::Card, [Thing::Card(source)]));
+        }
         if self.remember_before {
             g.remember(ctx, [Target::Card(before)]);
         }

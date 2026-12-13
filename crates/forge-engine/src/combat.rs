@@ -471,6 +471,8 @@ impl Game {
             let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();
             self.blocked_event(a.attacker.id, a.defender, &blockers);
         }
+        let all: Vec<_> = combat.attacks.iter().filter(|a| a.blocked).map(|a| a.attacker.id).collect();
+        self.all_blocked_event(&all);
         Ok(())
     }
 

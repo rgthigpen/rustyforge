@@ -132,7 +132,7 @@ impl Act for Fate {
             }
             Self::Destroy => {
                 let all = g.in_graveyard_order(io, &there.collect::<Vec<_>>());
-                g.destroy(io, &all, true)?;
+                g.destroy(io, &all, true, Some(ctx.you))?;
             }
             Self::Move(to) => {
                 let all: Vec<_> = there.collect();

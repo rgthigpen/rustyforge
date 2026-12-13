@@ -823,6 +823,22 @@ impl Game {
             return;
         }
         let table = std::mem::take(&mut self.table);
+        // Java: `CardZoneTable.triggerTokenCreatedOnce`
+        let tokens = table.moves.iter().filter(|(from, to, old, _)| {
+            *from == Zone::Nowhere && *to == Zone::Battlefield && self.card(old.obj.id).token
+        });
+        let tokens: Vec<_> = tokens.map(|(.., new)| self.known(*new).unwrap_or_else(|| self.snap(new.id))).collect();
+        if !tokens.is_empty() {
+            let made = |m: &&MoveNote| m.from == Zone::Nowhere && m.to == Zone::Battlefield && m.after.token;
+            let first = self.alive().into_iter().filter(|p| {
+                let now = tokens.iter().filter(|t| t.owner == *p).count();
+                now > 0 && self.moves.iter().filter(made).filter(|m| m.after.owner == *p).count() == now
+            });
+            let cause = Cause::default()
+                .with(Key::FirstTimers, first.map(Thing::Player).collect::<Vec<_>>())
+                .with(Key::Cards, tokens.into_iter().map(Thing::Card));
+            self.happen_watched(TriggerType::TokenCreatedOnce, cause);
+        }
         if table.moves.is_empty() || !self.anything_triggers(|e| matches!(e, Event::Moves { .. })) {
             return;
         }
@@ -1445,6 +1461,25 @@ impl Game {
     }
 
     /// An event about one card that a player did something with.
+    /// Each of these cards was milled, and they were together. Java: `Player.mill`.
+    pub(crate) fn milled_event(&mut self, p: PlayerId, cards: Vec<Arc<Snap>>) {
+        for card in &cards {
+            self.card_event(TriggerType::Milled, Arc::clone(card), Some(card.owner));
+        }
+        if !cards.is_empty() {
+            let n = cards.len() as i32;
+            self.deed_event(Deed::MillAll, p, cards, n);
+        }
+    }
+
+    /// These attackers became blocked at the same time.
+    pub(crate) fn all_blocked_event(&mut self, attackers: &[CardId]) {
+        if !attackers.is_empty() {
+            let all = attackers.iter().map(|id| Thing::Card(self.snap(*id))).collect::<Vec<_>>();
+            self.happen_watched(TriggerType::AttackerBlockedOnce, Cause::default().with(Key::Attackers, all));
+        }
+    }
+
     pub(crate) fn card_event(&mut self, mode: TriggerType, card: Arc<Snap>, player: Option<PlayerId>) {
         let cause = Cause { player, ..Cause::default() }
             .with(Key::Card, [Thing::Card(card)])
@@ -1584,17 +1619,35 @@ impl Game {
             self.say(|g| format!("{} sacrifices {}", g.player(s.controller).name, s.rules.name));
         }
         self.move_cards(io, ids, Zone::Graveyard)?;
+        let all = snaps.clone();
         for s in snaps {
             let player = s.controller;
             self.player_mut(player).sacrificed_this_turn.push(Arc::clone(&s));
             let cause = Cause { card: Some(Arc::clone(&s)), player: Some(player), ..Cause::default() };
             self.happen(Happened::Sacrificed { card: s, player }, cause);
         }
+        for p in self.alive() {
+            let own: Vec<_> = all.iter().filter(|s| s.controller == p).map(|s| Thing::Card(Arc::clone(s))).collect();
+            if !own.is_empty() {
+                let cause = Cause { player: Some(p), amount: own.len() as i32, ..Cause::default() }
+                    .with(Key::Player, [Thing::Player(p)])
+                    .with(Key::Cards, own);
+                self.happen_watched(TriggerType::SacrificedOnce, cause);
+            }
+        }
         Ok(())
     }
 
     /// Destroys permanents at the same time. They can only be regenerated if `regenerate`.
-    pub(crate) fn destroy(&mut self, io: Io<'_, '_>, ids: &[CardId], regenerate: bool) -> Result<(), Stop> {
+    ///
+    /// `by` controls the spell or ability that does it.
+    pub(crate) fn destroy(
+        &mut self,
+        io: Io<'_, '_>,
+        ids: &[CardId],
+        regenerate: bool,
+        by: Option<PlayerId>,
+    ) -> Result<(), Stop> {
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
         let (opened, n) = (self.open_batch(&ids), ids.len());
         let there: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
@@ -1612,6 +1665,10 @@ impl Game {
             };
             if self.replace(io, &mut event)?.is_none() {
                 self.say(|g| format!("{} is destroyed", g.name(id)));
+                let cause = Cause { player: by, ..Cause::default() }
+                    .with(Key::Card, [Thing::Card(self.snap(id))])
+                    .with(Key::Causer, by.map(Thing::Player));
+                self.happen_watched(TriggerType::Destroyed, cause);
                 self.move_one(io, id, Zone::Graveyard, &Arrival::default())?;
                 self.look_between(n);
             }

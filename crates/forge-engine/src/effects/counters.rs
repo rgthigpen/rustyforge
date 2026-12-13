@@ -18,6 +18,8 @@ use crate::watched::{Key, Thing};
 struct Put {
     /// Makes them renowned.
     renown: bool,
+    /// What happens because this is the ability of a keyword.
+    keyword: Option<TriggerType>,
     to: To,
     kinds: Kinds,
     amount: Amount,
@@ -166,6 +168,8 @@ const MORE: &[&str] = &[
     "Monstrosity",
     "Renown",
     "Training",
+    "Evolve",
+    "Mentor",
     "Bolster",
     "Support",
     "RememberCards",
@@ -397,10 +401,13 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
     let least = r.get("UpToMin").unwrap_or("0");
     // the keyword says so in what the engine makes of it
     let renown = r.flag("Renown")?;
-    r.get("Training");
+    let keyword =
+        [("Training", TriggerType::Trains), ("Evolve", TriggerType::Evolved), ("Mentor", TriggerType::Mentored)];
+    let keyword = keyword.into_iter().find(|(key, _)| r.get(key).is_some()).map(|(_, mode)| mode);
     Ok(Put {
         to,
         renown,
+        keyword,
         kinds,
         amount: l.amount(amount)?,
         divided,
@@ -567,7 +574,29 @@ impl Act for Put {
                 g.chosen_mut(ctx).numbers.push(all);
             }
         }
+        let had: Vec<_> = objects.iter().map(|t| g.count_on(*t, &CounterKind::P1P1)).collect();
+        if self.keyword == Some(TriggerType::Mentored) {
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+            for card in objects
+                .iter()
+                .filter_map(|t| if let Target::Card(o) = t { Some(g.snap(o.id)) } else { None })
+                .collect::<Vec<_>>()
+            {
+                let cause = Cause::default().with(Key::Card, [Thing::Card(card)]);
+                g.happen_watched(TriggerType::Mentored, cause.with(Key::Source, [Thing::Card(Arc::clone(&source))]));
+            }
+        }
         g.put_counters_up_to(io, puts, (by, true), self.most)?;
+        if let Some(mode @ (TriggerType::Trains | TriggerType::Evolved)) = self.keyword {
+            for (t, had) in objects.iter().zip(had) {
+                if let Target::Card(o) = t
+                    && g.count_on(*t, &CounterKind::P1P1) > had
+                {
+                    let card = g.snap(o.id);
+                    g.card_event(mode, card, None);
+                }
+            }
+        }
         Ok(())
     }
 

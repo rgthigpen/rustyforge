@@ -1,8 +1,9 @@
 //! Resolving spells and abilities.
 
+use crate::watched::{Key, Spell, Thing};
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
@@ -11,7 +12,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
 use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -311,7 +312,16 @@ impl Game {
         if let Some(gift) = item.spell.and_then(|id| self.card(id).rules.gift.clone())
             && item.ctx.source.marks.gift.is_some()
         {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
             self.run_now(io, &gift, item.ctx.clone())?;
+        }
+        // a permanent gives it as it enters
+        let gives = |t: &Arc<Trigger>| {
+            let gift = item.ctx.source.rules.gift.as_ref();
+            gift.is_some_and(|gift| Arc::ptr_eq(gift, &t.effect))
+        };
+        if item.trigger.as_ref().is_some_and(gives) {
+            self.player_event(TriggerType::GiveGift, item.ctx.you, 0, None);
         }
         if item.spell.is_none()
             && let Some(first) = item.steps.first()
@@ -322,6 +332,11 @@ impl Game {
         self.resolving_item = Some(Arc::new(item.clone()));
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.resolving_item = None;
+        let source = self.known(item.ctx.source.obj).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+        let cause = Cause { player: Some(item.ctx.you), ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&source))))])
+            .with(Key::Source, [Thing::Card(source)]);
+        self.happen_watched(TriggerType::AbilityResolves, cause);
         Ok(false)
     }
 
@@ -619,12 +634,12 @@ impl Game {
             Op::Destroy { what, regenerate } => {
                 let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::DestroyAll { whose, filter, regenerate } => {
                 let cards = self.find_of_any(Zone::Battlefield, whose, filter, ctx, steps);
                 let cards = self.in_graveyard_order(io, &cards);
-                self.destroy(io, &cards, *regenerate)?;
+                self.destroy(io, &cards, *regenerate, Some(ctx.you))?;
             }
             Op::SacrificeSource => {
                 let o = ctx.source.obj;

@@ -1,14 +1,15 @@
 //! Permanents that phase out and in again.
 
+use crate::watched::{Key, Thing};
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Filter, Kw, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `PhasesEffect`.
@@ -43,15 +44,18 @@ impl Act for Phases {
                 g.find_of(Zone::Battlefield, whose, f, ctx, steps).into_iter().map(|id| g.obj(id)).collect()
             }
         };
+        let mut out = Vec::new();
         for o in cards {
             if !g.on_battlefield(o) {
                 continue;
             }
             g.phase_out(o.id, true);
+            out.push(o.id);
             if self.remember {
                 g.remember(ctx, [Target::Card(o)]);
             }
         }
+        g.all_phased_out_event(&out);
         Ok(())
     }
 
@@ -64,6 +68,10 @@ impl Game {
     /// Java: `Card.phase`. Whatever is attached phases out with it.
     pub(crate) fn phase_out(&mut self, id: CardId, direct: bool) {
         let Some(at) = self.battlefield.iter().position(|c| *c == id) else { return };
+        // before it does, as nothing that is phased out triggers
+        let card = self.snap(id);
+        self.card_event(TriggerType::PhaseOut, card, None);
+        self.collect_triggers(true);
         let after = self.battlefield[at + 1..].to_vec();
         self.battlefield.remove(at);
         self.say(|g| format!("{} phases out", g.name(id)));
@@ -85,6 +93,14 @@ impl Game {
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
         for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {
             self.phase_out(c, false);
+        }
+    }
+
+    /// These phased out together. Java: `TriggerType.PhaseOutAll`.
+    fn all_phased_out_event(&mut self, ids: &[CardId]) {
+        if !ids.is_empty() {
+            let all = ids.iter().map(|id| Thing::Card(self.snap(*id))).collect::<Vec<_>>();
+            self.happen_watched(TriggerType::PhaseOutAll, Cause::default().with(Key::Cards, all));
         }
     }
 
@@ -124,12 +140,15 @@ impl Game {
         for id in self.battlefield.clone() {
             self.come_loose(id, &[Zone::Battlefield, Zone::Graveyard]);
         }
+        let mut out = Vec::new();
         for id in &away {
             // what is attached to something that phases out goes with that
             if self.card(*id).attached_to.is_none_or(|to| !away.contains(&to)) {
                 self.phase_out(*id, true);
+                out.push(*id);
             }
         }
+        self.all_phased_out_event(&out);
         self.refresh();
     }
 }

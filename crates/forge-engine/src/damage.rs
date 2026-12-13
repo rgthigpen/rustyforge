@@ -121,8 +121,9 @@ impl Game {
         }
         let sample =
             table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat, no_prevention).event.what);
+        let mut prevented = Vec::new();
         if sample.is_some_and(|what| self.could_be_replaced(&what)) {
-            self.replace_damage(io, &mut table, combat, no_prevention)?;
+            prevented = self.replace_damage(io, &mut table, combat, no_prevention)?;
         }
 
         let mut sources: Vec<Arc<Snap>> = Vec::new();
@@ -229,6 +230,7 @@ impl Game {
             let puts = vec![(Target::Card(self.obj(id)), CounterKind::M1M1, n)];
             self.put_counters_by(io, puts, (by, !combat))?;
         }
+        self.prevented_events(&prevented, combat);
         self.damaged_once_events(&dealt, combat);
         self.excess_events(combat);
         if combat {
@@ -361,13 +363,15 @@ impl Game {
         players.iter().position(|p| *p == who)
     }
 
+    ///
+    /// Returns how much of it was prevented, for whom.
     fn replace_damage(
         &mut self,
         io: Io<'_, '_>,
         table: &mut Table,
         combat: bool,
         no_prevention: bool,
-    ) -> Result<(), Stop> {
+    ) -> Result<Vec<(Target, i32)>, Stop> {
         let players = self.alive();
         let mut lists: Vec<Vec<Candidate>> = players.iter().map(|_| Vec::new()).collect();
         let mut blows: Vec<Blow> = Vec::new();
@@ -380,6 +384,7 @@ impl Game {
 
         // what was applied, to which damage
         let mut applied: Vec<Candidate> = Vec::new();
+        let mut saved: Vec<(Target, i32)> = Vec::new();
         while let Some(seat) = lists.iter().position(|l| !l.is_empty()) {
             let decider = players[seat];
             let choices = lists[seat].iter().map(|c| Choice::Replacement {
@@ -481,6 +486,10 @@ impl Game {
                 }
                 if let (Some(n), What::Damage(d)) = (prevented, &mut blows[b].event.what) {
                     d.prevented = n;
+                    match saved.iter_mut().find(|(t, _)| *t == target) {
+                        Some((_, all)) => *all += n,
+                        None => saved.push((target, n)),
+                    }
                 }
                 if let Some(done) = applied.iter_mut().find(|a| a.is(&key)) {
                     done.blows.push(b);
@@ -490,7 +499,17 @@ impl Game {
             self.applying.pop();
             lists[seat].retain(|c| !c.is(&key));
         }
-        self.after_replacing_damage(io, &applied, &blows, combat)
+        self.after_replacing_damage(io, &applied, &blows, combat)?;
+        Ok(saved)
+    }
+
+    /// Java: `CardDamageTable.triggerPreventDamage`.
+    fn prevented_events(&mut self, prevented: &[(Target, i32)], combat: bool) {
+        for (t, n) in prevented.iter().filter(|(_, n)| *n > 0) {
+            let cause = Cause { amount: *n, combat, ..Cause::default() };
+            let who = self.as_thing(*t);
+            self.happen_watched(TriggerType::DamagePreventedOnce, cause.with(Key::Target, who));
+        }
     }
 
     /// What replacement effects do besides changing the damage. Java: `executeReplaceDamageBufferedSA`.

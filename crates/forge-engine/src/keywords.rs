@@ -104,7 +104,7 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         K::Evolve => trigger(
             "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Creature.YouCtrl+Other \
              | TriggerZones$ Battlefield | Condition$ Evolve",
-            "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1",
+            "DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | Evolve$ True",
         ),
         K::Exalted => trigger(
             "Mode$ Attacks | ValidCard$ Creature.YouCtrl | Alone$ True | TriggerZones$ Battlefield",
@@ -195,7 +195,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "{}\nSVar:X:Count$CardPower",
             trigger(
                 ATTACKS,
-                "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | ValidTgts$ Creature.attacking+powerLTX",
+                "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | ValidTgts$ Creature.attacking+powerLTX \
+                 | Mentor$ True",
             )
         ),
         K::Mobilize => trigger(

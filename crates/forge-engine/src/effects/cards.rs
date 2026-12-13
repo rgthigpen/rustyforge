@@ -372,7 +372,7 @@ impl Act for Mill {
         }
         let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
         if let Some(first) = cards.first() {
-            g.deed_event(Deed::MillAll, first.owner, cards.clone(), cards.len() as i32);
+            g.milled_event(first.owner, cards.clone());
         }
         if self.remember {
             g.remember(ctx, milled.iter().copied().map(Target::Card).collect::<Vec<_>>());

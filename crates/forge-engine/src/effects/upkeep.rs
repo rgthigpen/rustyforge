@@ -1,5 +1,6 @@
 //! Paying every upkeep, or losing the permanent: echo and cumulative upkeep.
 
+use forge_cards::TriggerType;
 use std::sync::Arc;
 
 use super::{Act, Io};
@@ -46,10 +47,11 @@ impl Act for Keep {
         let paid = g.can_pay(&cost, &bill)
             && g.ask_yes(io, you, text(), Some(o.id))?
             && g.pay(io, &cost, &bill, None)?.is_some();
-        if self.cumulative {
+        {
+            let mode = if self.cumulative { TriggerType::PayCumulativeUpkeep } else { TriggerType::PayEcho };
             let card = g.known(o).unwrap_or_else(|| Arc::clone(&ctx.source));
             let cause = Cause { card: Some(Arc::clone(&card)), ..Cause::default() }.flag(Flag::Paid, paid);
-            g.happen_watched(forge_cards::TriggerType::PayCumulativeUpkeep, cause.with(Key::Card, [Thing::Card(card)]));
+            g.happen_watched(mode, cause.with(Key::Card, [Thing::Card(card)]));
         }
         if !paid && here(g) && g.card(o.id).controller == you {
             g.sacrifice(io, &[o.id])?;

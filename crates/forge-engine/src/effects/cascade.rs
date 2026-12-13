@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use super::play::Play;
 use super::{Act, Io};
@@ -53,6 +53,7 @@ impl Act for Discover {
                 }
             }
             g.bottom_at_random(io, p, rest)?;
+            g.player_event(TriggerType::Discover, p, n, None);
         }
         Ok(())
     }

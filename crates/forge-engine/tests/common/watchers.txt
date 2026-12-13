@@ -1,0 +1,239 @@
+# Cards for tests of triggers that only watch, made up for this purpose.
+
+Name:Watch Destroyed
+ManaCost:1
+Types:Enchantment
+T:Mode$ Destroyed | ValidCauser$ Player.Opponent | ValidCard$ Permanent.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Destroyed.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Resolves
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityResolves | ValidSource$ Creature.YouCtrl | ValidSpellAbility$ Activated | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Resolves.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Tokens
+ManaCost:1
+Types:Enchantment
+T:Mode$ TokenCreatedOnce | ValidToken$ Creature.YouOwn | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Tokens.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch FirstTokens
+ManaCost:1
+Types:Enchantment
+T:Mode$ TokenCreatedOnce | OnlyFirst$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch FirstTokens.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Sacrifices
+ManaCost:1
+Types:Enchantment
+T:Mode$ SacrificedOnce | ValidCard$ Creature | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Sacrifices.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Discoveries
+ManaCost:1
+Types:Enchantment
+T:Mode$ Discover | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Discoveries.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Evidence
+ManaCost:1
+Types:Enchantment
+T:Mode$ CollectEvidence | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Evidence.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Forage
+ManaCost:1
+Types:Enchantment
+T:Mode$ Forage | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Forage.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Mills
+ManaCost:1
+Types:Enchantment
+T:Mode$ Milled | ValidPlayer$ You | ValidCard$ Card.nonLand | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Mills.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Evolution
+ManaCost:1
+Types:Enchantment
+T:Mode$ Evolved | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Evolution.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Blocks
+ManaCost:1
+Types:Enchantment
+T:Mode$ AttackerBlockedOnce | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Blocks.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Fights
+ManaCost:1
+Types:Enchantment
+T:Mode$ Fight | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Fights.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch OneFight
+ManaCost:1
+Types:Enchantment
+T:Mode$ FightOnce | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch OneFight.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Mentors
+ManaCost:1
+Types:Enchantment
+T:Mode$ Mentored | ValidSource$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Mentors.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Training
+ManaCost:1
+Types:Enchantment
+T:Mode$ Trains | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Training.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Champions
+ManaCost:1
+Types:Enchantment
+T:Mode$ Championed | ValidCard$ Elf | ValidSource$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Champions.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Dread
+ManaCost:1
+Types:Enchantment
+T:Mode$ ManifestDread | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Dread.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Watch Prevention
+ManaCost:1
+Types:Enchantment
+T:Mode$ DamagePreventedOnce | ValidTarget$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Prevention.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$DamageAmount
+
+Name:Watch Untapping
+ManaCost:1
+Types:Enchantment
+T:Mode$ UntapAll | ValidCards$ Creature | ValidPlayer$ You | Phase$ Untap | PlayerTurn$ True | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Untapping.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+
+Name:Watch Phasing
+ManaCost:1
+Types:Enchantment
+T:Mode$ PhaseOutAll | ValidCards$ Permanent.phasedOutOther | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Watch Phasing.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Number$1
+
+Name:Two Sprouts
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenAmount$ 2 | TokenScript$ g_1_1_saproling | SpellDescription$ Create two 1/1 green Saproling creature tokens.
+
+Name:Give Up All
+ManaCost:1
+Types:Sorcery
+A:SP$ SacrificeAll | ValidCards$ Creature.YouCtrl | SpellDescription$ Sacrifice all creatures you control.
+
+Name:Find Three
+ManaCost:1
+Types:Sorcery
+A:SP$ Discover | Num$ 3 | SpellDescription$ Discover 3.
+
+Name:Mill Three
+ManaCost:1
+Types:Sorcery
+A:SP$ Mill | NumCards$ 3 | Defined$ You | SpellDescription$ Mill three cards.
+
+Name:Bear Fight
+ManaCost:1
+Types:Sorcery
+A:SP$ Fight | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Yours | Defined$ Valid Creature.OppCtrl | SpellDescription$ Fight.
+
+Name:See Dread
+ManaCost:1
+Types:Sorcery
+A:SP$ ManifestDread | SpellDescription$ Manifest dread.
+
+Name:Shelter
+ManaCost:1
+Types:Instant
+A:SP$ Effect | ReplacementEffects$ RPrevent | SpellDescription$ Prevent all damage that would be dealt to you this turn.
+SVar:RPrevent:Event$ DamageDone | Prevent$ True | ActiveZones$ Command | ValidTarget$ You | Description$ Prevent all damage that would be dealt to you this turn.
+
+Name:Everyone Out
+ManaCost:1
+Types:Sorcery
+A:SP$ Phases | AllValid$ Creature | SpellDescription$ All creatures phase out.
+
+Name:Clue Finder
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+A:AB$ Draw | Cost$ CollectEvidence<2> | NumCards$ 1 | SpellDescription$ Draw a card.
+
+Name:Food Finder
+ManaCost:1
+Types:Creature Squirrel
+PT:1/1
+A:AB$ Draw | Cost$ Forage | NumCards$ 1 | SpellDescription$ Draw a card.
+
+Name:Growing Elf
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+K:Evolve
+
+Name:Elf Teacher
+ManaCost:1
+Types:Creature Elf
+PT:3/3
+K:Mentor
+
+Name:Elf Pupil
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+K:Training
+
+Name:Elf Champion
+ManaCost:1
+Types:Creature Elf
+PT:3/3
+K:Champion:Elf
+
+Name:Fading Imp
+ManaCost:1
+Types:Creature Imp
+PT:1/1
+K:Phasing
+T:Mode$ PhaseOut | ValidCard$ Card.phasedOutSelf | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME phases out, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Costly Friend
+ManaCost:1
+Types:Creature Efreet
+PT:2/2
+K:Echo:1
+T:Mode$ PayEcho | ValidCard$ Card.Self | Paid$ True | Execute$ TrigGain | TriggerDescription$ When CARDNAME's echo cost is paid, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+
+Name:Break It
+ManaCost:1
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature | SpellDescription$ Destroy target creature.
