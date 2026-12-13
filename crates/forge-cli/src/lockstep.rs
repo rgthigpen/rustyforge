@@ -2360,9 +2360,15 @@ impl Follower {
         let mut picked = Vec::new();
         for i in self.at..self.until {
             let r = &self.records[i];
-            // the same card can have moved right before that
-            let other = d.question == Question::KeepLegend && r.get(3) != "Graveyard";
-            if r.used || other || r.kind() != "move" || picked.len() == d.max {
+            // the same card can have moved right before that, and what was not picked can move as well
+            let other = match &d.question {
+                Question::KeepLegend => r.get(3) != "Graveyard",
+                Question::Find(what) if what == "looked-at cards to put into Battlefield" => r.get(3) != "Battlefield",
+                _ => false,
+            };
+            // all but one of them go
+            let enough = picked.len() == d.max && d.question != Question::KeepLegend;
+            if r.used || other || r.kind() != "move" || enough {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {

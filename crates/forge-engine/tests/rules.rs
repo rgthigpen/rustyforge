@@ -2514,6 +2514,13 @@ fn a_permission_can_be_for_one_way_to_cast_a_card() {
     p.moves(ME, &["cast Tenacious Underdog with Blitz"]);
     p.run(1);
     assert_eq!((p.life(ME), p.zone(dog)), (18, Zone::Graveyard), "it was sacrificed at the end\n{}", p.log());
+
+    let mut p = with_lands();
+    let culler = p.put(ME, Zone::Graveyard, &["Timeline Culler"])[0];
+    p.field(ME, &["Swamp"]);
+    p.moves(ME, &["cast Timeline Culler with Warp"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(culler)), (18, Zone::Exile), "{}", p.log());
 }
 
 #[test]

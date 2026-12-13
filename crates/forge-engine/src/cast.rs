@@ -130,7 +130,9 @@ impl Game {
                 out.push(way);
             }
             let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
-            let listed = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell()).map(|(i, _)| Some(i));
+            // only the card itself can let it be warped
+            let castable = |alt: &AltCast| alt.is_spell() || alt.alt == Alt::Warp;
+            let listed = rules.ways.iter().enumerate().filter(|(_, alt)| castable(alt)).map(|(i, _)| Some(i));
             for alt in usual.into_iter().chain(listed) {
                 let way = Way { alt, ..way };
                 for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
@@ -147,7 +149,7 @@ impl Game {
                     let only = self.may_play(Some(permit)).and_then(|m| m.only);
                     // Java: `GameActionUtil.getAlternativeCosts`
                     let other = alternative == Some(Alt::Warp)
-                        && (Way { permit: Some(permit), ..way }).allowed_by().is_some_and(|host| host != id);
+                        && (Way { permit: Some(permit), ..way }).allowed_by() != Some(id);
                     if fits
                         && !other
                         && only.is_none_or(|a| alternative == Some(a))
