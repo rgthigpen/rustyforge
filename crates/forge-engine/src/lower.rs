@@ -1188,6 +1188,7 @@ impl<'a> Lower<'a> {
             StaticMode::Continuous if r.get("MayPlay").is_some_and(|v| v == "True") => {
                 crate::ways::may_play(self, &r, conditions)?
             }
+            StaticMode::Continuous if r.get("MayLookAt").is_some() => crate::ways::may_look(self, &r, conditions)?,
             StaticMode::Continuous => {
                 let characteristic = r.flag("CharacteristicDefining")?;
                 if r.get("EffectZone").is_some_and(|z| z != "All" || !characteristic) {

@@ -728,3 +728,77 @@ fn a_dashing_creature_goes_home() {
     p.run(1);
     assert_eq!((p.life(YOU), p.zone(scout)), (17, Zone::Hand), "{}", p.log());
 }
+
+#[test]
+fn the_doors_of_a_room_open_one_by_one() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.put(ME, Zone::Library, &["Island", "Island"]);
+    let room = p.hand(ME, &["Derelict Attic"])[0];
+    p.moves(ME, &["cast Widow's Walk", "attack Grizzly Bears"]);
+    p.run(2);
+    assert_eq!((p.life(YOU), p.life(ME)), (17, 20), "{}", p.log());
+    p.moves(ME, &["special UnlockLeft Derelict Attic // Widow's Walk"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+    assert_eq!(p.game.name(room), "Derelict Attic // Widow's Walk");
+}
+
+#[test]
+fn an_embalmed_creature_is_a_white_zombie_token() {
+    let mut p = with_lands();
+    let cat = p.put(ME, Zone::Graveyard, &["Sacred Cat"])[0];
+    p.moves(ME, &["use Sacred Cat"]);
+    p.run(1);
+    assert_eq!(p.zone(cat), Zone::Exile);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Sacred Cat");
+    let token = p.game.card(token.unwrap_or_else(|| panic!("{}", p.log())));
+    assert!(token.token && token.rules.types.has_subtype("Zombie") && token.rules.mana_cost.is_none());
+}
+
+#[test]
+fn a_miracle_is_cast_when_drawn() {
+    let mut p = with_lands();
+    // the first turn has no draw step
+    p.run(2);
+    let card = p.game.place(rules("Thunderous Wrath"), ME, Zone::Nowhere);
+    p.game.card_mut(card).zone = Zone::Library;
+    p.game.player_mut(ME).library.insert(0, card);
+    p.moves(ME, &["yes", "cast Thunderous Wrath", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(card)), (15, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn crafting_exiles_the_materials() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let landmark = p.field(ME, &["Oteclan Landmark"])[0];
+    let material = p.put(ME, Zone::Graveyard, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["use Oteclan Landmark"]);
+    p.run(1);
+    assert_eq!(p.zone(material), Zone::Exile, "{}", p.log());
+    assert_eq!((p.zone(landmark), p.game.name(landmark)), (Zone::Battlefield, "Oteclan Levitator"));
+}
+
+#[test]
+fn lands_can_be_played_from_the_graveyard_with_permission() {
+    let mut p = Position::new();
+    p.field(ME, &["Crucible of Worlds"]);
+    let land = p.put(ME, Zone::Graveyard, &["Forest"])[0];
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!(p.zone(land), Zone::Battlefield);
+}
+
+#[test]
+fn a_prepared_spell_is_a_copy_that_is_used_up() {
+    let mut p = with_lands();
+    let goblin = p.hand(ME, &["Goblin Assistant"])[0];
+    p.moves(ME, &["cast Goblin Assistant", "cast Assistant's Spark", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+    assert!(p.game.card(goblin).prepared.is_none() && p.game.player(ME).graveyard.is_empty());
+    assert_eq!(p.zone(goblin), Zone::Battlefield);
+}

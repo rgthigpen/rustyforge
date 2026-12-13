@@ -657,6 +657,13 @@ pub struct Modifiers {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
     MayPlay(Box<MayPlay>),
+    /// Shows hidden cards to its controller, or to everyone.
+    Look {
+        affected: Filter,
+        zones: Vec<Zone>,
+        everyone: bool,
+        conditions: Vec<Condition>,
+    },
     /// Spells that can be cast whenever an instant could be.
     Flash {
         cards: Filter,
@@ -808,6 +815,8 @@ pub struct MayPlay {
     /// What the spell has to be.
     pub spell: Option<Filter>,
     pub exile: bool,
+    /// Whether it also shows those cards, and if so whether to everyone.
+    pub look: Option<bool>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
 }

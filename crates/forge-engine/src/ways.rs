@@ -269,8 +269,37 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         flash: false,
         spell: None,
         exile: false,
+        look: None,
         instead_of_mana: true,
     })))
+}
+
+/// Whether hidden cards are shown to everyone, or only to the controller of the ability.
+fn looker(r: &Reader<'_>) -> Lowered<Option<bool>> {
+    match r.get("MayLookAt") {
+        None => Ok(None),
+        Some("You" | "True") => Ok(Some(false)),
+        Some("Player") => Ok(Some(true)),
+        Some(who) => Err(r.bad("MayLookAt", who)),
+    }
+}
+
+/// Permission to look at cards that would be hidden.
+pub(crate) fn may_look(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
+    if r.get("EffectZone").is_some_and(|z| z != "Battlefield") {
+        return Err("param Continuous EffectZone".to_owned());
+    }
+    Ok(Static::Look {
+        affected: l.filter(r.get("Affected").unwrap_or("Card"))?,
+        zones: r
+            .get("AffectedZone")
+            .unwrap_or("Battlefield")
+            .split(',')
+            .map(crate::lower::zone)
+            .collect::<Lowered<_>>()?,
+        everyone: looker(r)?.unwrap_or(false),
+        conditions,
+    })
 }
 
 /// Permission to play cards of some kind.
@@ -288,8 +317,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         }
         Some(z) => crate::lower::zone(z).map_err(|_| r.bad("EffectZone", z))?,
     };
-    // who else may look at the card changes nothing here
-    r.get("MayLookAt");
+    let look = looker(r)?;
     r.get("MayPlayText");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
         let Some(text) = r.get(key) else { return Ok(None) };
@@ -314,6 +342,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         flash: r.flag("MayPlayWithFlash")?,
         spell: r.get("ValidAfterStack").map(|f| l.filter(f)).transpose()?,
         exile,
+        look,
         instead_of_mana: false,
     })))
 }
@@ -449,6 +478,31 @@ impl AltCast {
 }
 
 impl Game {
+    /// Cards in hidden zones that `p` gets to see because of a static ability.
+    pub fn shown_to(&self, p: PlayerId) -> Vec<CardId> {
+        let mut out = Vec::new();
+        for &source in &self.battlefield {
+            let controller = self.card(source).controller;
+            for s in &self.card(source).rules.statics {
+                let (affected, zones, everyone, conditions) = match &**s {
+                    Static::Look { affected, zones, everyone, conditions } => (affected, zones, *everyone, conditions),
+                    Static::MayPlay(m) => match m.look {
+                        Some(everyone) => (&m.affected, &m.zones, everyone, &m.conditions),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let ctx = self.ctx(source);
+                if (everyone || controller == p) && self.all_hold(conditions, &ctx) {
+                    out.extend(zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx)));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The static ability behind a permit.
     pub fn may_play(&self, permit: Option<Permit>) -> Option<MayPlay> {
         let Some(Permit::Static(id, i)) = permit else { return None };
@@ -610,7 +664,11 @@ impl Game {
                 self.suspend(id, counters);
             }
             Special::Foretell | Special::Plot => {
-                self.say(|g| format!("{} exiles {} for later ({kind:?})", g.player(p).name, g.name(id)));
+                // nobody else sees what was foretold
+                self.say(|g| {
+                    let name = if kind == Special::Plot { g.name(id) } else { "a card" };
+                    format!("{} exiles {name} for later ({kind:?})", g.player(p).name)
+                });
                 self.move_cards(&[id], Zone::Exile);
                 let card = self.card_mut(id);
                 (card.foretold, card.plotted) = (kind == Special::Foretell, kind == Special::Plot);

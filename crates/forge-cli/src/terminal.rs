@@ -58,6 +58,12 @@ impl Human {
         }
         let hand: Vec<_> = game.player(me).hand.iter().map(|id| in_hand(game, *id)).collect();
         println!("\nYour hand: {}", if hand.is_empty() { "empty".to_owned() } else { hand.join(", ") });
+        for id in game.shown_to(me) {
+            let card = game.card(id);
+            if !(card.zone == Zone::Hand && card.owner == me) {
+                println!("You can see {} in {}'s {:?}", card.whole.name, game.player(card.owner).name, card.zone);
+            }
+        }
     }
 
     fn show_graveyards(game: &Game, me: PlayerId) {

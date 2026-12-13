@@ -294,8 +294,8 @@ impl Game {
             return Ok(false);
         }
         let aimed = self.aimed(&steps);
-        self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
-        self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
+        self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
+        self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: self.name(id).to_owned() });
         io[usize::from(p.0)].stacked(self, p);
         self.use_permit(way.permit);
         self.cast_event(id, p);
