@@ -845,7 +845,7 @@ impl Follower {
                 let refused = |r: &Record| {
                     trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "no"
                 };
-                yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.follows_confirm(i)))
+                yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.was_refused(i)))
             }
             Question::PayUnless { .. } => {
                 let r =
@@ -1746,9 +1746,15 @@ impl Follower {
         d.choices.iter().position(|c| is_choice(c, target)).map(|i| vec![i])
     }
 
-    /// Whether the line before this one, which is used up, was about wanting the same trigger.
-    fn follows_confirm(&self, i: usize) -> bool {
-        i > 0 && self.records[i - 1].used && self.records[i - 1].kind() == "confirm"
+    /// Whether nobody even tried to pay after this `cost` line said that it is not possible, right after
+    /// the trigger was wanted. The AI's opinion about that can be wrong.
+    fn was_refused(&self, i: usize) -> bool {
+        let source = self.records[i].id(2);
+        let mut later = self.records[i..self.until].iter();
+        i > 0
+            && self.records[i - 1].used
+            && self.records[i - 1].kind() == "confirm"
+            && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
