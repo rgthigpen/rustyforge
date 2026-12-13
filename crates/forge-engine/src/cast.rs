@@ -47,8 +47,10 @@ impl Game {
             }
         };
         for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
-            for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
-                for (i, a) in self.card(id).rules.activated.iter().enumerate() {
+            for &id in own(zone) {
+                let own = self.card(id).controller == p;
+                let usable = |a: &&Arc<Activated>| own || a.activator.is_some();
+                for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying
                     if a.zone == zone && (!mana || offer_mana) && self.can_activate(p, id, i, a) {
@@ -109,7 +111,8 @@ impl Game {
     }
 
     fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
-        self.usable_now(p, id, index, a) && self.can_start(p, &a.cost, Of::Ability(a), Some(&a.effect), &self.ctx(id))
+        self.usable_now(p, id, index, a)
+            && self.can_start(p, &a.cost, Of::Ability(a), Some(&a.effect), &Ctx { you: p, ..self.ctx(id) })
     }
 
     pub(crate) fn uses(&self, id: CardId, ability: AbilityRef) -> u32 {
@@ -117,10 +120,12 @@ impl Game {
     }
 
     pub(crate) fn count_use(&mut self, id: CardId, ability: AbilityRef) {
-        let uses = &mut self.card_mut(id).uses;
-        match uses.iter_mut().find(|(a, _)| *a == ability) {
-            Some((_, n)) => *n += 1,
-            None => uses.push((ability, 1)),
+        let card = self.card_mut(id);
+        for uses in [&mut card.uses, &mut card.uses_ever] {
+            match uses.iter_mut().find(|(a, _)| *a == ability) {
+                Some((_, n)) => *n += 1,
+                None => uses.push((ability, 1)),
+            }
         }
     }
 
@@ -208,6 +213,8 @@ impl Game {
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Spell, steps: Some(&steps) };
         let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
         self.spent_on(&receipt.mana, &bill);
+        ctx.spent = Arc::new(receipt.mana);
+        ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
@@ -228,6 +235,7 @@ impl Game {
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(&ability), steps: Some(&steps) };
         let Some(receipt) = self.pay(io, &ability.cost, &bill, None)? else { return Ok(false) };
+        ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         self.count_use(id, AbilityRef::Activated(index));
         let aimed = self.aimed(&steps);
@@ -240,7 +248,8 @@ impl Game {
     /// Mana abilities do not use the stack.
     pub(crate) fn make_mana(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
         let ability = Arc::clone(&self.card(id).rules.activated[index]);
-        let x = self.choose_x(io, p, &ability.cost, Of::Ability(&ability), &self.ctx(id))?;
+        let ctx = Ctx { you: p, ..self.ctx(id) };
+        let x = self.choose_x(io, p, &ability.cost, Of::Ability(&ability), &ctx)?;
         let mut u = ManaUse { card: id, ability: index, made: Vec::new(), x };
         io[usize::from(p.0)].mana_use(self, p, &mut u);
         self.use_mana(io, p, &u, None)
@@ -249,8 +258,10 @@ impl Game {
     /// What special mana does to the spell it was spent on (Java: `applyPayingManaEffects`).
     fn spent_on(&mut self, mana: &[Mana], bill: &Bill<'_>) {
         let id = bill.source();
-        for (spec, source) in mana.iter().filter_map(|m| m.spec.as_ref()) {
-            let ctx = self.ctx_of(Arc::clone(source));
+        self.card_mut(id).spent = Arc::new(mana.to_vec());
+        for m in mana {
+            let Some(spec) = &m.spec else { continue };
+            let ctx = self.ctx_of(Arc::clone(&m.source));
             let card = self.snap(id);
             if let Some((f, kind, n)) = &spec.counters
                 && self.matches(f, &card, &ctx)

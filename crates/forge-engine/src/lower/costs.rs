@@ -11,9 +11,9 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use super::{Lower, Lowered, Reader, activated, counter_kind, keywords, list, zone};
 use crate::cost::is_plain;
 use crate::rules::{
-    ANY_COLOR, Activated, Amount, COLORLESS_MANA, Change, Condition, Cost, Count, Defined, Duration, Effect, Extra,
-    Kinds, Like, ManaSpec, Op, Part, Pay, PriceChange, Produced, SaBase, SaFilter, SaProp, Tag, Times, Valid, What,
-    Whose, Zone,
+    ANY_COLOR, Activated, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
+    Extra, Kinds, Like, ManaSpec, More, Op, Part, Pay, Phase, PriceChange, Produced, SaBase, SaFilter, SaProp, Spent,
+    Tag, Times, Valid, What, Whose, Zone,
 };
 
 impl Lower<'_> {
@@ -44,6 +44,83 @@ impl Lower<'_> {
         }
         out.sort();
         Ok(out)
+    }
+
+    /// `ReduceCost$` and `RaiseCost$` of a spell or ability itself.
+    pub(crate) fn own_changes(self, r: &Reader<'_>, cost: &mut Cost) -> Lowered<()> {
+        if let Some(text) = r.get("ReduceCost") {
+            let mana = match r.get("ReduceAmount") {
+                None => None,
+                Some(_) => Some(ManaCost::parse(text).map_err(|e| r.bad("ReduceCost", &e))?),
+            };
+            cost.less.push((self.amount(r.get("ReduceAmount").unwrap_or(text))?, mana));
+        }
+        if let Some(text) = r.get("RaiseCost") {
+            cost.more.push(if self.face.svars.get(text).is_some() {
+                More::Generic(self.amount(text)?)
+            } else {
+                let more = ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?;
+                More::Cost(Box::new(self.cost(&more)?))
+            });
+        }
+        Ok(())
+    }
+
+    /// About mana that was spent, if this is.
+    pub(crate) fn spent(self, body: &str) -> Lowered<Option<Amount>> {
+        let count = |c| Amount::Count(Box::new(c));
+        let of_kind = |name: &str| {
+            let color = Colors::from_name(name).filter(|c| c.count() <= 1)?;
+            Some(Spent::OfKind(if color == Colors::NONE { 5 } else { color.0.trailing_zeros() as u8 }))
+        };
+        if let Some(rest) = body.strip_prefix("Adamant") {
+            let missing = || "count Count$Adamant".to_owned();
+            let mut fields = rest.split('.');
+            let least = match fields.next().and_then(|n| n.strip_prefix('_')) {
+                None => 3,
+                Some(n) => n.parse().map_err(|_| missing())?,
+            };
+            let (Some(color), Some(yes), Some(no)) = (fields.next(), fields.next(), fields.next()) else {
+                return Err(missing());
+            };
+            let spent = count(Count::SpentOnThis(of_kind(color).ok_or_else(missing)?));
+            return Ok(Some(count(Count::AtLeast(spent, least, self.amount(yes)?, self.amount(no)?))));
+        }
+        let from = |rest: &str| self.filter(rest).map(Spent::From);
+        Ok(Some(count(match body {
+            "Converge" => Count::SpentToCast(Spent::Colors),
+            "ManaColorsPaid" => Count::SpentOnThis(Spent::Colors),
+            "CastTotalManaSpent" => Count::SpentToCast(Spent::All),
+            _ => match body.split_once([' ', '.']) {
+                Some(("CastTotalManaSpent", rest)) => Count::SpentToCast(from(rest)?),
+                Some(("TotalManaSpent", rest)) => Count::SpentOnThis(from(rest)?),
+                Some(("EachSpentToCast", color)) => {
+                    Count::SpentToCast(of_kind(color).ok_or("count Count$EachSpentToCast")?)
+                }
+                _ => return Ok(None),
+            },
+        })))
+    }
+
+    /// `Condition$` and `Activation$`.
+    pub(crate) fn named_condition(self, name: &str) -> Lowered<Condition> {
+        let at_least = |c, n| Condition { value: Amount::Count(Box::new(c)), cmp: Cmp::Ge, to: Amount::Fixed(n) };
+        let paid = |extra| at_least(Count::Extra(extra), 1);
+        Ok(match name {
+            "Kicked" => at_least(Count::TimesKicked, 1),
+            "Kicked 1" => paid(Extra::Kicker),
+            "Kicked 2" => paid(Extra::SecondKicker),
+            "Bargain" => paid(Extra::Bargain),
+            "Threshold" => at_least(Count::Cards(Zone::Graveyard, self.filter("Card.YouOwn")?), 7),
+            "Metalcraft" => at_least(Count::Cards(Zone::Battlefield, self.filter("Artifact.YouCtrl")?), 3),
+            "Delirium" => at_least(Count::TypesInGraveyard(Defined::You), 4),
+            "Hellbent" => Condition {
+                value: Amount::Count(Box::new(Count::CardsInHand(Defined::You))),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(0),
+            },
+            _ => return Err(format!("condition {name}")),
+        })
     }
 
     /// `UnlessCost$`, which can also be a plain amount (Java: `calculateUnlessCost`).
@@ -110,6 +187,7 @@ impl Lower<'_> {
             CostKind::Tap => Pay::Tap,
             CostKind::Untap => Pay::Untap,
             CostKind::PayLife => Pay::Life,
+            CostKind::PayEnergy => Pay::Energy,
             CostKind::DamageYou => Pay::Damage,
             CostKind::Mill => Pay::Mill,
             CostKind::Draw => Pay::Draw(self.filter(part.arg(1).unwrap_or("You"))?),
@@ -192,7 +270,8 @@ impl Lower<'_> {
 
     /// An `AB$` line once its effect has been read.
     pub(crate) fn activated_ability(self, a: &Ability, r: &Reader<'_>, effect: Arc<Effect>) -> Lowered<Activated> {
-        let cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
+        let mut cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
+        self.own_changes(r, &mut cost)?;
         let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
         let from = cost.parts.iter().find_map(|p| match &p.pay {
             Pay::Exile { from, what: What::Source, .. } => Some(from[0]),
@@ -222,11 +301,27 @@ impl Lower<'_> {
             is_mana,
             sorcery_speed: r.flag("SorcerySpeed")?,
             your_turn: r.flag("PlayerTurn")?,
+            opponents_turn: r.flag("OpponentTurn")?,
+            phases: match r.get("ActivationPhases") {
+                None => Vec::new(),
+                Some(p) => phases(p).ok_or_else(|| r.bad("ActivationPhases", p))?,
+            },
+            first_combat: r.flag("ActivationFirstCombat")?,
+            per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
+                (None, exhaust) => exhaust.then_some(1),
+                (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
+            },
+            activator: r.get("Activator").filter(|a| *a != "You").map(|a| self.filter(a)).transpose()?,
+            not_while_paying: r.flag("InstantSpeed")?,
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
-            conditions: self.conditions(r, "")?,
+            conditions: {
+                let mut all = self.conditions(r, "")?;
+                all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
+                all
+            },
             ..activated(cost, effect, text)
         })
     }
@@ -247,16 +342,7 @@ impl Lower<'_> {
         let mut spec =
             ManaSpec { persistent: r.flag("PersistentMana")?, combat: r.flag("CombatMana")?, ..ManaSpec::default() };
         if let Some(text) = r.get("RestrictValid") {
-            for one in text.split(',') {
-                match one {
-                    "CantPayGenericCosts" => spec.no_generic = true,
-                    _ => spec.only.extend(self.restriction(one)?),
-                }
-            }
-            if spec.no_generic {
-                // only Imperiosaur-like mana, which nothing here spends correctly yet
-                return Err("value Mana RestrictValid$ CantPayGenericCosts".to_owned());
-            }
+            spec.only = text.split(',').map(|one| self.restriction(one)).collect::<Lowered<_>>()?;
         }
         if let Some(text) = r.get("AddsCounters") {
             let mut fields = text.split('_');
@@ -310,24 +396,26 @@ impl Lower<'_> {
         }))
     }
 
-    /// One alternative of `RestrictValid$`. `None` if nothing can match it yet.
-    fn restriction(self, text: &str) -> Lowered<Option<SaFilter>> {
-        let any = |base| SaFilter { negated: false, base, props: Vec::new() };
+    /// One alternative of `RestrictValid$` (Java: `AbilityManaPart.meetsManaRestrictions`).
+    fn restriction(self, text: &str) -> Lowered<SaFilter> {
+        let with = |negated, base, props| SaFilter { negated, base, props };
+        let costs = |symbol| Ok(with(false, SaBase::Any, vec![(false, SaProp::CostHas(symbol))]));
         match text {
-            "nonSpell" => return Ok(Some(any(SaBase::NotSpell))),
-            // cumulative upkeep is refused as long as nothing has it
-            "CumulativeUpkeep" => return Err("value Mana RestrictValid$ CumulativeUpkeep".to_owned()),
-            "CantCastNonArtifactSpells" => return Err("value Mana RestrictValid$ CantCastNonArtifactSpells".to_owned()),
-            _ if text.starts_with("CostContains") || text.starts_with("CantCastSpellFrom") => {
-                return Err(format!("value Mana RestrictValid$ {text}"));
+            "nonSpell" => Ok(with(false, SaBase::NotSpell, Vec::new())),
+            "CumulativeUpkeep" => Ok(with(false, SaBase::Upkeep, Vec::new())),
+            "CostContainsX" => costs(ManaSymbol::X),
+            "CostContainsC" => ManaSymbol::parse("C").map_or_else(|| Err(text.to_owned()), costs),
+            "CantCastNonArtifactSpells" => {
+                let artifact = SaProp::Card(crate::rules::Prop::Core(forge_cards::CoreType::Artifact));
+                Ok(with(true, SaBase::Spell, vec![(true, artifact)]))
             }
-            _ => {}
+            "CantPayGenericCosts" => Err("value Mana RestrictValid$ CantPayGenericCosts".to_owned()),
+            _ if text.starts_with("Static") => Ok(with(false, SaBase::Special, Vec::new())),
+            _ => match text.strip_prefix("CantCastSpellFrom") {
+                Some(z) => Ok(with(true, SaBase::Spell, vec![(false, SaProp::CastFrom(zone(z)?))])),
+                None => self.sa_filter(text),
+            },
         }
-        // turning face up, foretelling and such are not possible here, so nothing is missing
-        if text.starts_with("Static") {
-            return Err("value Mana RestrictValid$ Static".to_owned());
-        }
-        self.sa_filter(text).map(Some)
     }
 
     /// Java: `SpellAbility.isValid`.
@@ -449,6 +537,32 @@ impl Lower<'_> {
     }
 }
 
+/// `Upkeep->BeginCombat`, `Main1,Main2->Cleanup` (Java: `PhaseType.parseRange`).
+fn phases(text: &str) -> Option<Vec<Phase>> {
+    use Phase as P;
+    const ORDER: [(&str, Phase); 12] = [
+        ("Untap", P::Untap),
+        ("Upkeep", P::Upkeep),
+        ("Draw", P::Draw),
+        ("Main1", P::Main1),
+        ("BeginCombat", P::BeginCombat),
+        ("Declare Attackers", P::DeclareAttackers),
+        ("Declare Blockers", P::DeclareBlockers),
+        ("Combat Damage", P::CombatDamage),
+        ("EndCombat", P::EndCombat),
+        ("Main2", P::Main2),
+        ("End of Turn", P::End),
+        ("Cleanup", P::Cleanup),
+    ];
+    let at = |name: &str| ORDER.iter().position(|(n, _)| *n == name.trim());
+    let mut out = Vec::new();
+    for range in text.split(',') {
+        let (from, to) = range.split_once("->").unwrap_or((range, range));
+        out.extend(ORDER[at(from)?..=at(to)?].iter().map(|(_, p)| *p));
+    }
+    Some(out)
+}
+
 fn any_counter(name: Option<&str>) -> Lowered<Option<crate::rules::CounterKind>> {
     match name {
         Some("Any" | "ANY") => Ok(None),
@@ -463,6 +577,7 @@ fn produced_kinds(text: &str) -> Lowered<Kinds> {
     Ok(match (text, combo) {
         ("Any", _) => Kinds::One(ANY_COLOR),
         (_, Some("Any")) => Kinds::Each(ANY_COLOR),
+        (_, Some("ColorIdentity")) => Kinds::Identity,
         (_, Some("AnyDifferent")) => Kinds::Different(ANY_COLOR),
         (_, Some(list)) => Kinds::Each(mana_kinds(list).ok_or_else(bad)?),
         _ => {

@@ -21,7 +21,7 @@ use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Super
 use crate::rules::{
     Activated, Affected, Alternative, Amount, Base, CardRules, Cmp, Condition, Cost, Count, CounterKind, Defined,
     DiscardMode, Duration, Effect, Enters, Event, Extra, Filter, Kinds, Kw, KwSet, MathOp, Modifiers, OfCards, Op,
-    PaysWith, Phase, Produced, Prop, Static, Tag, TargetSpec, Trigger, Unless, Zone,
+    PaysWith, Phase, Produced, Prop, Spent, Static, Tag, TargetSpec, Trigger, Unless, Zone,
 };
 use crate::state::Paid;
 
@@ -324,6 +324,8 @@ impl<'a> Lower<'a> {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
                         "TimesKicked" => count(Count::TimesKicked),
+                        "YourCountersEnergy" => count(Count::Energy(Defined::You)),
+                        body if self.spent(body)?.is_some() => self.spent(body)?.ok_or_else(missing),
                         "CardManaCost" => count(Count::SourceManaValue),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
@@ -609,11 +611,8 @@ impl<'a> Lower<'a> {
         };
         let op = self.op(a.api, r, target.is_some())?;
         let mut conditions = self.conditions(r, "Condition")?;
-        if r.get("Condition").is_some_and(|c| c != "Kicked") {
-            return Err(format!("condition {}", r.get("Condition").unwrap_or_default()));
-        } else if r.get("Condition").is_some() {
-            let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
-            conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+        if let Some(name) = r.get("Condition") {
+            conditions.push(self.named_condition(name)?);
         }
         let unless = match r.get("UnlessCost") {
             None => None,
@@ -689,6 +688,10 @@ impl<'a> Lower<'a> {
                 toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
                 kws: keywords(r.get("KW").unwrap_or_default())?,
             },
+            ApiType::PutCounter if r.get("CounterType") == Some("ENERGY") && !targets => {
+                let who = whose()?.ok_or("param PutCounter ENERGY without Defined")?;
+                Op::Energy { who, amount: amount("CounterNum", "1")? }
+            }
             ApiType::PutCounter => Op::PutCounters {
                 what: who("Self")?,
                 kind: counter_kind(r.need("CounterType")?)?,
@@ -884,6 +887,13 @@ impl<'a> Lower<'a> {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
         }
+        for (name, cmp) in [("ManaSpent", Cmp::Eq), ("ManaNotSpent", Cmp::Lt)] {
+            if let Some(colors) = r.get(&format!("{prefix}{name}")) {
+                let set = mana_kinds(colors).ok_or_else(|| r.bad(name, colors))?;
+                let value = Amount::Count(Box::new(Count::SpentToCast(Spent::Among(set))));
+                out.push(Condition { value, cmp, to: Amount::Fixed(set.count_ones() as i32) });
+            }
+        }
         Ok(out)
     }
 
@@ -898,8 +908,12 @@ impl<'a> Lower<'a> {
                 if rules.spell.is_some() {
                     return Err("ability second spell".to_owned());
                 }
+                if a.cost.is_none() {
+                    self.own_changes(&r, &mut rules.extra_cost)?;
+                }
                 if let Some(c) = &a.cost {
                     let mut cost = self.cost(c)?;
+                    self.own_changes(&r, &mut cost)?;
                     // the script repeats the mana cost
                     if c.mana.is_some() && c.mana != self.face.mana_cost {
                         return Err("cost differs from mana cost".to_owned());
@@ -1015,6 +1029,14 @@ impl<'a> Lower<'a> {
                 cmp: Cmp::Eq,
                 to: Amount::Fixed(1),
             }),
+            Some("NotPlayerTurn") => conditions.push(Condition {
+                value: Amount::Count(Box::new(Count::YourTurn)),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(0),
+            }),
+            Some(c @ ("Threshold" | "Metalcraft" | "Delirium" | "Hellbent")) => {
+                conditions.push(self.named_condition(c)?);
+            }
             Some(c) => return Err(format!("condition {c}")),
         }
         let out = match mode {
@@ -1225,7 +1247,13 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         is_mana: false,
         sorcery_speed: false,
         your_turn: false,
+        opponents_turn: false,
+        phases: Vec::new(),
+        first_combat: false,
         per_turn: None,
+        per_game: None,
+        activator: None,
+        not_while_paying: false,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,

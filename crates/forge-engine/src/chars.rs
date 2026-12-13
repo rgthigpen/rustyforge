@@ -6,10 +6,10 @@ use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, OfCards,
-    Prop, Static, Zone,
+    ANY_COLOR, Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp,
+    OfCards, Prop, Spent, Static, Zone,
 };
-use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Chars, Ctx, Game, Mana, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -27,6 +27,7 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             paid: Vec::new(),
+            spent: Arc::default(),
             choose: Vec::new(),
             tapped_for_mana: false,
         }
@@ -381,12 +382,36 @@ impl Game {
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
             Count::TimesKicked => ctx.extras.times_kicked(),
+            Count::SpentToCast(what) => self.count_mana(what, &source().spent, ctx),
+            Count::SpentOnThis(what) => self.count_mana(what, &ctx.spent, ctx),
+            Count::AtLeast(value, n, yes, no) => {
+                let enough = self.amount(value, ctx, steps) >= *n;
+                self.amount(if enough { yes } else { no }, ctx, steps)
+            }
+            Count::Energy(d) => players(d).iter().map(|p| self.player(*p).energy).sum(),
+            Count::TypesInGraveyard(d) => {
+                let cards: Vec<_> = players(d).iter().flat_map(|p| &self.player(*p).graveyard).collect();
+                let cards: Vec<_> = cards.into_iter().map(|id| self.snap(*id)).collect();
+                self.count_cards(&OfCards::Types, &cards.iter().map(|c| &**c).collect::<Vec<_>>(), ctx)
+            }
+            Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)
             }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
+        }
+    }
+
+    fn count_mana(&self, what: &Spent, mana: &[Mana], ctx: &Ctx) -> i32 {
+        let kinds = mana.iter().fold(0u8, |set, m| set | 1 << m.kind);
+        match what {
+            Spent::All => len(mana),
+            Spent::From(f) => len(&mana.iter().filter(|m| self.matches(f, &m.source, ctx)).collect::<Vec<_>>()),
+            Spent::Colors => (kinds & ANY_COLOR).count_ones() as i32,
+            Spent::OfKind(kind) => len(&mana.iter().filter(|m| m.kind == usize::from(*kind)).collect::<Vec<_>>()),
+            Spent::Among(set) => (kinds & set).count_ones() as i32,
         }
     }
 

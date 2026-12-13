@@ -917,6 +917,7 @@ fn makes(a: &Activated, kind: usize) -> bool {
             Kinds::One(set) | Kinds::Each(set) | Kinds::Different(set) => set & (1 << kind) != 0,
             Kinds::Fixed(list) => list.iter().any(|k| usize::from(*k) == kind),
             Kinds::Like(_) => true,
+            Kinds::Identity => false,
         },
         _ => false,
     })

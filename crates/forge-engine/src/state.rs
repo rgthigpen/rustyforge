@@ -68,10 +68,14 @@ pub struct Card {
     pub gains: Vec<(KwSet, bool)>,
     /// Because of the mana spent on it.
     pub cant_be_countered: bool,
+    /// The mana it was cast with.
+    pub spent: Arc<Vec<Mana>>,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
+    /// Uses since it came here of abilities that have a limit per game.
+    pub uses_ever: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
 }
@@ -104,6 +108,7 @@ pub struct Snap {
     pub x_paid: i32,
     pub extras: Extras,
     pub new_since_upkeep: bool,
+    pub spent: Arc<Vec<Mana>>,
     pub remembered: Vec<Target>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
@@ -124,22 +129,16 @@ pub struct Mana {
     /// 0 to 4 in WUBRG order, 5 for colorless.
     pub kind: usize,
     pub snow: bool,
-    /// What made it.
-    pub card: CardId,
-    /// What is special about it, for the card that made it as it was then.
-    pub spec: Option<(Arc<ManaSpec>, Arc<Snap>)>,
-}
-
-impl Mana {
-    pub fn plain(kind: usize, card: CardId) -> Self {
-        Self { kind, snow: false, card, spec: None }
-    }
+    /// What made it, as it was then.
+    pub source: Arc<Snap>,
+    /// What is special about it.
+    pub spec: Option<Arc<ManaSpec>>,
 }
 
 impl PartialEq for Mana {
     fn eq(&self, other: &Self) -> bool {
-        let spec = |m: &Self| m.spec.as_ref().map(|(s, _)| Arc::as_ptr(s));
-        (self.kind, self.snow, self.card, spec(self)) == (other.kind, other.snow, other.card, spec(other))
+        let spec = |m: &Self| (m.kind, m.snow, m.source.obj, m.spec.as_ref().map(Arc::as_ptr));
+        spec(self) == spec(other)
     }
 }
 
@@ -154,6 +153,7 @@ pub struct Player {
     pub exile: Vec<CardId>,
     pub pool: Vec<Mana>,
     pub lands_played: u32,
+    pub energy: i32,
     pub drew_from_empty: bool,
     pub lost: bool,
 }
@@ -196,6 +196,8 @@ pub struct Ctx {
     pub targets: Vec<Target>,
     /// What its cost was paid with.
     pub paid: Vec<(Paid, Arc<Snap>)>,
+    /// The mana that was spent on it.
+    pub spent: Arc<Vec<Mana>>,
     /// For a mana ability being used while paying: the kinds of mana to choose.
     pub choose: Vec<usize>,
     /// For a mana ability: whether its cost included tapping.
@@ -295,6 +297,8 @@ pub struct Game {
     pub creature_died: bool,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
+    /// Combat phases this turn, the current one included.
+    pub combats: u32,
     pub rng: JavaRandom,
     pub timestamp: u64,
     pub winner: Option<Winner>,
@@ -319,6 +323,7 @@ impl Game {
             departed: Vec::new(),
             creature_died: false,
             resolved: 0,
+            combats: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
             winner: None,
@@ -359,8 +364,10 @@ impl Game {
             enters_with: Vec::new(),
             gains: Vec::new(),
             cant_be_countered: false,
+            spent: Arc::default(),
             remembered: Vec::new(),
             uses: Vec::new(),
+            uses_ever: Vec::new(),
             last: None,
         });
         id
@@ -463,6 +470,7 @@ impl Game {
             x_paid: c.x_paid,
             extras: c.extras,
             new_since_upkeep: c.new_since_upkeep,
+            spent: Arc::clone(&c.spent),
             remembered: c.remembered.clone(),
             uses: c.uses.clone(),
         })

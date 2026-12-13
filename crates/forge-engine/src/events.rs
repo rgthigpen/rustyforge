@@ -119,11 +119,13 @@ impl Game {
         card.attached_to = None;
         card.counters.clear();
         card.uses.clear();
+        card.uses_ever.clear();
         card.remembered.clear();
         card.cant_be_countered = false;
         let gifts = (std::mem::take(&mut card.enters_with), std::mem::take(&mut card.gains));
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.extras) = (0, Extras::default());
+            card.spent = Arc::default();
         }
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if to == Zone::Battlefield {

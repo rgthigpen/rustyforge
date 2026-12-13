@@ -92,6 +92,7 @@ impl Game {
         self.players.iter_mut().for_each(|p| p.lands_played = 0);
         self.creature_died = false;
         self.resolved = 0;
+        self.combats = 0;
         for card in &mut self.cards {
             card.uses.clear();
         }
@@ -136,6 +137,7 @@ impl Game {
     }
 
     fn fight(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        self.combats += 1;
         self.step(io, Phase::BeginCombat)?;
         if self.winner.is_some() {
             return Ok(());

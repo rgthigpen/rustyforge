@@ -7,7 +7,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::rules::{
-    Activated, Change, Cost, Op, PriceChange, Prop, SaBase, SaFilter, SaProp, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, More, Op, PriceChange, Prop, SaBase, SaFilter, SaProp, Static, Tag, Times,
+    Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 
@@ -18,6 +19,8 @@ pub(crate) enum Of<'a> {
     Ability(&'a Activated),
     /// Part of something that is resolving. Nothing changes such costs.
     Effect,
+    /// Cumulative upkeep.
+    Upkeep,
 }
 
 /// A cost together with who pays it, and for what.
@@ -141,8 +144,18 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return out;
+        }
+        for more in &cost.more {
+            let extra = match more {
+                More::Generic(n) => {
+                    let generic = self.amount(n, bill.ctx, bill.steps.unwrap_or_default()).max(0);
+                    Cost { mana: ManaCost { generic, symbols: Vec::new() }, ..Cost::default() }
+                }
+                More::Cost(c) => (**c).clone(),
+            };
+            out.to_mut().add(&extra, true);
         }
         for (id, s) in self.price_changes(bill) {
             let Static::Price(p) = &*s else { continue };
@@ -171,11 +184,22 @@ impl Game {
         // Forge's AI pays at least one for such an X
         let x = if cost.x_min > 0 { x.max(1) } else { x };
         let mut owed = Owed::new(&cost.mana, x);
-        if matches!(bill.of, Of::Effect) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return owed;
         }
         let changes = self.price_changes(bill);
         let mut generic = 0;
+        for (n, mana) in &cost.less {
+            // before there are targets, hope for the best
+            let n = match bill.steps {
+                None if about_targets(n) => 20,
+                steps => self.amount(n, bill.ctx, steps.unwrap_or_default()).max(0),
+            };
+            match mana {
+                Some(mana) => (0..n).for_each(|_| owed.less(mana)),
+                None => generic += n,
+            }
+        }
         for (id, s) in &changes {
             let Static::Price(p) = &**s else { continue };
             let Change::Less { by, mana, only_colored, least } = &p.change else { continue };
@@ -289,7 +313,13 @@ impl Game {
             SaBase::Any => true,
             SaBase::Spell => bill.is_spell(),
             SaBase::Activated => matches!(bill.of, Of::Ability(_)),
-            SaBase::NotSpell => !bill.is_spell(),
+            // Forge looks at the spell even if it is resolving
+            SaBase::NotSpell => {
+                let resolving = matches!(bill.of, Of::Effect) && bill.ctx.source.zone == Zone::Stack;
+                !bill.is_spell() && !resolving
+            }
+            SaBase::Upkeep => matches!(bill.of, Of::Upkeep),
+            SaBase::Special => false,
         };
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
@@ -303,6 +333,14 @@ impl Game {
                 let card = self.snap(bill.source());
                 cmp.test(crate::chars::mana_value(&card), self.amount(to, ctx, &[]))
             }
+            SaProp::CostHas(symbol) => {
+                let mana = match bill.of {
+                    Of::Ability(a) => Some(&a.cost.mana),
+                    _ => self.card(bill.source()).rules.mana_cost.as_ref(),
+                };
+                mana.is_some_and(|m| m.symbols.contains(symbol))
+            }
+            SaProp::CastFrom(zone) => self.cast_from(bill.source()) == *zone,
             SaProp::Card(p) => self.prop_holds(p, &self.sized_snap(bill.source()), ctx),
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
@@ -341,6 +379,15 @@ pub(crate) struct Helpers {
     pub exile: Vec<CardId>,
     pub convoke: Vec<CardId>,
     pub improvise: Vec<CardId>,
+}
+
+/// Whether an amount depends on what is targeted.
+fn about_targets(a: &Amount) -> bool {
+    match a {
+        Amount::Fixed(_) => false,
+        Amount::Count(c) => matches!(**c, Count::TargetPower | Count::TargetToughness | Count::TargetManaValue),
+        Amount::Math(a, _) => about_targets(a),
+    }
 }
 
 /// Props that say something about the source of the filter are fine for spells too.

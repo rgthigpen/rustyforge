@@ -74,6 +74,7 @@ impl Game {
             Pay::Tap => on_battlefield && !card.tapped && !self.sick(id),
             Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
             Pay::Life => n <= 0 || payer.life >= n,
+            Pay::Energy => payer.energy >= n,
             Pay::Damage | Pay::Discard(What::Hand) | Pay::Reveal(_, What::Hand) => true,
             Pay::Mill => count <= payer.library.len(),
             Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
@@ -400,7 +401,7 @@ impl Game {
         let mut mana = Vec::new();
         if let Some(spent) = &given.spent {
             for (kind, card) in spent {
-                let at = pool.iter().position(|m| m.kind == *kind && m.card == *card)?;
+                let at = pool.iter().position(|m| m.kind == *kind && m.source.obj.id == *card)?;
                 mana.push(pool.remove(at));
             }
         } else {
@@ -438,6 +439,7 @@ impl Game {
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;
+        ctx.spent = Arc::new(receipt.mana);
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::Activated(u.ability));
@@ -462,6 +464,7 @@ impl Game {
             Pay::Tap => self.tap(id),
             Pay::Untap => self.card_mut(id).tapped = false,
             Pay::Life => self.lose_life(p, n),
+            Pay::Energy => self.player_mut(p).energy -= n,
             Pay::Damage => {
                 let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
                 self.deal_damage(&[(source, Target::Player(p), n)], false);
@@ -707,9 +710,9 @@ impl Game {
         let phase = self.phase;
         for p in &mut self.players {
             p.pool.retain(|m| {
-                m.spec.as_ref().is_some_and(|(s, _)| {
-                    phase != Phase::Cleanup && (s.persistent || s.combat && phase != Phase::EndCombat)
-                })
+                m.spec
+                    .as_ref()
+                    .is_some_and(|s| phase != Phase::Cleanup && (s.persistent || s.combat && phase != Phase::EndCombat))
             });
         }
     }

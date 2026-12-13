@@ -9,8 +9,10 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Activated, COLORLESS_MANA, Effect, Event, Kinds, Like, Op, Part, Pay, Produced, What, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Step};
+use crate::rules::{
+    Activated, COLORLESS_MANA, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Phase, Produced, What, Zone,
+};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
 
 /// Kinds of mana, and a seventh that only pays for generic costs: tapped or exiled helpers.
@@ -133,9 +135,17 @@ impl Mana {
 }
 
 impl Game {
+    fn combat_phase(&self) -> bool {
+        use Phase as P;
+        matches!(self.phase, P::BeginCombat | P::DeclareAttackers | P::DeclareBlockers | P::CombatDamage | P::EndCombat)
+    }
+
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
-        let Some((spec, source)) = &mana.spec else { return true };
+        mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
+    }
+
+    fn spec_allows(&self, spec: &ManaSpec, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
         spec.only.is_empty() || {
             let ctx = self.ctx_of(Arc::clone(source));
             spec.only.iter().any(|f| self.sa_matches(f, bill, &ctx))
@@ -275,6 +285,7 @@ impl Game {
             // paying with itself, or with what the cost needs for something else
             let own = matches!(bill.of, Of::Ability(b) if bill.source() == id && std::ptr::eq(b, &raw const **a));
             if own
+                || a.not_while_paying
                 || uses_up && avoided.is_some()
                 || taps && avoided == Some(true)
                 || !self.usable_now(bill.payer, id, i, a)
@@ -324,13 +335,23 @@ impl Game {
     /// Everything but the cost (Java: `SpellAbilityRestriction`).
     pub(crate) fn usable_now(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
         let used = self.uses(id, AbilityRef::Activated(index));
+        let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == AbilityRef::Activated(index));
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
+            || a.opponents_turn && self.active == p
+            || !a.phases.is_empty() && !a.phases.contains(&self.phase)
+            || a.first_combat && self.combats > u32::from(self.combat_phase())
             || a.per_turn.is_some_and(|n| used >= n)
+            || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)
         {
             return false;
         }
-        a.conditions.is_empty() || self.all_hold(&a.conditions, &self.ctx(id))
+        if let Some(f) = &a.activator
+            && !self.player_matches(f, p, &self.ctx(id))
+        {
+            return false;
+        }
+        a.conditions.is_empty() || self.all_hold(&a.conditions, &Ctx { you: p, ..self.ctx(id) })
     }
 
     fn ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
@@ -351,8 +372,7 @@ impl Game {
             let mut usable = true;
             for m in made {
                 if let Some(spec) = &m.spec {
-                    let mana = Mana { spec: Some((Arc::clone(spec), self.snap(id))), ..Mana::plain(0, id) };
-                    usable &= self.may_spend(&mana, bill);
+                    usable &= self.spec_allows(spec, &ctx.source, bill);
                     flags |= LAST_ONLY;
                 }
                 different |= matches!(m.kinds, Kinds::Different(_));
@@ -397,6 +417,7 @@ impl Game {
         match &m.kinds {
             Kinds::One(set) => one(*set),
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
+            Kinds::Identity => Vec::new(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
         }
@@ -420,6 +441,7 @@ impl Game {
                             let Op::Mana(m) = &e.op else { continue };
                             set |= match &m.kinds {
                                 Kinds::One(k) | Kinds::Each(k) | Kinds::Different(k) => *k,
+                                Kinds::Identity => 0,
                                 Kinds::Fixed(list) => list.iter().fold(0, |s, k| s | 1 << k),
                                 // two such lands would ask each other forever
                                 Kinds::Like(Like::MadeBy { .. }) => 0,
@@ -482,6 +504,7 @@ impl Game {
         let id = ctx.source.obj.id;
         let mut kinds = Vec::new();
         match &made.kinds {
+            Kinds::Identity => return Ok(0),
             Kinds::Fixed(list) => {
                 kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
                 ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
@@ -509,8 +532,8 @@ impl Game {
         }
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let snow = source.types().supertypes.contains(&Supertype::Snow);
-        let spec = made.spec.as_ref().map(|s| (Arc::clone(s), Arc::clone(&source)));
-        let mana = kinds.iter().map(|kind| Mana { kind: *kind, snow, card: id, spec: spec.clone() });
+        let one = |kind: &usize| Mana { kind: *kind, snow, source: Arc::clone(&source), spec: made.spec.clone() };
+        let mana = kinds.iter().map(one);
         self.player_mut(p).pool.extend(mana);
         Ok(kinds.iter().fold(0, |set, k| set | 1 << k))
     }

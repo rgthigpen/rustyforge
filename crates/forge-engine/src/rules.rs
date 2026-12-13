@@ -252,12 +252,34 @@ pub enum Count {
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
+    /// How often this was paid for.
+    Extra(Extra),
+    /// About the mana that was spent to cast the source.
+    SpentToCast(Spent),
+    /// About the mana that was spent on this spell or ability.
+    SpentOnThis(Spent),
+    /// One of two amounts, depending on whether the first is at least that much.
+    AtLeast(Amount, i32, Amount, Amount),
+    Energy(Defined),
+    /// Different card types in the graveyard.
+    TypesInGraveyard(Defined),
     /// Something about the cards the cost was paid with.
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Spent {
+    All,
+    /// Mana made by matching cards.
+    From(Filter),
+    Colors,
+    OfKind(u8),
+    /// How many of these colors there were.
+    Among(u8),
 }
 
 /// What to count about the cards a cost was paid with.
@@ -440,6 +462,8 @@ pub enum Kinds {
     Different(u8),
     /// Exactly this, as often as the amount says.
     Fixed(Vec<u8>),
+    /// Each a color of a commander's identity. There are no commanders yet, and then it is none.
+    Identity,
     /// All of it one kind that other cards have or could make.
     Like(Like),
 }
@@ -466,8 +490,6 @@ pub enum Valid {
 pub struct ManaSpec {
     /// It can only be spent on one of these, if there are any.
     pub only: Vec<SaFilter>,
-    /// It cannot pay for generic costs.
-    pub no_generic: bool,
     /// It stays in the pool until the end of the turn.
     pub persistent: bool,
     /// It stays in the pool until the end of combat.
@@ -494,6 +516,10 @@ pub enum SaBase {
     Spell,
     Activated,
     NotSpell,
+    /// Turning something face up, foretelling and the like, none of which is possible yet.
+    Special,
+    /// Cumulative upkeep.
+    Upkeep,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -505,6 +531,9 @@ pub enum SaProp {
     YouControl,
     OpponentControls,
     ManaValue(Cmp, Amount),
+    /// Its mana cost has an X, or colorless mana.
+    CostHas(ManaSymbol),
+    CastFrom(Zone),
     /// Something about its card.
     Card(Prop),
 }
@@ -651,6 +680,10 @@ pub enum Op {
     /// Attach the source to the target.
     AttachSource,
     Mana(Produced),
+    Energy {
+        who: Defined,
+        amount: Amount,
+    },
     ForgetRemembered,
     /// An effect from one of the files in `effects/`.
     Act(Arc<dyn Act>),
@@ -672,8 +705,19 @@ pub struct Cost {
     pub x: Option<Amount>,
     /// The smallest X that may be chosen.
     pub x_min: i32,
+    /// What the spell or ability itself takes off: generic mana, or this mana that many times.
+    pub less: Vec<(Amount, Option<ManaCost>)>,
+    /// What the spell or ability itself adds.
+    pub more: Vec<More>,
     /// Everything that is not mana, in the order it is paid.
     pub parts: Vec<Part>,
+}
+
+/// Java: the parameter `RaiseCost$`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum More {
+    Generic(Amount),
+    Cost(Box<Cost>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -707,6 +751,7 @@ pub enum Pay {
     Tap,
     Untap,
     Life,
+    Energy,
     Damage,
     Mill,
     Draw(Filter),
@@ -757,7 +802,7 @@ impl Pay {
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
             Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) => 5,
             Self::PutCounters(..) => 6,
-            Self::Life => 7,
+            Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
@@ -816,6 +861,8 @@ impl Cost {
         self.mana.generic += other.mana.generic;
         self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
         self.x_min = self.x_min.max(other.x_min);
+        self.less.extend(other.less.iter().cloned());
+        self.more.extend(other.more.iter().cloned());
         if self.x.is_none() {
             self.x.clone_from(&other.x);
         }
@@ -861,7 +908,17 @@ pub struct Activated {
     pub is_mana: bool,
     pub sorcery_speed: bool,
     pub your_turn: bool,
+    pub opponents_turn: bool,
+    /// Only in these steps, if there are any.
+    pub phases: Vec<Phase>,
+    /// Not after the first combat of the turn.
+    pub first_combat: bool,
     pub per_turn: Option<u32>,
+    pub per_game: Option<u32>,
+    /// Who may activate it, if not just its controller.
+    pub activator: Option<Filter>,
+    /// A mana ability that cannot be used while paying for something.
+    pub not_while_paying: bool,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,

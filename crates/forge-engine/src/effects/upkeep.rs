@@ -37,7 +37,8 @@ impl Act for Keep {
             cost = times(&cost, g.known(o).map_or(0, |s| s.counters(&age)));
         }
         let you = ctx.you;
-        let bill = Bill { ctx, payer: you, of: Of::Effect, steps: Some(steps) };
+        let bill =
+            Bill { ctx, payer: you, of: if self.cumulative { Of::Upkeep } else { Of::Effect }, steps: Some(steps) };
         let text = || Question::PayUnless(format!("keep {}", ctx.source.rules.name));
         let paid = g.can_pay(&cost, &bill)
             && g.ask_yes(io, you, text(), Some(o.id))?

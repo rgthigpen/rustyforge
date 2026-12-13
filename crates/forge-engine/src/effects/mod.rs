@@ -400,6 +400,12 @@ impl Game {
                     (card.attached_to, card.timestamp) = (Some(host), time);
                 }
             }
+            Op::Energy { who, amount: n } => {
+                let n = amount(self, n);
+                for p in self.defined_players(who, ctx, steps) {
+                    self.player_mut(p).energy += n;
+                }
+            }
             Op::Mana(made) => {
                 let mut kinds = 0;
                 for p in self.defined_players(&made.who, ctx, steps) {
