@@ -197,6 +197,9 @@ impl Follower {
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
             // Forge keeps the keywords of a player on a card there
             let own = |r: &&Record| r.kind() == "effect" && r.get(2) != "Keyword Effects";
+            // what it made for an Adventure stays when the player and the card are gone
+            let left = |r: &Record| player(r.get(3)).is_some_and(|p| g.player(p).lost);
+            let own = |r: &&Record| own(r) && !(r.get(2).ends_with("'s Adventure") && left(r));
             let java = self.records[start..end].iter().filter(own);
             // one recorder wrote each of them twice
             let java: BTreeMap<_, _> = java.rev().map(|r| (r.id(1), r)).collect();
@@ -807,7 +810,13 @@ impl Follower {
                 }
                 number(share)
             }
-            Question::May(_) => {
+            Question::May(text) => {
+                // what happens at once Forge's AI can turn down before it is asked (`playTrigger`)
+                let at_once = |t: &forge_engine::rules::Trigger| t.immediate && t.text == *text;
+                if d.source.is_some_and(|id| g.card(id).rules.triggers.iter().any(|t| at_once(t))) {
+                    let asked = source.map_or_else(String::new, |id| format!("trigger {id}"));
+                    return yes_no(self.next("confirm", |r| r.get(2) == asked).is_some_and(|r| r.get(3) == "yes"));
+                }
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 yes_no(r.get(3) == "yes")
             }
@@ -2001,7 +2010,9 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
         Face::FaceDown => Face::Original,
         face => java_face(face),
     };
-    r.get(7) == format!("{face:?}") && r.get(8) == alt && (host != "-") == way.permit.is_some() && permitted
+    // one of several costs to choose from makes it another spell for Java
+    let chosen = r.get(8) == "OtherCost" && way.alt.is_none() && !g.as_face(card, way.face).rules.one_of.is_empty();
+    r.get(7) == format!("{face:?}") && (r.get(8) == alt || chosen) && (host != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.

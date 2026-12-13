@@ -100,8 +100,8 @@ impl Game {
             // those for mana did not wait
             let mana = matches!(w.event, Happened::TappedForMana { .. });
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
-            for t in immediate {
-                if self.use_trigger(&t) {
+            for mut t in immediate {
+                if self.use_trigger(&t) && self.goes_ahead(io, &t.trigger, &mut t.ctx, &[])? {
                     self.run_now(io, &t.trigger.effect, t.ctx)?;
                     changed = true;
                 }
@@ -138,7 +138,9 @@ impl Game {
             if fires && self.all_hold(&d.trigger.conditions, &ctx) {
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
-                    self.run_now(io, &d.trigger.effect, ctx)?;
+                    if self.goes_ahead(io, &d.trigger, &mut ctx, &[])? {
+                        self.run_now(io, &d.trigger.effect, ctx)?;
+                    }
                 } else {
                     self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
                 }

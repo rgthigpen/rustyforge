@@ -84,10 +84,12 @@ impl Game {
             if let Some(winner) = self.winner {
                 return Ok(Outcome::Finished(winner));
             }
+            let previous = self.active;
             self.active = self.next_active(io)?;
             self.next_turn_triggers();
             let next = self.active;
             self.end(|u| *u == Until::Turn(next));
+            self.pass_losers(previous);
         }
         Ok(Outcome::TurnLimit)
     }

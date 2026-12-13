@@ -201,8 +201,8 @@ impl Game {
     /// Takes an effect out of the game. What it remembers stays known to its abilities.
     pub(crate) fn end_effect(&mut self, id: CardId) {
         if self.card(id).zone == Zone::Command && self.card(id).effect_of.is_some() {
-            let you = self.card(id).owner;
-            self.player_mut(you).command.retain(|c| *c != id);
+            // it can be with another player since its owner left
+            self.players.iter_mut().for_each(|p| p.command.retain(|c| *c != id));
             let card = self.card_mut(id);
             card.zone = Zone::Nowhere;
             card.until.clear();

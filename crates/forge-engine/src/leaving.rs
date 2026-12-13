@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use crate::effects::Io;
 use crate::events::Happened;
+use crate::lasting::Until;
 use crate::layers::What;
 use crate::rules::{Face, Zone};
-use crate::state::{Card, CardId, Cause, Game, PlayerId, Snap};
+use crate::state::{Card, CardId, Cause, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 impl Card {
@@ -48,6 +49,27 @@ impl Game {
         }
         self.refresh();
         Ok(())
+    }
+
+    /// CR 800.4m: what lasts until some time in the next turn of a player who has left lasts until that turn
+    /// would have begun.
+    ///
+    /// Java: `PhaseHandler.handleMultiplayerEffects`.
+    pub(crate) fn pass_losers(&mut self, previous: PlayerId) {
+        let n = self.players.len();
+        let mut at = usize::from(previous.0);
+        while at != usize::from(self.active.0) {
+            at = (at + 1) % n;
+            let p = PlayerId(at as u8);
+            if self.player(p).lost {
+                self.do_phasing(p);
+                self.end(|u| match u {
+                    Until::UntapOver(q) | Until::Upkeep(q) | Until::EndStepOf(q) | Until::Turn(q) => *q == p,
+                    Until::EndOfTurnOf { player, armed } => *player == p && *armed,
+                    _ => false,
+                });
+            }
+        }
     }
 
     /// The order in which Java goes through them. Java: `Game.getCardsInGame`.
@@ -105,7 +127,23 @@ impl Game {
         let cause =
             Cause { card: Some(Arc::clone(&old)), moved: Some(new), player: Some(old.controller), ..Cause::default() };
         let obj = old.obj;
-        let happened = Happened::Moved { from: Zone::Battlefield, to: Zone::Nowhere, card: old };
+        // what it got as it entered ends with it, if nothing else got the same. Java:
+        // `GameAction.cleanStaticEffect`
+        for effect in self.cards_in(Zone::Command) {
+            let card = self.card(effect);
+            let only = card.remembered.iter().all(|t| matches!(t, Target::Card(o) if o.id == id));
+            if only && !card.remembered.is_empty() && card.rules.name == "Static Effect" {
+                self.end_effect(effect);
+            }
+        }
+        // nothing remembers it any more when that is noticed
+        for card in &mut self.cards {
+            let other = |t: &Target| !matches!(t, Target::Card(o) if o.id == id);
+            card.remembered.retain(other);
+            card.imprinted.retain(other);
+        }
+        let now = Arc::clone(&old);
+        let happened = Happened::Moved { from: Zone::Battlefield, to: Zone::Nowhere, card: old, now };
         self.happen_later(happened, cause, Arc::clone(field));
         self.watch_leaving(obj, new, Zone::Nowhere);
     }

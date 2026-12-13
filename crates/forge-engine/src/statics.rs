@@ -635,7 +635,7 @@ impl Game {
             self.fits(&about.card, source, ctx)
                 && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
                 && match event {
-                    Happened::Moved { from, to, card } => {
+                    Happened::Moved { from, to, card, .. } => {
                         cause(card)
                             && about.from.as_ref().is_none_or(|z| z.contains(from))
                             && about.to.as_ref().is_none_or(|z| z.contains(to))

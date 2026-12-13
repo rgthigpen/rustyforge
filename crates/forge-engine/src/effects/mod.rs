@@ -10,7 +10,7 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -155,6 +155,32 @@ impl Game {
         self.unfreeze(io)
     }
 
+    /// Whether a triggered ability does anything: somebody may have to want it, and it may have to be paid for.
+    pub(crate) fn goes_ahead(
+        &mut self,
+        io: Io<'_, '_>,
+        t: &Trigger,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<bool, Stop> {
+        if t.optional {
+            let decider = self.defined_players(&t.decider, ctx, steps).first().copied();
+            let question = Question::May(t.text.clone());
+            if !self.ask_yes(io, decider.unwrap_or(ctx.you), question, Some(ctx.source.obj.id))? {
+                return Ok(false);
+            }
+        }
+        let Some(cost) = &t.cost else { return Ok(true) };
+        if cost.asks_x() {
+            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
+        }
+        let bill = Bill { ctx, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
+        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+        ctx.paid = receipt.cards;
+        ctx.spent = Arc::new(receipt.mana);
+        Ok(true)
+    }
+
     /// True if nothing happened because no target is legal any more.
     fn resolve_item(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<bool, Stop> {
         // CR 608.2b: without a single legal target left, nothing happens
@@ -188,21 +214,9 @@ impl Game {
             if !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(false);
             }
-            if t.optional {
-                let decider = self.defined_players(&t.decider, &item.ctx, &item.steps).first().copied();
-                let question = Question::May(t.text.clone());
-                if !self.ask_yes(io, decider.unwrap_or(item.ctx.you), question, Some(item.ctx.source.obj.id))? {
-                    return Ok(false);
-                }
-            }
-            if let Some(cost) = &t.cost {
-                if cost.asks_x() {
-                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
-                }
-                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                if self.pay(io, cost, &bill, None)?.is_none() {
-                    return Ok(false);
-                }
+            let t = Arc::clone(t);
+            if !self.goes_ahead(io, &t, &mut item.ctx, &item.steps)? {
+                return Ok(false);
             }
         }
 

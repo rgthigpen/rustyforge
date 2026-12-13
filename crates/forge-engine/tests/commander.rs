@@ -243,3 +243,30 @@ fn what_enters_is_judged_by_what_it_will_be() {
     // one is no creature as long as there is little devotion
     assert_eq!((tapped("Thassa, God of the Sea"), tapped("Coral Merfolk")), (false, true), "{}", p.log());
 }
+
+#[test]
+fn what_dies_is_judged_by_what_it_is_there() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Profane Memento"]);
+    p.hand(ME, &["Murder"]);
+    p.field(YOU, &["Island"]);
+    let land = p.field(YOU, &["Mutavault"])[0];
+    p.moves(YOU, &["main1", "use Mutavault"]);
+    p.moves(ME, &["cast Murder", "Mutavault"]);
+    p.run(2);
+    assert_eq!(p.zone(land), Zone::Graveyard, "{}", p.log());
+    // it was a creature, but no creature card
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+#[test]
+fn a_creature_given_up_for_a_trigger_is_remembered() {
+    let mut p = Position::new();
+    p.field(ME, &["Industrial Advancement", "Grizzly Bears"]);
+    let wurm = p.game.player(ME).library.len();
+    p.put(ME, Zone::Library, &["Craw Wurm"]);
+    p.game.player_mut(ME).library.rotate_left(wurm);
+    p.moves(ME, &["attack Grizzly Bears", "yes", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
+}
