@@ -89,7 +89,9 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| (p.lands_played, p.drawn, p.discarded) = (0, 0, 0));
+        self.players
+            .iter_mut()
+            .for_each(|p| (p.lands_played, p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0, 0));
         self.creature_died = false;
         self.moves.clear();
         self.resolved = 0;

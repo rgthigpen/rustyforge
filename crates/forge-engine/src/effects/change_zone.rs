@@ -248,28 +248,26 @@ impl Landing {
             g.stack.retain(|s| !spell || s.spell != Some(*id));
             g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
         }
-        let mut moved = Vec::new();
-        if to == Zone::Battlefield && self.attach_to.is_some() {
-            let field = g.battlefield.clone();
-            for (id, (old, zone)) in ids.iter().zip(before) {
-                let attachment =
-                    g.card(*id).rules.types.has_subtype("Aura") || g.card(*id).rules.types.has_subtype("Equipment");
-                let mut how = how.clone();
-                if attachment {
-                    let hosts = self.hosts(g, ctx, steps, &field, *id, control);
-                    if hosts.is_empty() && g.card(*id).rules.enchant.is_some() {
-                        continue;
-                    }
-                    let choices = hosts.into_iter().map(Choice::Card).collect();
-                    how.attach_to =
-                        g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?.first().copied();
+        let (mut how, mut entering) = (how, Vec::new());
+        for id in ids {
+            let types = &g.card(*id).rules.types;
+            if self.attach_to.is_some()
+                && to == Zone::Battlefield
+                && (types.has_subtype("Aura") || types.has_subtype("Equipment"))
+            {
+                let hosts = self.hosts(g, ctx, steps, *id, control);
+                if hosts.is_empty() && g.card(*id).rules.enchant.is_some() {
+                    continue;
                 }
-                moved.extend(g.arrive(io, &[*id], to, how)?.into_iter().map(|new| (old, zone, new)));
+                let choices = hosts.into_iter().map(Choice::Card).collect();
+                let host = g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
+                how.hosts.extend(host.first().map(|h| (*id, *h)));
             }
-        } else {
-            let after = g.arrive(io, ids, to, how)?;
-            moved.extend(before.into_iter().zip(after).map(|((old, zone), new)| (old, zone, new)));
+            entering.push(*id);
         }
+        let after = g.arrive(io, &entering, to, how)?;
+        let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
+        let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
         if self.attacking && to == Zone::Battlefield {
             for (_, _, o) in &moved {
                 g.joins_attack(*o);
@@ -278,19 +276,11 @@ impl Landing {
         Ok(moved)
     }
 
-    fn hosts(
-        &self,
-        g: &Game,
-        ctx: &Ctx,
-        steps: &[Step],
-        field: &[CardId],
-        id: CardId,
-        control: Option<PlayerId>,
-    ) -> Vec<CardId> {
+    fn hosts(&self, g: &Game, ctx: &Ctx, steps: &[Step], id: CardId, control: Option<PlayerId>) -> Vec<CardId> {
         let mut hosts: Vec<_> = match &self.attach_to {
             None => Vec::new(),
             Some(Host::Defined(d)) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
-            Some(Host::Matching(f)) => field.iter().copied().filter(|h| g.matches(f, &g.snap(*h), ctx)).collect(),
+            Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
         };
         let you = control.unwrap_or(g.card(id).owner);
         hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach(id, *h, you));
@@ -316,6 +306,7 @@ impl Landing {
 #[derive(Debug)]
 struct Known {
     what: Defined,
+    parent: bool,
     from: Vec<Zone>,
     landing: Landing,
     optional: bool,
@@ -453,12 +444,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+    // the spell this is a part of, which Forge takes off the stack as a spell, not as a card
+    let parent = !targets && r.get("Defined") == Some("Parent");
     let what = match (targets, r.get("ThisDefinedAndTgts"), r.get("Defined")) {
+        _ if parent => Defined::Source,
         (true, Some(d), None) => Defined::All(vec![l.defined(d)?, Defined::Targets]),
-        (true, None, None) => Defined::Targets,
+        // whatever else is referred to, Forge moves the targets
+        (true, None, _) => Defined::Targets,
         (false, None, d) => l.defined_list(d.unwrap_or("Self"))?,
-        // Forge then moves the targets
-        (true, None, Some(_)) => return Err("param ChangeZone Defined with targets".to_owned()),
         _ => return Err("param ChangeZone ThisDefinedAndTgts".to_owned()),
     };
     let shuffle = match r.get("Shuffle") {
@@ -466,7 +459,12 @@ fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         Some("True") => true,
         Some(s) => return Err(r.bad("Shuffle", s)),
     };
+    // Forge only looks at these when it searches
+    for key in ["ChangeNum", "ChangeType", "Mandatory", "NoShuffle"] {
+        r.get(key);
+    }
     Ok(Op::Act(Arc::new(Known {
+        parent,
         what,
         from: zones(r.need("Origin")?)?,
         landing: Landing::read(l, r)?,
@@ -628,6 +626,12 @@ impl Act for Known {
         if place.0 == Zone::Library && self.shuffle {
             if let Some(d) = &self.shuffled {
                 owners = g.defined_players(d, ctx, steps);
+            } else if self.parent {
+                // Forge shuffles for the spell it took off the stack, and again for no card at all
+                for p in owners.drain(..) {
+                    g.shuffle(io, p);
+                }
+                owners.push(ctx.you);
             } else if owners.is_empty() && !self.targeted {
                 owners.push(ctx.you);
             }
@@ -676,16 +680,24 @@ impl Act for Search {
                 found.extend(self.find(g, io, ctx, steps, p, decider)?);
             }
         }
-        // everything moves at once, as far as anything that notices can tell
-        for f in found {
-            let moved = self.landing.land(g, io, ctx, steps, f.place, &f.ids)?;
+        // everything that goes to the same place goes there at once
+        let same = found.windows(2).all(|f| f[0].place == f[1].place);
+        let mut batches: Vec<((Zone, i32), Vec<CardId>)> = Vec::new();
+        for f in &found {
+            match batches.last_mut().filter(|_| same) {
+                Some((_, ids)) => ids.extend(&f.ids),
+                None => batches.push((f.place, f.ids.clone())),
+            }
+        }
+        for (place, ids) in batches {
+            let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
             for (old, _, new) in &moved {
                 self.landing.memory.note(g, ctx, *old, *new);
             }
             self.landing.expect_return(g, ctx, &moved);
-            if f.shuffle {
-                g.shuffle(io, f.whose);
-            }
+        }
+        for f in found.into_iter().filter(|f| f.shuffle) {
+            g.shuffle(io, f.whose);
         }
         Ok(())
     }

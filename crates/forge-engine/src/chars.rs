@@ -7,7 +7,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Fold, Group, Kw, KwSet,
-    MathOp, Measure, Milestone, Prop, Shared, Static, Trait, Whose, Zone,
+    MathOp, Measure, Milestone, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
 };
 use crate::state::{CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
 
@@ -432,10 +432,42 @@ impl Game {
                 let same = |id: &CardId| cards.iter().filter(|o| self.name(**o) == self.name(*id)).count();
                 i32::try_from(cards.iter().map(same).max().unwrap_or(0)).unwrap_or(i32::MAX)
             }
-            Count::DrawnThisTurn(d) => players(d).iter().map(|p| self.player(*p).drawn).sum(),
-            Count::DiscardedThisTurn(d) => players(d).iter().map(|p| self.player(*p).discarded).sum(),
+            Count::OfPlayers(fold, d, t) => {
+                let values = players(d).into_iter().map(|p| self.player_trait(t, p, ctx));
+                match fold {
+                    PlayerFold::Sum => values.sum(),
+                    // Forge starts from zero
+                    PlayerFold::Highest => values.max().unwrap_or(0).max(0),
+                    PlayerFold::Lowest => values.min().unwrap_or(0),
+                    PlayerFold::Like(cmp, to) => {
+                        let to = self.amount(to, ctx, steps);
+                        i32::try_from(values.filter(|n| cmp.test(*n, to)).count()).unwrap_or(i32::MAX)
+                    }
+                }
+            }
             Count::Reached(m) => i32::from(self.has_reached(ctx.you, *m)),
             Count::Players(d) => len(&players(d)),
+        }
+    }
+
+    fn player_trait(&self, t: &PlayerTrait, p: PlayerId, ctx: &Ctx) -> i32 {
+        let player = self.player(p);
+        let seen = || Ctx { you: p, ..ctx.clone() };
+        match t {
+            PlayerTrait::Life => player.life,
+            PlayerTrait::CardsIn(z) => i32::try_from(self.cards_of(p, *z)).unwrap_or(i32::MAX),
+            PlayerTrait::Valid(zones, f) => {
+                let seen = seen();
+                zones.iter().map(|z| len(&self.find(*z, f, &seen))).sum()
+            }
+            PlayerTrait::Entered { to, from, card } => {
+                let group = Group::Entered { to: *to, from: *from, card: card.clone() };
+                self.measure(&group, &Measure::Count, &seen(), &[])
+            }
+            PlayerTrait::Drawn => player.drawn,
+            PlayerTrait::Discarded => player.discarded,
+            PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::TopManaValue => player.library.first().map_or(0, |id| mana_value(&self.snap(*id))),
         }
     }
 
@@ -478,6 +510,10 @@ impl Game {
                     }
                 }
                 (cards, players)
+            }
+            Group::TriggerCard => {
+                let card = ctx.cause.as_ref().and_then(|c| c.card.clone());
+                (card.map(|c| self.sized(self.known(c.obj).unwrap_or(c))).into_iter().collect(), Vec::new())
             }
             Group::Cards(zones, f) => {
                 (zones.iter().flat_map(|z| self.find(*z, f, ctx)).map(|id| self.snap(id)).collect(), Vec::new())
@@ -639,6 +675,12 @@ impl Game {
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
             Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
+            Defined::TargetedPlayers => {
+                let chosen =
+                    |s: &Step| s.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect::<Vec<_>>();
+                let near = steps.iter().rev().map(chosen).find(|l| !l.is_empty());
+                near.unwrap_or_else(|| ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect())
+            }
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };

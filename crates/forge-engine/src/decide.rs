@@ -41,6 +41,8 @@ pub enum Question {
     Find(String),
     /// Cards to reveal from a hand.
     Reveal,
+    /// A card to make, by name.
+    CardName,
     /// How many cards to draw, up to some number.
     DrawUpTo,
     /// Whether to discard one card of a certain kind instead of the usual number.
@@ -168,6 +170,11 @@ pub trait Agent {
 
     /// `n` of these cards of this player in a random order, or `None` to leave it to the engine.
     fn random_cards(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
+        None
+    }
+
+    /// The card made at random out of these, or `None` to leave it to the engine.
+    fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str]) -> Option<usize> {
         None
     }
 

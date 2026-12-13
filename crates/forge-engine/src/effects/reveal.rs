@@ -106,7 +106,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Which::Chosen
             };
             Op::Act(Arc::new(Reveal {
-                who: aim.who("You")?,
+                who: aim.targets_first("You")?,
                 which,
                 filter: filter("RevealValid")?,
                 amount: l.amount(r.get("NumCards").unwrap_or("1"))?,
@@ -125,7 +125,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 },
             };
             Op::Act(Arc::new(RevealHand {
-                who: aim.who("You")?,
+                who: aim.targets_first("You")?,
                 kind,
                 optional: r.flag("Optional")?,
                 remember: r.flag("RememberRevealed")?,
@@ -135,16 +135,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::LookAt => {
             // whatever it is, it has to be understood
-            aim.who("Self")?;
+            aim.targets_first("Self")?;
             Op::Nothing
         }
         ApiType::RearrangeTopOfLibrary => Op::Act(Arc::new(Rearrange {
-            who: aim.who("You")?,
+            who: aim.targets_first("You")?,
             by: r.get("RearrangePlayer").map(|d| l.defined(d)).transpose()?,
             amount: l.amount(r.need("NumCards")?)?,
             may_shuffle: r.flag("MayShuffle")?,
         })),
-        ApiType::Shuffle => Op::Act(Arc::new(Shuffle { who: aim.who("You")?, optional: r.flag("Optional")? })),
+        ApiType::Shuffle => {
+            Op::Act(Arc::new(Shuffle { who: aim.targets_first("You")?, optional: r.flag("Optional")? }))
+        }
         _ => return Ok(None),
     }))
 }

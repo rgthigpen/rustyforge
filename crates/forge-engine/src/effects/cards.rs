@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -119,7 +119,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Mill => {
             r.get("ShowMilledCards");
             Op::Act(Arc::new(Mill {
-                who: aim.who("You")?,
+                who: aim.targets_first("You")?,
                 amount: amount("NumCards")?,
                 to: r.get("Destination").map_or(Ok(Zone::Graveyard), zone)?,
                 optional: r.flag("Optional")?,
@@ -131,7 +131,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Scry | ApiType::Surveil => {
             let surveil = api == ApiType::Surveil;
             Op::Act(Arc::new(LookAtTop {
-                who: aim.who("You")?,
+                who: aim.targets_first("You")?,
                 amount: amount(if surveil { "Amount" } else { "ScryNum" })?,
                 optional: r.flag("Optional")?,
                 surveil,
@@ -139,14 +139,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember_kept: surveil && r.flag("RememberKept")?,
             }))
         }
-        ApiType::Explore => Op::Act(Arc::new(Explore { what: aim.who("Self")?, amount: amount("Num")? })),
+        ApiType::Explore => Op::Act(Arc::new(Explore { what: aim.targets_first("Self")?, amount: amount("Num")? })),
         ApiType::Seek => {
             let kinds = match (r.get("Types"), r.get("Type")) {
                 (Some(list), _) => list.split(',').map(|f| l.filter(f)).collect::<Lowered<_>>()?,
                 (None, kind) => vec![l.filter(kind.unwrap_or("Card"))?],
             };
             Op::Act(Arc::new(Seek {
-                who: aim.who("You")?,
+                who: aim.targets_first("You")?,
                 kinds,
                 amount: amount("Num")?,
                 among: r.get("DefinedCards").map(|d| l.defined(d)).transpose()?,
@@ -169,7 +169,7 @@ fn discard(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Discard> 
         "Defined" => Mode::Defined(l.defined(r.need("DefinedCards")?)?),
         m => return Err(r.bad("Mode", m)),
     };
-    let who = if matches!(mode, Mode::Others(_)) { aim.defined_first("You")? } else { aim.who("You")? };
+    let who = if matches!(mode, Mode::Others(_)) { aim.defined_first("You")? } else { aim.targets_first("You")? };
     r.get("DiscardMessage");
     Ok(Discard {
         who,
@@ -363,6 +363,10 @@ impl Act for Mill {
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
             milled.extend(g.move_cards_with(&top, self.to, how));
         }
+        let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
+        if let Some(first) = cards.first() {
+            g.deed_event(Deed::MillAll, first.owner, &cards, cards.len() as i32);
+        }
         if self.remember {
             g.remember(ctx, milled.iter().copied().map(Target::Card).collect::<Vec<_>>());
         }
@@ -382,7 +386,8 @@ impl Act for LookAtTop {
         let source = Some(ctx.source.obj.id);
         let n = size(g, &self.amount, ctx, steps);
         let name = if self.surveil { "surveil" } else { "scry" };
-        if n == 0 && self.surveil {
+        // CR 701.22b: nothing at all happens then
+        if n == 0 {
             return Ok(());
         }
         let mut players = Vec::new();
@@ -412,9 +417,12 @@ impl Act for LookAtTop {
                     let kept: Vec<_> = stay.iter().map(|id| Target::Card(g.obj(*id))).collect();
                     g.remember(ctx, kept);
                 }
+                g.deed_event(Deed::Surveil, p, &[], 0);
+                g.player_mut(p).surveilled += 1;
             } else {
                 g.move_cards(&stay, Zone::Library);
                 g.move_cards_with(&away, Zone::Library, Arrival { position: -1, ..Arrival::default() });
+                g.deed_event(Deed::Scry, p, &[], top.len() as i32);
             }
             g.say(|g| format!("{} {name}s {n}", g.player(p).name));
         }
@@ -456,6 +464,10 @@ impl Act for Explore {
                     g.add_counters(o.id, &CounterKind::P1P1, 1);
                     g.refresh();
                 }
+                if let Some(explorer) = g.known(o) {
+                    let found = top.map(|id| g.snap(id));
+                    g.explore_event(&explorer, found.as_deref());
+                }
             }
         }
         Ok(())
@@ -475,6 +487,10 @@ impl Act for Seek {
                 pool.retain(|id| g.matches(kind, &g.sized_snap(*id), ctx));
                 let found = g.at_random(io, p, &pool, n);
                 sought.extend(g.move_cards(&found, Zone::Hand));
+            }
+            let cards: Vec<_> = sought.iter().map(|o| g.snap(o.id)).collect();
+            if !cards.is_empty() {
+                g.deed_event(Deed::Seek, p, &cards, 0);
             }
             if self.remember {
                 g.remember(ctx, sought.iter().copied().map(Target::Card).collect::<Vec<_>>());

@@ -7,7 +7,7 @@ use forge_cards::{ApiType, CoreType};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, Duration, KwSet, Op, Zone};
+use crate::rules::{Amount, Deed, Defined, Duration, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -15,6 +15,7 @@ mod cards;
 mod change_zone;
 mod dig;
 mod fight;
+mod make_card;
 mod reveal;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -33,7 +34,8 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, change_zone::lower, dig::lower, reveal::lower, cards::lower];
+const FAMILIES: &[Family] =
+    &[fight::lower, change_zone::lower, dig::lower, reveal::lower, cards::lower, make_card::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -311,28 +313,25 @@ impl Game {
             self.move_cards_with(&here, to, how);
             return Ok(ids.iter().map(|id| self.obj(*id)).collect());
         }
-        let mut others = Vec::new();
-        let before = self.battlefield.clone();
+        // what each Aura is attached to is settled before any of them is there
+        let (mut entering, mut how) = (Vec::new(), how);
         for id in here {
-            let Some(enchant) = self.card(id).rules.enchant.clone() else {
-                others.push(id);
-                continue;
-            };
-            let mut how = how.clone();
-            if how.attach_to.is_none() {
+            let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
+            if let Some(enchant) = self.card(id).rules.enchant.clone().filter(|_| !attached) {
                 let you = how.controller.unwrap_or(self.card(id).owner);
                 let ctx = Ctx { you, ..self.ctx(id) };
                 let fits = |h: &CardId| *h != id && self.matches(&enchant, &self.snap(*h), &ctx);
-                let hosts: Vec<_> = before.iter().copied().filter(fits).collect();
+                let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
                 if hosts.is_empty() && !self.cards_in(Zone::Graveyard).iter().any(fits) {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();
-                how.attach_to = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?.first().copied();
+                let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+                how.hosts.extend(host.first().map(|h| (id, *h)));
             }
-            self.move_cards_with(&[id], to, how);
+            entering.push(id);
         }
-        self.move_cards_with(&others, to, how);
+        self.move_cards_with(&entering, to, how);
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
     }
 
@@ -386,6 +385,11 @@ impl Game {
     }
 
     pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        self.new_order(io, p);
+        self.deed_event(Deed::Shuffle, p, &[], 0);
+    }
+
+    fn new_order(&mut self, io: Io<'_, '_>, p: PlayerId) {
         if let Some(order) = io[usize::from(p.0)].shuffled(self, p) {
             let mut same = [order.clone(), self.player(p).library.clone()];
             same.iter_mut().for_each(|l| l.sort_unstable());

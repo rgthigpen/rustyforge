@@ -373,6 +373,8 @@ impl Game {
         steps: &[Step],
     ) -> Result<Option<Aimed>, Stop> {
         let legal = self.legal_targets(spec, ctx, steps);
+        // how many there can be may depend on what was targeted before
+        let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
         let total = match &effect.op {

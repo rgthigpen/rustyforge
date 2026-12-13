@@ -140,8 +140,10 @@ pub struct Player {
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
-    /// Cards drawn and discarded this turn.
+    /// Cards drawn this turn, those in the draw step, and those discarded.
     pub drawn: i32,
+    pub drawn_in_step: i32,
+    pub surveilled: i32,
     pub discarded: i32,
     pub drew_from_empty: bool,
     pub lost: bool,

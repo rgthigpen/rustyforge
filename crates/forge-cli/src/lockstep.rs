@@ -132,6 +132,7 @@ impl Follower {
         while self.records.get(end).is_some_and(|r| STATE[1..].contains(&r.kind())) {
             end += 1;
         }
+        self.match_made(g);
         self.match_tokens(g, start, end);
         let mut differences = Vec::new();
         for r in &self.records[start..end] {
@@ -437,6 +438,10 @@ impl Follower {
                 let i = self.find("picks", |r| r.get(3) == "unless" && player(r.get(1)) == Some(d.player))?;
                 yes_no(list(self.records[i].get(4)).count() == 1)
             }
+            Question::CardName => {
+                let name = self.next("cardname", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned();
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Text(name.clone()))?])
+            }
             Question::DrawUpTo => {
                 number(self.next("number", |r| player(r.get(1)) == Some(d.player))?.get(3).parse().ok()?)
             }
@@ -504,6 +509,10 @@ impl Follower {
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
         let answer = picked.or_else(any).map(|i| vec![i]);
+        if answer.is_none() {
+            self.check_doomed_blocker(g, i);
+        }
+        let r = &self.records[i];
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
@@ -525,13 +534,16 @@ impl Follower {
             let same = |r: &Record| player(r.get(1)) == Some(d.player) && (r.get(2) == "-" || Some(r.id(2)) == source);
             let Some(r) = self.next("picks", same) else { break };
             found = true;
-            let (all, ids) = (r.get(3) != "one", r.get(4).to_owned());
+            let (how, ids) = (r.get(3).to_owned(), r.get(4).to_owned());
+            if how == "refused" && d.min > 0 {
+                self.fail(format!("{AI_ODDITY}it chose nothing although it was told that it had to"));
+            }
             for id in ids.split(',').filter(|id| !id.is_empty()) {
                 let Some(target) = self.target(id) else { return Some(None) };
                 let Some(i) = d.choices.iter().position(|c| is_choice(c, target)) else { return Some(None) };
                 out.push(i);
             }
-            if all || ids.is_empty() {
+            if how != "one" || ids.is_empty() {
                 break;
             }
         }
@@ -567,14 +579,29 @@ impl Follower {
         order(self, &self.records[i])
     }
 
-    /// The order in which all of these cards moved next.
+    /// The order in which all of these cards moved, the last time if they did so more than once.
     fn order_moved(&self, cards: &[CardId]) -> Option<Vec<CardId>> {
         let mut order: Vec<CardId> = Vec::new();
-        for r in self.records[self.at..self.until].iter().filter(|r| r.kind() == "move") {
+        for r in self.records[self.at..self.until].iter().rev().filter(|r| r.kind() == "move") {
             let id = self.ids.get(&r.id(1)).copied();
             order.extend(id.filter(|id| cards.contains(id) && !order.contains(id)));
         }
+        order.reverse();
         (order.len() == cards.len()).then_some(order)
+    }
+
+    /// `AiController.choosePostBlockValueAbility` uses abilities of a blocker that is about to die
+    /// without asking whether they can be used at all, as it does everywhere else.
+    fn check_doomed_blocker(&mut self, g: &Game, act: usize) {
+        let r = &self.records[act];
+        let Some(card) = self.ids.get(&r.id(3)).copied().filter(|_| r.get(2) == "use") else { return };
+        let blocks = g.combat.iter().flat_map(|c| &c.attacks).any(|a| a.blockers.iter().any(|b| b.id == card));
+        let limited = |a: &std::sync::Arc<forge_engine::rules::Activated>| {
+            same_text(g, card, &a.text, r.get(4)) && !a.conditions.is_empty()
+        };
+        if g.phase == Phase::DeclareBlockers && blocks && g.card(card).rules.activated.iter().any(limited) {
+            self.fail(format!("{AI_ODDITY}it used an ability of a blocker that its conditions do not allow"));
+        }
     }
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
@@ -614,8 +641,25 @@ impl Follower {
         (order.len() == d.choices.len()).then_some(order)
     }
 
+    /// Cards that were in no deck, in the order both sides made them.
+    fn match_made(&mut self, g: &Game) {
+        let taken: BTreeSet<_> = self.ids.values().copied().collect();
+        let all = (0..g.cards.len()).map(|i| CardId(i as u32));
+        let mut new: Vec<_> = all.filter(|id| !g.card(*id).token && !taken.contains(id)).collect();
+        for r in &self.records[self.at..self.until] {
+            if new.is_empty() {
+                return;
+            }
+            if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
+                let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
+                self.ids.insert(r.id(1), new.remove(i));
+            }
+        }
+    }
+
     /// Tokens made since the last state, in the order both sides made them.
     fn match_new_tokens(&mut self, g: &Game) {
+        self.match_made(g);
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
         let mut new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
         for i in self.at..self.until {
@@ -740,6 +784,9 @@ impl Agent for Seat {
             match f.next("pass", |_| true) {
                 Some(_) => {}
                 None => {
+                    if let Some(act) = f.find("act", |_| true) {
+                        f.check_doomed_blocker(g, act);
+                    }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
                     f.fail(format!("only passing is possible here, but Java did {act:?}"));
                 }
@@ -861,6 +908,13 @@ impl Agent for Seat {
         shown(&f, &f.records[i])
     }
 
+    fn random_name(&mut self, _: &Game, _: PlayerId, names: &[&str]) -> Option<usize> {
+        let f = self.0.borrow();
+        let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
+        let new = made.filter(|r| r.get(3) == "None" && !f.ids.contains_key(&r.id(1)));
+        new.filter_map(|r| names.iter().position(|n| *n == r.get(4))).next()
+    }
+
     fn move_order(&mut self, _: &Game, cards: &[CardId]) -> Option<Vec<CardId>> {
         self.0.borrow().order_moved(cards)
     }
@@ -881,10 +935,15 @@ impl Agent for Seat {
         }
     }
 
-    fn shuffled(&mut self, _: &Game, p: PlayerId) -> Option<Vec<CardId>> {
+    fn shuffled(&mut self, g: &Game, p: PlayerId) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
         let order = f.next("shuffle", |r| player(r.get(1)) == Some(p))?.get(2).to_owned();
-        list(&order).map(|id| f.ids.get(&id).copied()).collect()
+        let mut order: Vec<_> = list(&order).map(|id| f.ids.get(&id).copied()).collect::<Option<_>>()?;
+        // a token that was put there is about to be gone, and not in the recording any more
+        let tokens = g.player(p).library.iter().filter(|id| g.card(**id).token && !order.contains(id));
+        let tokens: Vec<_> = tokens.copied().collect();
+        order.extend(tokens);
+        Some(order)
     }
 }
 
@@ -949,7 +1008,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")));
+    let problem = problem.filter(|p| !(left == 0 && (cut_short || p.starts_with("Java's game was already over"))));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

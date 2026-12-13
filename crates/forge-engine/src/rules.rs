@@ -288,12 +288,39 @@ pub enum Count {
     Compare(Box<Condition>, Amount, Amount),
     /// How many of the cards in a zone share their most frequent name.
     MostCardName(Vec<Zone>, Filter),
-    /// Cards the player has drawn this turn.
-    DrawnThisTurn(Defined),
-    DiscardedThisTurn(Defined),
+    /// A number these players have, put together.
+    OfPlayers(PlayerFold, Defined, PlayerTrait),
     /// What a player has done or reached: cards of that kind in a zone, at least so many.
     Reached(Milestone),
     Players(Defined),
+}
+
+/// How the numbers of several players make one. Without any player it is always 0.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerFold {
+    Sum,
+    Highest,
+    Lowest,
+    /// How many players have a number like that.
+    Like(Cmp, Amount),
+}
+
+/// A number every player has.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerTrait {
+    Life,
+    CardsIn(Zone),
+    /// Cards that match, as seen by the player.
+    Valid(Vec<Zone>, Filter),
+    Entered {
+        to: Zone,
+        from: Option<Zone>,
+        card: Filter,
+    },
+    Drawn,
+    Discarded,
+    LandsPlayed,
+    TopManaValue,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -309,6 +336,8 @@ pub enum Milestone {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Group {
     Defined(Defined),
+    /// The card in the event that triggered, as it was then or still is.
+    TriggerCard,
     Cards(Vec<Zone>, Filter),
     /// Cards put into a zone this turn, as they were then.
     Entered {
@@ -377,6 +406,8 @@ pub enum Defined {
     Targets,
     /// Everything the whole spell or ability targets.
     AllTargets,
+    /// The nearest targets that are players.
+    TargetedPlayers,
     /// Targets of the nearest effect before this one that has any.
     ParentTargets,
     Remembered,
@@ -622,18 +653,80 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        /// Only the card that is this many-th the player draws in a turn.
+        number: Option<i32>,
+        /// Only the first card drawn in the player's draw step, or only others.
+        first: Option<bool>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    /// A player has finished doing something with cards.
+    Did {
+        deed: Deed,
+        player: Option<Filter>,
+        /// At least one of the cards is like this.
+        card: Option<Filter>,
+        first: bool,
+    },
+    Explored {
+        explorer: Option<Filter>,
+        found: Option<Filter>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Scry,
+    Surveil,
+    Shuffle,
+    Seek,
+    /// Discarded or milled everything that had to be.
+    DiscardAll,
+    MillAll,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -729,6 +822,18 @@ impl CardRules {
 }
 
 impl Event {
+    /// Whether this is about the card itself going to some zone, wherever it comes from. Such an
+    /// ability works in that zone, not on the battlefield.
+    pub fn follows_card(&self) -> bool {
+        match self {
+            Self::ZoneChange { from: None, to: Some(to), card } => {
+                !to.contains(&Zone::Battlefield)
+                    && card.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {

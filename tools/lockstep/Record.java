@@ -23,6 +23,7 @@ import com.google.common.collect.Multiset;
 import forge.GuiDesktop;
 import forge.LobbyPlayer;
 import forge.StaticData;
+import forge.card.ICardFace;
 import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
 import forge.deck.Deck;
@@ -337,7 +338,8 @@ public final class Record {
 
         @Subscribe
         public void moved(GameEventCardChangeZone e) {
-            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType());
+            // the name is for cards that were in no deck
+            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), e.card().getName());
         }
 
         @Subscribe
@@ -427,7 +429,10 @@ public final class Record {
             return message != null && message.startsWith("Cancel Search?") ? answer : yes("action " + sa.getHostCard().getId(), answer);
         }
 
-        /** What was picked out of some cards or players: {@code one} at a time, or {@code all} at once. */
+        /**
+         * What was picked out of some cards or players: {@code one} at a time, or {@code all} at once.
+         * {@code refused} is nothing at all, although the effect did not allow that.
+         */
         private void picks(SpellAbility sa, String how, Iterable<? extends GameObject> picked) {
             out.line("picks", Recorder.who(player), sa == null ? "-" : sa.getHostCard().getId(), how,
                     StreamSupport.stream(picked.spliterator(), false).map(Recorder::target).collect(Collectors.joining(",")));
@@ -438,7 +443,7 @@ public final class Record {
                 DelayedReveal delayedReveal, String selectPrompt, boolean isOptional, Player decider) {
             Card c = super.chooseSingleCardForZoneChange(destination, origin, sa, fetchList, delayedReveal, selectPrompt, isOptional, decider);
             if (!fetchList.isEmpty()) {
-                picks(sa, "one", c == null ? List.of() : List.of(c));
+                picks(sa, c == null && !isOptional ? "refused" : "one", c == null ? List.of() : List.of(c));
             }
             return c;
         }
@@ -448,7 +453,7 @@ public final class Record {
                 String title, boolean isOptional, Player targetedPlayer, Map<String, Object> params) {
             T picked = super.chooseSingleEntityForEffect(optionList, delayedReveal, sa, title, isOptional, targetedPlayer, params);
             if (!optionList.isEmpty()) {
-                picks(sa, "one", picked == null ? List.of() : List.of(picked));
+                picks(sa, picked == null && !isOptional ? "refused" : "one", picked == null ? List.of() : List.of(picked));
             }
             return picked;
         }
@@ -488,6 +493,32 @@ public final class Record {
                 picks(null, "all", picked);
             }
             return picked;
+        }
+
+        @Override
+        public CardCollection chooseCardsForEffectMultiple(Map<String, CardCollection> validMap, SpellAbility sa, String title, boolean isOptional) {
+            CardCollection picked = super.chooseCardsForEffectMultiple(validMap, sa, title, isOptional);
+            // one for each kind that still had any, in this order
+            Map<String, Card> kinds = new LinkedHashMap<>();
+            int i = 0;
+            for (Map.Entry<String, CardCollection> e : validMap.entrySet()) {
+                if (!e.getValue().isEmpty() && i < picked.size()) {
+                    kinds.put(e.getKey(), picked.get(i++));
+                }
+            }
+            for (String kind : sa.getParam("ChangeValid").split(",")) {
+                if (kinds.containsKey(kind)) {
+                    picks(sa, "one", List.of(kinds.get(kind)));
+                }
+            }
+            return picked;
+        }
+
+        @Override
+        public String chooseCardName(SpellAbility sa, List<ICardFace> faces, String message) {
+            String name = super.chooseCardName(sa, faces, message);
+            out.line("cardname", Recorder.who(player), name);
+            return name;
         }
 
         @Override

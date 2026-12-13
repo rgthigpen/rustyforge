@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Phase, Zone};
 use crate::state::{
     AbilityRef, CardId, Cause, Ctx, Game, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
 };
@@ -15,6 +15,8 @@ pub(crate) struct Arrival {
     pub controller: Option<PlayerId>,
     pub tapped: bool,
     pub attach_to: Option<CardId>,
+    /// What each of several cards is attached to instead.
+    pub hosts: Vec<(CardId, CardId)>,
     /// Where in a library: 0 for the top, 1 for below the top card, ..., -1 for the bottom.
     pub position: i32,
     pub counters: Vec<(CounterKind, i32)>,
@@ -31,10 +33,12 @@ enum Happened<'a> {
     Cast { card: &'a Snap, player: PlayerId },
     Damage { source: &'a Snap, target: Target, snap: Option<&'a Snap>, combat: bool },
     LifeGained { player: PlayerId },
-    Drawn { card: &'a Snap, player: PlayerId },
+    Drawn { card: &'a Snap, player: PlayerId, number: i32, first: bool },
     Sacrificed { card: &'a Snap, player: PlayerId },
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
+    Did { deed: Deed, player: PlayerId, cards: &'a [Arc<Snap>], first: bool },
+    Explored { explorer: &'a Snap, found: Option<&'a Snap> },
 }
 
 impl Game {
@@ -77,6 +81,9 @@ impl Game {
                 self.moves.push((then, old.zone, to));
             }
             self.happen_after(&event, &cause, &field);
+            if to != Zone::Battlefield {
+                self.notice_itself(new.id, old.zone, to);
+            }
         }
         moved
     }
@@ -140,7 +147,7 @@ impl Game {
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             card.tapped = tapped;
-            card.attached_to = how.attach_to;
+            card.attached_to = how.hosts.iter().find(|(c, _)| *c == id).map(|(_, host)| *host).or(how.attach_to);
         }
         if let Some(list) = self.zone_list(owner, to) {
             match usize::try_from(how.position) {
@@ -210,7 +217,11 @@ impl Game {
                 if left && !trigger.event.looks_back() || !self.event_matches(&trigger.event, happened, &ctx) {
                     continue;
                 }
-                ctx.cause = Some(Arc::new(cause.clone()));
+                let mut cause = cause.clone();
+                if let (Event::Did { card: Some(f), .. }, Happened::Did { cards, .. }) = (&trigger.event, happened) {
+                    cause.amount = cards.iter().filter(|c| self.matches(f, c, &ctx)).count() as i32;
+                }
+                ctx.cause = Some(Arc::new(cause));
                 if !self.all_hold(&trigger.conditions, &ctx) {
                     continue;
                 }
@@ -219,6 +230,24 @@ impl Game {
                 {
                     continue;
                 }
+                self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
+            }
+        }
+    }
+
+    /// An ability about the card itself going somewhere, wherever from, works in the zone it goes to.
+    fn notice_itself(&mut self, id: CardId, from: Zone, to: Zone) {
+        let card = self.sized_snap(id);
+        for trigger in card.rules.triggers.iter().filter(|t| t.event.follows_card()) {
+            let mut ctx = self.ctx_of(Arc::clone(&card));
+            ctx.cause = Some(Arc::new(Cause {
+                card: Some(Arc::clone(&card)),
+                moved: Some(card.obj),
+                player: Some(card.owner),
+                ..Cause::default()
+            }));
+            let happened = Happened::Moved { from, to, card: &card };
+            if self.event_matches(&trigger.event, &happened, &ctx) && self.all_hold(&trigger.conditions, &ctx) {
                 self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
             }
         }
@@ -257,10 +286,30 @@ impl Game {
                     })
             }
             (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
-            (Event::Drawn { card: f, player: by }, Happened::Drawn { card: c, player: p })
-            | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
+            (
+                Event::Drawn { card: f, player: by, number: n, first: is_first },
+                Happened::Drawn { card: c, player: p, number, first },
+            ) => {
+                card(f, c)
+                    && player(by, *p)
+                    && n.is_none_or(|n| n == *number)
+                    && is_first.is_none_or(|is_first| is_first == *first)
+            }
+            (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
+            }
+            (
+                Event::Did { deed, player: by, card: f, first: is_first },
+                Happened::Did { deed: done, player: p, cards, first },
+            ) => {
+                deed == done
+                    && player(by, *p)
+                    && (!is_first || *first)
+                    && f.as_ref().is_none_or(|f| cards.iter().any(|c| self.matches(f, c, ctx)))
+            }
+            (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
+                card(f, explorer) && g.as_ref().is_none_or(|g| found.is_some_and(|c| self.matches(g, c, ctx)))
             }
             (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
             _ => false,
@@ -313,6 +362,18 @@ impl Game {
         let attacker = self.snap(attacker);
         let cause = Cause { card: Some(Arc::clone(&attacker)), defender: Some(defender), ..Cause::default() };
         self.happen(&Happened::Blocked { attacker: &attacker }, &cause);
+    }
+
+    /// Something a player did with cards, after all of it. `n` is what abilities know as the amount.
+    pub(crate) fn deed_event(&mut self, deed: Deed, player: PlayerId, cards: &[Arc<Snap>], n: i32) {
+        let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
+        let cause = Cause { player: Some(player), amount: n, ..Cause::default() };
+        self.happen(&Happened::Did { deed, player, cards, first }, &cause);
+    }
+
+    pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<&Snap>) {
+        let cause = Cause { card: Some(Arc::clone(explorer)), player: Some(explorer.controller), ..Cause::default() };
+        self.happen(&Happened::Explored { explorer, found }, &cause);
     }
 
     // --- life, damage and cards ---
@@ -394,11 +455,15 @@ impl Game {
                 break;
             };
             drawn.extend(self.move_cards(&[id], Zone::Hand));
-            self.player_mut(p).drawn += 1;
+            let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
+            let step = i32::from(self.phase == Phase::Draw);
+            let player = self.player_mut(p);
+            (player.drawn, player.drawn_in_step) = (player.drawn + 1, player.drawn_in_step + step);
+            let number = player.drawn;
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
-            self.happen(&Happened::Drawn { card: &card, player: p }, &cause);
+            self.happen(&Happened::Drawn { card: &card, player: p, number, first }, &cause);
         }
         drawn
     }
@@ -434,6 +499,10 @@ impl Game {
             self.player_mut(card.owner).discarded += 1;
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.owner), ..Cause::default() };
             self.happen(&Happened::Discarded { card: &card, player: card.owner }, &cause);
+        }
+        let cards: Vec<_> = gone.iter().map(|o| self.snap(o.id)).collect();
+        if let Some(first) = cards.first() {
+            self.deed_event(Deed::DiscardAll, first.owner, &cards, cards.len() as i32);
         }
         gone
     }

@@ -52,6 +52,20 @@ struct Dig {
     forget_others: bool,
 }
 
+/// One card of each kind. Java: `DigMultipleEffect`.
+#[derive(Debug)]
+struct DigMultiple {
+    who: Defined,
+    look: Amount,
+    kinds: Vec<Filter>,
+    to: (Zone, i32),
+    rest_to: (Zone, i32),
+    optional: bool,
+    tapped: bool,
+    rest_random: bool,
+    remember: bool,
+}
+
 /// Java: `DigUntilEffect`.
 #[derive(Debug)]
 struct DigUntil {
@@ -87,6 +101,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(match api {
         ApiType::Dig => dig(l, r, aim)?,
         ApiType::DigUntil => dig_until(l, r, aim)?,
+        ApiType::DigMultiple => {
+            let kinds = r.need("ChangeValid")?.split(',').map(|f| l.filter(f));
+            Op::Act(Arc::new(DigMultiple {
+                who: aim.defined_first("You")?,
+                look: l.amount(r.need("DigNum")?)?,
+                kinds: kinds.collect::<Lowered<_>>()?,
+                to: (r.get("DestinationZone").map_or(Ok(Zone::Hand), zone)?, position(r, "LibraryPosition", -1)?),
+                rest_to: (
+                    r.get("DestinationZone2").map_or(Ok(Zone::Library), zone)?,
+                    position(r, "LibraryPosition2", -1)?,
+                ),
+                optional: r.flag("Optional")?,
+                tapped: r.flag("Tapped")?,
+                rest_random: r.flag("RestRandomOrder")?,
+                remember: r.flag("RememberChanged")?,
+            }))
+        }
         _ => return Ok(None),
     }))
 }
@@ -163,7 +194,7 @@ fn dig_until(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         return Err("param DigUntil without RevealedDestination".to_owned());
     }
     Ok(Op::Act(Arc::new(DigUntil {
-        who: aim.who("You")?,
+        who: aim.targets_first("You")?,
         until: l.filter(r.get("Valid").unwrap_or("Card"))?,
         amount: amount("Amount")?.unwrap_or(Amount::Fixed(1)),
         most: amount("MaxRevealed")?,
@@ -320,6 +351,53 @@ impl Act for Dig {
             if self.remember_rest && matches!(self.rest_to.0, Zone::Library | Zone::Graveyard | Zone::Exile) {
                 g.remember(ctx, moved.into_iter().map(Target::Card));
             }
+        }
+        Ok(())
+    }
+}
+
+impl Act for DigMultiple {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = Some(ctx.source.obj.id);
+        let look = usize::try_from(g.amount(&self.look, ctx, steps)).unwrap_or(0);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let top: Vec<_> = g.player(p).library.iter().take(look).copied().collect();
+            let mut taken: Vec<CardId> = Vec::new();
+            let fits = |g: &Game, f: &Filter| {
+                top.iter().copied().filter(|id| g.matches(f, &g.sized_snap(*id), ctx)).collect::<Vec<_>>()
+            };
+            let last = self.kinds.iter().rposition(|f| !fits(g, f).is_empty());
+            for (i, kind) in self.kinds.iter().enumerate() {
+                let mut open = fits(g, kind);
+                open.retain(|id| !taken.contains(id));
+                // something has to be taken if it can be
+                let needed = usize::from(!self.optional && taken.is_empty() && last == Some(i));
+                let choices: Vec<_> = open.iter().copied().map(Choice::Card).collect();
+                let max = choices.len().min(1);
+                let question = Question::Find(format!("cards to put into {:?}", self.to.0));
+                taken.extend(g.ask_cards(io, p, question, source, choices, needed, max)?);
+            }
+            let exiled = |zone| (zone == Zone::Exile).then_some(ctx.source.obj);
+            let how = Arrival {
+                tapped: self.tapped && self.to.0 == Zone::Battlefield,
+                position: self.to.1,
+                exiled_with: exiled(self.to.0),
+                ..Arrival::default()
+            };
+            let mut rest: Vec<_> = top.iter().copied().filter(|id| !taken.contains(id)).collect();
+            if self.rest_random {
+                rest = g.in_random_order(io, p, rest);
+            }
+            if self.rest_to.1 != -1 {
+                rest.reverse();
+            }
+            let rest_how =
+                Arrival { position: self.rest_to.1, exiled_with: exiled(self.rest_to.0), ..Arrival::default() };
+            let moved = g.arrive(io, &taken, self.to.0, how)?;
+            if self.remember {
+                g.remember(ctx, moved.into_iter().map(Target::Card));
+            }
+            g.arrive(io, &rest, self.rest_to.0, rest_how)?;
         }
         Ok(())
     }

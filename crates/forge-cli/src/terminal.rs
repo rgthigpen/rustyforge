@@ -157,6 +157,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Sacrifice => "Sacrifice:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),
         Question::Reveal => "Reveal:".to_owned(),
+        Question::CardName => "Make which card?".to_owned(),
         Question::DrawUpTo => "Draw how many cards?".to_owned(),
         Question::DiscardInstead => "Discard a single card of the right kind instead?".to_owned(),
         Question::Who => "Choose a player:".to_owned(),
