@@ -246,7 +246,7 @@ impl Game {
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
         if !(from_stack && to == Zone::Battlefield) {
             // a spell that goes on without its card still knows how it was cast
-            if !how.spell_goes_on {
+            if !(from_stack && how.spell_goes_on) {
                 (card.x_paid, card.kicked, card.cast) = (0, false, None);
             }
         }
