@@ -185,7 +185,8 @@ impl Game {
     }
 
     /// CR 704.5t. Java: `GameAction.stateBasedAction_Dungeon`.
-    pub(crate) fn complete_dungeons(&mut self) {
+    pub(crate) fn complete_dungeons(&mut self) -> bool {
+        let mut changed = false;
         for p in self.alive() {
             let Some(id) = self.dungeon_of(p).filter(|id| self.in_last_room(*id)) else { continue };
             let busy = self.stack.iter().any(|s| s.trigger.is_some() && s.ctx.source.obj.id == id)
@@ -193,8 +194,13 @@ impl Game {
                 || !self.waiting.is_empty();
             if !busy {
                 self.complete_dungeon(p, id);
+                changed = true;
             }
         }
+        if changed {
+            self.refresh();
+        }
+        changed
     }
 
     /// Java: `GameAction.takeInitiative`.

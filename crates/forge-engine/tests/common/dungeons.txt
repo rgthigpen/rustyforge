@@ -132,3 +132,37 @@ ManaCost:1
 Types:Artifact
 K:ETBReplacement:Copy:DBCopy:Optional
 SVar:DBCopy:DB$ Clone | Choices$ Creature | AddTypes$ Artifact | RemoveCardTypes$ True | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it's an artifact. (It's not a creature.)
+
+Name:Even Scales
+ManaCost:W
+Types:Sorcery
+A:SP$ Balance | Valid$ Creature | SubAbility$ BalanceHands | SpellDescription$ Each player chooses a number of creatures they control equal to the fewest, then sacrifices the rest. Players discard cards the same way.
+SVar:BalanceHands:DB$ Balance | Zone$ Hand
+
+Name:Creeping Blight
+ManaCost:B
+Types:Sorcery
+A:SP$ Blight | Defined$ Opponent | Num$ 2 | SpellDescription$ Each opponent blights 2.
+
+Name:Wall of Mist
+ManaCost:G
+Types:Enchantment
+T:Mode$ AttackerUnblocked | ValidCard$ Creature | TriggerZones$ Battlefield | Execute$ TrigBlock | TriggerDescription$ Whenever a creature attacks and isn't blocked, it becomes blocked.
+SVar:TrigBlock:DB$ BecomesBlocked | Defined$ TriggeredAttacker
+
+Name:Loyal Paladin
+ManaCost:2 W
+Types:Creature Human Knight
+PT:2/2
+K:etbCounter:P1P1:1:Adamant$ Any:Adamant — If at least three mana of the same color was spent to cast this spell, CARDNAME enters with a +1/+1 counter on it.
+
+Name:Night Oracle
+ManaCost:1 B
+Types:Creature Vampire
+PT:1/1
+S:Mode$ Continuous | Affected$ Card.Self | AddPower$ 3 | TopCardOfLibraryIs$ Creature | Description$ As long as the top card of your library is a creature card, CARDNAME gets +3/+0.
+
+Name:Plain Pride
+ManaCost:1 G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.NoAbilities+YouCtrl | AddPower$ 2 | Description$ Creatures you control with no abilities get +2/+0.

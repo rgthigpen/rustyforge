@@ -54,6 +54,7 @@ mod retarget;
 mod reveal;
 pub(crate) mod set_state;
 mod shield;
+mod small;
 mod stack;
 pub(crate) mod tokens;
 mod turns;
@@ -98,6 +99,7 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 const FAMILIES: &[Family] = &[
     // before what else is kept in mind
     notes::lower,
+    small::lower,
     actions::lower,
     animate::lower,
     attach::lower,
@@ -678,41 +680,54 @@ impl Game {
         for id in here {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
-                let you = how.controller.unwrap_or(self.card(id).owner);
-                let ctx = Ctx { you, ..self.ctx(id) };
                 // a copy can be a creature, and those are never attached
                 let creature = self.card(id).rules.is(forge_cards::CoreType::Creature);
-                let fits = |h: &CardId| {
-                    *h != id
-                        && !creature
-                        && self.matches(&enchant, &self.snap(*h), &ctx)
-                        && !self.guarded_from_attachment(*h, id, false)
-                        && !self.cant_attach(id, *h, false)
-                };
-                let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
-                let players: Vec<_> =
-                    self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
-                if !players.is_empty() && !creature {
-                    let choices = players.iter().copied().map(Choice::Player).collect();
-                    let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
-                    how.enchants.extend(picked.first().map(|i| (id, players[*i])));
-                    entering.push(id);
+                let you = how.controller.unwrap_or(self.card(id).owner);
+                if creature || !self.choose_host(io, id, you, &enchant, &mut how)? {
                     continue;
                 }
-                // Java: `Card.cantBeEnchantedByMsg`
-                let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
-                if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
-                    continue;
-                }
-                let choices = hosts.into_iter().map(Choice::Card).collect();
-                let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
-                how.hosts.extend(host.first().map(|h| (id, *h)));
             }
             entering.push(id);
         }
         self.choose_entry(io, &entering, &mut how)?;
         self.move_cards_with(io, &entering, to, &how)?;
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
+    }
+
+    /// What an Aura is attached to as it enters. False if there is nothing. Java:
+    /// `GameAction.attachAuraOnIndirectETB`.
+    pub(crate) fn choose_host(
+        &mut self,
+        io: Io<'_, '_>,
+        id: CardId,
+        you: PlayerId,
+        enchant: &crate::rules::Filter,
+        how: &mut Arrival,
+    ) -> Result<bool, Stop> {
+        let ctx = Ctx { you, ..self.ctx(id) };
+        let fits = |h: &CardId| {
+            *h != id
+                && self.matches(enchant, &self.snap(*h), &ctx)
+                && !self.guarded_from_attachment(*h, id, false)
+                && !self.cant_attach(id, *h, false)
+        };
+        let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+        let players: Vec<_> = self.alive().into_iter().filter(|p| self.player_matches(enchant, *p, &ctx)).collect();
+        if !players.is_empty() {
+            let choices = players.iter().copied().map(Choice::Player).collect();
+            let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+            how.enchants.extend(picked.first().map(|i| (id, players[*i])));
+            return Ok(true);
+        }
+        // Java: `Card.cantBeEnchantedByMsg`
+        let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
+        if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
+            return Ok(false);
+        }
+        let choices = hosts.into_iter().map(Choice::Card).collect();
+        let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+        how.hosts.extend(host.first().map(|h| (id, *h)));
+        Ok(true)
     }
 
     /// Instants and sorceries cannot enter the battlefield, and tokens that have left it stay gone.

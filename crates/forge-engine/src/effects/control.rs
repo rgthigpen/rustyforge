@@ -10,7 +10,7 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
-use crate::state::{Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Spell;
 
@@ -298,9 +298,13 @@ impl Act for RepeatEach {
                 && cards.len() > 1
                 && let Some(p) = g.defined_players(d, ctx, steps).first()
             {
-                let ids = cards.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
-                let order = g.in_order_of(io, *p, ids.collect(), Some(ctx.source.obj.id))?;
-                cards = order.into_iter().map(|id| Target::Card(g.obj(id))).collect();
+                // as they were, if they are not there any more
+                let cards_now = cards.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+                let then: Vec<_> = cards_now.collect();
+                let ids = then.iter().map(|o| o.id).collect();
+                let order = g.in_order_of(io, *p, ids, Some(ctx.source.obj.id))?;
+                let was = |id: CardId| then.iter().copied().find(|o| o.id == id);
+                cards = order.into_iter().filter_map(was).map(Target::Card).collect();
             }
             for t in cards.into_iter().chain(targets) {
                 match t {
@@ -337,11 +341,13 @@ impl Act for RepeatEach {
                 g.chosen_mut(ctx).types = before;
             }
             let Some(players) = &self.players else { return Ok(()) };
+            // who they are is settled before that
+            let players = g.defined_players(players, ctx, steps);
             if self.forget_before_players {
                 g.forget_all(ctx);
             }
             let first = self.starting_with.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
-            for p in g.in_turn_order(g.defined_players(players, ctx, steps), first) {
+            for p in g.in_turn_order(players, first) {
                 if let Some(message) = &self.optional
                     && !g.ask_yes(io, p, Question::May(message.clone()), Some(ctx.source.obj.id))?
                 {
@@ -358,7 +364,10 @@ impl Act for AssignGroup {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let chooser = g.defined_players(&self.chooser, ctx, steps).first().copied().unwrap_or(ctx.you);
         let mut groups: Vec<Vec<Target>> = vec![Vec::new(); self.choices.len()];
-        for t in g.defined(&self.who, ctx, steps) {
+        let mut affected = g.defined(&self.who, ctx, steps);
+        // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
+        affected.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+        for t in affected {
             let choices = self.choices.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
             let source = Some(ctx.source.obj.id);
             let picked = g.ask(io, chooser, Question::Choose(Wanted::Ability), source, choices, 1, 1)?;

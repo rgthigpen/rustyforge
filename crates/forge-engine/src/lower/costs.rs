@@ -114,6 +114,26 @@ impl Lower<'_> {
         })))
     }
 
+    /// Whether three mana of one color was spent on the source.
+    pub(crate) fn adamant(self, color: &str) -> Lowered<Condition> {
+        let spent = |kind: u8| Amount::Count(Box::new(Count::SpentToCast(Spent::OfKind(kind))));
+        let colors = Colors::from_name(color).filter(|c| c.count() == 1);
+        let value = match (color, colors) {
+            ("Any", _) => {
+                let (one, none) = (Amount::Fixed(1), Amount::Fixed(0));
+                let enough = |kind| Amount::Count(Box::new(Count::AtLeast(spent(kind), 3, one.clone(), none.clone())));
+                let all: Vec<_> = (1..5).map(|kind| crate::rules::MathOp::Plus(enough(kind))).collect();
+                Amount::Math(Box::new(enough(0)), all)
+            }
+            (_, Some(c)) => {
+                let kind = c.0.trailing_zeros() as u8;
+                return Ok(Condition { value: spent(kind), cmp: Cmp::Ge, to: Amount::Fixed(3) });
+            }
+            _ => return Err(format!("value etbCounter Adamant$ {color}")),
+        };
+        Ok(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) })
+    }
+
     /// `Condition$` and `Activation$`.
     pub(crate) fn named_condition(self, name: &str) -> Lowered<Condition> {
         let at_least = |c, n| Condition { value: Amount::Count(Box::new(c)), cmp: Cmp::Ge, to: Amount::Fixed(n) };

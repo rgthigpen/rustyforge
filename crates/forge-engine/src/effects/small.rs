@@ -1,0 +1,174 @@
+//! Effects that only a few cards have.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question, Wanted};
+use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `BalanceEffect`.
+#[derive(Debug)]
+struct Balance {
+    zone: Zone,
+    valid: Filter,
+}
+
+/// Java: `BlightEffect`.
+#[derive(Debug)]
+struct Blight {
+    who: Defined,
+    amount: Amount,
+}
+
+/// Java: `TimeTravelEffect`.
+#[derive(Debug)]
+struct TimeTravel(Amount);
+
+/// Java: `BecomesBlockedEffect`.
+#[derive(Debug)]
+struct BecomesBlocked(Defined);
+
+/// Java: `TapAllEffect` with `RememberTapped$`.
+#[derive(Debug)]
+struct TapAndRemember {
+    whose: Option<Defined>,
+    filter: Filter,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let op: Arc<dyn Act> = match api {
+        ApiType::Balance => Arc::new(Balance {
+            zone: zone(r.get("Zone").unwrap_or("Battlefield"))?,
+            valid: l.filter(r.get("Valid").unwrap_or("Card"))?,
+        }),
+        ApiType::Blight => {
+            Arc::new(Blight { who: aim.targets_first("You")?, amount: l.amount(r.get("Num").unwrap_or("1"))? })
+        }
+        ApiType::TimeTravel => Arc::new(TimeTravel(l.amount(r.get("Amount").unwrap_or("1"))?)),
+        ApiType::BecomesBlocked => Arc::new(BecomesBlocked(aim.who("Self")?)),
+        ApiType::TapAll if r.flag("RememberTapped")? => {
+            Arc::new(TapAndRemember { whose: aim.whose()?, filter: l.filter_by_type(r.need("ValidCards")?)? })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Act for Balance {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
+        let mut players = g.alive();
+        players.sort_by_key(|p| p.0);
+        let fits = |g: &Game, p: PlayerId| -> Vec<CardId> {
+            let cards = g.cards_of_player(p, self.zone).into_iter();
+            cards.filter(|id| g.matches(&self.valid, &g.snap(*id), ctx)).collect()
+        };
+        let cards: Vec<_> = players.iter().map(|p| fits(g, *p)).collect();
+        let least = cards.iter().map(Vec::len).min().unwrap_or(0);
+        let source = Some(ctx.source.obj.id);
+        let mut discarded = Vec::new();
+        for (p, own) in players.into_iter().zip(cards) {
+            let n = own.len() - least;
+            if n == 0 {
+                continue;
+            }
+            if self.zone == Zone::Hand {
+                let choices = own.into_iter().map(Choice::Card).collect();
+                discarded.extend(g.ask_cards(io, p, Question::Discard, source, choices, n, n)?);
+            } else {
+                let own: Vec<_> = own.into_iter().filter(|id| !g.cant_sacrifice(*id)).map(Choice::Card).collect();
+                let n = n.min(own.len());
+                let gone = g.ask_cards(io, p, Question::Sacrifice, source, own, n, n)?;
+                g.sacrifice(io, &gone)?;
+            }
+        }
+        if !discarded.is_empty() {
+            g.discard(io, &discarded)?;
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for Blight {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.amount, ctx, steps);
+        let kind = CounterKind::M1M1;
+        let mut puts = Vec::new();
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let able = |id: &CardId| {
+                let c = g.snap(*id);
+                c.controller == p && c.rules.is(forge_cards::CoreType::Creature) && !g.cant_put_counter(&c, &kind)
+            };
+            let own: Vec<_> = g.battlefield.iter().copied().filter(able).map(|id| Target::Card(g.obj(id))).collect();
+            let one = g.choose_objects(io, p, ctx.source.obj.id, &own, (1, 1))?;
+            puts.extend(one.into_iter().map(|t| (p, t)));
+        }
+        for (p, t) in puts {
+            g.put_counters(io, vec![(t, kind.clone(), n)], p)?;
+        }
+        Ok(())
+    }
+}
+
+impl Act for TimeTravel {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let kind = CounterKind::Named("TIME".into());
+        for _ in 0..g.amount(&self.0, ctx, steps) {
+            let suspended = g.cards_of_player(ctx.you, Zone::Exile).into_iter().filter(|id| g.is_suspended(*id));
+            let here = g.battlefield.iter().copied();
+            let here = here.filter(|id| g.card(*id).controller == ctx.you && g.snap(*id).counters(&kind) > 0);
+            let all: Vec<_> = suspended.chain(here).map(|id| Target::Card(g.obj(id))).collect();
+            let source = ctx.source.obj.id;
+            let chosen = g.choose_objects(io, ctx.you, source, &all, (0, all.len()))?;
+            let mut puts = Vec::new();
+            for t in chosen {
+                let Target::Card(o) = t else { continue };
+                let choices = ["add", "remove"].map(|t| Choice::Text(t.to_owned())).to_vec();
+                let question = Question::Choose(Wanted::Either);
+                if g.ask(io, ctx.you, question, Some(source), choices, 1, 1)? == [0] {
+                    puts.push((t, kind.clone(), 1));
+                } else {
+                    g.remove_counters(o.id, &kind, 1);
+                }
+            }
+            g.put_counters(io, puts, ctx.you)?;
+        }
+        Ok(())
+    }
+}
+
+impl Act for BecomesBlocked {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            let Some(combat) = &mut g.combat else { return Ok(()) };
+            let Some(a) = combat.attacks.iter_mut().find(|a| a.attacker == o) else { continue };
+            let defender = a.defender;
+            if !std::mem::replace(&mut a.blocked, true) {
+                g.blocked_event(o.id, defender, &[]);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for TapAndRemember {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        g.forget_all(ctx);
+        let mut cards = g.find_of(Zone::Battlefield, &self.whose, &self.filter, ctx, steps);
+        // those that were tapped before as well
+        let all: Vec<_> = cards.iter().map(|id| Target::Card(g.obj(*id))).collect();
+        g.remember(ctx, all);
+        cards.retain(|id| g.tap(*id));
+        g.tapped_together(&cards);
+        Ok(())
+    }
+}

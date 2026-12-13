@@ -2,11 +2,13 @@
 //!
 //! Java: `CardProperty`.
 
+use std::sync::Arc;
+
 use forge_cards::CoreType;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Defined, Filter, Zone};
-use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::rules::{Defined, Filter, KwSet, Zone};
+use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
@@ -47,6 +49,20 @@ pub enum Fact {
     EqualSize,
     /// Its toughness is greater than its power.
     Tough,
+    /// It has no abilities at all.
+    Vanilla,
+    /// Its controller is being attacked.
+    Defending,
+    /// It was declared as an attacker in this combat.
+    AttackedThisCombat,
+    BlockedThisCombat,
+    /// Something like this blocked it this turn, or was blocked by it.
+    Blocks {
+        by_it: bool,
+        what: Filter,
+    },
+    /// It and the source are, or were, the same spell.
+    SameSpell,
     /// Attacking one of these.
     Attacking(Defined),
     /// It was exiled with the source until it left exile.
@@ -93,6 +109,11 @@ impl Lower<'_> {
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
             "equalPT" => Fact::EqualSize,
+            "NoAbilities" => Fact::Vanilla,
+            "DefendingPlayerCtrl" => Fact::Defending,
+            "attackedThisCombat" => Fact::AttackedThisCombat,
+            "blockedThisCombat" => Fact::BlockedThisCombat,
+            "CastSaSource" => Fact::SameSpell,
             "powerLTtoughness" => Fact::Tough,
             "ExiledWithSourceLKI" => Fact::WasExiledWithSource,
             "Outlaw" => Fact::HasAny(OUTLAWS),
@@ -102,6 +123,10 @@ impl Lower<'_> {
                 let keyword = keyword.filter(|k| forge_cards::Keyword::ALL.iter().any(|known| known.name() == *k));
                 if let Some(k) = keyword {
                     Fact::Keyword(k.to_owned())
+                } else if let Some(f) = name.strip_prefix("blockedValidThisTurn ") {
+                    Fact::Blocks { by_it: true, what: self.filter(f)? }
+                } else if let Some(f) = name.strip_prefix("blockedByValidThisTurn ") {
+                    Fact::Blocks { by_it: false, what: self.filter(f)? }
                 } else if let Some(d) = name.strip_prefix("attacking ") {
                     Fact::Attacking(of(d)?)
                 } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
@@ -159,6 +184,35 @@ impl Game {
             Fact::New => card.new,
             Fact::LostLife | Fact::Criminal | Fact::MostLife | Fact::OpponentOf(_) => false,
             Fact::Tough => card.now.power < card.now.toughness,
+            // Java: `Card.hasNoAbilities`
+            Fact::Vanilla => {
+                let r = &card.rules;
+                card.now.kws == KwSet::EMPTY
+                    && r.named.is_empty()
+                    && r.statics.is_empty()
+                    && r.replacements.is_empty()
+                    && r.triggers.is_empty()
+                    && r.activated.is_empty()
+                    && r.enters.is_empty()
+                    && r.ways.is_empty()
+                    && r.spell.is_none()
+            }
+            Fact::Defending => {
+                let fights = |a: &Attack| self.defending_player(a.defender) == Some(card.controller);
+                self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(fights))
+            }
+            Fact::AttackedThisCombat => self.combat.as_ref().is_some_and(|c| c.declared.contains(&card.obj)),
+            Fact::BlockedThisCombat => self.combat.as_ref().is_some_and(|c| c.blocking.contains(&card.obj)),
+            Fact::Blocks { by_it, what } => self.blocks_this_turn.iter().any(|[blocker, attacker]| {
+                let (this, other) = if *by_it { (blocker, attacker) } else { (attacker, blocker) };
+                let other = self.known(other.obj).unwrap_or_else(|| Arc::clone(other));
+                this.obj == card.obj && self.matches(what, &other, ctx)
+            }),
+            // a spell that becomes a permanent has moved once since it was cast
+            Fact::SameSpell => {
+                let (a, b) = (card.obj, ctx.source.obj);
+                a.id == b.id && card.cast.is_some() && ctx.source.cast.is_some() && a.stay.abs_diff(b.stay) <= 1
+            }
             Fact::Attacking(d) => {
                 let whom = self.defined(d, ctx, &[]);
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);

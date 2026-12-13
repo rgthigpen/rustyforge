@@ -1110,6 +1110,8 @@ impl<'a> Lower<'a> {
             "token" => return yes(Prop::Token),
             "nonToken" => return no(Prop::Token),
             "attacking" => return yes(Prop::Attacking),
+            // not a number to compare the power with
+            "powerLTtoughness" => return yes(Prop::Fact(Fact::Tough)),
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "unblocked" => return yes(Prop::Unblocked),
@@ -1422,7 +1424,8 @@ impl<'a> Lower<'a> {
             "Imprinted" => Defined::Imprinted,
             // an effect made by `DamagePreventEffect` keeps it there
             "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
-            "ImprintedController" => controller(Defined::Imprinted),
+            "ImprintedLKI" => Defined::ImprintedLki,
+            "ImprintedController" => controller(Defined::ImprintedLki),
             "ImprintedOwner" => owner(Defined::Imprinted),
             "ExiledWith" => Defined::ExiledWith,
             "TopOfLibrary" => Defined::TopOfLibrary(Box::new(Amount::Fixed(1))),
@@ -1494,7 +1497,9 @@ impl<'a> Lower<'a> {
             }
             _ if text.contains('.') && !text.contains(' ') => {
                 let (name, rest) = text.split_once('.').unwrap_or_default();
-                let players = ["Player", "Opponent", "You"].contains(&name);
+                // what an attacker attacks can be a planeswalker as well, but these are only about players
+                let defender = name == "TriggeredDefender" && rest == "Opponent";
+                let players = defender || ["Player", "Opponent", "You"].contains(&name);
                 let of = self.defined_with(name, targets)?;
                 let base = if players { "Player" } else { "Card" };
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
@@ -2299,7 +2304,12 @@ impl<'a> Lower<'a> {
                 },
                 first: r.get("FirstCardInDrawStep").map(|v| v == "True"),
             },
-            T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Sacrificed => {
+                // Java does not look at these
+                r.get("Origin");
+                r.get("Destination");
+                Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? }
+            }
             T::BecomeMonarch => {
                 Event::Did { deed: Deed::BecomeMonarch, player: filter("ValidPlayer")?, card: None, first: false }
             }
@@ -2433,6 +2443,10 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
+        if r.flag("FirstCombat")? {
+            let value = Amount::Count(Box::new(Count::CombatsOver));
+            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+        }
         match r.get("Condition") {
             None => {}
             Some("Evolve") => conditions.push(Condition {
@@ -2530,6 +2544,14 @@ impl<'a> Lower<'a> {
             let to = Amount::Fixed(n.parse().map_err(|_| r.bad("Station", n))?);
             let value = Amount::Count(Box::new(Count::SourceCounters(counter_kind("CHARGE")?)));
             conditions.push(Condition { value, cmp: Cmp::Ge, to });
+        }
+        if let Some(text) = r.get("TopCardOfLibraryIs") {
+            let mut filter = self.filter(text)?;
+            for a in &mut filter.0 {
+                a.props.extend([(false, Prop::TopLibrary), (false, Prop::YouOwn)]);
+            }
+            let value = Amount::Count(Box::new(Count::Cards(Zone::Library, filter)));
+            conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
         }
         Ok(conditions)
     }
@@ -2757,6 +2779,9 @@ impl<'a> Lower<'a> {
                         let (params, _) = Params::parse(text);
                         let r = Reader::new("etbCounter", &params);
                         let mut conditions = self.conditions(&r, "")?;
+                        if let Some(color) = r.get("Adamant") {
+                            conditions.push(self.adamant(color)?);
+                        }
                         if let Some(valid) = r.get("ValidCard") {
                             let (yes, no) = (Amount::Fixed(1), Amount::Fixed(0));
                             let value = Amount::Count(Box::new(Count::SourceIs(self.filter(valid)?, yes, no)));

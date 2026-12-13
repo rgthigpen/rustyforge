@@ -129,7 +129,9 @@ impl Game {
             blockers: Vec::new(),
         });
         let attacked = attacks.iter().filter_map(|(_, t)| if let Target::Player(p) = t { Some(*p) } else { None });
-        self.combat = Some(Combat { attacks: made.collect(), attacked: attacked.collect(), ..Combat::default() });
+        let declared = attacks.iter().map(|(id, _)| self.obj(*id)).collect();
+        let (made, attacked) = (made.collect(), attacked.collect());
+        self.combat = Some(Combat { attacks: made, attacked, declared, ..Combat::default() });
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
         tapped.retain(|id| self.tap(*id));
         self.tapped_together(&tapped);
@@ -259,6 +261,7 @@ impl Game {
             a.blocked = !a.blockers.is_empty();
         }
         combat.blocks_declared = true;
+        combat.blocking = combat.attacks.iter().flat_map(|a| a.blockers.iter().copied()).collect();
         self.combat = Some(combat.clone());
         for a in combat.attacks.iter().filter(|a| !a.blocked) {
             self.unblocked_event(a.attacker.id, a.defender);
@@ -267,6 +270,7 @@ impl Game {
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
                 self.blocked_this_turn.push(*b);
+                self.blocks_this_turn.push([self.snap(b.id), self.snap(a.attacker.id)]);
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
                 match blocked.iter_mut().find(|(o, _)| o == b) {
                     Some((_, attackers)) => attackers.push(a.attacker.id),

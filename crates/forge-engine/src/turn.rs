@@ -162,6 +162,8 @@ impl Game {
         self.attacked_this_turn.clear();
         self.combats = 0;
         self.blocked_this_turn.clear();
+        self.blocks_this_turn.clear();
+        self.activated_this_turn.clear();
         self.damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;
@@ -556,7 +558,7 @@ impl Game {
             return Ok(true);
         }
 
-        self.complete_dungeons();
+        changed |= self.complete_dungeons();
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
         let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.cards_in(Zone::Battlefield) {
@@ -695,6 +697,7 @@ impl Game {
         }
         self.say(|g| format!("{} loses the game", g.player(p).name));
         self.player_mut(p).lost = true;
+        self.player_event(forge_cards::TriggerType::LosesGame, p, 0, None);
         Ok(true)
     }
 

@@ -634,6 +634,7 @@ impl Game {
             steps,
             trigger: None,
             loyalty: false,
+            tag: Tag::Plain,
             text: self.name(id).to_owned(),
         });
         self.show_stacked(io, p);
@@ -693,6 +694,7 @@ impl Game {
             steps,
             trigger: None,
             loyalty: ability.loyalty,
+            tag: ability.tag,
             text: ability.text.clone(),
         });
         self.rode_event(id, &ability, &riders);
@@ -962,10 +964,11 @@ impl Game {
 
     /// Whether what is on the stack is the kind of thing to target.
     fn is_wanted(&self, item: &StackItem, spec: &TargetSpec, ctx: &Ctx) -> bool {
-        let aims = spec
-            .targeting
-            .as_ref()
-            .is_none_or(|f| item.steps.iter().flat_map(|s| &s.targets).any(|t| self.target_matches(f, *t, ctx)));
+        // CR 115.9b: what it is now counts, so something that is gone does not
+        let there = |t: &Target| if let Target::Card(o) = t { self.is_current(*o) } else { true };
+        let aims = spec.targeting.as_ref().is_none_or(|f| {
+            item.steps.iter().flat_map(|s| &s.targets).any(|t| there(t) && self.target_matches(f, *t, ctx))
+        });
         aims && spec.spells.as_ref().is_none_or(|f| {
             let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| self.snap(id));
             self.spell_matches(f, &Spell::of(item, source), ctx)

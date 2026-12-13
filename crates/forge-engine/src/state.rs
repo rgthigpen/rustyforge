@@ -601,6 +601,8 @@ pub struct StackItem {
     pub trigger: Option<Arc<Trigger>>,
     /// A loyalty ability of a planeswalker.
     pub loyalty: bool,
+    /// The keyword that the ability belongs to.
+    pub tag: crate::rules::Tag,
     pub text: String,
 }
 
@@ -691,6 +693,9 @@ pub struct Combat {
     pub dealt_first_strike: Vec<Obj>,
     /// Players whom creatures were declared to attack.
     pub attacked: Vec<PlayerId>,
+    /// Creatures that were declared as attackers, and those that blocked.
+    pub declared: Vec<Obj>,
+    pub blocking: Vec<Obj>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.
@@ -765,6 +770,10 @@ pub struct Game {
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
     pub blocked_this_turn: Vec<Obj>,
+    /// Every block of this turn, the blocker first.
+    pub blocks_this_turn: Vec<[Arc<Snap>; 2]>,
+    /// The abilities that players activated this turn, except for mana.
+    pub activated_this_turn: Vec<Arc<crate::watched::Spell>>,
     /// Combat phases begun this turn.
     pub combats: u32,
     /// Who took the first turn.
@@ -844,6 +853,8 @@ impl Game {
             counters_this_turn: Vec::new(),
             last_excess: Vec::new(),
             blocked_this_turn: Vec::new(),
+            blocks_this_turn: Vec::new(),
+            activated_this_turn: Vec::new(),
             combats: 0,
             first: None,
             table: Table::default(),

@@ -14,6 +14,7 @@ use crate::decide::Question;
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::mechanics::Marks;
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
     Op, Static, Trigger, Zone,
@@ -438,9 +439,26 @@ impl Become {
         let crate::replace::What::Move { how, .. } = &mut event.what else { return Ok(()) };
         how.tapped |= self.tapped;
         how.prepared |= rules.enters.contains(&Enters::Prepared);
+        // CR 107.3i: what it copies has no X and no kicker that was paid for the spell. Java:
+        // `AbilityUtils.isUnlinkedFromCastSA`
+        let entering = g.card_mut(o.id);
+        (entering.x_paid, entering.extras) = (0, crate::rules::Extras::default());
         // Java has replacement effects for these, which it finds now
         let marks = how.marks.iter().position(|(id, _)| *id == o.id).map(|i| how.marks.remove(i).1);
         g.choose_entry_of(io, &[o.id], o.id, &rules, marks.unwrap_or_default(), you, how)?;
+        let hosted = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == o.id);
+        if let Some(enchant) = &rules.enchant
+            && !hosted
+            && !rules.is(CoreType::Creature)
+        {
+            g.choose_host(io, o.id, you, enchant, how)?;
+            if let Some((id, p)) = how.enchants.pop() {
+                match how.marks.iter_mut().find(|(c, _)| *c == id) {
+                    Some((_, marks)) => marks.enchants = Some(p),
+                    None => how.marks.push((id, Marks { enchants: Some(p), ..Marks::default() })),
+                }
+            }
+        }
         let own = std::mem::take(&mut how.own_counters);
         how.counters.extend(own.into_iter().map(|(_, kind, n)| (kind, n)));
         Ok(())

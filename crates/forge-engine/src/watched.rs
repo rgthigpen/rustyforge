@@ -11,7 +11,7 @@ use forge_cards::TriggerType;
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Zone};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
 use crate::state::{Cause, Ctx, Game, PlayerId, Snap, StackItem, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
@@ -134,6 +134,8 @@ enum SpellProp {
     Loyalty,
     /// Which nothing on the stack is.
     ManaAbility,
+    /// Activated by a keyword such as equip.
+    Tag(Tag),
     NumTargets(Cmp, i32),
     /// Asked of the card it comes from.
     Source(Filter),
@@ -202,7 +204,10 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
         T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
-        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => &[Key::Card, Key::SpellAbility, Key::Activator],
+        T::LosesGame => &[Key::Player],
+        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
+            &[Key::Card, Key::SpellAbility, Key::Activator]
+        }
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
@@ -320,12 +325,19 @@ impl Lower<'_> {
                     tests.push(Test::Counter(counter_kind(kind)?));
                 }
             }
-            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => {
+            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
                 // mana abilities are not told about, so it has to be clear that it is not about them
                 let without_mana = |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty");
                 let walker = r.peek("ValidCard").is_some_and(|c| c.starts_with("Planeswalker."));
-                if mode == T::AbilityCast && !walker && !r.peek("ValidSA").is_some_and(without_mana) {
-                    return Err("trigger AbilityCast of mana abilities".to_owned());
+                let abilities = match mode {
+                    T::AbilityCast => true,
+                    T::SpellAbilityCast => {
+                        r.peek("ValidSA").is_none_or(|f| f.contains("Activated") || f.contains("SpellAbility"))
+                    }
+                    _ => false,
+                };
+                if abilities && !walker && !r.peek("ValidSA").is_some_and(without_mana) {
+                    return Err(format!("trigger {mode} of mana abilities"));
                 }
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
@@ -351,7 +363,7 @@ impl Lower<'_> {
                 let room = r.need("ValidRoom")?;
                 tests.push(Test::Amount(Cmp::Eq, room.parse().map_err(|_| r.bad("ValidRoom", room))?));
             }
-            T::DungeonCompleted | T::TakesInitiative => any(&mut tests, "ValidPlayer", Key::Player)?,
+            T::DungeonCompleted | T::TakesInitiative | T::LosesGame => any(&mut tests, "ValidPlayer", Key::Player)?,
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
                 any(&mut tests, "ValidSource", Key::Source)?;
@@ -497,6 +509,8 @@ impl Lower<'_> {
                     "singleTarget" => SpellProp::SingleTarget,
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
+                    "Equip" => SpellProp::Tag(Tag::Equip),
+                    "Cycling" => SpellProp::Tag(Tag::Cycling),
                     _ if name.starts_with("IsTargeting ") => {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
                     }
@@ -654,6 +668,7 @@ impl Game {
                     }
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => false,
+                    SpellProp::Tag(tag) => s.item.tag == *tag,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
                 };

@@ -576,6 +576,9 @@ impl Follower {
 
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         self.match_new_tokens(g);
+        if let Some(id) = d.source.filter(|id| g.card(*id).token && g.card(*id).zone == Zone::Nowhere) {
+            self.match_entering(id);
+        }
         let source = d.source.and_then(|id| self.java(id));
         let yes_no = |yes: bool| Some(vec![usize::from(!yes)]);
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
@@ -1956,6 +1959,19 @@ impl Follower {
                     self.ids.insert(r.id(1), new.remove(i));
                 }
             }
+        }
+    }
+
+    /// A token that something is decided for before it is there: the next one that Java makes.
+    fn match_entering(&mut self, token: CardId) {
+        let new = |r: &&Record| {
+            r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield" && !self.ids.contains_key(&r.id(1))
+        };
+        if self.java(token).is_none()
+            && let Some(r) = self.records[self.at..self.until].iter().find(new)
+        {
+            let java = r.id(1);
+            self.ids.insert(java, token);
         }
     }
 

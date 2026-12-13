@@ -829,6 +829,8 @@ pub enum Defined {
     Remembered,
     /// Remembered cards as they were, not wherever they are now.
     RememberedLki,
+    /// Imprinted cards as they were, if they are not there any more.
+    ImprintedLki,
     /// Cards the source has imprinted.
     Imprinted,
     /// Cards exiled with the source.

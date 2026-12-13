@@ -24,6 +24,8 @@ pub enum Measured {
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
     Party,
     StartingLife,
+    /// Abilities like this that players activated this turn.
+    Activated(Box<crate::watched::SpellFilter>),
     /// Turns you have begun.
     Turns,
     /// Counters put on such cards this turn by such players.
@@ -134,6 +136,15 @@ impl Lower<'_> {
                         _ => return Err(missing()),
                     };
                     return cards(Group::Entered { to: zone(to)?, from, filter: self.filter(&filter)? }, measure);
+                }
+                if let Some(filter) = what.strip_prefix("ThisTurnActivated_Activated.") {
+                    // mana abilities are not among what is kept, so it has to be about others
+                    let named = |p: &str| matches!(p, "Equip" | "Cycling" | "Loyalty");
+                    if !filter.split('+').any(named) {
+                        return Ok(None);
+                    }
+                    let filter = self.spell_filter(&format!("Activated.{filter}"))?;
+                    return Ok(Some(Measured::Activated(Box::new(filter))));
                 }
                 if let Some(filter) = what.strip_prefix("CreaturesAttackedThisTurn ") {
                     return cards(Group::Attacked(self.filter(filter)?), measure);
@@ -359,6 +370,9 @@ impl Game {
                 let cards = self.group_of(group, ctx, steps);
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
+            }
+            Measured::Activated(f) => {
+                self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {

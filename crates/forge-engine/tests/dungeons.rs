@@ -192,3 +192,77 @@ fn x_in_the_cost_of_a_trigger() {
     p.run(1);
     assert_eq!(p.life(ME), 23, "{}", p.log());
 }
+
+/// Java: `BalanceEffect`.
+#[test]
+fn balance_leaves_everyone_as_much_as_the_one_with_the_least() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    let yours = p.field(YOU, &["Grizzly Bears", "Craw Wurm", "Growing Hydra"]);
+    p.hand(ME, &["Even Scales"]);
+    let before = p.game.player(YOU).hand.len();
+    p.moves(ME, &["cast Even Scales"]);
+    p.run(1);
+    let left = yours.iter().filter(|id| p.zone(**id) == Zone::Battlefield).count();
+    assert_eq!((p.zone(mine), left), (Zone::Battlefield, 1), "{}", p.log());
+    assert!(p.game.player(YOU).hand.len() <= before, "{}", p.log());
+}
+
+#[test]
+fn an_opponent_blights_a_creature_of_their_own() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    let yours = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Creeping Blight"]);
+    p.moves(ME, &["cast Creeping Blight"]);
+    p.run(1);
+    assert_eq!((p.zone(mine), p.zone(yours)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn an_attacker_can_be_blocked_by_an_effect() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.field(YOU, &["Wall of Mist"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
+#[test]
+fn adamant_wants_three_mana_of_one_color() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let paladin = p.hand(ME, &["Loyal Paladin"])[0];
+    p.moves(ME, &["cast Loyal Paladin"]);
+    p.run(1);
+    let spent = p.game.card(paladin).spent.clone();
+    let most = (0..5).map(|k| spent.iter().filter(|m| m.kind == k).count()).max();
+    let wanted = i32::from(most >= Some(3));
+    assert_eq!(p.game.snap(paladin).counters(&CounterKind::P1P1), wanted, "{}", p.log());
+}
+
+#[test]
+fn a_static_ability_looks_at_the_top_of_the_library() {
+    for (top, power) in [("Grizzly Bears", 4), ("Forest", 1)] {
+        let mut p = with_lands();
+        let oracle = p.field(ME, &["Night Oracle"])[0];
+        // more than one, in case one is drawn
+        for card in p.put(ME, Zone::Library, &[top, top, top]) {
+            let library = &mut p.game.player_mut(ME).library;
+            library.retain(|c| *c != card);
+            library.insert(0, card);
+        }
+        p.run(1);
+        assert_eq!(p.game.card(oracle).now.power, power);
+    }
+}
+
+#[test]
+fn only_creatures_without_abilities_count_as_such() {
+    let mut p = with_lands();
+    let field = p.field(ME, &["Plain Pride", "Grizzly Bears", "Growing Hydra"]);
+    p.run(1);
+    let power = |id| p.game.card(id).now.power;
+    assert_eq!((power(field[1]), power(field[2])), (4, 1));
+}

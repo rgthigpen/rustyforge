@@ -878,6 +878,8 @@ impl Game {
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
+        let both = cause.clone().with(Key::Activator, [Thing::Player(player)]);
+        self.happen_watched(TriggerType::SpellAbilityCast, both.with(Key::Card, [Thing::Card(Arc::clone(&card))]));
         self.cascade(id);
         for trigger in self.card(id).rules.when_cast.clone() {
             let ctx = self.ctx(id);
@@ -892,10 +894,13 @@ impl Game {
         let Some(item) = self.stack.last() else { return };
         // what was sacrificed for it is as it last was
         let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
         let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card))))])
+            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
             .with(Key::Activator, [Thing::Player(item.ctx.you)])
             .with(Key::Card, [Thing::Card(card)]);
+        self.activated_this_turn.push(ability);
+        self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
     }
 
@@ -1460,6 +1465,7 @@ impl Game {
                         steps,
                         trigger: Some(t.trigger),
                         loyalty: false,
+                        tag: crate::rules::Tag::Plain,
                         text,
                     });
                     self.show_stacked(io, p);
