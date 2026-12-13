@@ -43,6 +43,8 @@ struct Landing {
     /// Whether the cards come from a zone that nobody can simply point at.
     hidden: bool,
     attach_to: Option<Host>,
+    /// The attacker they enter blocking.
+    blocking: Option<Defined>,
     /// They attack one of these, or anyone who can be attacked.
     attacking: Option<Option<Defined>>,
     /// What an attachment is attached to once it is there.
@@ -265,6 +267,7 @@ impl Landing {
                      SVar:KwInstead:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ {to}"
                 ))?),
             },
+            blocking: r.get("Blocking").map(|d| l.defined(d)).transpose()?,
             foretold: r.flag("Foretold")?.then(|| r.get("ForetoldCost").is_some()),
             transformed: match r.flag("Transformed")? {
                 // any other zone only shows the front
@@ -476,6 +479,11 @@ impl Landing {
         let after = g.arrive(io, &entering, to, how)?;
         g.exits.clear();
         for o in &after {
+            if let Some(d) = self.blocking.as_ref().filter(|_| g.on_battlefield(*o))
+                && let Some(attacker) = g.defined_cards(d, ctx, steps).first().copied()
+            {
+                g.enter_blocking(o.id, attacker);
+            }
             self.hides.hide(g, *o, ctx.you);
             g.arrange_parts(io, o.id, position)?;
             let parts = g.other_parts(*o);
@@ -661,13 +669,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             aim.mark();
             let from = r.get("Origin");
             // Java: `SpellAbility.isHidden`
-            let hidden =
-                r.flag("Hidden")? || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
+            let hidden = r.flag("Hidden")?
+                || from.is_some_and(|z| z == "All" || ["Library", "Hand", "Sideboard"].iter().any(|h| z.contains(h)));
             // only matters to what people are asked or shown
             // Java only looks at `ETB$` in effects about how something enters
             for key in ["ETB", "SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
             }
+            // Java only reads it at triggers and a few other effects, not at this one
+            r.get("OptionalDecider");
             if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }
         }
         ApiType::ChangeZoneAll => move_all(l, r, aim)?,
@@ -1037,7 +1047,7 @@ impl Search {
             if from.is_empty() {
                 from = left;
             }
-            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand);
+            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand | Zone::Sideboard);
             mandatory |= from.iter().any(|z| public(z) && there.iter().any(|id| g.card(*id).zone == *z));
         }
         if self.optional {
@@ -1045,6 +1055,10 @@ impl Search {
             if !g.ask_yes(io, decider, Question::May(text), source)? {
                 return Ok(None);
             }
+        }
+        // nobody brings cards of somebody they control into the game
+        if g.is_controlled(p) {
+            from.retain(|z| *z != Zone::Sideboard);
         }
 
         let mut open: Vec<CardId> = match &self.what {

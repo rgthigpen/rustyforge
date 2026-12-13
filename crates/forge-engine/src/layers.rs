@@ -589,7 +589,7 @@ impl Card {
     }
 
     /// The card with all its faces that this is, or is a copy of.
-    pub(crate) fn original(&self) -> &Arc<CardRules> {
+    pub fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
             What::Copy(rules, _) => Some(rules),
             _ => None,
@@ -860,8 +860,9 @@ impl Game {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
                 c.apply_changes();
-            } else if c.altered || !c.changes.is_empty() {
-                c.altered = !c.changes.is_empty();
+            } else if c.altered || !c.changes.is_empty() || !c.counters.is_empty() {
+                // counters change the size of a card wherever it is. Java: `Card.getNetPower`
+                c.altered = !c.changes.is_empty() || !c.counters.is_empty();
                 c.apply_changes();
             }
         }

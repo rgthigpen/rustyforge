@@ -482,6 +482,8 @@ pub struct Player {
     /// The sprocket the CRANK! counter is on.
     pub crank: i32,
     pub junkyard: Vec<CardId>,
+    /// Cards that are owned outside the game.
+    pub sideboard: Vec<CardId>,
     pub attractions_visited: i32,
     /// Dice rolled this turn.
     pub rolls: i32,
@@ -745,19 +747,33 @@ impl StackItem {
     }
 }
 
-impl PendingTrigger {
-    pub(crate) fn as_choice(&self) -> crate::Choice {
-        let cause = self.ctx.cause.as_deref();
+impl StackItem {
+    /// What triggered it, to tell it from others of the same kind.
+    pub fn about(&self) -> Vec<Target> {
+        self.ctx.about()
+    }
+}
+
+impl Ctx {
+    fn about(&self) -> Vec<Target> {
+        let cause = self.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let others = cause.into_iter().flat_map(|c| c.singles());
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
         if about.is_empty() {
-            about.extend(self.ctx.recalled.iter().copied());
+            about.extend(self.recalled.iter().copied());
         }
         if about.is_empty() {
             about.extend(cause.and_then(|c| c.player).map(Target::Player));
         }
-        crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
+        about
+    }
+}
+
+impl PendingTrigger {
+    pub(crate) fn as_choice(&self) -> crate::Choice {
+        let (source, about) = (self.ctx.source.obj.id, self.ctx.about());
+        crate::Choice::Trigger { source, about, text: self.trigger.text.clone() }
     }
 }
 
@@ -897,6 +913,10 @@ pub struct Game {
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
     pub casts: Vec<PlayerId>,
+    /// What has transformed, and something still has to happen as it does.
+    pub transformed: Vec<Obj>,
+    /// Who cast each spell in the turn before.
+    pub last_casts: Vec<PlayerId>,
     pub last_active: Option<PlayerId>,
     /// What happened and has not been looked at for triggers yet, or whose triggers were found but
     /// are not waiting for the stack yet.
@@ -926,6 +946,8 @@ pub struct Game {
     pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
+    /// Those of them that are looked at even if they went to the command zone, as something else moved too.
+    pub seen_leaving: Vec<Obj>,
     pub creature_died: bool,
     /// What dealt combat damage to a player this turn, as it was then.
     pub hit_players: Vec<Arc<Snap>>,
@@ -1022,6 +1044,8 @@ impl Game {
             initiative: None,
             night: None,
             casts: Vec::new(),
+            last_casts: Vec::new(),
+            transformed: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),
@@ -1037,6 +1061,7 @@ impl Game {
             resolving: None,
             applying: Vec::new(),
             departed: Vec::new(),
+            seen_leaving: Vec::new(),
             creature_died: false,
             hit_players: Vec::new(),
             abilities_resolved: Vec::new(),
@@ -1113,6 +1138,14 @@ impl Game {
             game.annals.players.push(crate::annals::PlayerPast::default());
         }
         game
+    }
+
+    /// Gives a player cards outside the game before it begins.
+    pub fn add_sideboard(&mut self, p: PlayerId, cards: Vec<Arc<CardRules>>) {
+        for rules in cards {
+            let id = self.create(rules, p, Zone::Sideboard, false);
+            self.player_mut(p).sideboard.push(id);
+        }
     }
 
     /// Adds a card without putting it on any zone's list.
@@ -1275,6 +1308,11 @@ impl Game {
         usize::from(now.map_or(p, |r| r.by).0)
     }
 
+    /// Whether somebody else decides for this player, who then cannot take anything from outside the game.
+    pub fn is_controlled(&self, p: PlayerId) -> bool {
+        self.who_decides(p) != usize::from(p.0)
+    }
+
     pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {
         self.alive().into_iter().filter(|p| *p != of).collect()
     }
@@ -1417,6 +1455,7 @@ impl Game {
             Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
             Zone::StickerSheets => &mut self.player_mut(owner).sheets,
             Zone::Junkyard => &mut self.player_mut(owner).junkyard,
+            Zone::Sideboard => &mut self.player_mut(owner).sideboard,
             Zone::Battlefield => &mut self.battlefield,
             Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
@@ -1434,6 +1473,7 @@ impl Game {
             Zone::ContraptionDeck => from(|p| &p.contraption_deck),
             Zone::StickerSheets => from(|p| &p.sheets),
             Zone::Junkyard => from(|p| &p.junkyard),
+            Zone::Sideboard => from(|p| &p.sideboard),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
@@ -1490,6 +1530,7 @@ impl Game {
             Zone::ContraptionDeck,
             Zone::StickerSheets,
             Zone::Junkyard,
+            Zone::Sideboard,
             Zone::Battlefield,
             Zone::PhasedOut,
             Zone::Stack,

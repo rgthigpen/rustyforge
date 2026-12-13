@@ -102,6 +102,7 @@ impl Game {
         let time = self.tick();
         let card = self.card_mut(id);
         (card.marks.enchants, card.timestamp) = (Some(p), time);
+        self.refresh();
     }
 
     /// This has just been attached to something by `you`, in whatever way. With reconfigure it is no creature

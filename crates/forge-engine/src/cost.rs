@@ -505,6 +505,7 @@ impl Game {
                 match what {
                     SpecialFor::Unlock => matches!(kind, Special::UnlockLeft | Special::UnlockRight),
                     SpecialFor::Foretell => kind == Special::Foretell,
+                    SpecialFor::Plot => kind == Special::Plot,
                     SpecialFor::TurnUp => matches!(kind, Special::TurnUp | Special::Unmanifest),
                     SpecialFor::MorphUp => {
                         let disguise = card.whole.ways.iter().any(|w| w.face == Some(Face::Cloaked));

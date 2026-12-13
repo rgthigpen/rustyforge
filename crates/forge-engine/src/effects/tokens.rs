@@ -30,6 +30,8 @@ struct Make {
     duration: Duration,
     /// Whom the tokens attack when they enter attacking.
     attacking: Option<Attacked>,
+    /// The attacker it enters blocking.
+    blocking: Option<Defined>,
     attached_to: Option<Defined>,
     remember: bool,
     remember_source: bool,
@@ -113,6 +115,7 @@ pub(crate) fn one(token: CardRules) -> Op {
         gain: None,
         duration: Duration::Permanent,
         attacking: None,
+        blocking: None,
         attached_to: None,
         remember: false,
         remember_source: false,
@@ -168,6 +171,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some(_) => Duration::EndOfTurn,
                 },
                 attacking: Attacked::lower(l, r, aim.targets)?,
+                blocking: r.get("TokenBlocking").map(|d| l.defined_with(d, aim.targets)).transpose()?,
                 attached_to,
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
@@ -375,6 +379,11 @@ impl Act for Make {
                 if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {
                     let made = made.iter().map(|id| g.obj(*id)).collect();
                     g.alter(made, vec![What::Abilities(Arc::clone(gain))], until);
+                }
+                if let Some(d) = &self.blocking
+                    && let Some(attacker) = g.defined_cards(d, ctx, steps).first().copied()
+                {
+                    made.iter().for_each(|id| g.enter_blocking(*id, attacker));
                 }
                 all.extend(made.iter().map(|id| g.obj(*id)));
                 if self.remember_source {

@@ -112,6 +112,7 @@ pub enum Fact {
         cmp: Cmp,
         n: Amount,
     },
+    MostCardsInHand,
     /// About players: how much more or less they have than another one.
     Compared {
         what: Owned,
@@ -263,8 +264,9 @@ impl Lower<'_> {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
-                } else if let Some(d) =
-                    name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered") || *d == "Remembered")
+                } else if let Some(d) = name
+                    .strip_prefix("blocking")
+                    .filter(|d| d.starts_with("Triggered") || ["Remembered", "Targeted"].contains(d))
                 {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
@@ -339,6 +341,7 @@ impl Game {
             | Fact::Criminal
             | Fact::MostLife
             | Fact::Holds { .. }
+            | Fact::MostCardsInHand
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }

@@ -101,13 +101,26 @@ impl Library {
     /// Reads a deck in Forge's `.dck` format: `4 Lightning Bolt|M10` lines under `[Main]`, and
     /// under `[Attractions]` and `[Contraptions]` for those.
     pub fn deck(&self, text: &str) -> Result<Vec<Arc<CardRules>>, Vec<DeckError>> {
+        let (deck, mut errors) = self.sections(text, &["main", "attractions", "contraptions", "stickers"]);
+        if deck.is_empty() && errors.is_empty() {
+            errors.push(DeckError::Empty);
+        }
+        if errors.is_empty() { Ok(deck) } else { Err(errors) }
+    }
+
+    /// The cards of a deck outside the game, and what is wrong with the others there.
+    pub fn sideboard(&self, text: &str) -> (Vec<Arc<CardRules>>, Vec<DeckError>) {
+        self.sections(text, &["sideboard"])
+    }
+
+    fn sections(&self, text: &str, sections: &[&str]) -> (Vec<Arc<CardRules>>, Vec<DeckError>) {
         let (mut deck, mut errors, mut section) = (Vec::new(), Vec::new(), "main".to_owned());
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(name) = line.strip_prefix('[') {
                 section = name.trim_end_matches(']').to_lowercase();
                 continue;
             }
-            if !matches!(section.as_str(), "main" | "attractions" | "contraptions" | "stickers") {
+            if !sections.contains(&section.as_str()) {
                 continue;
             }
             let Some((count, name)) = line.split_once(' ').and_then(|(n, name)| Some((n.parse::<usize>().ok()?, name)))
@@ -121,10 +134,7 @@ impl Library {
                 Err(e) => errors.push(e),
             }
         }
-        if deck.is_empty() && errors.is_empty() {
-            errors.push(DeckError::Empty);
-        }
-        if errors.is_empty() { Ok(deck) } else { Err(errors) }
+        (deck, errors)
     }
 }
 

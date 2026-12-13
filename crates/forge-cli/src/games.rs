@@ -15,10 +15,24 @@ use forge_engine::rng::JavaRandom;
 use forge_engine::rules::{COLORLESS_MANA, CardRules, Zone};
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
 
-use crate::format::Format;
+use crate::format::{Cards, Format};
 use crate::terminal::Human;
 
 pub type Deck = Vec<Arc<CardRules>>;
+
+/// A deck to play with: its name, its cards, and those outside the game.
+type Named = (String, Deck, Deck);
+
+/// A game with these decks.
+fn new_game(decks: Vec<Named>, seed: i64, keep_log: bool) -> Game {
+    let outside: Vec<_> = decks.iter().map(|(_, _, outside)| outside.clone()).collect();
+    let decks = decks.into_iter().map(|(name, deck, _)| (name, deck)).collect();
+    let mut game = Game::new(decks, seed, keep_log);
+    for (p, cards) in game.player_ids().zip(outside) {
+        game.add_sideboard(p, cards);
+    }
+    game
+}
 
 /// Cards to put decks together from.
 pub struct Pool {
@@ -28,14 +42,16 @@ pub struct Pool {
     pub basics: Deck,
 }
 
-fn read_decks(library: &Library, files: [&str; 2]) -> io::Result<Option<Vec<(String, Deck)>>> {
+fn read_decks(library: &Library, files: [&str; 2]) -> io::Result<Option<Vec<Named>>> {
     let mut decks = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(file).map_err(|e| io::Error::new(e.kind(), format!("{file}: {e}")))?;
         match library.deck(&text) {
             Ok(deck) => {
                 let name = Path::new(file).file_stem().map_or_else(|| file.into(), |s| s.to_string_lossy());
-                decks.push((name.into_owned(), deck));
+                let (outside, left_out) = library.sideboard(&text);
+                left_out.iter().for_each(|e| eprintln!("{file}: not in the sideboard: {e}"));
+                decks.push((name.into_owned(), deck, outside));
             }
             Err(errors) => {
                 eprintln!("{file}:");
@@ -55,7 +71,7 @@ pub fn play(res: &Path, a: &str, b: &str, seed: i64) -> io::Result<ExitCode> {
     let Some(mut decks) = read_decks(&library, [a, b])? else { return Ok(ExitCode::FAILURE) };
     decks[0].0 += " (you)";
     println!("Seed {seed}. Type ? for help.\n");
-    let mut game = Game::new(decks, seed, true);
+    let mut game = new_game(decks, seed, true);
     let mut agents: [Box<dyn Agent>; 2] = [Box::new(Human::default()), Box::new(Simple::default())];
     let result = game.play(&mut agents, 1000);
     Human::show_log(&game, &mut 0);
@@ -76,7 +92,7 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
     let start = Instant::now();
     let (mut wins, mut draws, mut turns) = ([0u32; 2], 0, 0);
     for i in 0..n {
-        let mut game = Game::new(decks.clone(), seed + i, false);
+        let mut game = new_game(decks.clone(), seed + i, false);
         let mut agents: [Box<dyn Agent>; 2] = [Box::new(Simple::default()), Box::new(Simple::default())];
         match game.play(&mut agents, 200) {
             Ok(Outcome::Finished(Some(p))) => wins[usize::from(p.0)] += 1,
@@ -150,6 +166,9 @@ pub fn write_decks(
                     text += &format!("[{name}]\n{own}");
                 }
             }
+            if !cards.sideboard.is_empty() {
+                text += &format!("[Sideboard]\n{}", lines(&cards.sideboard, None));
+            }
             if format.commander {
                 text += &format!("[Commander]\n{}", lines(&cards.commanders, None));
             }
@@ -214,8 +233,8 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
     let run = || {
         let mut rng = JavaRandom::new(seed);
         let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, None, &mut rng)).collect();
-        let decks = cards.iter().enumerate().map(|(i, c)| (format!("Player {}", i + 1), c.main.clone())).collect();
-        let mut game = Game::new(decks, seed, show);
+        let named = |(i, c): (usize, &Cards)| (format!("Player {}", i + 1), c.main.clone(), c.sideboard.clone());
+        let mut game = new_game(cards.iter().enumerate().map(named).collect(), seed, show);
         for (p, c) in game.player_ids().zip(cards) {
             game.add_commanders(p, c.commanders);
         }
@@ -377,6 +396,24 @@ pub fn add_own_decks<'a>(
             }));
         }
     }
+}
+
+/// Cards outside the game for a deck that can get some from there: what is looked for by its name, and others.
+pub fn sideboard(deck: &Deck, pool: &[Arc<CardRules>], rng: &mut JavaRandom) -> Deck {
+    let wishes = |c: &&Arc<CardRules>| c.needs_decks.contains(&Zone::Sideboard);
+    let own: Vec<_> = deck.iter().filter(wishes).cloned().collect();
+    if own.is_empty() {
+        return Deck::new();
+    }
+    // a Companion would be chosen before the game, which is not here yet
+    let fits = |c: &&Arc<CardRules>| c.own_deck().is_none() && !c.oracle.contains("Companion \u{2014}");
+    let from: Vec<_> = pool.iter().filter(fits).collect();
+    let named = own.into_iter().filter(|c| c.oracle.contains(&format!("named {}", c.name)));
+    let mut cards: Deck = named.take(5).collect();
+    while cards.len() < 15 && !from.is_empty() {
+        cards.push(Arc::clone(from[rng.below(from.len())]));
+    }
+    cards
 }
 
 fn identity(card: &CardRules) -> Colors {

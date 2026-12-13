@@ -33,7 +33,7 @@ enum Where {
     Defined(Defined),
     /// Anything that matches and can have it, with `true` except what it is on now.
     Choose(Zone, Filter, bool),
-    /// One of these players.
+    /// A player whom it can enchant.
     Player(Defined),
 }
 
@@ -56,8 +56,16 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         None => aim.who("Self").map(Where::Defined),
     };
     let players = r.get("PlayerChoices").map(|d| l.defined(d)).transpose()?;
+    if players.is_some() && (object.is_none() || choices.is_some()) {
+        return Err(r.bad("PlayerChoices", "without an object"));
+    }
     let (what, to) = match (object, choices) {
-        (Some(d), None) if let Some(players) = players => (What::Defined(d), Where::Player(players)),
+        (Some(d), None) if players.is_some() => {
+            if aim.targets {
+                aim.mark();
+            }
+            (What::Defined(d), Where::Player(players.unwrap_or(Defined::Players)))
+        }
         (Some(d), Some(f)) => {
             if aim.targets {
                 aim.mark();
@@ -169,31 +177,24 @@ impl Act for Attach {
             }
         };
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
-        let host = match chosen.first() {
-            Some(Target::Card(host)) => *host,
-            Some(Target::Player(host)) => {
-                if !self.optional || g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
-                    for o in what {
-                        g.attach_to_player(o.id, *host);
-                        if self.remember && g.card(o.id).marks.enchants == Some(*host) {
-                            g.remember(ctx, [Target::Card(o)]);
-                        }
-                    }
-                }
-                return Ok(());
-            }
-            _ => return Ok(()),
-        };
+        let Some(&to) = chosen.first() else { return Ok(()) };
         for o in what {
             if self.optional && !g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
                 continue;
             }
-            if !g.is_current(host) {
-                continue;
-            }
-            g.attach(o.id, host.id, ctx.you);
+            let there = match to {
+                Target::Card(host) if g.is_current(host) => {
+                    g.attach(o.id, host.id, ctx.you);
+                    g.card(o.id).attached_to == Some(host.id)
+                }
+                Target::Player(host) => {
+                    g.attach_to_player(o.id, host);
+                    g.card(o.id).marks.enchants == Some(host)
+                }
+                _ => false,
+            };
             g.settle_attached(io)?;
-            if self.remember && g.card(o.id).attached_to == Some(host.id) {
+            if self.remember && there {
                 g.remember(ctx, [Target::Card(o)]);
             }
         }

@@ -62,6 +62,7 @@ impl Game {
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        let own = own.chain(&player.sideboard);
         let commanders = player.command.iter().filter(|id| self.card(**id).commander);
         // what only a permission lets somebody else play
         let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));

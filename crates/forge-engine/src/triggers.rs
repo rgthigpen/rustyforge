@@ -121,6 +121,7 @@ impl Game {
     pub(crate) fn reset_triggers(&mut self) {
         self.collect_triggers(false);
         self.departed.clear();
+        self.seen_leaving.clear();
     }
 
     /// The stack is free again.
@@ -323,8 +324,9 @@ impl Game {
     ) {
         let then = w.before.iter().find(|s| s.obj == now.obj);
         // `GameAction.moveTo` forgets what moved together for the command zone, and so Java does not
-        // look at what a card that went there could do on the battlefield
-        let unseen = gone && self.card(now.obj.id).zone == Zone::Command;
+        // look at what a card that went there could do on the battlefield, unless something else moved as well
+        let to_command = gone && self.card(now.obj.id).zone == Zone::Command;
+        let unseen = to_command && !self.seen_leaving.contains(&now.obj);
         // what it had before counts for abilities that look back, even if it has lost them since
         let had = then.unwrap_or(now);
         let here = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());

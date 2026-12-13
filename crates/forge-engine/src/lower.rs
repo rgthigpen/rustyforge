@@ -1610,6 +1610,7 @@ impl<'a> Lower<'a> {
                 Prop::Fact(Fact::HitBy { by, cmp, n })
             }
             "withMostLife" => Prop::Fact(Fact::MostLife),
+            "withMostCardsInHand" => Prop::Fact(Fact::MostCardsInHand),
             _ if name.starts_with("OpponentOf ") => {
                 Prop::Fact(Fact::OpponentOf(self.defined(&name["OpponentOf ".len()..])?))
             }
@@ -2374,18 +2375,8 @@ impl<'a> Lower<'a> {
             let compare = if not.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
             let (cmp, to) = self.compare(compare)?;
             let about = r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
-            if prefix.is_empty()
-                && let Some(whose) = r.get("PresentPlayer")
-            {
-                let prop = match whose {
-                    "Any" => None,
-                    "You" => Some(self.whose("You")?),
-                    "Opponent" => Some(self.whose("Opponent")?),
-                    who => return Err(r.bad("PresentPlayer", who)),
-                };
-                for a in &mut filter.0 {
-                    a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
-                }
+            if prefix.is_empty() {
+                filter = self.controlled(r, "PresentPlayer", filter)?;
             }
             let group = match about {
                 Some(d) => {
@@ -2407,6 +2398,20 @@ impl<'a> Lower<'a> {
             out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
         }
         self.more_conditions(r, prefix, names, out)
+    }
+
+    /// Only those of the player that is named there, if one is.
+    fn controlled(self, r: &Reader<'_>, key: &str, mut filter: Filter) -> Lowered<Filter> {
+        let prop = match r.get(key) {
+            None | Some("Any") => None,
+            Some("You") => Some(self.whose("You")?),
+            Some("Opponent") => Some(self.whose("Opponent")?),
+            Some(who) => return Err(r.bad(key, who)),
+        };
+        for a in &mut filter.0 {
+            a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
+        }
+        Ok(filter)
     }
 
     fn more_conditions(
@@ -2447,8 +2452,23 @@ impl<'a> Lower<'a> {
             if let Some(text) = r.get("IsPresent2") {
                 let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
                 let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
-                let value = Amount::Count(Box::new(Count::Cards(from, self.filter(text)?)));
-                out.push(Condition { value, cmp, to });
+                let filter = self.controlled(r, "PresentPlayer2", self.filter(text)?)?;
+                out.push(Condition { value: Amount::Count(Box::new(Count::Cards(from, filter))), cmp, to });
+            }
+            // Java: `CardTraitBase.meetsCommonRequirements` and `Trigger.requirementsCheck`
+            let conditions = [
+                ("WerewolfTransformCondition", Count::SpellsLastTurn { by_one: false }, Cmp::Eq, 0),
+                ("WerewolfUntransformCondition", Count::SpellsLastTurn { by_one: true }, Cmp::Ge, 2),
+                ("APlayerHasMoreLifeThanEachOther", Count::Leaders { hand: false }, Cmp::Eq, 1),
+                ("APlayerHasMostCardsInHand", Count::Leaders { hand: true }, Cmp::Eq, 1),
+                // `PhaseHandler` counts an upkeep step before anything triggers in it, and asks for none. So this
+                // never happens
+                ("FirstUpkeep", Count::Leaders { hand: false }, Cmp::Lt, 0),
+            ];
+            for (name, count, cmp, n) in conditions {
+                if r.get(name).is_some() {
+                    out.push(Condition { value: Amount::Count(Box::new(count)), cmp, to: Amount::Fixed(n) });
+                }
             }
             if let Some(value) = r.get("FatefulHour") {
                 let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Le } else { Cmp::Gt };
@@ -2779,10 +2799,14 @@ impl<'a> Lower<'a> {
                 }
                 Event::Attacks { card: need("ValidCard")?, alone: r.flag("Alone")? }
             }
-            T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
+            T::Blocks => Event::Blocks {
+                card: cx.filter(r.get("ValidCard").unwrap_or("Card"))?,
+                attacker: filter("ValidBlocked")?,
+            },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
-                phases: phases(r.need("Phase")?)?,
+                // the first upkeep is never asked for, see `FirstUpkeep` in `more_conditions`
+                phases: phases(if r.peek("FirstUpkeep").is_some() { "Upkeep" } else { r.need("Phase")? })?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
                 second_main: match r.get("PhaseCount") {
                     None => false,
@@ -3443,6 +3467,15 @@ impl<'a> Lower<'a> {
             // about building a deck, which is over when a game starts. Java: `DeckFormat`
             "A deck can have any number of cards named CARDNAME." | "DeckLimit" | "CARDNAME can be your commander." => {
             }
+            "MustBeBlockedByAll" => {
+                let rule = Rule::LuresAll(self.filter(fields.next().unwrap_or_default())?);
+                rules.statics.push(Arc::new(Static::Law(Law {
+                    rule,
+                    conditions: Vec::new(),
+                    zones: None,
+                    ignore: None,
+                })));
+            }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
@@ -3733,6 +3766,8 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack or block." => &[Kw::CantAttack, Kw::CantBlock],
         "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => &[Kw::MustAttack],
         "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
+        "CARDNAME must be blocked by exactly one creature if able." => &[Kw::MustBeBlockedByOne],
+        "CARDNAME must be blocked by two or more creatures if able." => &[Kw::MustBeBlockedByTwo],
         "All creatures able to block CARDNAME do so." => &[Kw::Lure],
         "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
         "CARDNAME can only attack alone." => &[Kw::AttacksOnlyAlone],
@@ -3803,6 +3838,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "AttractionDeck" => Zone::AttractionDeck,
         "ContraptionDeck" => Zone::ContraptionDeck,
         "Command" => Zone::Command,
+        "Sideboard" => Zone::Sideboard,
         _ => return Err(format!("zone {name}")),
     })
 }
@@ -3863,7 +3899,21 @@ fn needs_decks(f: &Face) -> Vec<Zone> {
         f.abilities.iter().any(|a| a.api == api)
             || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))
     };
-    effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect()
+    let mut all: Vec<_> = effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect();
+    // cards that are looked for, played or counted there
+    let outside = |params: &Params| params.iter().any(|(_, v)| v.split(',').any(|z| z.trim() == "Sideboard"));
+    let wishes = f.abilities.iter().any(|a| outside(&a.params))
+        || f.statics.iter().any(|s| outside(&s.params))
+        || f.svars.iter().any(|(_, v)| match v {
+            SVar::Ability(a) => outside(&a.params),
+            SVar::Static(s) => outside(&s.params),
+            SVar::Expr(e) => format!("{e:?}").contains("ValidSideboard"),
+            _ => false,
+        });
+    if wishes || has(ApiType::Learn) {
+        all.push(Zone::Sideboard);
+    }
+    all
 }
 
 /// `Hand,Graveyard`, or `All` for every zone.
@@ -3882,6 +3932,7 @@ pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {
         ("ValidHand ", Zone::Hand),
         ("ValidLibrary ", Zone::Library),
         ("ValidExile ", Zone::Exile),
+        ("ValidSideboard ", Zone::Sideboard),
     ]
     .into_iter()
     .find_map(|(prefix, zone)| Some((zone, body.strip_prefix(prefix)?)))

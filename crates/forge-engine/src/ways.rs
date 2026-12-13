@@ -547,9 +547,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
 /// Permission to play cards of some kind.
 pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
-        // cards are never played from the other place some scripts list
-        let names = text.split(',').filter(|z| *z != "Sideboard");
-        if text == "All" { crate::lower::zones(text) } else { names.map(crate::lower::zone).collect() }
+        if text == "All" { crate::lower::zones(text) } else { text.split(',').map(crate::lower::zone).collect() }
     };
     // Java: `StaticAbilityContinuous.getAffectedCards`, which is the card itself then
     let itself = r.get("CharacteristicDefining").is_some();
@@ -1000,7 +998,7 @@ impl Game {
                 now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
-            Special::Foretell => self.active == p,
+            Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };

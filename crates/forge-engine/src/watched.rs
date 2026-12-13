@@ -40,6 +40,7 @@ pub enum Key {
     Blocker,
     Blockers,
     Defender,
+    Defenders,
     DefendingPlayer,
     Object,
     Objects,
@@ -67,6 +68,7 @@ impl Key {
             "Blocker" => Self::Blocker,
             "Blockers" => Self::Blockers,
             "Defender" => Self::Defender,
+            "Defenders" => Self::Defenders,
             "DefendingPlayer" => Self::DefendingPlayer,
             "Object" => Self::Object,
             "Objects" => Self::Objects,
@@ -84,6 +86,7 @@ impl Key {
                 | Self::Attackers
                 | Self::OtherAttackers
                 | Self::Blockers
+                | Self::Defenders
                 | Self::Objects
                 | Self::AttackedTarget
         )
@@ -302,6 +305,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
         T::AttackerBlockedByCreature => &[Key::Attacker, Key::Blocker],
         T::AttackerUnblocked => &[Key::Attacker, Key::Defender, Key::DefendingPlayer],
+        T::AttackerUnblockedOnce => &[Key::AttackingPlayer, Key::Defenders],
+        T::BlockersDeclared => &[Key::Blockers, Key::Attackers],
         T::CounterAdded | T::CounterAddedOnce => &[Key::Card, Key::Player],
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
@@ -547,6 +552,11 @@ impl Lower<'_> {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidBlocker", Key::Blocker)?;
             }
+            T::AttackerUnblockedOnce => {
+                any(&mut tests, "ValidDefenders", Key::Defenders)?;
+                any(&mut tests, "ValidAttackingPlayer", Key::AttackingPlayer)?;
+            }
+            T::BlockersDeclared => {}
             T::AttackerUnblocked => {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidDefender", Key::Defender)?;
@@ -891,9 +901,11 @@ impl Cause {
         self.objects.iter().filter(move |(k, _)| *k == key).flat_map(|(_, list)| list).map(|(t, _)| t)
     }
 
-    /// Everything that is not in a list, to tell similar triggers apart.
+    /// Everything that is not in a list, or the only thing in it, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
-        let singles = self.objects.iter().filter(|(k, _)| !k.is_list()).flat_map(|(_, list)| list);
+        // Java does not name the other attackers
+        let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k != Key::OtherAttackers;
+        let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),
             Thing::Player(p) => Some(Target::Player(*p)),

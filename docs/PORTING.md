@@ -138,6 +138,23 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
+"Matches Java completely" only speaks for what is compared. Corrupt a line of a matching recording and replay it
+to see whether something is. Recordings have a `version` line since version 2. Only those have types and colours,
+counters outside the battlefield, phased-out cards, what is attached to a player, the state after somebody has won,
+what each trigger is about, and out of how many something was chosen. Older ones match without any of that. What
+cards remember is written down (`keeps`) but not compared yet.
+
+The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
+version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
+
+Some rules rest on the Java source alone, because no recording can show them yet:
+
+- Attacks on several players trigger in the order of `Combat.getDefenders` (`PhaseHandler`), whoever was
+  declared first. A recording does not say which of several equal triggers is about which player, and a random
+  player puts its triggers on the stack in any order. So a game in which one player has such triggers for
+  several players at once can differ in `combat:` without anything being wrong here. Recordings since version 2 say
+  it in their `about` lines, and their triggers are put in the same order.
+
 After a change to attacking or blocking, `tools/combats.sh $FORGE $FORGE_JAR 5000 SEED` asks Java about some 70,000
 declarations on random boards full of cards that have rules about it, without playing a game. What is allowed is
 decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
@@ -165,6 +182,10 @@ enough: one entry that came from reading alone turned out to be wrong.
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
 | "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Seed 7370000, game 567: two of them attack together in turn 8, one with another creature in turn 10. Nothing triggers and every attacker keeps its size |
 | Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Seed 7380000, games 191 and 274 of the first run of 360: it resolves, nobody is asked, the spell is exiled |
+| What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
+| A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
+| Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
+| Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
 
 ## Refused for a reason
 
