@@ -144,7 +144,9 @@ impl Game {
             self.show_face(copy, Face::PreparedSpell);
         }
         self.player_mut(by).exile.push(copy);
-        self.card_mut(copy).prepared_by = Some(id);
+        let time = self.tick();
+        let spell = self.card_mut(copy);
+        (spell.prepared_by, spell.timestamp) = (Some(id), time);
         self.card_mut(id).prepared = Some(copy);
     }
 

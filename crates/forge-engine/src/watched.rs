@@ -205,6 +205,8 @@ pub enum Test {
     Spell(Key, SpellFilter),
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
+    /// It is a spell or an ability of a card that the trigger remembers.
+    AboutRecalled,
     Amount(Cmp, i32),
     Flag(Flag, bool),
     Sticker(Vec<StickerKind>),
@@ -904,6 +906,9 @@ impl Game {
                     // Java: `matchesValidParam(String, Object, Card)`
                     self.spell_matches(f, &s, &self.ctx_of(Arc::clone(&s.source)))
                 }),
+                Test::AboutRecalled => {
+                    spell(&cause).is_some_and(|s| ctx.recalled.contains(&Target::Card(s.source.obj)))
+                }
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
                 Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),

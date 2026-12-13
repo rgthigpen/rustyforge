@@ -1198,6 +1198,8 @@ pub struct ManaSpec {
     pub combat: bool,
     /// What a matching spell it is spent on enters with.
     pub counters: Option<(Filter, CounterKind, Amount)>,
+    /// The same as an effect about the card, for when it is spent on an ability of that card.
+    pub counters_later: Option<Arc<Effect>>,
     /// What a matching spell it is spent on gains.
     pub keywords: Option<(SaFilter, KwSet, Duration)>,
     /// Triggers on the spell it is spent on being cast.

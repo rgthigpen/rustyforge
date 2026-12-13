@@ -6,7 +6,7 @@ use forge_cards::ability::{Ability, SVar};
 use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
-use forge_cards::{ApiType, StaticMode};
+use forge_cards::{ApiType, StaticMode, TriggerType};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
 use crate::cost::is_plain;
@@ -460,6 +460,14 @@ impl Lower<'_> {
                 return Err(r.bad("AddsCounters", text));
             };
             spec.counters = Some((self.filter(valid)?, counter_kind(kind)?, self.amount(n)?));
+            // Java: `GameActionUtil.createETBCountersEffect`
+            spec.counters_later = Some(self.recalling().effect_of_lines(&format!(
+                "SVar:KwEffect:DB$ Effect | ReplacementEffects$ KwMoved | Duration$ Permanent | ForgetOnMoved$ Stack \
+                 | RememberObjects$ DelayTriggerRememberedLKI\n\
+                 SVar:KwMoved:Event$ Moved | ValidCard$ Card.IsRemembered | Destination$ Battlefield | ReplaceWith$ KwPut \
+                 | ReplacementResult$ Updated | Description$ It enters with counters on it.\n\
+                 SVar:KwPut:DB$ PutCounter | Defined$ ReplacedCard | CounterType$ {kind} | ETB$ True | CounterNum$ {n}"
+            ))?);
         }
         if let Some(text) = r.get("AddsKeywords") {
             let valid = self.sa_filter(r.need("AddsKeywordsValid")?)?;
@@ -474,12 +482,17 @@ impl Lower<'_> {
             let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };
             let mut trigger = self.recalling().trigger(t)?;
             // only on what the mana was spent on, which the trigger remembers
-            let Event::SpellCast { card, .. } = &mut trigger.event else {
-                return Err("param Mana TriggersWhenSpent on something else".to_owned());
-            };
-            let any = || Filter(vec![crate::lower::alternative(crate::rules::Base::Card)]);
-            for a in &mut card.get_or_insert_with(any).0 {
-                a.props.push((false, Prop::In(Defined::Recalled)));
+            match &mut trigger.event {
+                Event::SpellCast { card, .. } => {
+                    let any = || Filter(vec![crate::lower::alternative(crate::rules::Base::Card)]);
+                    for a in &mut card.get_or_insert_with(any).0 {
+                        a.props.push((false, Prop::In(Defined::Recalled)));
+                    }
+                }
+                Event::Watched(TriggerType::SpellAbilityCast) => {
+                    trigger.tests.push(crate::watched::Test::AboutRecalled);
+                }
+                _ => return Err("param Mana TriggersWhenSpent on something else".to_owned()),
             }
             spec.trigger = Some(Arc::new(trigger));
         }

@@ -107,7 +107,7 @@ const WAITS: [&str; 6] = ["respond", "main1", "declareattackers", "declareblocke
 
 fn is_move(text: &str) -> bool {
     // `then ...` waits for a question that is not asked right after a move
-    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
+    let verbs = ["cast ", "use ", "mana ", "play ", "attack ", "special ", "then "];
     text == NO_FIGHT || WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -125,7 +125,9 @@ fn describe(g: &Game, c: &Choice) -> String {
             }
         }
         Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
-        Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
+        Choice::Activate(id, _) => format!("use {}", g.name(*id)),
+        // with the place of the ability, as a land can have several
+        Choice::MakeMana(id, i) => format!("mana {i} {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => g.player(*p).name.clone(),
         Choice::Attack(id, Target::Player(THIRD)) => format!("attack {} at third", g.name(*id)),
@@ -160,6 +162,10 @@ impl Agent for Scripted {
     fn refused(&mut self, g: &Game, why: &Refusal) -> bool {
         self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
         self.2.is_some()
+    }
+
+    fn offer_mana(&self) -> bool {
+        self.1.borrow().front().is_some_and(|m| m.starts_with("mana "))
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {

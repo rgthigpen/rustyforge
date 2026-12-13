@@ -1389,3 +1389,25 @@ fn a_sticker_is_free_again_while_its_card_is_somebody_elses() {
     let word = |id| p.game.card(id).stickers[0].sticker.word.clone();
     assert_eq!((word(bears), word(wurm)), ("Ancient".to_owned(), "Ancient".to_owned()), "{}", p.log());
 }
+
+#[test]
+fn mana_for_a_spell_also_does_something_to_the_source_of_an_ability() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain", "Biophagus"]);
+    p.field(ME, &["Dragonborn Immolator"]);
+    p.moves(ME, &["use Dragonborn Immolator"]);
+    p.run(1);
+    let effects = p.game.cards_in(Zone::Command);
+    assert!(effects.iter().any(|id| p.game.name(*id) == "Biophagus's Effect"), "{}", p.log());
+}
+
+#[test]
+fn mana_that_copies_what_it_is_spent_on_copies_abilities() {
+    let mut p = Position::new();
+    p.field(ME, &["Sunken Palace", "Island", "Island", "Mountain", "Mountain"]);
+    p.put(ME, Zone::Graveyard, &["Grizzly Bears"; 7]);
+    p.field(ME, &["Dragonborn Immolator"]);
+    p.moves(ME, &["mana 1 Sunken Palace", "use Dragonborn Immolator"]);
+    p.run(1);
+    assert!(p.log().contains("copies Dragonborn Immolator"), "{}", p.log());
+}

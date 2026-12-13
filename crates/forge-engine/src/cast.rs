@@ -768,6 +768,10 @@ impl Game {
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(&ability), steps: Some(&steps) };
         let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
+        // mana abilities do not go on the stack, which is where Java looks at that
+        if !ability.immediate {
+            self.spent_on_ability(io, &receipt.mana, &bill)?;
+        }
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
@@ -850,6 +854,28 @@ impl Game {
                 self.card_mut(id).gains.push((*kws, *duration == Duration::EndOfTurn));
             }
         }
+    }
+
+    /// The same for an ability. Java does not ask whether it is a spell, so a creature whose ability was paid for
+    /// with mana that gives creatures counters has one the next time it enters.
+    fn spent_on_ability(&mut self, io: Io<'_, '_>, mana: &[Mana], bill: &Bill<'_>) -> Result<(), Stop> {
+        let about = bill.ctx.source.obj;
+        for m in mana {
+            let Some(spec) = &m.spec else { continue };
+            let ctx = self.ctx_of(Arc::clone(&m.source));
+            let mut from = Ctx { recalled: vec![Target::Card(about)], ..ctx.clone() };
+            if let Some(trigger) = &spec.trigger {
+                let (number, trigger, from) = (self.tick(), Arc::clone(trigger), from.clone());
+                self.delayed.push(Delayed { trigger, from, this_turn: true, starts: Starts::Now, number });
+            }
+            if let (Some((f, ..)), Some(effect)) = (&spec.counters, &spec.counters_later)
+                && self.matches(f, &self.snap(about.id), &ctx)
+            {
+                from.you = bill.payer;
+                self.run_nested(io, effect, &mut from, &[])?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn choose_x(
