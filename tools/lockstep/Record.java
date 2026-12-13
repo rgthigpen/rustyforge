@@ -1151,10 +1151,16 @@ public final class Record {
                 done = false;
             }
             if (!done) {
-                boolean same = before.equals(out.snapshot());
+                List<String> after = out.snapshot();
+                boolean same = before.equals(after);
                 out.forget(out.asked);
                 if (!same) {
-                    throw new IllegalStateException("taking back " + sa + " left something behind");
+                    List<String> more = new ArrayList<>(after);
+                    before.forEach(more::remove);
+                    List<String> less = new ArrayList<>(before);
+                    after.forEach(less::remove);
+                    String what = "left something behind: there is " + more + ", and no longer " + less + ", after taking back " + sa;
+                    throw new IllegalStateException(what.replaceAll("\\s+", " "));
                 }
             } else if (sa.isSpell()) {
                 out.correct(sa.getHostCard().getId());
