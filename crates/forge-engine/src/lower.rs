@@ -22,8 +22,8 @@ use crate::protection::prevention;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, ColorChange, Condition,
     Cost, Count, CounterKind, Deed, Defined, Duration, Effect, Enters, Event, Filter, Fold, Group, Kw, KwSet, MathOp,
-    Measure, Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Produced, Prop, Shared, Static, TargetLimit,
-    TargetSpec, Trait, Trigger, Unless, Whose, Zone,
+    Measure, Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Price, Produced, Prop, Shared, Static,
+    TargetLimit, TargetSpec, Trait, Trigger, Unless, Use, Whose, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -41,7 +41,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None, giving: 0 }.face()
+    Lower { face, types, tokens, trigger: None, giving: 0, in_effect: false }.face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -189,12 +189,14 @@ impl Aim<'_, '_> {
 pub(crate) struct Lower<'a> {
     pub(crate) face: &'a Face,
     pub(crate) types: &'a TypeLists,
-    tokens: Tokens<'a>,
+    pub(crate) tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
-    trigger: Option<TriggerType>,
+    pub(crate) trigger: Option<TriggerType>,
+    /// For an object in the command zone, whose abilities say that they work there.
+    pub(crate) in_effect: bool,
     /// How many abilities give the one that is being translated. With any, it is for other cards,
     /// so its text is not about this one.
-    giving: u8,
+    pub(crate) giving: u8,
 }
 
 impl<'a> Lower<'a> {
@@ -241,13 +243,15 @@ impl<'a> Lower<'a> {
             spell: None,
             extra_cost: Cost::default(),
             kicker: None,
+            gift: None,
             activated: Vec::new(),
             triggers: Vec::new(),
             statics: Vec::new(),
             enters: Vec::new(),
+            opening: Vec::new(),
             enchant: None,
+            splice: None,
             cant_be_countered: false,
-            opening: None,
             intensity: 0,
             works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
@@ -515,7 +519,9 @@ impl<'a> Lower<'a> {
             "TotalCommanderCastFromCommandZone" => of(PlayerTrait::CommanderCasts),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "CardsDrawn" => of(PlayerTrait::Drawn),
+            "RingTemptedYou" => of(PlayerTrait::Tempted),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
+            "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
             "CreaturesInPlay" => {
                 self.filter("Creature.YouCtrl").and_then(|f| of(PlayerTrait::Valid(vec![Zone::Battlefield], f)))
             }
@@ -555,12 +561,27 @@ impl<'a> Lower<'a> {
         };
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
+            "PromisedGift" => {
+                let (yes, no) = rest.split_once('.')?;
+                self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
+            }
             "Threshold" => either(Milestone::Threshold, rest),
             "Metalcraft" => either(Milestone::Metalcraft, rest),
             "Delirium" => either(Milestone::Delirium, rest),
             "Hellbent" => either(Milestone::Hellbent, rest),
+            "Monarch" => either(Milestone::Monarch, rest),
+            "Blessing" => either(Milestone::Blessing, rest),
+            "MaxSpeed" => either(Milestone::MaxSpeed, rest),
+            "Night" => either(Milestone::Night, rest),
+            "YourSpeed" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Speed))
+            }
             "Landfall" => either(Milestone::Landfall, rest),
             "Revolt" => either(Milestone::Revolt, rest),
+            "TotalOppPoisonCounters" if rest.is_empty() => {
+                let poison = PlayerTrait::Counters(crate::poison::poison());
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::Opponents, poison))
+            }
             "YouDescendedThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
             }
@@ -752,6 +773,11 @@ impl<'a> Lower<'a> {
             "IsRemembered" => Ok(Prop::Remembered),
             "Active" => Ok(Prop::ActivePlayer),
             "descended" => Ok(Prop::Descended),
+            "isMonarch" => Ok(Prop::Monarch),
+            "hasBlessing" => Ok(Prop::Blessed),
+            "IsPoisoned" => Ok(Prop::HasPoison(1)),
+            "IsCorrupted" => Ok(Prop::HasPoison(3)),
+            "EnchantedBy" => Ok(Prop::Is(Box::new(Defined::EnchantedPlayer))),
             "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
             _ => match name.strip_prefix("HasCardsIn") {
                 Some(z) => Ok(Prop::HasCardsIn(zone(z)?)),
@@ -783,6 +809,16 @@ impl<'a> Lower<'a> {
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
+            "Paired" => return yes(Prop::Paired),
+            "PairedWith" => return yes(Prop::PairedWithSource),
+            "withToxic" => return yes(Prop::Toxic),
+            "singleTarget" => return yes(Prop::SingleTarget),
+            "PromisedGift" => return yes(Prop::Gifted),
+            "EnchantedPlayerCtrl" => {
+                return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
+            }
+            "IsRingbearer" => return yes(Prop::RingBearer),
+            "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
             "enchanted" => return yes(Prop::Enchanted),
@@ -965,6 +1001,8 @@ impl<'a> Lower<'a> {
             "RememberedController" => controller(Defined::Remembered),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
+            "EnchantedPlayer" => Defined::EnchantedPlayer,
+            "Promised" => Defined::Promised,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
             _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
@@ -1123,12 +1161,14 @@ impl<'a> Lower<'a> {
     }
 
     fn target_spec(self, api: ApiType, r: &Reader<'_>) -> Lowered<Option<TargetSpec>> {
-        let Some(filter) = r.get("ValidTgts") else { return Ok(None) };
+        // Java: `EarthbendEffect.buildSpellAbility`
+        let own = (api == ApiType::Earthbend).then_some("Land.YouCtrl");
+        let Some(filter) = r.get("ValidTgts").or(own) else { return Ok(None) };
         let filter = self.filter(filter)?;
         let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
         let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
         let zones = match (r.get("TgtZone"), r.get("Origin")) {
-            _ if api == ApiType::Counter => vec![Zone::Stack],
+            _ if matches!(api, ApiType::Counter | ApiType::ChangeTargets) => vec![Zone::Stack],
             // where the cards are moved from is also where they are targeted
             (_, Some(origin)) if moves && !players => zones(origin)?,
             (Some(z), _) => zones(z)?,
@@ -1147,10 +1187,17 @@ impl<'a> Lower<'a> {
             ("TargetsWithDifferentCMC", TargetLimit::DifferentManaValue),
             ("TargetsWithDifferentNames", TargetLimit::DifferentNames),
             ("TargetsWithSameCreatureType", TargetLimit::SameCreatureType),
+            ("TargetsWithSameCardType", TargetLimit::SameCardType),
         ] {
             if r.flag(key)? {
                 limits.push(limit);
             }
+        }
+        if let Some(d) = r.get("TargetsWithSharedCardType") {
+            let d = if d == "ParentTarget" { Defined::Targets } else { self.defined(d)? };
+            let kinds = r.get("TargetsWithSharedTypes").into_iter().flat_map(|t| t.split(','));
+            let kinds = kinds.map(|t| CoreType::from_script(t).ok_or_else(|| r.bad("TargetsWithSharedTypes", t)));
+            limits.push(TargetLimit::TypeOf(d, kinds.collect::<Lowered<_>>()?));
         }
         if let Some(n) = r.get("MaxTotalTargetCMC") {
             limits.push(TargetLimit::TotalManaValue(self.amount(n)?));
@@ -1158,7 +1205,9 @@ impl<'a> Lower<'a> {
         if let Some(n) = r.get("MaxTotalTargetPower") {
             limits.push(TargetLimit::TotalPower(self.amount(n)?));
         }
-        if moves && let Some(kind) = r.get("TargetType") {
+        if (moves || api == ApiType::ChangeTargets)
+            && let Some(kind) = r.get("TargetType")
+        {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
         }
         Ok(Some(TargetSpec {
@@ -1238,6 +1287,8 @@ impl<'a> Lower<'a> {
                 if targets {
                     return Err("param Token ValidTgts".to_owned());
                 }
+                // only matters if something changes the text of the card
+                r.get("LockTokenScript");
                 Op::Token {
                     token: (self.tokens)(r.need("TokenScript")?)?,
                     amount: amount("TokenAmount", "1")?,
@@ -1340,7 +1391,8 @@ impl<'a> Lower<'a> {
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt"] {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
+            {
                 if let Some(value) = r.get(name) {
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
                     let none = name == "Revolt" && value.eq_ignore_ascii_case("None");
@@ -1483,6 +1535,24 @@ impl<'a> Lower<'a> {
                 first: r.get("FirstCardInDrawStep").map(|v| v == "True"),
             },
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::BecomeMonarch => {
+                Event::Did { deed: Deed::BecomeMonarch, player: filter("ValidPlayer")?, card: None, first: false }
+            }
+            T::ClassLevelGained => Event::Did {
+                deed: Deed::GainLevel(r.need("ClassLevel")?.parse().map_err(|_| r.bad("ClassLevel", ""))?),
+                player: None,
+                card: filter("ValidCard")?,
+                first: false,
+            },
+            T::LifeLostAll => {
+                Event::Did { deed: Deed::LoseLife, player: filter("ValidPlayer")?, card: None, first: false }
+            }
+            T::RingTemptsYou => Event::Did {
+                deed: Deed::Tempt,
+                player: filter("ValidPlayer")?,
+                card: filter("ValidCard")?,
+                first: false,
+            },
             T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::DiscardedAll | T::MilledAll => {
                 // nothing shuffles a library but effects
                 r.get("ShuffleFromEffect");
@@ -1502,6 +1572,9 @@ impl<'a> Lower<'a> {
                     first: deed == Deed::Surveil && r.flag("FirstTime")?,
                 }
             }
+            T::Exploited => Event::Used { how: Use::Exploit, by: filter("ValidSource")?, card: filter("ValidCard")? },
+            T::Enlisted => Event::Used { how: Use::Enlist, by: filter("ValidCard")?, card: filter("ValidEnlisted")? },
+            T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
@@ -1510,7 +1583,8 @@ impl<'a> Lower<'a> {
         // the turn cannot change before the ability resolves
         let turn = [("PlayerTurn", true), ("OpponentTurn", false)].into_iter();
         let turn: Vec<_> = turn.filter(|(key, _)| r.get(key).is_some()).map(|(_, yes)| your_turn(yes)).collect();
-        if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
+        let here = if self.in_effect { "Command" } else { "Battlefield" };
+        if r.get("TriggerZones").is_some_and(|z| z != here) {
             return Err("param TriggerZones".to_owned());
         }
         if r.get("TriggerZones").is_some() && event.follows_card() {
@@ -1568,6 +1642,26 @@ impl<'a> Lower<'a> {
             StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
             StaticMode::CantAttack => rule(Kw::CantAttack, self.filter(r.need("ValidCard")?)?, conditions),
             StaticMode::MustAttack => rule(Kw::MustAttack, self.filter(r.need("ValidCreature")?)?, conditions),
+            StaticMode::CantAttackUnless => {
+                r.get("Trigger");
+                Static::AttackCost {
+                    attacker: self.filter(r.need("ValidCard")?)?,
+                    // nothing but a player can be attacked yet
+                    defender: match r.get("Target") {
+                        None => None,
+                        Some(t) => Some(self.filter(t.strip_suffix(",Planeswalker.YouCtrl").unwrap_or(t))?),
+                    },
+                    cost: self.price(r.need("Cost")?)?,
+                    conditions,
+                }
+            }
+            StaticMode::CantBlockUnless => Static::BlockCost {
+                blocker: r.get("ValidCard").map_or_else(|| self.filter("Creature"), |f| self.filter(f))?,
+                attacker: r.get("Attacker").map(|f| self.filter(f)).transpose()?,
+                cost: self.price(r.need("Cost")?)?,
+                conditions,
+            },
+            StaticMode::MustBlock => rule(Kw::MustBlock, self.filter(r.need("ValidCreature")?)?, conditions),
             StaticMode::CantBlockBy => {
                 let attacker = self.filter(r.need("ValidAttacker")?)?;
                 match r.get("ValidBlocker") {
@@ -1579,6 +1673,20 @@ impl<'a> Lower<'a> {
         };
         r.finish()?;
         Ok(out)
+    }
+
+    /// A cost to attack or block. Java: `StaticAbilityCantAttackBlock.getAttackCost`.
+    fn price(self, text: &str) -> Lowered<Price> {
+        if self.face.svars.get(text).is_some() {
+            return Ok(Price::Mana(self.amount(text)?));
+        }
+        let cost = self.cost(&ScriptCost::parse(text).map_err(|_| "cost to attack".to_owned())?)?;
+        let simple = Cost { mana: cost.mana.clone(), sacrifice: cost.sacrifice.clone(), ..Cost::default() };
+        // these are the parts that can be added up
+        if cost != simple || cost.mana.symbols.contains(&ManaSymbol::X) {
+            return Err("cost to attack".to_owned());
+        }
+        Ok(Price::Cost(cost))
     }
 
     /// Only effects that change how the card itself enters.
@@ -1595,6 +1703,7 @@ impl<'a> Lower<'a> {
             return Err(format!("replacement {}", rep.event));
         }
         let mut name = Some(r.need("ReplaceWith")?);
+        let becomes_day = r.get("DayTime") == Some("Neither");
         r.finish()?;
         while let Some(svar) = name {
             let Some(SVar::Ability(a)) = self.face.svars.get(svar) else { return Err(format!("sub-ability {svar}")) };
@@ -1605,7 +1714,11 @@ impl<'a> Lower<'a> {
             if r.get("Defined").is_some_and(|d| d != "Self") {
                 return Err("replacement of another card".to_owned());
             }
+            if becomes_day && a.api != ApiType::DayTime {
+                return Err("param Moved DayTime".to_owned());
+            }
             rules.enters.push(match a.api {
+                ApiType::DayTime if becomes_day && r.get("Value") == Some("Day") => Enters::Day,
                 ApiType::Tap => Enters::Tapped(conditions),
                 ApiType::PutCounter => Enters::Counters(
                     counter_kind(r.need("CounterType")?)?,
@@ -1629,9 +1742,7 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         match (keyword, &k.args) {
-            (Keyword::Enchant, _) => {
-                rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?)?
-            }
+            (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
             (Keyword::Equip, KeywordArgs::Cost(KeywordCost::Paid(c))) if !k.details.contains(':') => {
                 let target = TargetSpec {
                     filter: self.filter("Creature.YouCtrl")?,
@@ -1647,6 +1758,18 @@ impl<'a> Lower<'a> {
                 rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..equip }));
             }
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
+            (Keyword::Splice, _) => {
+                let (onto, cost) = k.details.split_once(':').ok_or("keyword Splice")?;
+                let cost = self.cost(&ScriptCost::parse(cost).map_err(|_| "keyword Splice cost".to_owned())?)?;
+                if cost != (Cost { mana: cost.mana.clone(), ..Cost::default() }) {
+                    return Err("keyword Splice cost".to_owned());
+                }
+                rules.splice = Some((self.filter(onto)?, cost));
+            }
+            (Keyword::Toxic, _) => {
+                // how much it is worth is read from its name
+                k.details.parse::<i32>().map_err(|_| "keyword Toxic".to_owned())?;
+            }
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
                 let cycle = activated(self.cost(c)?, draw, format!("Cycling {}", k.details));
@@ -1672,6 +1795,7 @@ impl<'a> Lower<'a> {
                     text: "Prowess".to_owned(),
                 }));
             }
+            _ if self.mechanic(k, rules)? => {}
             (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
             }
@@ -1736,17 +1860,13 @@ impl<'a> Lower<'a> {
             // only matters when a deck is put together
             "CARDNAME can be your commander." | "A deck can have any number of cards named CARDNAME." | "DeckLimit" => {
             }
+            "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
                 let effect = self.sub(fields.next().unwrap_or_default())?;
-                let later = match fields.next() {
-                    None => false,
-                    Some("!PlayFirst") => true,
-                    Some(_) => return Err(format!("keyword line {raw}")),
-                };
                 if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
                     return Err("keyword line MayEffectFromOpeningHand with targets".to_owned());
                 }
-                rules.opening = Some((effect, later));
+                rules.opening.push((effect, fields.next().is_some_and(|f| f.eq_ignore_ascii_case("!PlayFirst"))));
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
             name if prevention(name).is_some() => {
@@ -1762,21 +1882,18 @@ impl<'a> Lower<'a> {
 }
 
 impl CardRules {
-    fn set_enchant(&mut self, filter: Filter) -> Lowered<()> {
-        if !matches!(filter.0.first().map(|a| &a.base), Some(Base::Player | Base::You | Base::Opponent)) {
-            let target = TargetSpec {
-                filter: filter.clone(),
-                zones: vec![Zone::Battlefield],
-                min: Amount::Fixed(1),
-                max: Amount::Fixed(1),
-                unique: false,
-                limits: Vec::new(),
-            };
-            self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
-            self.enchant = Some(filter);
-            return Ok(());
-        }
-        Err("keyword Enchant player".to_owned())
+    /// Also sets the spell, which for an Aura that enchants players targets one of them.
+    fn set_enchant(&mut self, filter: Filter) {
+        let target = TargetSpec {
+            filter: filter.clone(),
+            zones: vec![Zone::Battlefield],
+            min: Amount::Fixed(1),
+            max: Amount::Fixed(1),
+            unique: false,
+            limits: Vec::new(),
+        };
+        self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
+        self.enchant = Some(filter);
     }
 }
 
@@ -1895,6 +2012,10 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Metalcraft" => Milestone::Metalcraft,
         "Delirium" => Milestone::Delirium,
         "Hellbent" => Milestone::Hellbent,
+        "Monarch" => Milestone::Monarch,
+        "Blessing" => Milestone::Blessing,
+        "MaxSpeed" => Milestone::MaxSpeed,
+        "Night" => Milestone::Night,
         "Revolt" => Milestone::Revolt,
         _ => return None,
     })

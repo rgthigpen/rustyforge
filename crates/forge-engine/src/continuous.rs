@@ -270,6 +270,9 @@ impl<'a> Lower<'a> {
             || kicker.is_some()
             || !enters.is_empty()
             || rules.cant_be_countered
+            || rules.gift.is_some()
+            || rules.splice.is_some()
+            || !rules.opening.is_empty()
         {
             return Err("ability that only matters before it is on the battlefield".to_owned());
         }

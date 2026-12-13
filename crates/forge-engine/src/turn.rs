@@ -4,8 +4,9 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::layers::Until;
+use crate::poison::{DEADLY, poison};
 use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Winner};
+use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -97,21 +98,19 @@ impl Game {
         let first = self.active;
         self.first = first;
         for p in self.alive() {
-            let usable = |id: &CardId| {
-                let opening = self.card(*id).rules.opening.as_ref();
-                opening.is_some_and(|(_, later)| !later || p != first)
-            };
+            let usable = |id: &CardId| self.card(*id).rules.opening.iter().any(|(_, later)| !later || p != first);
             let open: Vec<_> = self.player(p).hand.iter().copied().filter(usable).collect();
             if open.is_empty() {
                 continue;
             }
             let choices = open.iter().copied().map(Choice::Card).collect();
             for id in self.ask_cards(io, p, Question::OpeningHand, None, choices, 0, open.len())? {
-                let Some((effect, _)) = self.card(id).rules.opening.clone() else { continue };
-                if self.card(id).zone == Zone::Hand {
-                    let ctx = Ctx { you: p, ..self.ctx(id) };
-                    self.say(|g| format!("{} uses {} in the opening hand", g.player(p).name, g.name(id)));
-                    self.resolve_now(io, &effect, ctx)?;
+                for (effect, later) in self.card(id).rules.opening.clone() {
+                    if self.card(id).zone == Zone::Hand && (!later || p != first) {
+                        let ctx = Ctx { you: p, ..self.ctx(id) };
+                        self.say(|g| format!("{} uses {} in the opening hand", g.player(p).name, g.name(id)));
+                        self.run_now(io, &effect, ctx)?;
+                    }
                 }
             }
         }
@@ -134,6 +133,11 @@ impl Game {
 
         self.end(|u| *u == Until::Turn(p));
         self.phase = Phase::Untap;
+        self.do_phasing(p);
+        let casts = std::mem::take(&mut self.casts);
+        if let Some(last) = self.last_active.replace(p) {
+            self.pass_time(casts.iter().filter(|c| **c == last).count());
+        }
         self.refresh();
         let own = |g: &Self| g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p).collect::<Vec<_>>();
         let mut untaps = own(self);
@@ -238,6 +242,9 @@ impl Game {
             }
         }
         self.step(io, Phase::EndCombat)?;
+        for id in self.battlefield.clone() {
+            self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
+        }
         self.combat = None;
         self.end(|u| *u == Until::EndOfCombat);
         Ok(())
@@ -254,9 +261,11 @@ impl Game {
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(&cards);
-            for id in self.battlefield.clone() {
+            // also what is phased out
+            for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
+                card.marks.must_block.clear();
             }
             self.end_of_turn();
             let quiet = !self.settle(io)?;
@@ -366,7 +375,8 @@ impl Game {
         let mut changed = false;
         for p in self.alive() {
             let player = self.player(p);
-            if player.life <= 0 || player.drew_from_empty || self.has_lost_to_commander(p) {
+            let poison = self.count_on(Target::Player(p), &poison());
+            if player.life <= 0 || player.drew_from_empty || poison >= DEADLY || self.has_lost_to_commander(p) {
                 self.say(|g| format!("{} loses the game", g.player(p).name));
                 self.player_mut(p).lost = true;
                 changed = true;
@@ -397,6 +407,8 @@ impl Game {
         dying.extend(self.old_worlds());
         let (fallen, loose) = self.loose_attachments();
         changed |= loose;
+        self.bless();
+        changed |= self.start_engines();
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }
@@ -412,7 +424,7 @@ impl Game {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
             let c = self.card(id);
-            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere) {
+            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Nowhere) {
                 let (owner, zone) = (c.owner, c.zone);
                 self.zone_list(owner, zone).into_iter().for_each(|l| l.retain(|c| *c != id));
                 self.card_mut(id).zone = Zone::Nowhere;
@@ -489,12 +501,15 @@ impl Game {
         let gone = |id: &CardId, cards: &[crate::state::Card]| lost.contains(&cards[id.0 as usize].owner);
         let cards = std::mem::take(&mut self.cards);
         self.battlefield.retain(|id| !gone(id, &cards));
+        self.phased.retain(|p| !gone(&p.card, &cards));
         self.stack.retain(|s| !lost.contains(&s.ctx.you) && s.spell.is_none_or(|id| !gone(&id, &cards)));
         self.pending.retain(|t| !lost.contains(&t.ctx.you));
         self.cards = cards;
         for p in &lost {
             let player = self.player_mut(*p);
-            for list in [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile] {
+            for list in
+                [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile, &mut player.command]
+            {
                 list.clear();
             }
         }
@@ -506,6 +521,7 @@ impl Game {
                 self.cards[i].attached_to = None;
             }
         }
+        self.replace_lost_monarch();
     }
 
     // --- asking players ---
