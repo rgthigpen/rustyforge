@@ -1199,3 +1199,42 @@ fn the_lowest_die_does_not_count() {
     let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
     assert_eq!(Some(&charge), rolls.iter().max(), "{}", p.log());
 }
+
+#[test]
+fn creatures_that_died_had_the_power_others_gave_them() {
+    let mut p = Position::new();
+    let domri = p.field(ME, &["Domri, Anarch of Bolas"])[0];
+    p.game.card_mut(domri).counters.push((forge_engine::rules::CounterKind::Loyalty, 4));
+    p.field(ME, &["The Skullspore Nexus", "Mountain", "Grizzly Bears"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Fungus Dinosaur Token").copied().unwrap();
+    let now = &p.game.card(token).now;
+    assert_eq!((now.power, now.toughness), (4, 3), "{}", p.log());
+}
+
+#[test]
+fn a_creature_under_the_control_of_an_opponent_exiles_itself() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 2]);
+    let anafenza = p.field(YOU, &["Anafenza, the Foremost"])[0];
+    let card = p.game.card_mut(anafenza);
+    card.damage = 2;
+    (card.controller, card.own_controller, card.side) = (ME, ME, ME);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Anafenza, the Foremost"]);
+    p.run(1);
+    assert_eq!(p.zone(anafenza), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn warp_from_the_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"]);
+    let culler = p.put(ME, Zone::Graveyard, &["Timeline Culler"])[0];
+    p.moves(ME, &["cast Timeline Culler with Warp"]);
+    p.run(1);
+    assert_eq!(p.zone(culler), Zone::Exile, "{}", p.log());
+    assert_eq!(p.life(ME), 18);
+}

@@ -164,7 +164,9 @@ impl Game {
             }
             let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
-                if waits && alt.is_spell() {
+                // only the card itself can let it be warped
+                let elsewhere = alt.is_spell() && alt.alt != Alt::Warp;
+                if waits && elsewhere {
                     out.push(Way { alt: Some(i), ..way });
                 }
                 if self.offers(p, id, alt) {
@@ -178,7 +180,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() && self.is_time_for(p, id, alt.alt) {
+                if adventurer && elsewhere && self.is_time_for(p, id, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }

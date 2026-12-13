@@ -80,7 +80,9 @@ impl Game {
             Base::Core(t) => types.is(*t),
             Base::Super(t) => types.supertypes.contains(t),
             Base::Sub(t) => types.has_subtype(t),
-            Base::Player | Base::You | Base::Opponent => return false,
+            // one card has this as its subtype, and Java only looks at the word
+            Base::You => types.has_subtype("You"),
+            Base::Player | Base::Opponent => return false,
         };
         let holds = base && a.props.iter().all(|(negated, p)| self.prop_holds(p, card, ctx) != *negated);
         // "Any" describes what can be damaged; its opposite is not a thing

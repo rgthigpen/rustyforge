@@ -1119,8 +1119,10 @@ impl Follower {
                     about_it && player(r.get(1)) == Some(d.player)
                 });
                 // it is asked whether to play the card first, and can still fail to do it after that
+                let mut asked = None;
                 if picks.is_none_or(|r| r.get(3) != "refused") {
-                    self.next("confirm", |r| r.get(2).starts_with("action"));
+                    let asks = self.next("confirm", |r| r.get(2).starts_with("action"));
+                    asked = asks.filter(|r| r.get(3) == "yes").map(|r| r.get(2).to_owned());
                 }
                 let mut source = source;
                 if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
@@ -1136,6 +1138,11 @@ impl Follower {
                     (r.get(9).to_owned(), r.get(10).to_owned())
                 });
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
+                // a card that was discovered does not go to the hand if it turns out that it can't be cast
+                let tried = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
+                if tried && wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                    return Some(vec![0]);
+                }
                 let picked = d.choices.iter().position(|c| {
                     let Choice::CastAs(id, way) = c else { return false };
                     if g.as_face(*id, way.face).rules.is(CoreType::Land) {
@@ -2240,6 +2247,13 @@ impl Follower {
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
     }
 
+    /// Whether what `action 12` is about is an ability of card 12 that discovers.
+    fn discovers(&self, action: &str) -> bool {
+        let Some(id) = action.strip_prefix("action ").and_then(|id| id.parse::<JavaId>().ok()) else { return false };
+        let last = self.records[..self.until].iter().rev().find(|r| r.kind() == "stack" && r.id(2) == id);
+        last.is_some_and(|r| r.get(7).to_lowercase().contains("discover"))
+    }
+
     /// How many counters or cards were given up for a triggered ability as it resolved, if any were.
     fn given_for_trigger(&self, source: Option<JavaId>) -> Option<i32> {
         let now = &self.records[self.at..self.until];
@@ -2683,7 +2697,9 @@ fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
     let fit = |a: &Activated| {
         let cost = if a.cost_text.is_empty() { "T" } else { &a.cost_text };
         let makes_all = wanted.iter().all(|k| makes(a, *k));
-        (a.is_mana, makes_all, cost == r.get(4), same_text(g, card, &a.text, r.get(8)))
+        let (costs, says) = (cost == r.get(4), same_text(g, card, &a.text, r.get(8)));
+        // something else can have changed what it makes
+        (a.is_mana, costs && says, makes_all, costs, says)
     };
     let abilities = g.card(card).rules.activated.iter().enumerate();
     abilities.max_by_key(|(i, a)| (fit(a), std::cmp::Reverse(*i))).map_or(usize::MAX, |(i, _)| i)

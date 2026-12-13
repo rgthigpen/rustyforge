@@ -543,7 +543,8 @@ impl Game {
     /// The context of a replacement effect, which is also that of the filters and amounts in it.
     pub(crate) fn replacing(&self, host: &Arc<Snap>, event: &Attempt) -> Ctx {
         // something that enters already belongs to whoever will control it
-        let itself = event.card.as_ref().filter(|c| c.obj == host.obj);
+        let entering = matches!(event.what, What::Move { to: Zone::Battlefield, .. });
+        let itself = event.card.as_ref().filter(|c| entering && c.obj == host.obj);
         let mut ctx = self.ctx_of(Arc::clone(host));
         ctx.you = itself.map_or(host.controller, |c| c.controller);
         ctx.attempt = Some(Box::new(event.clone()));

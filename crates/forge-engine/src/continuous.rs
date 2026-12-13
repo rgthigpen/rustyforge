@@ -68,17 +68,9 @@ impl<'a> Lower<'a> {
         let abilities = self.static_abilities(r)?;
         let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
         let copies = match (r.get("GainsAbilitiesOf"), r.get("GainsTriggerAbsOf")) {
-            (None, None) => match (r.get("GainsStickerAbilitiesOf"), r.get("GainsStickerAbilitiesOfDefined")) {
-                (None, None) => None,
-                (Some(f), _) => {
-                    Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, what: CopiedKind::Stickers })
-                }
-                (None, Some("Self")) => {
-                    let of = self.filter("Card.Self")?;
-                    Some(CopiedAbilities { of, zones: vec![Zone::Battlefield], what: CopiedKind::Stickers })
-                }
-                (None, Some(d)) => return Err(r.bad("GainsStickerAbilitiesOfDefined", d)),
-            },
+            // `GainsStickerAbilitiesOf` has no place here. Java makes new triggers every time it looks at static
+            // abilities, and all of them trigger: `StaticAbilityContinuous.applyContinuousAbility`
+            (None, None) => None,
             (Some(f), None) => {
                 if r.get("GainsValidAbilities").is_some_and(|v| v != "Activated") {
                     return Err("param Continuous GainsValidAbilities".to_owned());

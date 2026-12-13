@@ -1608,6 +1608,7 @@ impl<'a> Lower<'a> {
             // where they are now
             "SacrificedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Sacrificed))),
             "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
+            "DiscardedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Discarded))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "DirectRemembered" => Defined::RememberedLki,
             "ChosenCard" => now(Defined::ChosenCards),

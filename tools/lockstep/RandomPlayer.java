@@ -627,7 +627,7 @@ class RandomPlayer extends PlayerControllerAi {
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 // the whole hand is always there, and asking would put it in order twice
                 boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostTapType
-                        || part instanceof CostDiscard && !part.getType().equals("Hand");
+                        || part instanceof CostExileFromStack || part instanceof CostDiscard && !part.getType().equals("Hand");
                 if (chosen && part.accept(trial) == null) {
                     return false;
                 }
@@ -679,6 +679,19 @@ class RandomPlayer extends PlayerControllerAi {
             }
             return of(CardLists.getValidCards(player.getCardsIn(ZoneType.Battlefield), cost.getType().split(";"), player, source, ability),
                     cost.getAbilityAmount(ability));
+        }
+
+        /** The AI gives up everything there, the sources of abilities too. */
+        @Override
+        public PaymentDecision visit(CostExileFromStack cost) {
+            List<SpellAbility> spells = new ArrayList<>();
+            for (SpellAbilityStackInstance si : player.getGame().getStack()) {
+                if (si.isSpell() && si.getSourceCard().isValid(cost.getType().split(";"), player, source, ability)) {
+                    spells.add(si.getSpellAbility());
+                }
+            }
+            int n = cost.getAbilityAmount(ability);
+            return spells.size() < n ? null : PaymentDecision.spellabilities(some(spells, n));
         }
 
         @Override

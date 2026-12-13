@@ -78,6 +78,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
             "tomb_of_annihilation" => "Tomb of Annihilation",
             "w_1_1_cat" => "Cat Token",
+            "g_x_x_fungus_dinosaur" => "Fungus Dinosaur Token",
             "c_a_treasure_sac" => "Treasure Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",

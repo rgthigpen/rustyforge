@@ -293,8 +293,6 @@ pub struct CopiedAbilities {
 pub enum CopiedKind {
     Activated,
     Triggered,
-    /// Everything that its ability stickers give.
-    Stickers,
 }
 
 /// How many more attackers than one it can block.
@@ -955,7 +953,10 @@ impl Game {
                 defined(host.filter(|h| self.card(*h).zone == Zone::Battlefield), f)
             }
             Affected::Filter(f) => {
-                if f.0.iter().all(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent)) {
+                let player =
+                    |a: &crate::rules::Alternative| matches!(a.base, Base::Player | Base::You | Base::Opponent);
+                let called_you = || self.battlefield.iter().any(|id| self.card(*id).rules.types.has_subtype("You"));
+                if f.0.iter().all(player) && !called_you() {
                     return Vec::new();
                 }
                 let ctx = ctx();
@@ -1153,10 +1154,6 @@ impl Game {
                 match copies.what {
                     CopiedKind::Triggered => gain.triggers.extend(card.rules.triggers.iter().cloned()),
                     CopiedKind::Activated => gain.activated.extend(card.rules.activated.iter().cloned()),
-                    CopiedKind::Stickers => {
-                        let given = card.stickers.iter().filter_map(|s| s.sticker.gain.as_ref());
-                        given.for_each(|change| gain.add(change.gain.clone()));
-                    }
                 }
             }
         }
