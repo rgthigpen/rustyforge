@@ -309,6 +309,8 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// It can make mana of one of these kinds.
+    Makes(u8),
     /// It has an activated ability that makes mana, or one that does not.
     ActivatedForMana(bool),
     Saddled,
@@ -384,6 +386,8 @@ pub enum Amount {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Count {
+    /// Unspent mana of yours of these kinds.
+    Unspent(u8),
     /// Counters that were removed to pay for this.
     CountersPaid,
     /// X as chosen when the spell or ability was put on the stack.
@@ -980,6 +984,8 @@ pub enum SaBase {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
     ManaAbility,
+    /// Its cost has {T}.
+    Taps,
     Tag(Tag),
     Kicked,
     Paid(Extra),

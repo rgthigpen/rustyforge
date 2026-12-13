@@ -110,6 +110,7 @@ impl Game {
             }
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
+            Prop::Makes(kinds) => kinds & self.mana_made_by(card.obj.id) != 0,
             Prop::ActivatedForMana(mana) => {
                 // an ability that triggers on mana and makes more is one of mana too
                 let more = |t: &Arc<Trigger>| {
@@ -434,6 +435,10 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::Unspent(kinds) => {
+                let pool = &self.player(ctx.you).pool;
+                pool.iter().filter(|m| kinds & (1 << m.kind) != 0).count() as i32
+            }
             Count::CountersPaid => ctx.counters_paid,
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),

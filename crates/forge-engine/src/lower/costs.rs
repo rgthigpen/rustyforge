@@ -52,7 +52,8 @@ impl Lower<'_> {
             out.mana.generic += water.generic;
             out.mana.symbols.extend(&water.symbols);
         }
-        out.x_min = c.x_min.unwrap_or(0);
+        let some = c.parts.iter().any(|p| p.arg(0) == Some("X1+"));
+        out.x_min = c.x_min.unwrap_or(0).max(i32::from(some));
         let taps = c.has(CostKind::Tap);
         let untaps = c.has(CostKind::Untap);
         for part in &c.parts {
@@ -64,6 +65,9 @@ impl Lower<'_> {
 
     /// `ReduceCost$` and `RaiseCost$` of a spell or ability itself.
     pub(crate) fn own_changes(self, r: &Reader<'_>, cost: &mut Cost) -> Lowered<()> {
+        if let Some(n) = r.get("XMin") {
+            cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
+        }
         cost.x_max = r.get("XMax").map(|n| self.amount(n)).transpose()?;
         if let Some(color) = r.get("XColor") {
             let one = |s: &ManaSymbol| s.colors().count() == 1;
@@ -185,6 +189,8 @@ impl Lower<'_> {
         let missing = || format!("cost {}", part.kind.token());
         let amount = || match part.amount() {
             ScriptAmount::Fixed(n) => Ok(Amount::Fixed(n)),
+            // at least one, see below
+            ScriptAmount::Named(name) if name == "X1+" => Ok(Amount::Count(Box::new(Count::XPaid))),
             // of the spell that is paid for like this
             ScriptAmount::Named(name) if name == "ConvertedManaCost" => {
                 Ok(Amount::Count(Box::new(Count::SourceManaValue)))
@@ -291,16 +297,10 @@ impl Lower<'_> {
                         let all = Amount::Count(Box::new(Count::SourceCounters(kind.clone())));
                         return Ok(Some(Part { pay: Pay::Counters(Some(kind), What::Source), amount: all }));
                     }
-                    Some("X1+") => return Err("cost SubCounter X1+".to_owned()),
                     _ => Pay::Counters(kind, what),
                 }
             }
-            CostKind::RemoveAnyCounter => {
-                if part.arg(0) == Some("X1+") {
-                    return Err("cost RemoveAnyCounter X1+".to_owned());
-                }
-                Pay::AnyCounters(any_counter(part.arg(1))?, what()?)
-            }
+            CostKind::RemoveAnyCounter => Pay::AnyCounters(any_counter(part.arg(1))?, what()?),
             CostKind::AddCounter => Pay::PutCounters(counter_kind(part.arg(1).unwrap_or_default())?, what()?),
             CostKind::Blight => {
                 Pay::PutCounters(crate::rules::CounterKind::M1M1, What::Cards(self.filter("Creature.YouCtrl")?))
@@ -502,6 +502,7 @@ impl Lower<'_> {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Crew" => SaProp::Tag(Tag::Crew),

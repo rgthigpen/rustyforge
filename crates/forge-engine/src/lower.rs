@@ -475,6 +475,7 @@ impl<'a> Lower<'a> {
                         }
                         "xPaid" => count(Count::XPaid),
                         "TimesKicked" => count(Count::TimesKicked),
+                        "ManaPool:All" => count(Count::Unspent(63)),
                         body if paid_times(body).is_some() => {
                             count(Count::Extra(paid_times(body).ok_or_else(missing)?))
                         }
@@ -933,6 +934,13 @@ impl<'a> Lower<'a> {
                 return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
             }
             "IsRingbearer" => return yes(Prop::RingBearer),
+            _ if name.starts_with("canProduceManaColor ") => {
+                let kinds = match &name["canProduceManaColor ".len()..] {
+                    "Colorless" => Some(crate::rules::COLORLESS_MANA),
+                    color => Colors::from_name(color).filter(|c| c.count() == 1).map(|c| c.0),
+                };
+                return yes(Prop::Makes(kinds.ok_or_else(|| format!("filter {name}"))?));
+            }
             "hasManaAbility" => return yes(Prop::ActivatedForMana(true)),
             "hasNonManaActivatedAbility" => return yes(Prop::ActivatedForMana(false)),
             "TriggeredCrew" => return yes(Prop::In(Defined::TriggerTarget)),

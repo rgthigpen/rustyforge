@@ -590,6 +590,12 @@ impl Game {
         (symbols, generic)
     }
 
+    /// The kinds of mana a card could make (Java: `Card.canProduceColorMana`).
+    pub(crate) fn mana_made_by(&self, id: CardId) -> u8 {
+        let itself = Like::MadeBy { cards: Valid::Defined(Defined::Source), colorless: true };
+        self.like(&itself, &self.ctx(id))
+    }
+
     /// The kinds of mana to choose from (Java: `CardUtil.getReflectableManaColors`).
     pub(crate) fn like(&self, like: &Like, ctx: &Ctx) -> u8 {
         match like {

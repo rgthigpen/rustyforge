@@ -266,7 +266,8 @@ impl Game {
             return self.can_pay(cost, &bill) && found(ctx.x);
         }
         let in_mana = cost.x.is_none() && cost.mana.symbols.contains(&ManaSymbol::X);
-        for x in cost.x_min..=MOST_X {
+        let most = cost.x_max.as_ref().map_or(MOST_X, |n| self.amount(n, ctx, &[]).min(MOST_X));
+        for x in cost.x_min..=most {
             let ctx = Ctx { x, ..ctx.clone() };
             let bill = bill.with(&ctx);
             if self.can_pay(cost, &bill) {
