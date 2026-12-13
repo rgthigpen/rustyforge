@@ -5,6 +5,7 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
 use crate::lasting::When;
+use crate::layers::Until;
 use crate::replace::{Attempt, What};
 use crate::rules::{Cost, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
@@ -300,7 +301,7 @@ impl Game {
     /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
     pub(crate) fn can_untap(&self, id: CardId, step: Option<PlayerId>) -> bool {
         let card = self.card(id);
-        if !card.tapped || step.is_some() && card.stays_tapped {
+        if !card.tapped || step.is_some() && self.has(id, Kw::StaysTapped) {
             return false;
         }
         let event = Attempt {
@@ -318,7 +319,9 @@ impl Game {
         if !self.can_untap(id, step) {
             return false;
         }
-        self.moment(When::Untaps(self.obj(id)));
+        let o = self.obj(id);
+        self.moment(When::Untaps(o));
+        self.end(|u| *u == Until::Untaps(o));
         self.card_mut(id).tapped = false;
         true
     }

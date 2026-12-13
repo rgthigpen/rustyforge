@@ -10,9 +10,11 @@ use forge_cards::types::TypeLine;
 use crate::damage::Hit;
 use crate::events::Batch;
 use crate::lasting::Until;
+use crate::layers::Applied;
+pub use crate::layers::Lasting;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
 use crate::triggers::{Delayed, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -48,7 +50,14 @@ pub struct Chosen {
 pub struct Chars {
     pub power: i32,
     pub toughness: i32,
+    /// Without counters and what only adds to them.
+    pub own_size: (i32, i32),
     pub kws: KwSet,
+    /// How many creatures it can block in addition to the usual one.
+    pub more_blocks: i32,
+    pub blocks_any: bool,
+    /// The players who goaded it, as bits.
+    pub goaded_by: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -58,15 +67,23 @@ pub struct Card {
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
     pub rules: Arc<CardRules>,
+    /// The changes that make it what it is now, worked out by [`Game::refresh`].
+    pub changes: Vec<Applied>,
+    /// Whether it is changed although it is not on the battlefield.
+    pub altered: bool,
     pub owner: PlayerId,
+    /// Who controls it now.
     pub controller: PlayerId,
+    /// Who controls it as long as nothing changes that, and since when if it is not the owner.
+    pub own_controller: PlayerId,
+    pub controlled_since: u64,
+    /// On whose side of the battlefield it is. Follows `controller`.
+    pub side: PlayerId,
     pub zone: Zone,
     pub stay: u32,
     pub token: bool,
     pub now: Chars,
     pub tapped: bool,
-    /// It does not untap in its controller's next untap step.
-    pub stays_tapped: bool,
     /// Under its controller's control since their turn began.
     pub settled: bool,
     pub damage: i32,
@@ -75,6 +92,8 @@ pub struct Card {
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
     pub timestamp: u64,
+    /// Since when it is a world permanent.
+    pub world_since: Option<u64>,
     pub x_paid: i32,
     pub kicked: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
@@ -115,9 +134,26 @@ pub enum Moved {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AbilityRef {
-    Activated(usize),
-    Trigger(usize),
+pub struct AbilityRef {
+    /// Where the ability itself is kept, which is the same for every card that has it.
+    ability: usize,
+    /// A card can have the same one several times.
+    nth: usize,
+}
+
+impl AbilityRef {
+    pub(crate) fn activated(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.activated, index)
+    }
+
+    pub(crate) fn trigger(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.triggers, index)
+    }
+
+    fn of<T>(list: &[Arc<T>], index: usize) -> Self {
+        let nth = list[..index].iter().filter(|a| Arc::ptr_eq(a, &list[index])).count();
+        Self { ability: Arc::as_ptr(&list[index]).addr(), nth }
+    }
 }
 
 /// A card as it was at one moment, for "last known information".
@@ -125,6 +161,8 @@ pub enum AbilityRef {
 pub struct Snap {
     pub obj: Obj,
     pub rules: Arc<CardRules>,
+    /// What a copy of it would be.
+    pub base: Arc<CardRules>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -135,9 +173,10 @@ pub struct Snap {
     pub tapped: bool,
     pub counters: Vec<(CounterKind, i32)>,
     pub attached_to: Option<CardId>,
-    /// Enchanted by an Aura, equipped by an Equipment.
-    pub enchanted: bool,
-    pub equipped: bool,
+    /// Whether it is enchanted and whether it is equipped. `None` if that has to be looked up.
+    pub attachments: Option<(bool, bool)>,
+    /// All that was attached to it, if `attachments` is known.
+    pub attached: Vec<CardId>,
     pub attacking: bool,
     pub blocking: bool,
     pub entered_this_turn: bool,
@@ -163,12 +202,13 @@ impl Snap {
             zone: Zone::Nowhere,
             token: true,
             effect: false,
-            now: Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws },
+            now: Chars::of(rules),
             tapped: false,
             counters: Vec::new(),
             attached_to: None,
-            enchanted: false,
-            equipped: false,
+            base: Arc::clone(rules),
+            attachments: Some((false, false)),
+            attached: Vec::new(),
             attacking: false,
             blocking: false,
             entered_this_turn: false,
@@ -216,6 +256,12 @@ pub struct Player {
     /// Damage dealt to this player this turn.
     pub damage_taken: i32,
     pub lost: bool,
+    /// Keywords that the player has.
+    pub kws: KwSet,
+    /// `None` if there is no maximum.
+    pub max_hand: Option<i32>,
+    /// Lands the player can play each turn. `None` if any number.
+    pub land_plays: Option<i32>,
 }
 
 /// What an ability remembers about the event that triggered it.
@@ -226,9 +272,13 @@ pub struct Cause {
     pub moved: Option<Obj>,
     pub target: Option<Target>,
     pub target_snap: Option<Arc<Snap>>,
+    /// The rest, if the event has several such objects.
+    pub more_targets: Vec<Arc<Snap>>,
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// The spell or ability on the stack that did it. See [`Ctx::item`].
+    pub item: Option<u64>,
     /// What was resolving, as in [`Game::resolving`].
     pub by: Option<u64>,
 }
@@ -265,6 +315,16 @@ pub struct Ctx {
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
     pub before_event: bool,
+    /// The ability itself, which a copy of something else can keep.
+    pub root: Option<Root>,
+    /// Tells things on the stack apart. 0 until something has to.
+    pub item: u64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Root {
+    Activated(Arc<Activated>),
+    Trigger(Arc<Trigger>),
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -293,8 +353,8 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
-    /// Its place among the abilities of its source.
-    pub index: Option<usize>,
+    /// Which ability of its source it is.
+    pub ability: Option<AbilityRef>,
 }
 
 impl PendingTrigger {
@@ -307,16 +367,6 @@ impl PendingTrigger {
         }
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
-}
-
-/// A change to particular permanents from a spell or ability that has resolved.
-#[derive(Clone, Debug)]
-pub struct Lasting {
-    pub affected: Vec<Obj>,
-    pub power: i32,
-    pub toughness: i32,
-    pub kws: KwSet,
-    pub until_end_of_turn: bool,
 }
 
 /// A card that changed zones this turn.
@@ -339,6 +389,8 @@ pub struct UntilLeft {
 pub struct Attack {
     pub attacker: Obj,
     pub defender: PlayerId,
+    /// Attackers with the same number are a band and get blocked together.
+    pub band: usize,
     pub blocked: bool,
     /// In the order damage is assigned.
     pub blockers: Vec<Obj>,
@@ -451,7 +503,8 @@ impl Game {
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            game.players.push(Player { name, life: 20, library, ..Player::default() });
+            let max_hand = Some(crate::layers::HAND_SIZE);
+            game.players.push(Player { name, life: 20, library, max_hand, land_plays: Some(1), ..Player::default() });
         }
         game
     }
@@ -459,18 +512,22 @@ impl Game {
     /// Adds a card without putting it on any zone's list.
     pub fn create(&mut self, rules: Arc<CardRules>, owner: PlayerId, zone: Zone, token: bool) -> CardId {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
-        let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
+        let now = Chars::of(&rules);
         self.cards.push(Card {
             printed: Arc::clone(&rules),
             rules,
+            changes: Vec::new(),
+            altered: false,
             owner,
             controller: owner,
+            own_controller: owner,
+            controlled_since: 0,
+            side: owner,
             zone,
             stay: 0,
             token,
             now,
             tapped: false,
-            stays_tapped: false,
             settled: false,
             damage: 0,
             deathtouched: false,
@@ -478,6 +535,7 @@ impl Game {
             attached_to: None,
             entered_turn: 0,
             timestamp: 0,
+            world_since: None,
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),
@@ -562,21 +620,36 @@ impl Game {
         self.is_current(o) && self.card(o.id).zone == Zone::Battlefield
     }
 
+    /// What is attached to this permanent.
+    pub(crate) fn attached_to(&self, id: CardId) -> Vec<CardId> {
+        self.battlefield.iter().copied().filter(|a| self.card(*a).attached_to == Some(id)).collect()
+    }
+
+    /// Whether an attachment of this kind is on it.
+    pub(crate) fn has_attached(&self, id: CardId, subtype: &str) -> bool {
+        let attached = self.battlefield.iter().map(|b| self.card(*b)).filter(|b| b.attached_to == Some(id));
+        self.card(id).zone == Zone::Battlefield && attached.into_iter().any(|b| b.rules.types.has_subtype(subtype))
+    }
+
     pub fn snap(&self, id: CardId) -> Arc<Snap> {
+        let mut snap = self.look(id);
+        if let Some(snap) = Arc::get_mut(&mut snap) {
+            snap.attachments = Some((self.has_attached(id, "Aura"), self.has_attached(id, "Equipment")));
+            snap.attached = self.attached_to(id);
+        }
+        snap
+    }
+
+    /// Like [`Game::snap`], for a look at the card that does not outlive the current state. Faster
+    /// because it does not search for attachments.
+    pub(crate) fn look(&self, id: CardId) -> Arc<Snap> {
         let c = self.card(id);
         let obj = self.obj(id);
-        let attached = |subtype: &str| {
-            c.zone == Zone::Battlefield
-                && self
-                    .battlefield
-                    .iter()
-                    .map(|b| self.card(*b))
-                    .any(|b| b.attached_to == Some(id) && b.rules.types.has_subtype(subtype))
-        };
         let attacks = || self.combat.iter().flat_map(|c| &c.attacks);
         Arc::new(Snap {
             obj,
             rules: Arc::clone(&c.rules),
+            base: Arc::clone(c.base()),
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,
@@ -586,8 +659,8 @@ impl Game {
             tapped: c.tapped,
             counters: c.counters.clone(),
             attached_to: c.attached_to,
-            enchanted: attached("Aura"),
-            equipped: attached("Equipment"),
+            attachments: None,
+            attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
@@ -601,20 +674,6 @@ impl Game {
             how: c.how,
             uses: c.uses.clone(),
         })
-    }
-
-    /// Like [`Game::snap`], also working out the size of a card that sets its own, which counts in
-    /// every zone. Counting cards uses plain snapshots, or such cards would count each other forever.
-    pub(crate) fn sized_snap(&self, id: CardId) -> Arc<Snap> {
-        self.sized(self.snap(id))
-    }
-
-    pub(crate) fn sized(&self, snap: Arc<Snap>) -> Arc<Snap> {
-        let size = if snap.zone == Zone::Battlefield { None } else { self.own_size(&snap) };
-        let Some((power, toughness)) = size else { return snap };
-        let mut sized = Snap::clone(&snap);
-        (sized.now.power, sized.now.toughness) = (power, toughness);
-        Arc::new(sized)
     }
 
     /// The object now, or as it last was if it has moved since.
@@ -648,7 +707,12 @@ impl Game {
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
             Zone::Command => from(|p| &p.command),
-            Zone::Battlefield => self.battlefield.clone(),
+            // one player's after the other's, as if each had an own battlefield
+            Zone::Battlefield => {
+                let mut all = self.battlefield.clone();
+                all.sort_by_key(|id| self.card(*id).side);
+                all
+            }
             // a spell stays there while it resolves
             Zone::Stack => {
                 let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();

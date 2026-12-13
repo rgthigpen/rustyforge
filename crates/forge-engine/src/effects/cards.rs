@@ -278,7 +278,7 @@ impl Discard {
         let n = self.amount.as_ref().map_or(1, |n| size(g, n, ctx, steps).min(hand.len()));
         let may = |text: &str| Question::May(text.to_owned());
         let matching = |g: &Game, ids: &[CardId]| {
-            let fits = |id: &CardId| g.matches(&self.filter, &g.sized_snap(*id), ctx);
+            let fits = |id: &CardId| g.matches(&self.filter, &g.snap(*id), ctx);
             ids.iter().copied().filter(fits).collect::<Vec<_>>()
         };
         let chooser = match &self.mode {
@@ -484,7 +484,7 @@ impl Act for Seek {
                     Some(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
                     None => g.player(p).library.clone(),
                 };
-                pool.retain(|id| g.matches(kind, &g.sized_snap(*id), ctx));
+                pool.retain(|id| g.matches(kind, &g.snap(*id), ctx));
                 let found = g.at_random(io, p, &pool, n);
                 sought.extend(g.move_cards(io, &found, Zone::Hand)?);
             }

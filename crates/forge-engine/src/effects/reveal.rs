@@ -161,7 +161,7 @@ impl Act for Peek {
         for p in g.defined_players(&self.who, ctx, steps) {
             let mut cards = g.cards_of_player(p, self.from);
             cards.truncate(n);
-            cards.retain(|id| g.matches(&self.filter, &g.sized_snap(*id), ctx));
+            cards.retain(|id| g.matches(&self.filter, &g.snap(*id), ctx));
             let mut reveals = self.reveals && !cards.is_empty();
             if reveals && self.optional {
                 let text = "reveal the cards".to_owned();
@@ -195,7 +195,7 @@ impl Act for Reveal {
             // seen from the player whose hand it is
             let theirs = Ctx { you: p, ..ctx.clone() };
             let of = |g: &Game, f: &Filter| {
-                hand.iter().copied().filter(|id| g.matches(f, &g.sized_snap(*id), &theirs)).collect::<Vec<_>>()
+                hand.iter().copied().filter(|id| g.matches(f, &g.snap(*id), &theirs)).collect::<Vec<_>>()
             };
             let valid = self.filter.as_ref().map_or_else(|| hand.clone(), |f| of(g, f));
             let cards = match &self.which {

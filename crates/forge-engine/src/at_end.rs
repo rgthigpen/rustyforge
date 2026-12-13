@@ -1,0 +1,99 @@
+//! "Sacrifice it at the beginning of the next end step" and the like, the `AtEOT$` of effects that
+//! make or change something for a short time.
+//!
+//! Java: `SpellAbilityEffect.registerDelayedTrigger`.
+
+use std::sync::Arc;
+
+use crate::effects::{Act, Io};
+use crate::lower::{Lowered, Reader, alternative, simple};
+use crate::rules::{Base, Defined, Event, Filter, Op, Phase, Trigger, Zone};
+use crate::state::{Ctx, Game, Obj, Step, Target};
+use crate::triggers::Delayed;
+use crate::turn::Stop;
+
+/// What happens to the cards and when.
+#[derive(Clone, Debug)]
+pub struct AtEnd {
+    trigger: Arc<Trigger>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    /// If the player who did this still controls it.
+    Sacrifice,
+    /// Whoever controls it.
+    SacrificeByAnyone,
+    Destroy,
+    Move(Zone),
+}
+
+pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
+    let Some(text) = r.get("AtEOT") else { return Ok(None) };
+    let (yours, rest) = text.strip_prefix("Your").map_or((false, text), |rest| (true, rest));
+    let (phase, name) = match (rest.strip_suffix("Combat"), rest.strip_suffix("Upkeep")) {
+        (Some(name), _) => (Phase::EndCombat, name),
+        (None, Some(name)) => (Phase::Upkeep, name),
+        (None, None) => (Phase::End, rest),
+    };
+    let fate = match name {
+        "Sacrifice" => Fate::Sacrifice,
+        "SacrificeCtrl" => Fate::SacrificeByAnyone,
+        "Destroy" => Fate::Destroy,
+        "Exile" => Fate::Move(Zone::Exile),
+        "Hand" => Fate::Move(Zone::Hand),
+        _ => return Err(r.bad("AtEOT", text)),
+    };
+    // only in a turn of the player who did this, or in any
+    let player = Filter(vec![alternative(if yours { Base::You } else { Base::Player })]);
+    let event = Event::Phase { phases: vec![phase], player, second_main: false };
+    let effect = simple(Op::Act(Arc::new(fate)));
+    let trigger = Trigger { zones: None, ..Trigger::new(event, effect, format!("{text} at {phase:?}")) };
+    Ok(Some(AtEnd { trigger: Arc::new(trigger) }))
+}
+
+impl Act for Fate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let cards = g.defined_cards(&Defined::Recalled, ctx, &[]);
+        let there = cards.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id);
+        match self {
+            Self::Sacrifice => {
+                let own: Vec<_> = there.filter(|id| g.card(*id).controller == ctx.you).collect();
+                let own = g.in_graveyard_order(io, &own);
+                g.sacrifice(io, &own)?;
+            }
+            Self::SacrificeByAnyone => {
+                let all = g.in_graveyard_order(io, &there.collect::<Vec<_>>());
+                g.sacrifice(io, &all)?;
+            }
+            Self::Destroy => {
+                let all = g.in_graveyard_order(io, &there.collect::<Vec<_>>());
+                g.destroy(io, &all, true)?;
+            }
+            Self::Move(to) => {
+                let all: Vec<_> = there.collect();
+                g.move_cards(io, &all, *to)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Sets this up for these cards. `ctx` is that of the effect doing it.
+    pub(crate) fn at_end(&mut self, what: &Option<AtEnd>, cards: &[Obj], ctx: &Ctx) {
+        if let Some(what) = what {
+            let recalled = cards.iter().copied().map(Target::Card).collect();
+            let from = Ctx {
+                recalled,
+                targets: Vec::new(),
+                root: None,
+                item: 0,
+                attempt: None,
+                before_event: false,
+                ..ctx.clone()
+            };
+            self.delayed.push(Delayed { trigger: Arc::clone(&what.trigger), from, this_turn: false, next_turn: false });
+        }
+    }
+}

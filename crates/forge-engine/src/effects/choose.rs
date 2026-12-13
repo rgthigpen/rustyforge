@@ -46,7 +46,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let not: Vec<_> = r.get("InvalidTypes").into_iter().flat_map(|l| l.split(',')).collect();
             let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
                 (Some(list), _) => list.split(',').map(str::to_owned).collect(),
-                (None, "Creature") => l.types.creatures().to_vec(),
+                (None, "Creature") => l.types.creatures().iter().cloned().collect(),
                 (None, "Basic Land") => ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(str::to_owned).to_vec(),
                 (None, kind) => return Err(r.bad("Type", kind)),
             };

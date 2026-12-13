@@ -46,8 +46,13 @@ else reads them.
   long it lasts is a `Span` in `lasting.rs`.
 - Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
   does it: see `triggers.rs`.
-- `Card::rules` is what a card is now; `Card::printed` is what it says. Anything that changes types,
-  colours or abilities has to be applied in `Game::refresh`, which starts over from `printed`.
+- `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever
+  changes that is a `What` in `layers.rs`, where `Game::refresh` applies all of them in Java's order.
+  A spell or ability that resolves uses `Game::alter` with what `Game::until` says about its
+  `Duration$`; static abilities say it with `Modifiers`, read in `continuous.rs`.
+- Give cards abilities with `Lower::granted`, `gain_ability`, `gain_trigger` and `gain_static`. A
+  keyword that can be printed can then also be given.
+- Keywords that Java turns into script lines are written as those lines in `keywords.rs`.
 - Game state is plain cloneable data. Every decision of a player is a pick from a list.
 
 Others are changing the same files, so add to lists rather than reordering them, and leave code that

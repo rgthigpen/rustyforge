@@ -13,7 +13,7 @@ use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Arrival;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
-use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Kw, Phase, Prop, Zone};
+use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -284,19 +284,12 @@ impl Attempt {
     }
 }
 
-/// Keywords that prevent damage, whether only combat damage, and whether what the card deals.
-const SHIELDS: [(Kw, bool, bool); 4] = [
-    (Kw::PreventTo, false, false),
-    (Kw::PreventBy, false, true),
-    (Kw::PreventCombatTo, true, false),
-    (Kw::PreventCombatBy, true, true),
-];
-
-/// What those keywords do. It is always the same, so that each has its one chance at some damage.
-static PREVENTION: LazyLock<[Arc<Replacement>; 4]> = LazyLock::new(|| {
-    SHIELDS.map(|(kw, ..)| {
+/// What protection and "prevent all damage" do: one for damage that a card would deal, one for damage
+/// that would be dealt to it. They are always the same, so that each has its one chance at some damage.
+static PREVENTION: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
+    ["deals no damage", "is protected from damage"].map(|text| {
         let on = Occasion::Damaged { source: None, target: None, combat: None, amount: None, to: None };
-        let text = format!("CARDNAME: {}", kw.name());
+        let text = format!("CARDNAME: {text}");
         Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
     })
 });
@@ -322,7 +315,7 @@ impl Game {
 
     /// Whether any card has something to do with this kind of event.
     pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
-        let shielded = |c: &Card| matches!(what, What::Damage(_)) && SHIELDS.iter().any(|(k, ..)| c.now.kws.has(*k));
+        let shielded = |c: &Card| matches!(what, What::Damage(_)) && c.zone == Zone::Battlefield && c.rules.shields();
         self.cards.iter().any(|c| c.rules.replacements.iter().any(|r| r.on.is_about(what)) || shielded(c))
     }
 
@@ -411,7 +404,9 @@ impl Game {
             }
             let entering = matches!(event.what, What::Move { to: Zone::Battlefield, .. });
             if entering && event.affected == Target::Card(self.obj(id)) {
-                look(&|| self.snap(id), &c.rules.replacements, Zone::Battlefield);
+                // CR 614.12: what counts is what it will be there
+                let rules = event.card.as_ref().map_or(&c.rules, |c| &c.rules);
+                look(&|| self.snap(id), &rules.replacements, Zone::Battlefield);
             } else if c.zone != Zone::Nowhere {
                 look(&|| self.snap(id), &c.rules.replacements, c.zone);
             }
@@ -424,11 +419,12 @@ impl Game {
 
     /// Keywords that prevent damage to or by the permanent that has them.
     fn shields(&self, d: &Damage, event: &Attempt, out: &mut Vec<Replacer>) {
-        for ((kw, combat, by), shield) in SHIELDS.iter().zip(&*PREVENTION) {
-            let card = if *by { self.known(d.sources[0].obj) } else { event.card.clone() };
-            let Some(card) = card.filter(|c| c.now.kws.has(*kw) && (!combat || d.combat)) else { continue };
-            if !self.applying.iter().any(|(id, a)| *id == card.obj.id && Arc::ptr_eq(a, shield)) {
-                out.push((card, Arc::clone(shield)));
+        let source = &d.sources[0];
+        let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
+        for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
+            let Some(host) = host.filter(|h| self.prevents(h, by, source, d.combat)) else { continue };
+            if !self.applying.iter().any(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, shield)) {
+                out.push((host, Arc::clone(shield)));
             }
         }
     }

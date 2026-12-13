@@ -109,6 +109,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
     } else if let Some(from) = exile {
         watch(Event::RememberedLeft { from: any_zones(from)?, to_any: true }, Arc::new(End));
     }
+    rules.complete();
     Ok(MakeEffect {
         rules: Arc::new(rules),
         owner: r.get("EffectOwner").map_or(Ok(Defined::You), |d| l.defined(d))?,
@@ -130,7 +131,9 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
         types: Arc::new(TypeLine::default()),
         power: 0,
         toughness: 0,
+        sized: false,
         kws: KwSet::EMPTY,
+        named: Vec::new(),
         spell: None,
         extra_cost: Default::default(),
         kicker: None,
@@ -139,6 +142,7 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
         statics: Vec::new(),
         replacements: Vec::new(),
         enchant: None,
+        works_elsewhere: false,
         oracle: String::new(),
     }
 }

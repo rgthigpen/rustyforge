@@ -1,0 +1,63 @@
+//! Ward: whoever targets it with a spell or ability pays, or that is countered.
+//!
+//! Java: the `Ward` part of `CardFactoryUtil.addTriggerAbility`, `TriggerBecomesTarget` and
+//! `CounterEffect`.
+
+use std::sync::Arc;
+
+use crate::effects::{Act, Io};
+use crate::events::{Arrival, Happened};
+use crate::rules::{CardRules, Cost, Defined, Effect, Event, Op, Trigger, Unless, Zone};
+use crate::state::{Cause, Ctx, Game, Step, Target};
+use crate::turn::Stop;
+
+pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
+    let unless = Unless { cost, payer: Defined::TriggerPlayer, switched: false };
+    let effect = Effect { unless: Some(unless), ..Effect::new(Op::Act(Arc::new(CounterCause))) };
+    rules.triggers.push(Arc::new(Trigger::new(Event::TargetedByOpponent, Arc::new(effect), text)));
+}
+
+/// Counters the spell or ability that the event was about.
+#[derive(Debug)]
+struct CounterCause;
+
+impl Act for CounterCause {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let item = ctx.cause.as_ref().and_then(|c| c.item);
+        let Some(at) = g.stack.iter().position(|s| Some(s.ctx.item) == item) else { return Ok(()) };
+        if let Some(id) = g.stack[at].spell {
+            return g.counter_spell(io, g.obj(id), Zone::Graveyard, &Arrival::default());
+        }
+        let gone = g.stack.remove(at);
+        g.say(|_| format!("{} is countered", gone.text));
+        Ok(())
+    }
+}
+
+impl Game {
+    /// What is on top of the stack now has targets that may notice.
+    pub(crate) fn targets_event(&mut self) {
+        let Some(top) = self.stack.last() else { return };
+        let by = top.ctx.you;
+        let mut targets: Vec<_> = Vec::new();
+        for t in top.steps.iter().flat_map(|s| &s.targets) {
+            if let Target::Card(o) = t
+                && !targets.contains(o)
+            {
+                targets.push(*o);
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let item = self.tick();
+        if let Some(top) = self.stack.last_mut() {
+            top.ctx.item = item;
+        }
+        for o in targets.into_iter().filter(|o| self.on_battlefield(*o)).collect::<Vec<_>>() {
+            let card = self.snap(o.id);
+            let cause = Cause { card: Some(Arc::clone(&card)), player: Some(by), item: Some(item), ..Cause::default() };
+            self.happen(Happened::Targeted { card, by }, cause);
+        }
+    }
+}

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
-use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Snap};
+use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Root, Snap};
 use crate::turn::Stop;
 
 /// Something that happened and whose triggers are not in line for the stack yet.
@@ -122,7 +122,7 @@ impl Game {
                 if d.trigger.immediate {
                     self.run_now(io, &d.trigger.effect, ctx)?;
                 } else {
-                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, index: None });
+                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None });
                 }
             }
         }
@@ -138,8 +138,10 @@ impl Game {
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
         let mut out = Vec::new();
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
-        let active =
-            |id: CardId| self.card(id).rules.triggers.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
+        let any =
+            |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
+        let had = |id: CardId| w.before.iter().any(|s| s.obj.id == id && any(id, &s.rules.triggers));
+        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had(id);
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
@@ -160,7 +162,11 @@ impl Game {
         out: &mut Vec<PendingTrigger>,
     ) {
         let then = w.before.iter().find(|s| s.obj == now.obj);
-        for (index, trigger) in now.rules.triggers.iter().enumerate() {
+        // what it had before counts for abilities that look back, even if it has lost them since
+        let had = then.unwrap_or(now);
+        let here = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());
+        let before = had.rules.triggers.iter().enumerate().filter(|(_, t)| t.event.looks_back());
+        for (index, trigger) in here.chain(before) {
             if !wanted(trigger) || !trigger.works_in(now.zone) {
                 continue;
             }
@@ -176,7 +182,8 @@ impl Game {
             let mut ctx = self.ctx_of(Arc::clone(source));
             ctx.kind = AbilityKind::Triggered;
             ctx.cause = Some(self.cause_for(&trigger.event, w, &ctx));
-            let ability = AbilityRef::Trigger(index);
+            ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
+            let ability = AbilityRef::trigger(&source.rules, index);
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
             if self.event_matches(&trigger.event, &w.event, &ctx)
                 && self.all_hold(&trigger.conditions, &ctx)
@@ -190,7 +197,7 @@ impl Game {
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
                 for _ in 0..times {
-                    out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx: ctx.clone(), index: Some(index) });
+                    out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx: ctx.clone(), ability: Some(ability) });
                 }
             }
         }
@@ -217,8 +224,8 @@ impl Game {
 
     /// Counts a use of an ability that has a limit per turn. False if it was used up.
     fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
-        let (Some(limit), Some(index)) = (t.trigger.per_turn, t.index) else { return true };
-        let (source, ability) = (t.ctx.source.obj, AbilityRef::Trigger(index));
+        let (Some(limit), Some(ability)) = (t.trigger.per_turn, t.ability) else { return true };
+        let source = t.ctx.source.obj;
         if self.trigger_uses(source, ability) >= limit {
             return false;
         }

@@ -15,15 +15,16 @@ use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
 use forge_cards::mana::{Colors, ManaSymbol};
 use forge_cards::params::Params;
 use forge_cards::script::Layout;
-use forge_cards::types::TypeLists;
+use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
+use crate::protection::prevention;
 use crate::replace::{Occasion, Replacement};
 use crate::rules::{
-    ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Deed, Defined, Duration, Effect, Event, Filter, Fold, Group, Kw, KwSet, MathOp, Measure, Milestone,
-    Modifiers, Op, Phase, PlayerFold, PlayerTrait, Produced, Prop, Shared, Static, TargetLimit, TargetSpec, Trait,
-    Trigger, Unless, Whose, Zone,
+    ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, ColorChange, Condition,
+    Cost, Count, CounterKind, Deed, Defined, Duration, Effect, Event, Filter, Fold, Group, Kw, KwSet, MathOp, Measure,
+    Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Produced, Prop, Shared, Static, TargetLimit, TargetSpec,
+    Trait, Trigger, Unless, Whose, Zone,
 };
 use crate::statics::{Law, Rule};
 
@@ -51,6 +52,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         replaces_self: false,
         in_effect: false,
         recalls: false,
+        giving: 0,
     }
     .face()
 }
@@ -149,11 +151,21 @@ impl Aim<'_, '_> {
         self.whose()?.map_or_else(|| self.lower.defined(default), Ok)
     }
 
+    /// `Defined$`, or the targets, or else `default`. Some effects look at `Defined$` first.
+    pub fn defined_or_targets(&self, default: &str) -> Lowered<Defined> {
+        self.mark();
+        match self.r.get("Defined") {
+            Some(d) => self.lower.defined_with(d, self.targets),
+            None if self.targets => Ok(Defined::Targets),
+            None => self.lower.defined(default),
+        }
+    }
+
     /// The targets or `Defined$`, if there are any.
     pub fn whose(&self) -> Lowered<Option<Defined>> {
         self.mark();
         match (self.targets, self.r.get("Defined")) {
-            (true, None) => Ok(Some(Defined::Targets)),
+            (true, None | Some("Targeted" | "TargetedPlayer" | "TargetedCard")) => Ok(Some(Defined::Targets)),
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
             (false, d) => d.map(|d| self.lower.defined_list(d)).transpose(),
         }
@@ -201,20 +213,52 @@ pub(crate) struct Lower<'a> {
     pub(crate) in_effect: bool,
     /// Whether this is what a delayed trigger does.
     pub(crate) recalls: bool,
+    /// How many abilities give the one that is being translated. With any, it is for other cards,
+    /// so its text is not about this one.
+    pub(crate) giving: u8,
 }
 
 impl<'a> Lower<'a> {
-    pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
+    /// For an ability that another one gives. One that ends up giving itself again cannot be
+    /// written out in full.
+    pub(crate) fn giving(self) -> Lowered<Self> {
+        if self.giving >= 6 {
+            return Err("ability that gives itself".to_owned());
+        }
+        Ok(Self { giving: self.giving + 1, ..self })
+    }
+
+    /// The same for lines that something stands for.
+    pub(crate) fn with_face<'b>(self, face: &'b Face) -> Lower<'b>
+    where
+        'a: 'b,
+    {
+        Lower { face, ..self }
+    }
+
+    pub(crate) fn svar(self, name: &str) -> Option<&'a SVar> {
+        self.face.svars.get(name)
+    }
+
+    /// `CARDNAME` stays in the text of an ability that other cards get.
+    fn text(self, text: Option<&str>) -> String {
+        let text = text.unwrap_or_default();
+        if self.giving > 0 { text.to_owned() } else { text.replace("CARDNAME", &self.face.name) }
+    }
+
+    /// The card without any abilities.
+    pub(crate) fn blank(self) -> CardRules {
         let f = self.face;
-        let mut missing = Vec::new();
-        let mut rules = CardRules {
+        CardRules {
             name: f.name.clone(),
             mana_cost: f.mana_cost.clone(),
             colors: f.colors,
             types: Arc::new(f.types.clone()),
             power: f.power.as_ref().map_or(0, |s| s.base),
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
+            sized: f.power.is_some() || f.toughness.is_some(),
             kws: KwSet::EMPTY,
+            named: Vec::new(),
             spell: None,
             extra_cost: Cost::default(),
             kicker: None,
@@ -223,8 +267,14 @@ impl<'a> Lower<'a> {
             statics: Vec::new(),
             replacements: Vec::new(),
             enchant: None,
+            works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
-        };
+        }
+    }
+
+    pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
+        let f = self.face;
+        let (mut missing, mut rules) = (Vec::new(), self.blank());
         for t in &f.types.core {
             use CoreType as T;
             if !matches!(t, T::Artifact | T::Creature | T::Enchantment | T::Instant | T::Land | T::Sorcery | T::Kindred)
@@ -247,7 +297,7 @@ impl<'a> Lower<'a> {
         }
         let mut note = |r: Lowered<()>| missing.extend(r.err());
         for k in &f.keywords {
-            note(self.keyword(k, &mut rules));
+            note(self.named_keyword(k, &mut rules));
         }
         for a in &f.abilities {
             note(self.ability(a, &mut rules));
@@ -261,26 +311,8 @@ impl<'a> Lower<'a> {
         for r in &f.replacements {
             note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
         }
-        self.basic_land_mana(&mut rules);
+        rules.complete();
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
-    }
-
-    /// CR 305.6: basic land types come with a mana ability.
-    pub(crate) fn basic_land_mana(self, rules: &mut CardRules) {
-        let lands = [
-            ("Plains", Colors::WHITE),
-            ("Island", Colors::BLUE),
-            ("Swamp", Colors::BLACK),
-            ("Mountain", Colors::RED),
-            ("Forest", Colors::GREEN),
-        ];
-        for (name, color) in lands {
-            if rules.types.has_subtype(name) {
-                let op = Op::Mana(Produced { kinds: color.0, amount: Amount::Fixed(1) });
-                let cost = Cost { tap: true, ..Cost::default() };
-                rules.activated.push(Arc::new(activated(cost, simple(op), String::new())));
-            }
-        }
     }
 
     pub(crate) fn is_called(self, name: &str) -> bool {
@@ -994,6 +1026,12 @@ impl<'a> Lower<'a> {
                 };
                 Defined::Valid(place, self.filter(filter)?)
             }
+            // what comes after the dot is about the attachments
+            _ if text.starts_with("Attached") && text.contains('.') => {
+                let (of, rest) = text.split_once('.').unwrap_or_default();
+                let parts: Vec<_> = rest.split(',').map(|p| format!("Card.{p}")).collect();
+                Defined::Where(Box::new(self.defined_with(of, targets)?), self.filter(&parts.join(","))?)
+            }
             _ if text.starts_with("AttachedTo ") => {
                 Defined::AttachmentsOf(Box::new(self.defined(&text["AttachedTo ".len()..])?))
             }
@@ -1258,31 +1296,6 @@ impl<'a> Lower<'a> {
                 Op::GainLife { who: aim.defined_first("You")?, amount: self.amount(r.need("LifeAmount")?)? }
             }
             ApiType::LoseLife => Op::LoseLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
-            ApiType::Pump => {
-                let what = who("Self")?;
-                let pump = Op::Pump {
-                    what: what.clone(),
-                    power: self.change(r.get("NumAtt").unwrap_or("0"))?,
-                    toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
-                    kws: keywords(r.get("KW").unwrap_or_default())?,
-                    duration: match r.get("Duration") {
-                        None => Duration::EndOfTurn,
-                        Some("Permanent") => Duration::Permanent,
-                        Some(d) => return Err(r.bad("Duration", d)),
-                    },
-                };
-                match r.get("AtEOT") {
-                    Some(when) => crate::effects::then_later(self, pump, what, when, r.get("AtEOTDesc"))?,
-                    None => pump,
-                }
-            }
-            ApiType::PumpAll => Op::PumpAll {
-                whose: whose()?,
-                filter: self.filter_by_type(r.need("ValidCards")?)?,
-                power: self.change(r.get("NumAtt").unwrap_or("0"))?,
-                toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
-                kws: keywords(r.get("KW").unwrap_or_default())?,
-            },
             ApiType::PutCounter => Op::PutCounters {
                 what: aim.defined_first("Self")?,
                 kind: counter_kind(r.need("CounterType")?)?,
@@ -1512,7 +1525,7 @@ impl<'a> Lower<'a> {
                 if r.flag("OpponentTurn")? {
                     conditions.push(self.named_condition("NotPlayerTurn")?);
                 }
-                let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
+                let text = self.text(a.params.get("SpellDescription"));
                 let ability = Activated {
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: match r.get("ActivationZone") {
@@ -1670,6 +1683,17 @@ impl<'a> Lower<'a> {
             }
             (None, _) => None,
         };
+        let mut conditions = cx.conditions(r, "")?;
+        conditions.extend(turn);
+        match r.get("Condition") {
+            None => {}
+            Some("Evolve") => conditions.push(Condition {
+                value: Amount::Count(Box::new(Count::Outgrown)),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(1),
+            }),
+            Some(c) => return Err(format!("condition {c}")),
+        }
         let decider = r.get("OptionalDecider").map(|d| cx.defined(d)).transpose()?;
         let (effect, cost) = cx.executed(r.need("Execute")?)?;
         let trigger = Trigger {
@@ -1678,12 +1702,12 @@ impl<'a> Lower<'a> {
             optional: decider.is_some() || cost.is_some(),
             decider: decider.unwrap_or(Defined::You),
             cost,
-            conditions: cx.conditions(r, "")?.into_iter().chain(turn).collect(),
+            conditions,
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
-            text: r.get("TriggerDescription").unwrap_or_default().replace("CARDNAME", &self.face.name),
+            text: self.text(r.get("TriggerDescription")),
             zones,
             once: r.get("OneOff").is_some(),
             immediate,
@@ -1707,49 +1731,7 @@ impl<'a> Lower<'a> {
         }
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let out = match mode {
-            StaticMode::Continuous => {
-                let characteristic = r.flag("CharacteristicDefining")?;
-                if r.get("EffectZone").is_some_and(|z| z != "All" || !characteristic) {
-                    return Err("param Continuous EffectZone".to_owned());
-                }
-                let filter = r.get("Affected").map(|f| self.filter(f)).transpose()?;
-                let affected = match (r.get("AffectedDefined"), filter) {
-                    (Some("Enchanted" | "Equipped"), f) => {
-                        Affected::AttachedTo(f.unwrap_or(Filter(vec![alternative(Base::Card)])))
-                    }
-                    // only what defines the card itself works everywhere, which is what `Source` means
-                    (Some("Self"), None) if characteristic => Affected::Source,
-                    (Some("Self"), None) => Affected::SourceIf(self.filter("Card.Self")?),
-                    (Some("Self"), Some(f)) => Affected::SourceIf(f),
-                    (Some(d), _) => return Err(r.bad("AffectedDefined", d)),
-                    (None, Some(f)) => Affected::Filter(f),
-                    (None, None) if characteristic => Affected::Source,
-                    (None, None) => return Err("param Continuous without Affected".to_owned()),
-                };
-                // such amounts are worked out for each affected card, not for the source
-                let amount = |key: &str| {
-                    let Some(text) = r.get(key) else { return Ok(None) };
-                    let amount = if key.starts_with("Add") { self.change(text)? } else { self.amount(text)? };
-                    Ok::<_, Missing>(Some(if text.contains("Affected") {
-                        Amount::Count(Box::new(Count::ForAffected(amount)))
-                    } else {
-                        amount
-                    }))
-                };
-                let modifiers = Modifiers {
-                    set_power: amount("SetPower")?,
-                    set_toughness: amount("SetToughness")?,
-                    power: amount("AddPower")?,
-                    toughness: amount("AddToughness")?,
-                    kws: keywords(r.get("AddKeyword").unwrap_or_default())?,
-                };
-                // a card that works out its own size in every zone would ask for that of itself
-                let size = modifiers.set_power.iter().chain(&modifiers.set_toughness);
-                if characteristic && size.into_iter().any(measures_size) {
-                    return Err("param Continuous size of cards in other zones".to_owned());
-                }
-                Static::Continuous { affected, modifiers, conditions }
-            }
+            StaticMode::Continuous => self.continuous(&r, conditions)?,
             m => return Err(format!("static {m}")),
         };
         r.finish()?;
@@ -1779,7 +1761,8 @@ impl<'a> Lower<'a> {
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
-                rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
+                let cost_text = k.details.clone();
+                rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..equip }));
             }
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
@@ -1816,7 +1799,6 @@ impl<'a> Lower<'a> {
                     ..Replacement::new(on, format!("CARDNAME - Dredge {}", k.details))
                 }));
             }
-            (Keyword::Landwalk | Keyword::Protection, _) => self.ruling_keyword(&k.raw, rules)?,
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
@@ -1838,6 +1820,31 @@ impl<'a> Lower<'a> {
                 });
                 rules.triggers.push(Arc::new(Trigger::new(event, pump, "Prowess".to_owned())));
             }
+            (Keyword::Ward, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
+                crate::ward::add(self.cost(c)?, format!("Ward {}", k.details), rules);
+            }
+            (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
+            (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
+            (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
+            (Keyword::Changeling | Keyword::Devoid, KeywordArgs::None) => {
+                let mut types = TypeChange::new(self.types);
+                types.every_creature = true;
+                let changeling = keyword == Keyword::Changeling;
+                let modifiers = Modifiers {
+                    types: changeling.then(|| Arc::new(types)),
+                    colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false }),
+                    ..Modifiers::default()
+                };
+                rules.statics.push(Arc::new(Static::Continuous {
+                    affected: Affected::Source(None),
+                    modifiers: Box::new(modifiers),
+                    conditions: Vec::new(),
+                    zones: vec![Zone::Battlefield],
+                    affected_zones: vec![Zone::Battlefield],
+                    cda: true,
+                }));
+            }
+            _ if self.scripted_keyword(k, rules)? => {}
             _ => return Err(format!("keyword {keyword}")),
         }
         Ok(())
@@ -1875,25 +1882,21 @@ impl<'a> Lower<'a> {
                 let itself = self.filter("Card.Self")?;
                 rules.replacements.push(Arc::new(Replacement::entering(itself, tap, Vec::new(), raw.to_owned())));
             }
-            "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => {
-                rules.kws = rules.kws.with(Kw::MustAttack);
-            }
-            "CARDNAME can't block." => rules.kws = rules.kws.with(Kw::CantBlock),
-            "All creatures able to block CARDNAME do so." => rules.kws = rules.kws.with(Kw::Lure),
-            "CARDNAME must be blocked if able." => rules.kws = rules.kws.with(Kw::MustBeBlocked),
-            name if prevents(name).is_some() => {
-                rules.kws = prevents(name).unwrap_or_default().iter().fold(rules.kws, |set, k| set.with(*k));
-            }
             "You may choose not to untap CARDNAME during your untap step." => {
                 rules.kws = rules.kws.with(Kw::MayStayTapped);
             }
-            "Unblockable" | "CARDNAME can't be blocked." => rules.kws = rules.kws.with(Kw::Unblockable),
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
                 let on = Occasion::Countered { card: itself };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
-            name => return Err(format!("keyword line {name}")),
+            name if prevention(name).is_some() => {
+                rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));
+            }
+            name => match special_flags(name) {
+                Some(flags) => rules.kws = rules.kws.union(flags),
+                None => return Err(format!("keyword line {name}")),
+            },
         }
         Ok(())
     }
@@ -1919,7 +1922,7 @@ impl CardRules {
 }
 
 impl Effect {
-    fn new(op: Op) -> Self {
+    pub(crate) fn new(op: Op) -> Self {
         Self {
             op,
             target: None,
@@ -2003,7 +2006,7 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
 }
 
 /// Whether this depends on the power or toughness of cards outside the battlefield.
-fn measures_size(amount: &Amount) -> bool {
+pub(crate) fn measures_size(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed(_) => false,
         Amount::Math(value, _) => measures_size(value),
@@ -2048,46 +2051,24 @@ fn list(text: &str) -> String {
     text.replace(';', ",")
 }
 
-/// Java: `CardFactoryUtil.addReplacementEffect` for keywords that start like this.
-fn prevents(text: &str) -> Option<&'static [Kw]> {
-    Some(match text.strip_prefix("Prevent all ")?.strip_suffix(" CARDNAME.")? {
-        "damage that would be dealt to" => &[Kw::PreventTo],
-        "damage that would be dealt by" => &[Kw::PreventBy],
-        "damage that would be dealt to and dealt by" => &[Kw::PreventTo, Kw::PreventBy],
-        "combat damage that would be dealt to" => &[Kw::PreventCombatTo],
-        "combat damage that would be dealt by" => &[Kw::PreventCombatBy],
-        "combat damage that would be dealt to and dealt by" => &[Kw::PreventCombatTo, Kw::PreventCombatBy],
-        _ => return None,
-    })
-}
-
 pub(crate) fn evergreen(name: &str) -> Option<Kw> {
     Kw::ALL.iter().copied().find(|k| k.name().eq_ignore_ascii_case(name))
 }
 
-/// `Flying & First Strike`
-pub(crate) fn keywords(text: &str) -> Lowered<KwSet> {
-    text.split(" & ").map(str::trim).filter(|k| !k.is_empty()).try_fold(KwSet::EMPTY, |set, name| {
-        let flag = match name.strip_prefix("HIDDEN ").unwrap_or(name) {
-            "Unblockable" => Some(Kw::Unblockable),
-            "CARDNAME can't block." => Some(Kw::CantBlock),
-            "CARDNAME can't attack." => Some(Kw::CantAttack),
-            "CARDNAME can't attack or block." => {
-                return Ok(set.with(Kw::CantAttack).with(Kw::CantBlock));
-            }
-            "This card doesn't untap during your next untap step." => Some(Kw::StaysTapped),
-            "All creatures able to block CARDNAME do so." => Some(Kw::Lure),
-            "CARDNAME must be blocked if able." => Some(Kw::MustBeBlocked),
-            plain if plain.starts_with("Prevent all ") => {
-                let flags = prevents(plain).ok_or("granted keyword Prevent")?;
-                return Ok(flags.iter().fold(set, |set, k| set.with(*k)));
-            }
-            "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => Some(Kw::MustAttack),
-            plain => evergreen(plain),
-        };
-        let first = || name.split([':', ' ']).next().unwrap_or(name);
-        Ok(set.with(flag.ok_or_else(|| format!("granted keyword {}", first()))?))
-    })
+/// Rules written as text that the engine keeps as flags.
+pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
+    let flags: &[Kw] = match text {
+        "Unblockable" | "CARDNAME can't be blocked." => &[Kw::Unblockable],
+        "CARDNAME can't block." => &[Kw::CantBlock],
+        "CARDNAME can't attack." => &[Kw::CantAttack],
+        "CARDNAME can't attack or block." => &[Kw::CantAttack, Kw::CantBlock],
+        "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => &[Kw::MustAttack],
+        "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
+        "All creatures able to block CARDNAME do so." => &[Kw::Lure],
+        "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
+        _ => return None,
+    };
+    Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))
 }
 
 pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {

@@ -7,7 +7,7 @@ use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What};
-use crate::rules::{Kw, Zone};
+use crate::rules::{CounterKind, Kw, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -118,8 +118,12 @@ impl Game {
                     }
                     Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {
                         let snap = self.snap(o.id);
+                        let wither = source.now.kws.has(Kw::Wither);
+                        if wither {
+                            self.add_counters(io, source.controller, o.id, &CounterKind::M1M1, *n)?;
+                        }
                         let card = self.card_mut(o.id);
-                        card.damage += n;
+                        card.damage += if wither { 0 } else { *n };
                         card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
                         Some(snap)
                     }
@@ -132,6 +136,7 @@ impl Game {
                     target: Some(*target),
                     target_snap: snap.clone(),
                     player: Some(source.controller),
+                    defender: self.defender_of(&source),
                     amount: *n,
                     ..Cause::default()
                 };

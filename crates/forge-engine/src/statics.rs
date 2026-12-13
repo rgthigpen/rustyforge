@@ -3,13 +3,11 @@
 
 use std::sync::Arc;
 
-use forge_cards::ability::{Replacement, StaticAbility};
-use forge_cards::params::Params;
-use forge_cards::{ReplacementType, StaticMode};
+use forge_cards::StaticMode;
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
-use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Filter, Kw, Static, Trigger, Zone};
+use crate::rules::{Amount, Condition, CounterKind, Defined, Filter, Kw, Static, Trigger, Zone};
 use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,8 +32,6 @@ pub enum Rule {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
         defender: Option<Filter>,
-        /// The landwalk keyword this is from, if it is.
-        landwalk: Option<String>,
     },
     /// Creatures can be blocked as though they didn't have landwalk.
     IgnoreLandwalk {
@@ -177,63 +173,6 @@ impl AbilityFilter {
 }
 
 impl Lower<'_> {
-    /// Landwalk and protection are rules for combat, targets, attachments and damage.
-    /// Java: `CardFactoryUtil.addStaticAbility` and `addReplacementEffect`.
-    pub(crate) fn ruling_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
-        let mut add = |text: String| -> Lowered<()> {
-            let (params, _) = Params::parse(&text);
-            let mode = params.get("Mode").and_then(StaticMode::from_script).ok_or("static mode")?;
-            let script = StaticAbility { modes: vec![mode], params, links: Vec::new() };
-            rules.statics.extend(self.static_ability(&script)?.into_iter().map(Arc::new));
-            Ok(())
-        };
-        if let Some(land) = raw.strip_prefix("Landwalk:") {
-            let land = land.split(':').next().unwrap_or_default();
-            add(format!("Mode$ CantBlockBy | ValidAttacker$ Creature.Self | ValidDefender$ Player.controls{land}"))?;
-            if let Some(Static::Law(Law { rule: Rule::CantBlockBy { landwalk, .. }, .. })) =
-                rules.statics.last_mut().map(Arc::make_mut)
-            {
-                *landwalk = Some(raw.to_owned());
-            }
-            return Ok(());
-        }
-        let fields: Vec<_> = raw.split(':').collect();
-        // Java: Protection.getProtectionValid
-        let valid = match raw.strip_prefix("Protection from ") {
-            None if fields.len() > 1 && !fields[1].starts_with("Player") => fields[1].to_owned(),
-            Some("everything") => String::new(),
-            Some(color) => {
-                let name = match color {
-                    "white" => "White",
-                    "blue" => "Blue",
-                    "black" => "Black",
-                    "red" => "Red",
-                    "green" => "Green",
-                    "colorless" => "Colorless",
-                    "each color" => "nonColorless",
-                    _ => return Err(format!("keyword {raw}")),
-                };
-                format!("Card.{name},Emblem.{name}")
-            }
-            None => return Err("keyword Protection from players".to_owned()),
-        };
-        let only = |key: &str| if valid.is_empty() { String::new() } else { format!(" | {key}$ {valid}") };
-        add(format!("Mode$ CantBlockBy | ValidAttacker$ Creature.Self{}", only("ValidBlocker")))?;
-        add(format!("Mode$ CantTarget | ValidTarget$ Card.Self{}", only("ValidSource")))?;
-        let except = fields.get(3).map_or_else(String::new, |f| format!(" | Exceptions$ {f}"));
-        let stays = if fields.len() > 4 { " | ExceptionSBA$ True" } else { "" };
-        add(format!("Mode$ CantAttach | Target$ Card.Self{}{except}{stays}", only("ValidCard")))?;
-        let text = format!(
-            "Event$ DamageDone | Prevent$ True | ActiveZones$ Battlefield | ValidTarget$ Card.Self{} | Description$ {}",
-            only("ValidSource"),
-            fields[0]
-        );
-        let script =
-            Replacement { event: ReplacementType::DamageDone, params: Params::parse(&text).0, links: Vec::new() };
-        rules.replacements.push(Arc::new(self.replacement(&script)?));
-        Ok(())
-    }
-
     /// The rules in a static ability, or `None` if one of its modes is something else.
     pub(crate) fn laws(
         self,
@@ -272,7 +211,6 @@ impl Lower<'_> {
                         attacker: filter("ValidAttacker")?,
                         blocker: filter("ValidBlocker")?,
                         defender: filter("ValidDefender")?,
-                        landwalk: None,
                     }]
                 }
                 M::IgnoreLandwalk => vec![Rule::IgnoreLandwalk {
@@ -484,25 +422,25 @@ impl Game {
     /// Whether a static ability stops `blocker` from blocking `attacker`.
     pub(crate) fn cant_block_by(&self, attacker: &Snap, blocker: &Snap) -> bool {
         attacker.now.kws.has(Kw::Unblockable)
+            || self.guarded_from_blocks(attacker, blocker)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, defender, landwalk } => {
-                    let ignored = |walk: &String| {
-                        self.any_law(None, |rule, ctx| match rule {
-                            Rule::IgnoreLandwalk { attacker: a, blocker: b, keyword } => {
-                                self.fits(a, attacker, ctx)
-                                    && self.fits(b, blocker, ctx)
-                                    && keyword.as_ref().is_none_or(|k| k == walk)
-                            }
-                            _ => false,
-                        })
-                    };
-                    !landwalk.as_ref().is_some_and(ignored)
-                        && self.fits(a, attacker, ctx)
+                Rule::CantBlockBy { attacker: a, blocker: b, defender } => {
+                    self.fits(a, attacker, ctx)
                         && self.fits(b, blocker, ctx)
                         && self.fits_player(defender, blocker.controller, ctx)
                 }
                 _ => false,
             })
+    }
+
+    /// Whether this creature can be blocked by that one as though it didn't have this landwalk.
+    pub(crate) fn ignores_landwalk(&self, attacker: &Snap, blocker: &Snap, name: &str) -> bool {
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::IgnoreLandwalk { attacker: a, blocker: b, keyword } => {
+                self.fits(a, attacker, ctx) && self.fits(b, blocker, ctx) && keyword.as_ref().is_none_or(|k| k == name)
+            }
+            _ => false,
+        })
     }
 
     /// How many creatures have to block an attacker if any does, and how many can.
