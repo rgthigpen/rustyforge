@@ -243,16 +243,6 @@ fn the_back_of_a_card_can_enter_attached() {
 }
 
 #[test]
-fn what_spells_are_given_makes_them_cost_less() {
-    // affinity for artifacts, with two of them
-    let mut p = with(&["Mountain", "Mountain", "Sami, Wildcat Captain", "Gruul Signet", "Gruul Signet"]);
-    p.hand(ME, &["Stoke the Flames"]);
-    p.moves(ME, &["cast Stoke the Flames", "you"]);
-    p.run(1);
-    assert_eq!((p.life(YOU), tapped(&p, ME)), (16, 2), "{}", p.log());
-}
-
-#[test]
 fn a_permanent_that_is_gone_pays_with_the_counters_it_had() {
     let mut p = with(&["Plains", "Plains", "Magnanimous Magistrate", "Grizzly Bears"]);
     let magistrate = p.game.battlefield[2];

@@ -530,3 +530,62 @@ fn x_can_be_an_amount_of_life() {
     p.run(1);
     assert_eq!((p.life(ME), p.game.player(ME).drawn), (17, 3), "{}", p.log());
 }
+
+#[test]
+fn an_aura_protects_from_the_color_chosen_for_it() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Pentarch Ward"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Pentarch Ward", "red"]);
+    p.run(1);
+    let shock = p.game.player(YOU).hand[0];
+    let red = p.game.could_target(YOU, shock, forge_engine::state::Target::Card(p.game.obj(bears)));
+    assert!(!red, "{}", p.log());
+}
+
+/// CR 614.12: what counts is what it will be on the battlefield.
+#[test]
+fn a_god_without_devotion_does_not_enter_as_a_creature() {
+    let mut p = with_lands();
+    p.field(YOU, &["Imposing Sovereign"]);
+    let thassa = p.hand(ME, &["Thassa, Deep-Dwelling", "Grizzly Bears"]);
+    p.moves(ME, &["cast Thassa, Deep-Dwelling", "cast Grizzly Bears"]);
+    p.run(1);
+    let tapped = |id| p.game.card(id).tapped;
+    assert_eq!((tapped(thassa[0]), tapped(thassa[1])), (false, true), "{}", p.log());
+}
+
+/// `Card.manifest` turns the card face down first, so it counts as a creature in the library.
+#[test]
+fn what_cannot_be_manifested_goes_to_the_graveyard() {
+    let mut p = with_lands();
+    p.field(YOU, &["Closed Library"]);
+    p.hand(ME, &["Dread Arrival"]);
+    p.moves(ME, &["cast Dread Arrival"]);
+    p.run(1);
+    // with the spell itself
+    assert_eq!(p.game.player(ME).graveyard.len(), 3, "{}", p.log());
+    assert_eq!(p.board(ME).len(), LANDS.len());
+}
+
+#[test]
+fn mana_that_an_effect_adds_can_be_counted_on() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island"]);
+    // the second one costs three
+    p.hand(ME, &["High Tide", "Meditate"]);
+    p.moves(ME, &["cast High Tide", "cast Meditate"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).drawn, 4, "{}", p.log());
+}
+
+#[test]
+fn a_trigger_knows_what_was_sacrificed_for_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Surtland Flinger", "Grizzly Bears"]);
+    p.moves(ME, &["attack Surtland Flinger", "yes", "you"]);
+    p.run(1);
+    // 4 from the attack and 2 from the bears
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}

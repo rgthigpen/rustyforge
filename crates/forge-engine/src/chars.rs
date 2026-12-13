@@ -133,7 +133,7 @@ impl Game {
             Prop::ChosenCard(strict) => {
                 self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
             }
-            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
+            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if *o == card.obj)),
             Prop::EffectSource => {
                 self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
             }
@@ -1016,7 +1016,8 @@ fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
 
 pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
-        Shared::Name => a.rules.name == b.rules.name,
+        // something face down has no name
+        Shared::Name => a.rules.name == b.rules.name && a.rules.face != Face::FaceDown,
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
         Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),

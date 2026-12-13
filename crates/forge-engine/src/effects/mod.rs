@@ -250,7 +250,7 @@ impl Game {
     ) -> Result<bool, Stop> {
         if t.optional {
             let decider = self.defined_players(&t.decider, ctx, steps).first().copied().unwrap_or(ctx.you);
-            let question = if at_once { Question::MayNow(t.text.clone()) } else { Question::May(t.text.clone()) };
+            let question = if at_once { Question::PayTrigger(t.text.clone()) } else { Question::May(t.text.clone()) };
             if !self.ask_yes(io, decider, question, Some(ctx.source.obj.id))? {
                 return Ok(false);
             }

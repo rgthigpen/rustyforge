@@ -128,7 +128,7 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits {
+                    if fits && alt.is_none_or(|i| self.is_time_for(p, rules.ways[i].alt)) {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
@@ -146,7 +146,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() {
+                if adventurer && alt.is_spell() && self.is_time_for(p, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -682,6 +682,13 @@ impl Game {
     }
 
     /// `others` are targets of the same effect, which can rule this one out.
+    /// Whether the spell on this card could have this as its first target, if it has targets.
+    pub fn could_target(&self, p: PlayerId, card: CardId, t: Target) -> bool {
+        let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx(card) };
+        let spec = self.card(card).rules.spell.as_ref().and_then(|e| e.target.clone());
+        spec.is_none_or(|spec| self.is_legal(t, &spec, &ctx, &[], &[]))
+    }
+
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_cards::cost::Cost;
+use forge_cards::cost::{Cost, CostKind, CostPart};
 use forge_cards::mana::ManaSymbol;
 use forge_engine::decide::Paying;
 use forge_engine::mana::ManaUse;
@@ -760,13 +760,6 @@ impl Follower {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 yes_no(r.get(3) == "yes")
             }
-            // Forge's AI only says so by paying for it
-            Question::MayNow(_) => {
-                if let Some(r) = self.next("confirm", |r| !r.get(2).starts_with("unless")) {
-                    return yes_no(r.get(3) == "yes");
-                }
-                yes_no(self.find("costs", |r| Some(r.id(1)) == source).is_some())
-            }
             Question::PayUnless(_) => {
                 let r =
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
@@ -1072,6 +1065,10 @@ impl Follower {
         }
         if self.borrowed_permission(g, d.player, i) {
             self.fail(format!("{AI_ODDITY}it cast a spell for free as another effect allows, without using that up"));
+            return None;
+        }
+        if answer.is_none() && r.get(2) == "cast" && self.explores_sole_permanent(g, d.player, card) {
+            self.fail(format!("{AI_ODDITY}it cast a spell with a target that the spell cannot have"));
             return None;
         }
         if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
@@ -1399,8 +1396,15 @@ impl Follower {
             let Some(a) = ability(&d.choices[**i]) else { return false };
             let Ok(cost) = Cost::parse(&a.cost_text) else { return false };
             let mut own = cost.parts.iter().filter(|p| !p.args.is_empty());
-            own.all(|p| parts.contains(&format!("{}/", p.args.join("/"))))
-                && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
+            let written = |p: &CostPart| match p.kind {
+                // Java only says how many and from what, not which kind
+                CostKind::SubCounter => {
+                    let from = p.arg(2).unwrap_or("CARDNAME");
+                    format!("{}/{from}/", p.arg(0).unwrap_or_default())
+                }
+                _ => format!("{}/", p.args.join("/")),
+            };
+            own.all(|p| parts.contains(&written(p))) && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
         };
         std::iter::once(&picked).chain(&all).find(fits).copied().unwrap_or(picked)
     }
@@ -1560,7 +1564,13 @@ impl Follower {
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
         let asked = format!("trigger {source}");
-        let wanted = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked)?.get(3) == "yes";
+        let Some(wanted) = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked) else {
+            // `PlayerControllerAi.playTrigger` asks nobody for one that does not use the stack. The only one with
+            // a cost puts cards from exile into a graveyard
+            let paid = |r: &Record| !r.used && r.kind() == "move" && (r.get(2), r.get(3)) == ("Exile", "Graveyard");
+            return Some(self.records[self.at..self.until].iter().any(paid));
+        };
+        let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         Some(wanted && self.next("cost", mine)?.get(3) == "yes")
     }
@@ -1640,6 +1650,17 @@ impl Follower {
         if enlisted.iter().any(for_mana) {
             self.fail(format!("{AI_ODDITY}it enlisted a creature already tapped for mana"));
         }
+    }
+
+    /// `ExploreAi.canPlay` takes `ComputerUtilCard.getBestCreatureAI` of all permanents it controls, which is the
+    /// only one there is, whether or not that is a creature.
+    fn explores_sole_permanent(&self, g: &Game, p: PlayerId, card: CardId) -> bool {
+        let own: Vec<_> = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p).collect();
+        let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
+        let target = next.and_then(|i| self.target(self.records[i].get(6)));
+        let explores = g.card(card).rules.spell.as_ref().is_some_and(|e| format!("{:?}", e.op).contains("Explore"));
+        let Some(t @ Target::Card(o)) = target else { return false };
+        explores && own == [o.id] && !g.could_target(p, card, t)
     }
 
     /// Whether the spell that goes on the stack next has none of the modes that it needs.
@@ -2219,7 +2240,7 @@ impl Agent for Seat {
             Question::PayTrigger(_) => {
                 f.paid_trigger(d);
             }
-            Question::May(_) | Question::MayNow(_) => {
+            Question::May(_) => {
                 f.next("confirm", |r| !r.get(2).starts_with("unless"));
             }
             Question::AttachTo => {
@@ -2339,9 +2360,22 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let turn = records.iter().rev().find(|r| r.kind() == "state").and_then(|r| r.get(1).parse::<i32>().ok());
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
     let stopped = cut_short || turn.is_some_and(|n| n > LONGEST_GAME);
+    // effects of cards that are still in a hand
+    let from_hands: Vec<(JavaId, JavaId)> = records[..first]
+        .iter()
+        .filter(|r| r.kind() == "move" && r.get(3) == "Command")
+        .filter_map(|made| {
+            let called = |r: &&Record| matches!(r.kind(), "named" | "effect") && r.id(1) == made.id(1);
+            let name = records.iter().find(called)?.get(2);
+            Some((made.id(1), name.rsplit_once(" (")?.1.split_once(')')?.0.parse().ok()?))
+        })
+        .collect();
+    let from_hands: Vec<_> = from_hands.iter().filter_map(|(made, id)| Some((*made, *ids.get(id)?))).collect();
+    // what they did in the first upkeep can be on the stack already
+    let start = records[..first].iter().position(|r| r.kind() == "pending" || r.kind() == "stack").unwrap_or(first);
     let follower = Follower {
         records,
-        at: first,
+        at: if from_hands.is_empty() { first } else { start },
         until: first,
         ids,
         states: 0,
@@ -2355,7 +2389,13 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
-    let end = game.resume(&mut agents, 1000);
+    let mut opened = Ok(());
+    for (made, id) in from_hands {
+        opened = opened.and_then(|()| game.open_with(&mut agents, id));
+        let effect = game.cards_in(Zone::Command).into_iter().max();
+        follower.borrow_mut().ids.extend(effect.map(|effect| (made, effect)));
+    }
+    let end = opened.and_then(|()| game.resume(&mut agents, 1000));
 
     let f = follower.borrow();
     let left = f.records[f.at..].iter().filter(|r| r.kind() == "state").count();
