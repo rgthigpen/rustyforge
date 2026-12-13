@@ -17,6 +17,7 @@ mod entering;
 mod fight;
 mod replacing;
 mod shield;
+mod turns;
 
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
@@ -43,7 +44,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower];
+const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -153,6 +154,9 @@ impl Game {
 
     fn run_steps(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step], text: &str) -> Result<(), Stop> {
         for i in 0..steps.len() {
+            if self.winner.is_some() {
+                break;
+            }
             let steps = &steps[..=i];
             // what a replacement effect does is still part of the event it changes
             if i > 0 && ctx.attempt.is_none() {

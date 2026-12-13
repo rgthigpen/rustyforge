@@ -169,7 +169,9 @@ impl Follower {
         // AttachAi answers nothing at all if it no longer likes the target, which no person could
         let unattached = |r: &Record| {
             let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
-            r.kind() == "choose" && r.get(3) == "-" && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
+            r.kind() == "choose"
+                && r.get(3) == "-"
+                && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
         };
         if self.records[self.at..start].iter().any(unattached) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));

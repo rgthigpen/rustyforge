@@ -371,6 +371,7 @@ impl Game {
                 }
                 len(&types)
             }
+            Count::PhaseIs(phases) => i32::from(phases.contains(&self.phase)),
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),

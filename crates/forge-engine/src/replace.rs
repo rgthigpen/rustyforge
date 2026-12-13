@@ -12,7 +12,7 @@ use crate::damage::{Damage, can_take};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Arrival;
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -93,7 +93,14 @@ pub enum Occasion {
         player: Option<Filter>,
         phases: Vec<Phase>,
     },
+    TurnBegins {
+        player: Option<Filter>,
+        extra: Option<bool>,
+    },
     LosesGame {
+        player: Option<Filter>,
+    },
+    WinsGame {
         player: Option<Filter>,
     },
 }
@@ -223,7 +230,11 @@ pub enum What {
     /// Each token with who gets it and how many.
     Tokens(Vec<(Arc<CardRules>, PlayerId, i32)>),
     Phase(Phase),
+    Turn {
+        extra: bool,
+    },
     LoseGame,
+    WinGame,
 }
 
 /// An event that has not happened yet.
@@ -470,7 +481,11 @@ impl Game {
                 player(f) && list.iter().any(|(rules, p, n)| *n > 0 && self.token_fits(token, rules, *p, ctx))
             }
             (Occasion::PhaseBegins { player: f, phases }, What::Phase(phase)) => player(f) && phases.contains(phase),
+            (Occasion::TurnBegins { player: f, extra }, What::Turn { extra: is }) => {
+                player(f) && extra.is_none_or(|e| e == *is)
+            }
             (Occasion::LosesGame { player: f }, What::LoseGame) => player(f),
+            (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
             _ => false,
         }
     }
@@ -533,7 +548,9 @@ impl Occasion {
                 | (Self::CountersPut { .. }, What::Counters { .. } | What::Move { to: Zone::Battlefield, .. })
                 | (Self::TokensMade { .. }, What::Tokens(_))
                 | (Self::PhaseBegins { .. }, What::Phase(_))
+                | (Self::TurnBegins { .. }, What::Turn { .. })
                 | (Self::LosesGame { .. }, What::LoseGame)
+                | (Self::WinsGame { .. }, What::WinGame)
         )
     }
 }
@@ -595,16 +612,11 @@ impl Lower<'_> {
             T::CreateToken => Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? },
             T::BeginPhase => {
                 layer = Layer::Control;
-                let text = r.need("Phase")?;
-                let phases = match text {
-                    "Upkeep" => vec![Phase::Upkeep],
-                    "Draw" => vec![Phase::Draw],
-                    "Untap" => vec![Phase::Untap],
-                    "BeginCombat" => vec![Phase::BeginCombat],
-                    _ => return Err(r.bad("Phase", text)),
-                };
+                let phases = phases(r.need("Phase")?)?;
                 Occasion::PhaseBegins { player: filter("ValidPlayer")?, phases }
             }
+            T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
+            T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
             T::GameLoss => Occasion::LosesGame { player: filter("ValidPlayer")? },
             e => return Err(format!("replacement {e}")),
         };

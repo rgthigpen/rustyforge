@@ -1,0 +1,183 @@
+//! Extra turns and phases, skipped ones, and the end of the game.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::effect::End;
+use super::{Act, Io, effect_rules};
+use crate::lasting::Span;
+use crate::lower::{Aim, Lower, Lowered, Reader, phases, simple};
+use crate::replace::{Attempt, Layer, Occasion, Outcome, Replacement, What};
+use crate::rules::{Amount, CardRules, Defined, Op, Phase, Zone};
+use crate::state::{Ctx, Game, Step};
+use crate::turn::{COMBAT, Stop, after};
+
+/// Java: `AddTurnEffect`.
+#[derive(Debug)]
+struct ExtraTurns {
+    who: Defined,
+    n: Amount,
+}
+
+/// Java: `AddPhaseEffect`.
+#[derive(Debug)]
+struct ExtraPhases {
+    /// The current phase if there is none.
+    after: Option<Phase>,
+    phases: Vec<Phase>,
+}
+
+/// Java: `SkipTurnEffect` and `SkipPhaseEffect`. The effect does it when the time comes.
+#[derive(Debug)]
+struct Skip {
+    rules: Arc<CardRules>,
+    who: Defined,
+    /// How many turns. Not used for phases.
+    n: Amount,
+    span: Span,
+}
+
+/// One of the turns to skip is skipped.
+#[derive(Debug)]
+struct CountSkipped;
+
+/// Java: `GameWinEffect` and `GameLossEffect`.
+#[derive(Debug)]
+struct Over {
+    who: Defined,
+    wins: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let one = |key: &str| -> Lowered<Phase> {
+        match phases(r.need(key)?)?[..] {
+            [phase] => Ok(phase),
+            _ => Err(format!("value {api} {key}")),
+        }
+    };
+    let skip = |on: Occasion, act: Option<Op>, n: Amount, span: Span| -> Lowered<Arc<dyn Act>> {
+        let mut rules = effect_rules(format!("{}'s Effect", l.face.name));
+        rules.colors = l.face.colors;
+        rules.replacements.push(Arc::new(Replacement {
+            layer: Layer::Control,
+            zones: Some(vec![Zone::Command]),
+            outcome: if act.is_some() { Outcome::Replaced } else { Outcome::Skipped },
+            effect: act.map(simple),
+            ..Replacement::new(on, "Skip it.".to_owned())
+        }));
+        Ok(Arc::new(Skip { rules: Arc::new(rules), who: aim.who("You")?, n, span }))
+    };
+    let act: Arc<dyn Act> = match api {
+        ApiType::AddTurn => Arc::new(ExtraTurns { who: aim.who("You")?, n: l.amount(r.need("NumTurns")?)? }),
+        ApiType::AddPhase => {
+            aim.mark();
+            let mut list = match r.need("ExtraPhase")? {
+                "Beginning" => vec![Phase::Untap, Phase::Upkeep, Phase::Draw],
+                "Combat" => COMBAT.to_vec(),
+                _ => vec![one("ExtraPhase")?],
+            };
+            if r.get("FollowedBy").is_some() {
+                list.push(one("FollowedBy")?);
+            }
+            let after = r.get("AfterPhase").map(|_| one("AfterPhase")).transpose()?;
+            Arc::new(ExtraPhases { after, phases: list })
+        }
+        ApiType::SkipTurn => {
+            let on = Occasion::TurnBegins { player: Some(l.filter("You")?), extra: None };
+            let n = l.amount(r.need("NumTurns")?)?;
+            skip(on, Some(Op::Act(Arc::new(CountSkipped))), n, Span::Forever)?
+        }
+        ApiType::SkipPhase => {
+            let key = if r.get("Phase").is_some() { "Phase" } else { "Step" };
+            let on = Occasion::PhaseBegins { player: Some(l.filter("You")?), phases: phases(r.need(key)?)? };
+            let end = Op::Act(Arc::new(End) as Arc<dyn Act>);
+            match r.get("Duration") {
+                None => skip(on, Some(end), Amount::Fixed(0), Span::Forever)?,
+                Some("NextThisTurn") => skip(on, Some(end), Amount::Fixed(0), Span::EndOfTurn)?,
+                d => skip(on, None, Amount::Fixed(0), Span::parse(d)?)?,
+            }
+        }
+        ApiType::WinsGame => Arc::new(Over { who: aim.who("You")?, wins: true }),
+        ApiType::LosesGame => Arc::new(Over { who: aim.who("You")?, wins: false }),
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(act)))
+}
+
+impl Act for ExtraTurns {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.n, ctx, steps);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            for _ in 0..n {
+                // the turn that would have come next waits below all extra ones
+                if g.extra_turns.is_empty() {
+                    g.extra_turns.push(g.next_player(g.active));
+                }
+                g.extra_turns.push(p);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for ExtraPhases {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let from = self.after.unwrap_or(g.phase);
+        let last = self.phases.len() - 1;
+        for (i, phase) in self.phases.iter().enumerate() {
+            let next = if i < last {
+                self.phases[i + 1]
+            } else {
+                // whatever was already added after that phase now comes after these
+                let added = g.extra_phases.iter().rposition(|(after, _)| *after == from);
+                added.map_or_else(|| after(from), |i| g.extra_phases.remove(i).1)
+            };
+            g.extra_phases.push((*phase, next));
+        }
+        g.extra_phases.push((from, self.phases[0]));
+        Ok(())
+    }
+}
+
+impl Act for Skip {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.n, ctx, steps);
+        let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let id = g.add_effect(Arc::clone(&self.rules), p, &source);
+            g.card_mut(id).chosen_number = Some(n);
+            g.end_later(id, self.span, ctx, ctx.you);
+        }
+        Ok(())
+    }
+}
+
+impl Act for CountSkipped {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let effect = ctx.source.obj.id;
+        let left = g.card(effect).chosen_number.unwrap_or(0) - 1;
+        g.card_mut(effect).chosen_number = Some(left);
+        if left == 0 {
+            g.end_effect(effect);
+        }
+        Ok(())
+    }
+}
+
+impl Act for Over {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            if self.wins {
+                if g.winner.is_none() && g.replace(io, &mut Attempt::about_player(p, What::WinGame))?.is_none() {
+                    g.say(|g| format!("{} wins the game", g.player(p).name));
+                    g.winner = Some(Some(p));
+                }
+            } else {
+                g.lose_game(io, p)?;
+            }
+        }
+        g.check_over();
+        Ok(())
+    }
+}

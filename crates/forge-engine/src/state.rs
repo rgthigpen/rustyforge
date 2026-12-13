@@ -299,6 +299,10 @@ pub struct Game {
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
     /// The cards that are moving at the same time right now.
     pub open_batch: Option<Batch>,
+    /// Whose turns come next, the last one first. The first one is the normal turn after those.
+    pub extra_turns: Vec<PlayerId>,
+    /// Which phase comes next after a phase, if not the usual one. The last ones count first.
+    pub extra_phases: Vec<(Phase, Phase)>,
     /// Effects in the command zone that end at some point.
     pub until: Vec<Until>,
     /// A number for the spell or ability that is resolving, if any.
@@ -336,6 +340,8 @@ impl Game {
             frozen: false,
             gone_uses: Vec::new(),
             open_batch: None,
+            extra_turns: Vec::new(),
+            extra_phases: Vec::new(),
             until: Vec::new(),
             resolving: None,
             applying: Vec::new(),

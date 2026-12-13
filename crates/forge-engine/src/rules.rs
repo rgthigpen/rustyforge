@@ -253,6 +253,8 @@ pub enum Count {
     ChosenNumber,
     /// How many card types there are among the cards of yours in this zone.
     CardTypes(Zone),
+    /// 1 during these phases, otherwise 0.
+    PhaseIs(Vec<Phase>),
     /// What is left of a shield that starts with this much.
     Shield(i32),
     /// How much of something is about to happen, for what replaces it.
@@ -577,7 +579,7 @@ pub enum Event {
         card: Filter,
     },
     Phase {
-        phase: Phase,
+        phases: Vec<Phase>,
         player: Filter,
     },
     SpellCast {

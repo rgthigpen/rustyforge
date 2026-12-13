@@ -4,6 +4,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::lasting::When;
+use crate::replace::{Attempt, What};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
@@ -35,6 +36,27 @@ const HAND_SIZE: usize = 7;
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
 pub const LONGEST_TURN: u32 = 2000;
 
+pub(crate) const COMBAT: [Phase; 5] =
+    [Phase::BeginCombat, Phase::DeclareAttackers, Phase::DeclareBlockers, Phase::CombatDamage, Phase::EndCombat];
+
+/// The phase that usually comes next.
+pub(crate) fn after(phase: Phase) -> Phase {
+    match phase {
+        Phase::Untap => Phase::Upkeep,
+        Phase::Upkeep => Phase::Draw,
+        Phase::Draw => Phase::Main1,
+        Phase::Main1 => Phase::BeginCombat,
+        Phase::BeginCombat => Phase::DeclareAttackers,
+        Phase::DeclareAttackers => Phase::DeclareBlockers,
+        Phase::DeclareBlockers => Phase::CombatDamage,
+        Phase::CombatDamage => Phase::EndCombat,
+        Phase::EndCombat => Phase::Main2,
+        Phase::Main2 => Phase::End,
+        Phase::End => Phase::Cleanup,
+        Phase::Cleanup => Phase::Untap,
+    }
+}
+
 impl Game {
     /// Plays until someone wins or `max_turns` have passed.
     pub fn play(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
@@ -53,7 +75,7 @@ impl Game {
             if let Some(winner) = self.winner {
                 return Ok(Outcome::Finished(winner));
             }
-            self.active = self.next_player(self.active);
+            self.active = self.next_active(io)?;
             self.next_turn_triggers();
             self.moment(When::TurnOf(self.active));
         }
@@ -100,24 +122,93 @@ impl Game {
             card.uses.clear();
         }
 
-        self.phase = Phase::Untap;
-        self.untap_step(io, p)?;
-        self.moment(When::UntapOver(p));
+        self.extra_phases.clear();
 
-        self.step(io, Phase::Upkeep)?;
-        // the whole first draw step of a two-player game is skipped
-        if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
-            self.phase = Phase::Draw;
-            self.reset_triggers();
-            self.players.iter_mut().for_each(|p| p.drawn_this_step = 0);
-            self.draw(io, p, 1)?;
-            self.step(io, Phase::Draw)?;
+        // whether anything attacked in the current combat
+        let mut attacked = false;
+        let mut phase = Phase::Untap;
+        loop {
+            self.phase = phase;
+            let begins = &mut Attempt::about_player(p, What::Phase(phase));
+            if self.replace(io, begins)?.is_some() {
+                if phase == Phase::BeginCombat {
+                    phase = Phase::EndCombat;
+                }
+            } else {
+                self.run_phase(io, phase, &mut attacked)?;
+            }
+            if self.winner.is_some() || phase == Phase::Cleanup {
+                return Ok(());
+            }
+            let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
+            phase = extra.map_or_else(|| after(phase), |i| self.extra_phases.remove(i).1);
         }
-        self.step(io, Phase::Main1)?;
-        self.fight(io)?;
-        self.step(io, Phase::Main2)?;
-        self.step(io, Phase::End)?;
-        self.cleanup(io)
+    }
+
+    /// Whose turn is next. Java: `PhaseHandler.getNextActivePlayer`.
+    fn next_active(&mut self, io: Io<'_, '_>) -> Result<PlayerId, Stop> {
+        loop {
+            let extra = self.extra_turns.pop();
+            let next = extra.filter(|p| !self.player(*p).lost).unwrap_or_else(|| self.next_player(self.active));
+            let is_extra = !self.extra_turns.is_empty();
+            if self.replace(io, &mut Attempt::about_player(next, What::Turn { extra: is_extra }))?.is_none() {
+                return Ok(next);
+            }
+            if extra.is_none() {
+                self.active = next;
+            }
+        }
+    }
+
+    fn run_phase(&mut self, io: Io<'_, '_>, phase: Phase, attacked: &mut bool) -> Result<(), Stop> {
+        let p = self.active;
+        match phase {
+            Phase::Untap => {
+                self.untap_step(io, p)?;
+                self.moment(When::UntapOver(p));
+            }
+            Phase::Draw => {
+                // the whole first draw step of a two-player game is skipped
+                if self.turn == 1 && self.players.len() == 2 {
+                    return Ok(());
+                }
+                self.reset_triggers();
+                self.players.iter_mut().for_each(|p| p.drawn_this_step = 0);
+                self.draw(io, p, 1)?;
+                self.step(io, phase)?;
+            }
+            Phase::DeclareAttackers => {
+                self.frozen = true;
+                self.declare_attackers(io)?;
+                self.unfreeze(io)?;
+                self.priority(io)?;
+                // with nothing attacking, the block and damage steps are skipped
+                let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
+                *attacked = self.combat.as_ref().is_some_and(there);
+            }
+            Phase::DeclareBlockers if *attacked => {
+                self.frozen = true;
+                self.declare_blockers(io)?;
+                self.unfreeze(io)?;
+                self.priority(io)?;
+            }
+            Phase::CombatDamage if *attacked => {
+                for first_strike in [true, false] {
+                    if self.winner.is_none() && self.combat_damage(io, first_strike)? {
+                        self.priority(io)?;
+                    }
+                }
+            }
+            Phase::DeclareBlockers | Phase::CombatDamage => {}
+            Phase::EndCombat => {
+                self.step(io, phase)?;
+                self.moment(When::CombatEnds);
+                self.combat = None;
+            }
+            Phase::Cleanup => self.cleanup(io)?,
+            Phase::Upkeep | Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,
+        }
+        Ok(())
     }
 
     /// Java: `Untap.doUntap`.
@@ -153,41 +244,6 @@ impl Game {
         }
         self.phase_event(phase);
         self.priority(io)
-    }
-
-    fn fight(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
-        self.step(io, Phase::BeginCombat)?;
-        if self.winner.is_some() {
-            return Ok(());
-        }
-        self.phase = Phase::DeclareAttackers;
-        self.frozen = true;
-        self.declare_attackers(io)?;
-        self.unfreeze(io)?;
-        self.priority(io)?;
-        // with nothing attacking, the block and damage steps are skipped
-        let attacked = self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| self.on_battlefield(a.attacker)));
-        if attacked {
-            if self.winner.is_none() {
-                self.phase = Phase::DeclareBlockers;
-                self.frozen = true;
-                self.declare_blockers(io)?;
-                self.unfreeze(io)?;
-                self.priority(io)?;
-            }
-            for first_strike in [true, false] {
-                if self.winner.is_none() {
-                    self.phase = Phase::CombatDamage;
-                    if self.combat_damage(io, first_strike)? {
-                        self.priority(io)?;
-                    }
-                }
-            }
-        }
-        self.step(io, Phase::EndCombat)?;
-        self.moment(When::CombatEnds);
-        self.combat = None;
-        Ok(())
     }
 
     /// CR 514: discard down to seven, then damage and "until end of turn" end together.
@@ -321,20 +377,15 @@ impl Game {
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         for p in self.alive() {
-            let player = self.player(p);
-            if player.life <= 0 || player.drew_from_empty {
-                self.say(|g| format!("{} loses the game", g.player(p).name));
-                self.player_mut(p).lost = true;
+            let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
+            let loses = decked && self.lose_game(io, p)?;
+            if loses || self.player(p).life <= 0 && self.lose_game(io, p)? {
                 changed = true;
             }
         }
-        let alive = self.alive();
-        if alive.len() <= 1 {
-            self.winner = Some(alive.first().copied());
+        self.check_over();
+        if self.winner.is_some() {
             return Ok(true);
-        }
-        if changed {
-            self.remove_losers();
         }
 
         let (mut dying, mut destroyed, mut fallen) = (Vec::new(), Vec::new(), Vec::new());
@@ -419,6 +470,26 @@ impl Game {
             }
         }
         Ok(false)
+    }
+
+    /// Java: `Player.loseConditionMet`. False if the player can't lose now.
+    pub(crate) fn lose_game(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<bool, Stop> {
+        if self.player(p).lost || self.replace(io, &mut Attempt::about_player(p, What::LoseGame))?.is_some() {
+            return Ok(false);
+        }
+        self.say(|g| format!("{} loses the game", g.player(p).name));
+        self.player_mut(p).lost = true;
+        Ok(true)
+    }
+
+    /// Whether at most one player is left.
+    pub(crate) fn check_over(&mut self) {
+        let alive = self.alive();
+        if alive.len() <= 1 && self.winner.is_none() {
+            self.winner = Some(alive.first().copied());
+        } else if alive.len() < self.players.len() && self.winner.is_none() {
+            self.remove_losers();
+        }
     }
 
     /// CR 800.4a: everything a player owns leaves with them.

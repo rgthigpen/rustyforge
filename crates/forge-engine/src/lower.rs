@@ -979,6 +979,10 @@ impl<'a> Lower<'a> {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
         }
+        if let Some(list) = r.get("ConditionPhases").filter(|_| !prefix.is_empty()) {
+            let value = Amount::Count(Box::new(Count::PhaseIs(phases(list)?)));
+            out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+        }
         if prefix.is_empty() {
             for name in ["Threshold", "Hellbent", "Metalcraft", "Delirium", "FatefulHour"] {
                 if r.flag(name)? {
@@ -1121,16 +1125,7 @@ impl<'a> Lower<'a> {
             T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
             T::AttackerBlocked => Event::Blocked { card: need("ValidCard")? },
             T::Phase => Event::Phase {
-                phase: match r.need("Phase")? {
-                    "Upkeep" => Phase::Upkeep,
-                    "Draw" => Phase::Draw,
-                    "Main1" => Phase::Main1,
-                    "BeginCombat" => Phase::BeginCombat,
-                    "EndCombat" => Phase::EndCombat,
-                    "Main2" => Phase::Main2,
-                    p if p.eq_ignore_ascii_case("End of Turn") => Phase::End,
-                    p => return Err(r.bad("Phase", p)),
-                },
+                phases: phases(r.need("Phase")?)?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
             },
             T::SpellCast => Event::SpellCast { card: filter("ValidCard")?, player: filter("ValidActivatingPlayer")? },
@@ -1450,6 +1445,41 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Exile" => Zone::Exile,
         _ => return Err(format!("zone {name}")),
     })
+}
+
+/// `Upkeep`, `Main1,Main2`, `BeginCombat->EndCombat`. Java: `PhaseType.parseRange`.
+pub(crate) fn phases(text: &str) -> Lowered<Vec<Phase>> {
+    use Phase as P;
+    let all = [P::Untap, P::Upkeep, P::Draw, P::Main1, P::BeginCombat, P::DeclareAttackers, P::DeclareBlockers];
+    let all = all.into_iter().chain([P::CombatDamage, P::EndCombat, P::Main2, P::End, P::Cleanup]).collect::<Vec<_>>();
+    let one = |name: &str| {
+        Ok(match name.trim() {
+            "Untap" => P::Untap,
+            "Upkeep" => P::Upkeep,
+            "Draw" => P::Draw,
+            "Main1" => P::Main1,
+            "BeginCombat" => P::BeginCombat,
+            "Declare Attackers" => P::DeclareAttackers,
+            "Declare Blockers" => P::DeclareBlockers,
+            "EndCombat" => P::EndCombat,
+            "Main2" => P::Main2,
+            "Cleanup" => P::Cleanup,
+            p if p.eq_ignore_ascii_case("End of Turn") => P::End,
+            p => return Err(format!("phase {p}")),
+        })
+    };
+    let mut out = Vec::new();
+    for part in text.split(',') {
+        if let Some((from, to)) = part.split_once("->") {
+            let (from, to) = (one(from)?, if to.trim().is_empty() { P::Cleanup } else { one(to)? });
+            out.extend(all.iter().copied().filter(|p| (from..=to).contains(p)));
+        } else if part == "Main" {
+            out.extend([P::Main1, P::Main2]);
+        } else {
+            out.push(one(part)?);
+        }
+    }
+    Ok(out)
 }
 
 /// A list of zones where an ability works or that a move is about.
