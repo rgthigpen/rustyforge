@@ -102,6 +102,17 @@ const UNREAD: &[(&str, &str)] = &[
     ("Attacks", "TargetMax"),
     ("Attacks", "ValidSource"),
     ("CantSacrifice", "ActiveZones"),
+    // `EffectEffect` reads none of these
+    ("Effect", "AddSVar"),
+    ("Effect", "AffectedZone"),
+    ("Effect", "Amount"),
+    ("Effect", "CounterType"),
+    ("Effect", "CounterNum"),
+    ("Effect", "Execute"),
+    // only what people are asked
+    ("Draw", "OrString"),
+    // it is `NumCards$`
+    ("Draw", "Amount"),
     // triggers look at `TriggerZones$`, and without it they are there in every zone
     ("DamageDoneOnce", "ActiveZones"),
     // only `PlayerMustAttack` asks who attacks
@@ -879,7 +890,8 @@ impl<'a> Lower<'a> {
         };
         let cards = || match e.source.as_str() {
             "Targeted" => self.group_count(Group::Defined(Defined::TargetedCards), &e.body).ok_or_else(missing)?,
-            "Remembered" | "RememberedLKI" | "Imprinted" | "ExiledWith" | "ParentTargeted" | "TriggeredCard" => {
+            "Remembered" | "RememberedLKI" | "Imprinted" | "ImprintedLKI" | "ExiledWith" | "ParentTargeted"
+            | "TriggeredCard" => {
                 let name = if e.source == "ParentTargeted" { "ParentTarget" } else { &e.source };
                 let group = match self.defined(name)? {
                     Defined::Now(d) if *d == Defined::TriggerCard => Group::TriggerCard,
@@ -1640,9 +1652,12 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn type_or_color(self, name: &str) -> Option<Prop> {
-        // `RedSource` is about where damage comes from, which is the same so far
+        // `RedSource` is about where damage comes from
         let name = match name.strip_suffix("Source") {
-            Some(color @ ("White" | "Blue" | "Black" | "Red" | "Green")) => color,
+            // Java: `CardStateProperty`, where something can make it colorless only for that
+            Some(color @ ("White" | "Blue" | "Black" | "Red" | "Green")) => {
+                return Colors::from_name(color).map(Prop::SourceColor);
+            }
             _ => name,
         };
         if matches!(name, "White" | "Blue" | "Black" | "Red" | "Green") {
@@ -1779,7 +1794,9 @@ impl<'a> Lower<'a> {
                 controller(Defined::Replaced)
             }
             "ReplacedCards" if self.replaces(ReplacementType::Cascade) => Defined::ReplacedCards,
-            "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
+            "ReplacedSource" if self.replaces(ReplacementType::DamageDone) || self.replaces(ReplacementType::Draw) => {
+                Defined::ReplacedSource
+            }
             "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
                 controller(Defined::ReplacedSource)
@@ -1817,7 +1834,9 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("AttachedBy ") => {
                 Defined::HostOf(Box::new(self.defined(&text["AttachedBy ".len()..])?))
             }
-            _ if text.contains('.') && !text.contains(' ') => {
+            _ if text.contains('.')
+                && (!text.contains(' ') || text.starts_with("Remembered.") || text.starts_with("RememberedLKI.")) =>
+            {
                 let (name, rest) = text.split_once('.').unwrap_or_default();
                 // what an attacker attacks can be a planeswalker as well, but these are only about players
                 let defender = name == "TriggeredDefender" && rest == "Opponent";
@@ -3322,7 +3341,7 @@ impl<'a> Lower<'a> {
                 let back = "Origin$ Graveyard | Destination$ Hand | Defined$ Self";
                 let back = self.scripted_effect(ApiType::ChangeZone, back)?;
                 let library = Count::Cards(Zone::Library, self.filter("Card.YouOwn")?);
-                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false };
+                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false, cause: None };
                 rules.replacements.push(Arc::new(Replacement {
                     optional: Some(Defined::Players),
                     zones: Some(vec![Zone::Graveyard]),

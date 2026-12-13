@@ -283,6 +283,8 @@ pub enum Base {
 /// A property of a card, or of a player for `YouCtrl`-like ones after a player base.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prop {
+    /// One of these colors, as a source of damage.
+    SourceColor(Colors),
     /// The same card as the source, even if it has moved since.
     SelfCard,
     /// The source, and it has not been anywhere else since.

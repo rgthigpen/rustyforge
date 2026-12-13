@@ -197,6 +197,9 @@ impl Game {
             Prop::Super(t) => types.supertypes.contains(t),
             Prop::Sub(t) => types.has_subtype(t),
             Prop::Color(c) => card.rules.colors.intersects(*c),
+            Prop::SourceColor(c) => {
+                card.rules.colors.intersects(*c) && !self.is_odd(crate::quirks::Quirk::ColorlessSource, Some(card), None)
+            }
             Prop::Colorless => card.rules.colors == Colors::NONE,
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
@@ -1316,6 +1319,7 @@ impl Game {
             Defined::ReplacedSource => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
                 Some(What::Assemble(by)) => by.iter().map(|s| Target::Card(s.obj)).collect(),
+                Some(What::Draw) => self.cause_now().map(|by| Target::Card(by.source.obj)).into_iter().collect(),
                 _ => Vec::new(),
             },
             Defined::AttackedBySource => {

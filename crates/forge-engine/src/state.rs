@@ -933,6 +933,8 @@ pub struct Game {
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
     pub extra_turns: Vec<ExtraTurn>,
+    /// Who starts because of a card in the opening hand.
+    pub starts_instead: Option<PlayerId>,
     /// The monarch as this turn began.
     pub monarch_before: Option<PlayerId>,
     /// Changes of control that end once something about the card is so.
@@ -1071,6 +1073,7 @@ impl Game {
             no_prevention: false,
             no_redirection: false,
             last_damage: 0,
+            starts_instead: None,
             monarch_before: None,
             watches: Vec::new(),
             no_untap_step: false,

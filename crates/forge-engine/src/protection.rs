@@ -9,6 +9,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 
 use crate::lower::{Lower, Lowered};
+use crate::quirks::Quirk;
 use crate::rules::{CardRules, Filter, Gained, Prop, Static, Zone};
 use crate::state::{CardId, Ctx, Game, Snap, Target};
 
@@ -225,6 +226,12 @@ impl Game {
     /// Whether something about `host` prevents damage from this source: what it deals itself if `by`,
     /// otherwise what is dealt to it.
     pub(crate) fn prevents(&self, host: &Snap, by: bool, source: &Snap, in_combat: bool) -> bool {
+        let plain = (!by && self.is_odd(Quirk::ColorlessSource, Some(source), None)).then(|| {
+            let mut plain = Snap::clone(source);
+            Arc::make_mut(&mut plain.rules).colors = Colors::NONE;
+            plain
+        });
+        let source = plain.as_ref().unwrap_or(source);
         // Java: `CardFactoryUtil.addReplacementEffect` only says where the card has to be for protection
         matches!(host.zone, Zone::Battlefield | Zone::Stack)
             && host.rules.guards().any(|g| match g {

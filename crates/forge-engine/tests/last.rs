@@ -1769,3 +1769,156 @@ fn sword_of_dungeons_and_dragons_makes_a_dragon() {
     let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
     assert_eq!((p.life(YOU), made >= 1), (16, true), "{}", p.log());
 }
+
+#[test]
+fn soldevi_sentry_lets_the_opponent_draw() {
+    let mut p = with_lands();
+    let sentry = p.field(ME, &["Soldevi Sentry"])[0];
+    p.hand(ME, &["Murder"]);
+    p.moves(ME, &["use Soldevi Sentry", "main2", "cast Murder", "Soldevi Sentry"]);
+    p.moves(YOU, &["then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(sentry), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.player(YOU).hand.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn surge_of_salvation_stops_red_and_black() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Surge of Salvation"]);
+    p.hand(YOU, &["Pyroclasm"]);
+    p.run(1);
+    p.moves(YOU, &["cast Pyroclasm"]);
+    p.moves(ME, &["respond", "cast Surge of Salvation"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+/// Red and black things deal colorless damage, which protection from red does not stop.
+#[test]
+fn ghostly_flame_takes_the_color_of_damage_away() {
+    for (flame, dies) in [(&["Ghostly Flame"][..], true), (&[], false)] {
+        let mut p = with_lands();
+        p.field(ME, flame);
+        let knight = p.field(YOU, &["Silver Knight"])[0];
+        p.hand(ME, &["Pyroclasm"]);
+        p.moves(ME, &["cast Pyroclasm"]);
+        p.run(1);
+        assert_eq!(p.zone(knight) == Zone::Graveyard, dies, "{}", p.log());
+    }
+}
+
+#[test]
+fn reverse_the_sands_trades_life_totals() {
+    let mut p = with_lands();
+    p.game.player_mut(ME).life = 5;
+    p.hand(ME, &["Reverse the Sands"]);
+    p.moves(ME, &["cast Reverse the Sands", "then me", "then you", "then 20"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 5), "{}", p.log());
+}
+
+#[test]
+fn cybership_makes_cybermen_of_their_cards() {
+    let mut p = with_lands();
+    p.field(ME, &["Cybership", "Craw Wurm"]);
+    let top = p.put(YOU, Zone::Library, &["Shock", "Grizzly Bears"]);
+    p.game.player_mut(YOU).library.rotate_right(2);
+    p.moves(ME, &["use Cybership", "Craw Wurm", "attack Cybership"]);
+    p.run(1);
+    for id in top {
+        let card = p.game.card(id);
+        assert_eq!((card.zone, card.controller, card.now.power), (Zone::Battlefield, ME, 2), "{}", p.log());
+        assert!(card.face.is_down() && card.rules.types.has_subtype("Cyberman"), "{}", card.rules.types);
+    }
+}
+
+/// It hurts whoever it has hurt before, and nobody else.
+#[test]
+fn the_fallen_remember() {
+    let mut p = with_lands();
+    p.field(ME, &["The Fallen"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+    p.moves(ME, &["attack The Fallen"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn twinning_glass_wants_the_name_of_a_spell_cast_this_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Twinning Glass"]);
+    p.hand(ME, &["Shock", "Shock", "Murder"]);
+    p.moves(ME, &["cast Shock", "you", "main2", "use Twinning Glass", "then cast Shock", "then you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.player(ME).hand.len()), (16, 1), "{}", p.log());
+}
+
+/// Cycling a nonland card looks for one of the same type instead of drawing.
+#[test]
+fn unpredictable_cyclone_casts_something_alike() {
+    let mut p = with_lands();
+    p.field(ME, &["Unpredictable Cyclone"]);
+    let cyclone = p.hand(ME, &["Unpredictable Cyclone"])[0];
+    let top = p.put(ME, Zone::Library, &["Shock", "Growing Dread"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["use Unpredictable Cyclone", "then cast Growing Dread"]);
+    p.run(1);
+    assert_eq!((p.zone(cyclone), p.zone(top[1])), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.zone(top[0]), Zone::Library, "{}", p.log());
+}
+
+#[test]
+fn sandswirl_wanderglyph_stops_spells_of_whoever_attacked_me() {
+    let mut p = with_lands();
+    let glyph = p.field(ME, &["Unstable Glyphbridge"])[0];
+    p.game.show_face(glyph, forge_engine::rules::Face::Backside);
+    p.game.refresh();
+    p.field(YOU, &["Raging Goblin"]);
+    let shock = p.hand(YOU, &["Shock"])[0];
+    p.run(1);
+    p.moves(YOU, &["attack Raging Goblin"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(shock)), (19, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn spire_phantasm_knows_no_notes() {
+    let mut p = with_lands();
+    p.hand(ME, &["Spire Phantasm"]);
+    p.moves(ME, &["cast Spire Phantasm"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 0, "{}", p.log());
+}
+
+/// The creature that I cast next enters with a counter.
+#[test]
+fn kumano_gives_the_next_creature_a_counter() {
+    let mut p = with_lands();
+    p.hand(ME, &["Kumano Faces Kakkazan"]);
+    p.moves(ME, &["cast Kumano Faces Kakkazan"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+    let bears = p.hand(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears", "main2", "cast Grizzly Bears"]);
+    p.run(1);
+    let mut on: Vec<_> = bears.iter().map(|id| counters(&p, *id)).collect();
+    on.sort_unstable();
+    assert_eq!(on, [0, 1], "{}", p.log());
+}
+
+/// A Treasure for each creature that dealt combat damage to a player.
+#[test]
+fn excess_counts_who_dealt_combat_damage() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Raging Goblin"]);
+    let card = p.put(ME, Zone::Graveyard, &["Indulge"])[0];
+    p.moves(ME, &["attack Grizzly Bears", "attack Raging Goblin", "main2", "cast Excess"]);
+    p.run(1);
+    let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+    assert_eq!((made, p.zone(card)), (2, Zone::Exile), "{}", p.log());
+}

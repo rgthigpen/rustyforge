@@ -79,6 +79,8 @@ pub enum Occasion {
         player: Option<Filter>,
         /// Not the first card in the draw step of whoever draws.
         not_first: bool,
+        /// Because of such a spell or ability.
+        cause: Option<crate::watched::SpellFilter>,
     },
     GainsLife {
         player: Option<Filter>,
@@ -776,7 +778,12 @@ impl Game {
                     && amount.as_ref().is_none_or(|(cmp, n)| cmp.test(d.amount, self.amount(n, ctx, &[])))
                     && to.as_ref().is_none_or(|to| self.defined(to, ctx, &[]).iter().all(|t| can_take(self, *t)))
             }
-            (Occasion::Draws { player: f, not_first }, What::Draw) => {
+            (Occasion::Draws { cause: Some(f), .. }, What::Draw)
+                if !self.cause_now().is_some_and(|by| self.spell_matches(f, &by, ctx)) =>
+            {
+                false
+            }
+            (Occasion::Draws { player: f, not_first, .. }, What::Draw) => {
                 let Target::Player(p) = event.affected else { return false };
                 let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
                 player(f) && !(*not_first && first)
@@ -1044,7 +1051,11 @@ impl Lower<'_> {
                 },
                 like_source: filter("RelativeToSource")?,
             },
-            T::Draw => Occasion::Draws { player: filter("ValidPlayer")?, not_first: r.flag("NotFirstCardInDrawStep")? },
+            T::Draw => Occasion::Draws {
+                player: filter("ValidPlayer")?,
+                not_first: r.flag("NotFirstCardInDrawStep")?,
+                cause: r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?,
+            },
             T::GainLife => Occasion::GainsLife {
                 player: filter("ValidPlayer")?,
                 by_itself: match (r.get("ValidSource"), r.flag("SourceController")?) {

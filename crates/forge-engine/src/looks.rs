@@ -45,6 +45,11 @@ pub enum Look {
     PowerRaised,
     /// Turned face up this turn.
     TurnedUp,
+    /// The source has dealt damage to it in this game.
+    HurtBySource,
+    /// You have cast a spell with that name this turn.
+    NamedLikeCast,
+    Never,
     /// Untapped as the turn began.
     BeganUntapped,
     /// The player that the source enchants is not enchanted by anything with that name.
@@ -259,6 +264,10 @@ impl Lower<'_> {
             "powerNOTbasePower" => Look::PowerChanged,
             "powerGTbasePower" => Look::PowerRaised,
             "turnedFaceUpThisTurn" => Look::TurnedUp,
+            "wasDealtDamageByThisGame" => Look::HurtBySource,
+            "sharesNameWith ThisTurnCast" => Look::NamedLikeCast,
+            // nobody has noted anything in a draft
+            "NotedGuessPhantasm" => Look::Never,
             "startedTheTurnUntapped" => Look::BeganUntapped,
             "NameNotEnchantingEnchantedPlayer" => Look::NewCurse,
             "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
@@ -373,6 +382,13 @@ impl Game {
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
             Look::TurnedUp => self.card(card.obj.id).marks.turned_up,
+            Look::HurtBySource => self.annals.ever_hurt.contains(&(ctx.source.obj, card.obj)),
+            Look::NamedLikeCast => {
+                let own = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
+                let mut names = own.map(|s| &s.rules.name);
+                names.any(|name| *name == card.rules.name)
+            }
+            Look::Never => false,
             Look::BeganUntapped => self.card(card.obj.id).marks.began_untapped,
             Look::NewCurse => self.card(ctx.source.obj.id).marks.enchants.is_some_and(|p| {
                 let same = |id: &crate::state::CardId| {

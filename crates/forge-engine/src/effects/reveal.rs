@@ -41,6 +41,8 @@ enum Which {
 /// Java: `RevealEffect`.
 #[derive(Debug)]
 struct Reveal {
+    /// Whoever does this from the opening hand begins. Java: `GameAction.runOpeningHandActions`.
+    starts: bool,
     who: Defined,
     which: Which,
     filter: Option<Filter>,
@@ -113,6 +115,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 any_number: r.flag("AnyNumber")?,
                 optional: r.flag("Optional")?,
                 remember: r.flag("RememberRevealed")?,
+                starts: r.flag("BecomeStartingPlayer")?,
             }))
         }
         ApiType::RevealHand => {
@@ -186,6 +189,9 @@ impl Act for Peek {
 
 impl Act for Reveal {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.starts {
+            g.starts_instead = Some(ctx.you);
+        }
         let mut n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         for p in g.defined_players(&self.who, ctx, steps) {
             let hand = g.player(p).hand.clone();

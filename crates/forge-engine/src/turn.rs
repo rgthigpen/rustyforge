@@ -74,6 +74,9 @@ impl Game {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
         if self.turn == 0 {
             self.use_opening_hands(io)?;
+            if let Some(p) = self.starts_instead.take() {
+                (self.active, self.first) = (p, Some(p));
+            }
         }
         while self.turn < max_turns {
             match self.take_turn(io) {

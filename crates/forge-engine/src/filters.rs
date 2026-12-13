@@ -56,6 +56,8 @@ pub enum Fact {
     Stickered(Option<StickerKind>),
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
+    /// Something like this has dealt damage to it this turn.
+    DamagedByLike(Filter),
     AttackedThisTurn,
     /// In the last turn of its controller.
     AttackedLastTurn,
@@ -254,6 +256,10 @@ impl Lower<'_> {
                 } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
+                    // without a blank it is what the source of the damage has to be like
+                    if !d.is_empty() && !d.starts_with(' ') {
+                        return Ok(Some(Fact::DamagedByLike(self.filter(&d.replace(';', ","))?)));
+                    }
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name
                     .strip_prefix("blocking")
@@ -423,6 +429,10 @@ impl Game {
             Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
             // Java: `Game.getCardState`. A token that has left is still what it was, anything else is not
+            Fact::DamagedByLike(f) => {
+                let hits = self.annals.damage.iter().filter(|d| d.to == Target::Card(card.obj));
+                hits.into_iter().any(|d| self.matches(f, &d.by, ctx))
+            }
             Fact::DamagedBy(d) => these(d).iter().any(|o| {
                 let same = |by: &Obj| by == o || by.id == o.id && self.card(o.id).token;
                 card.damaged_by.iter().any(same)

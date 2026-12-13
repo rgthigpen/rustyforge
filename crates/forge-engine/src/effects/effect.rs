@@ -121,6 +121,8 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
     let remember = remembered(l, r, targets)?;
+    // what belongs to a player who has lost is gone anyway
+    r.get("ExileOnLost");
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
     let on_cast = r.get("ForgetOnCast");
     // Java only looks at these if there can be something to remember
