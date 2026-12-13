@@ -765,6 +765,7 @@ impl Game {
             power_up: ability.power_up,
             text: ability.text.clone(),
         });
+        self.number_top();
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();

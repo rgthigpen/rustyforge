@@ -36,6 +36,15 @@ impl Act for CounterCause {
 }
 
 impl Game {
+    /// Gives what was just put on the stack the number that it keeps, for what triggers on it.
+    pub(crate) fn number_top(&mut self) {
+        let number = self.tick();
+        if let Some(top) = self.stack.last_mut() {
+            top.ctx.item = number;
+            self.lined_up.push(number);
+        }
+    }
+
     /// What is on top of the stack now has targets that may notice.
     pub(crate) fn ward_event(&mut self) {
         let Some(top) = self.stack.last() else { return };

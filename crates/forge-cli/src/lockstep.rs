@@ -774,6 +774,8 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // `PlayerControllerAi.chooseTarget` takes the first
+            Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
                 let Some(i) = self.find("retarget", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };

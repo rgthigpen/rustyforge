@@ -926,6 +926,8 @@ pub enum Defined {
     TriggerCard,
     /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
     NewTriggerCard,
+    /// The card that moved, as it was before that.
+    TriggerCardBefore,
     /// The card that gives the ability, or the source itself.
     OriginalHost,
     /// The other object of the event: what was damaged, the blocker, ...

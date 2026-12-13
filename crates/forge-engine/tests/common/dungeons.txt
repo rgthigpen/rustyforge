@@ -605,3 +605,37 @@ K:Exploit
 T:Mode$ Exploited | ValidCard$ Creature | ValidSource$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigBounce | TriggerDescription$ When CARDNAME exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness.
 SVar:TrigBounce:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Hand | ChangeType$ Creature.toughnessLTX+OppCtrl | AbilityCount$ X
 SVar:X:TriggeredExploited$CardToughness
+
+Name:Grip of Doubt
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellAbilityCast | ValidSA$ SpellAbility.!ManaAbility | IsSingleTarget$ True | TriggerZones$ Battlefield | Execute$ TrigChangeTarget | TriggerDescription$ Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random.
+T:Mode$ SpellAbilityCopy | IsSingleTarget$ True | TriggerZones$ Battlefield | Execute$ TrigChangeTarget | Secondary$ True | TriggerDescription$ Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random.
+SVar:TrigChangeTarget:DB$ ChangeTargets | Defined$ TriggeredSpellAbility | RandomTarget$ True
+
+Name:Lightning Skite
+ManaCost:1
+Types:Artifact Creature Phyrexian Horror
+PT:0/9
+A:AB$ ChangeTargets | Cost$ 1 | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card,Emblem | DefinedMagnet$ Self | ChangeSingleTarget$ True | SpellDescription$ Change a target of target spell or ability to CARDNAME.
+
+Name:Second Staff
+ManaCost:1
+Types:Artifact
+R:Event$ CopySpell | ActiveZones$ Battlefield | ValidPlayer$ You | ValidSpell$ Spell | ReplaceWith$ AddOneMore | Description$ If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the additional copy.
+SVar:AddOneMore:DB$ ReplaceEffect | VarName$ Amount | VarValue$ X
+SVar:X:ReplaceCount$Amount/Plus.1
+
+Name:Library Homunculus
+ManaCost:1
+Types:Creature Homunculus
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DBGain | TriggerDescription$ When CARDNAME enters, you gain 1 life, or 3 if it enters from your library.
+SVar:DBGain:DB$ GainLife | LifeAmount$ Y
+SVar:Y:SVar$X/Plus.1
+SVar:X:TriggeredCardLKI$Valid Card.inZoneLibrary/Times.2
+
+Name:Open Library
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Homunculus | ChangeNum$ 1 | SpellDescription$ Put a Homunculus onto the battlefield.

@@ -242,7 +242,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::PayCumulativeUpkeep => &[Key::Card],
         T::SearchedLibrary => &[Key::Player, Key::Target],
         T::AbilityTriggered => &[Key::Source, Key::SpellAbility, Key::Cause],
-        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
+        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast | T::SpellAbilityCopy => {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
         T::DiscardedAll => &[Key::Player, Key::Cards],
@@ -388,7 +388,7 @@ impl Lower<'_> {
                     tests.push(Test::Counter(counter_kind(kind)?));
                 }
             }
-            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
+            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast | T::SpellAbilityCopy => {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
             }
@@ -523,7 +523,12 @@ impl Lower<'_> {
         use TriggerType as T;
         let mut tests = Vec::new();
         match mode {
-            T::SpellCast | T::SpellCastOrCopy | T::SpellCopy | T::SpellAbilityCast | T::AbilityCast => {
+            T::SpellCast
+            | T::SpellCastOrCopy
+            | T::SpellCopy
+            | T::SpellAbilityCast
+            | T::SpellAbilityCopy
+            | T::AbilityCast => {
                 if let Some(f) = r.get("ValidSA") {
                     tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
                 }

@@ -1146,6 +1146,11 @@ impl Game {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
             }
+            Defined::TriggerCardBefore => {
+                let moved = cause.and_then(|c| c.moved);
+                let note = moved.and_then(|o| self.moves.iter().rev().find(|m| m.after.obj == o));
+                note.map(|m| Target::Card(m.before.obj)).into_iter().collect()
+            }
             Defined::NewTriggerCard => {
                 // what has entered the battlefield since then is still the same object in Java
                 let new = |t: Target| match t {

@@ -972,3 +972,61 @@ fn an_exploited_creature_is_measured_as_it_was() {
     let there = |i: usize| p.zone(theirs[i]) == Zone::Battlefield;
     assert_eq!((there(0), there(1)), (false, true), "{}", p.log());
 }
+
+/// Java: `ChangeTargetsEffect` with `RandomTarget$`, for triggered abilities as well: `MagicStack.add`.
+#[test]
+fn targets_can_be_chosen_again_at_random() {
+    let (mut mine, mut theirs, mut log) = (0, 0, String::new());
+    for seed in 0..12 {
+        let mut p = with_lands();
+        // neighbouring seeds begin alike
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.field(YOU, &["Grip of Doubt"]);
+        p.hand(ME, &["Welcome Bolt"]);
+        p.moves(ME, &["cast Welcome Bolt", "you"]);
+        p.run(1);
+        assert_eq!(p.life(ME) + p.life(YOU), 39, "{}", p.log());
+        log = p.log();
+        mine += 20 - p.life(ME);
+        theirs += 20 - p.life(YOU);
+    }
+    assert!(mine > 1 && theirs > 1, "{mine} {theirs} {log}");
+}
+
+#[test]
+fn one_target_of_an_ability_can_be_drawn_to_something_else() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    let skite = p.field(YOU, &["Lightning Skite"])[0];
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "use Lightning Skite"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(skite).damage), (20, 0), "{}", p.log());
+    assert!(p.log().contains("deals 1 damage to Lightning Skite"), "{}", p.log());
+}
+
+#[test]
+fn something_can_add_to_the_copies_of_a_spell() {
+    for (staff, life) in [(false, 16), (true, 14)] {
+        let mut p = with_lands();
+        if staff {
+            p.field(ME, &["Second Staff"]);
+        }
+        p.field(ME, &["Mountain", "Island", "Island"]);
+        p.hand(ME, &["Shock", "Twincast"]);
+        p.moves(ME, &["cast Shock", "you", "cast Twincast", "you", "you"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+/// Java: `AbilityKey.CardLKI` of `TriggerChangesZone`.
+#[test]
+fn a_permanent_knows_where_it_came_from() {
+    let mut p = with_lands();
+    p.hand(ME, &["Library Homunculus", "Open Library"]);
+    p.put(ME, Zone::Library, &["Library Homunculus"]);
+    p.moves(ME, &["cast Library Homunculus", "cast Open Library", "Library Homunculus"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 24, "{}", p.log());
+}

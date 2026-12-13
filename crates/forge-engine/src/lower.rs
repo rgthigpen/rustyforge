@@ -761,7 +761,7 @@ impl<'a> Lower<'a> {
             "ReplaceCount" => match (self.replacing, e.body.as_str()) {
                 (Some(ReplacementType::DamageDone), "DamageAmount")
                 | (Some(ReplacementType::GainLife), "LifeGained")
-                | (Some(ReplacementType::LifeReduced), "Amount")
+                | (Some(ReplacementType::LifeReduced | ReplacementType::CopySpell), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
                 | (Some(ReplacementType::CreateToken), "TokenNum") => count(Count::Replaced),
                 _ => Err(missing()),
@@ -1651,6 +1651,7 @@ impl<'a> Lower<'a> {
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
+            "TriggeredCardLKILKICopy" if self.trigger == Some(T::ChangesZone) => Defined::TriggerCardBefore,
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
             "TriggeredCardLKICopy" => Defined::TriggerCard,
             // a spell is what it was when it was cast

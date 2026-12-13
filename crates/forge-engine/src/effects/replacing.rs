@@ -65,7 +65,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             let (name, value) = (r.need("VarName")?, r.need("VarValue")?);
             let fits = matches!(
                 (name, event),
-                ("DamageAmount", T::DamageDone) | ("LifeGained", T::GainLife) | ("Amount", T::LifeReduced)
+                ("DamageAmount", T::DamageDone)
+                    | ("LifeGained", T::GainLife)
+                    | ("Amount", T::LifeReduced | T::CopySpell)
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {
                 "amount" if fits => Change::Amount(l.amount(value)?),

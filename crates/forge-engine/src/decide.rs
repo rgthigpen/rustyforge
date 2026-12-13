@@ -40,6 +40,8 @@ pub enum Question {
     PayAttack(CardId),
     /// What to tap to enlist it for this attacker.
     Enlist(CardId),
+    /// Which of its targets a spell or ability loses to something else.
+    OldTarget,
     /// What to target instead of `old`, after this many other new targets. Nothing at first keeps
     /// them all as they are.
     NewTarget {

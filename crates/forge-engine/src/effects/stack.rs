@@ -10,6 +10,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::{self, Attempt};
 use crate::rules::{Amount, CardRules, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Cast, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -201,6 +202,21 @@ impl Game {
         self.defined(d, ctx, steps).into_iter().filter_map(at).collect()
     }
 
+    /// The same for what triggered an ability, which is found by its number if it is no spell.
+    pub(super) fn places_of(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<usize> {
+        let event = if let Defined::Now(d) = d { d } else { d };
+        if !matches!(event, Defined::Event(_)) {
+            return self.stack_positions(d, ctx, steps);
+        }
+        let place = |item: StackItem| {
+            self.stack.iter().position(|i| match item.spell {
+                Some(_) => i.spell == item.spell,
+                None => i.spell.is_none() && i.ctx.item != 0 && i.ctx.item == item.ctx.item,
+            })
+        };
+        self.spells(&What::Spells(d.clone()), ctx, steps).into_iter().filter_map(place).collect()
+    }
+
     /// Puts a copy of a spell on the stack. Java: `CardFactory.copySpellAbilityAndPossiblyHost`.
     pub(crate) fn copy_spell(
         &mut self,
@@ -257,6 +273,7 @@ impl Game {
         }
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
         self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
+        self.number_top();
         io[self.who_decides(you)].stacked(self, you);
         self.copied_event(true);
         self.targets_event();
@@ -270,6 +287,15 @@ impl Game {
         card.zone = Zone::Nowhere;
         card.stay += 1;
     }
+}
+
+/// Java: `ReplacementType.CopySpell` in `CopySpellAbilityEffect`.
+fn more_copies(g: &mut Game, io: Io<'_, '_>, p: PlayerId, item: &StackItem, n: usize) -> Result<usize, Stop> {
+    let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| g.snap(id));
+    let copies = replace::What::CopySpell(n as i32, Arc::new(Spell::of(item, source)));
+    let mut event = Attempt::about_player(p, copies);
+    g.replace(io, &mut event)?;
+    Ok(usize::try_from(event.amount()).unwrap_or(0).saturating_sub(n))
 }
 
 fn spell_item(t: &Thing) -> Option<StackItem> {
@@ -295,7 +321,10 @@ impl Act for Copy {
                     None => vec![None; usize::try_from(n).unwrap_or(0)],
                     Some(others) => self.other_targets(g, io, p, item, others, ctx, steps)?,
                 };
-                for aim in aims {
+                // something can add to them, and then the new ones can always have other targets
+                let more = if aims.is_empty() { 0 } else { more_copies(g, io, p, item, aims.len())? };
+                let copies = aims.into_iter().map(|aim| (aim, self.new_targets && aim.is_none()));
+                for (aim, new_targets) in copies.chain((0..more).map(|_| (None, true))).collect::<Vec<_>>() {
                     let mut item = item.clone();
                     if let Some((part, t)) = aim {
                         let from = if matches!(self.others, Some(Others::These(_))) { part } else { 0 };
@@ -308,7 +337,7 @@ impl Act for Copy {
                         Some(except) => Arc::new(except.copy(&rules, amount)),
                         None => rules,
                     };
-                    let copy = g.copy_spell(io, &item, p, self.new_targets && aim.is_none(), &change)?;
+                    let copy = g.copy_spell(io, &item, p, new_targets, &change)?;
                     if self.remember {
                         let copy = copy.map(|id| Target::Card(g.obj(id)));
                         g.remember(ctx, copy);
