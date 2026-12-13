@@ -1238,3 +1238,35 @@ fn warp_from_the_graveyard() {
     assert_eq!(p.zone(culler), Zone::Exile, "{}", p.log());
     assert_eq!(p.life(ME), 18);
 }
+
+#[test]
+fn a_card_that_left_the_graveyard_has_no_size_of_its_own_making() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Forest"]);
+    p.put(YOU, Zone::Graveyard, &["Umbra Stalker"]);
+    p.hand(ME, &["Morbid Bloom"]);
+    p.moves(ME, &["cast Morbid Bloom", "Umbra Stalker"]);
+    p.run(1);
+    assert!(!p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}
+
+#[test]
+fn one_card_of_a_merged_permanent_keeps_its_stickers() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 8]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let heron = p.hand(ME, &["Ticketomaton", "Dreamtail Heron"])[1];
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let tickets = forge_engine::rules::CounterKind::Named("TICKET".into());
+    p.game.player_mut(ME).counters.push((tickets, 1));
+    p.moves(ME, &["cast Ticketomaton", "then Grizzly Bears", "then Unsanctioned Ancient Juggler STK9: 3/2"]);
+    p.moves(ME, &["cast Dreamtail Heron with Mutate", "Grizzly Bears", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).now.power, 3, "{}", p.log());
+    p.game.card_mut(bears).damage = 9;
+    p.moves(ME, &["then Dreamtail Heron"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(heron)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+    let stickers = |id| p.game.card(id).stickers.len();
+    assert_eq!((stickers(bears), stickers(heron)), (0, 1), "{}", p.log());
+}

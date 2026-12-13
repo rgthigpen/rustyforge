@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::{CoreType, TriggerType};
 
 use crate::chars::ability_id;
-use crate::decide::Question;
+use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
 use crate::replace::{Attempt, Outcome, What};
@@ -606,7 +606,20 @@ impl Game {
         let fell = old.zone == Zone::Battlefield
             && old.types().has_subtype("Aura")
             && old.attached_to.is_some_and(|h| self.card(h).zone == Zone::Battlefield && !self.can_attach(id, h, true));
+        // CR 123.5c: the owner says which of its cards keeps the stickers
+        let parts = self.card(id).merged.clone();
+        let mut keeper = id;
+        let stays = old.zone == Zone::Battlefield && matches!(to, Zone::Graveyard | Zone::Exile | Zone::Command);
+        if stays && parts.len() > 1 && !self.card(id).stickers.is_empty() {
+            let choices = parts.iter().copied().map(Choice::Card).collect();
+            let question = Question::Choose(Wanted::Objects);
+            keeper = self.ask_cards(io, old.owner, question, None, choices, 1, 1)?.first().copied().unwrap_or(id);
+        }
         self.put(id, &old, to, how);
+        if keeper != id {
+            let stickers = std::mem::take(&mut self.card_mut(id).stickers);
+            self.card_mut(keeper).stickers.extend(stickers);
+        }
         if fell {
             // Java takes it off first, and only what saw it leave still knows what it was attached to
             self.card_mut(id).last = Some(Arc::new(Snap { attached_to: None, ..Snap::clone(&old) }));
