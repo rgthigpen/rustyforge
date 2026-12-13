@@ -9,7 +9,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{CardRules, Filter, Gained, Static, Zone};
+use crate::rules::{CardRules, Filter, Gained, Prop, Static, Zone};
 use crate::state::{CardId, Ctx, Game, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +18,8 @@ pub enum Guard {
     Protection {
         from: Option<Filter>,
         except: Option<Except>,
+        /// The card that gives it, if that is where a colour or the like was chosen.
+        giver: Option<CardId>,
         /// The exception only counts for what is attached already.
         except_attached: bool,
     },
@@ -52,6 +54,7 @@ impl Lower<'_> {
                     Some(&"Card.CardUID_HostCardUID") => Some(Except::Giver(None)),
                     Some(f) => Some(Except::These(self.filter(f)?)),
                 },
+                giver: None,
                 except_attached: fields.len() > 3,
             }
         } else {
@@ -62,7 +65,7 @@ impl Lower<'_> {
                 Some(color) if Colors::from_name(color).is_some_and(|c| c.count() == 1) => Some(self.of_color(color)?),
                 _ => return Err(format!("keyword {raw}")),
             };
-            Guard::Protection { from, except: None, except_attached: false }
+            Guard::Protection { from, except: None, giver: None, except_attached: false }
         };
         rules.statics.push(Arc::new(Static::Guard(guard)));
         Ok(())
@@ -112,16 +115,24 @@ pub(crate) fn prevention(text: &str) -> Option<Guard> {
 impl Gained {
     /// These abilities as `giver` gives them, if it matters who does.
     pub(crate) fn given_by(&self, giver: CardId) -> Option<Self> {
-        let wants = |s: &Arc<Static>| {
-            matches!(&**s, Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }))
+        let chosen = |p: &(bool, Prop)| matches!(p.1, Prop::ChosenColor | Prop::ChosenType | Prop::ChosenCard(_));
+        let wants = |s: &Arc<Static>| match &**s {
+            Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }) => true,
+            Static::Guard(Guard::Protection { from: Some(f), giver: None, .. }) => {
+                f.0.iter().flat_map(|a| &a.props).any(chosen)
+            }
+            _ => false,
         };
         if !self.named.iter().any(|n| n.gain.statics.iter().any(wants)) {
             return None;
         }
         let mut own = self.clone();
         for s in own.named.iter_mut().flat_map(|n| &mut n.gain.statics).filter(|s| wants(s)) {
-            if let Static::Guard(Guard::Protection { except, .. }) = Arc::make_mut(s) {
-                *except = Some(Except::Giver(Some(giver)));
+            if let Static::Guard(Guard::Protection { except, giver: by, .. }) = Arc::make_mut(s) {
+                *by = Some(giver);
+                if *except == Some(Except::Giver(None)) {
+                    *except = Some(Except::Giver(Some(giver)));
+                }
             }
         }
         Some(own)
@@ -137,7 +148,10 @@ impl Game {
     pub(crate) fn guarded_from_blocks(&self, attacker: &Snap, blocker: &Snap) -> bool {
         let ctx = || self.ctx(attacker.obj.id);
         self.guards(attacker.obj.id).any(|g| match g {
-            Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, blocker, &ctx())),
+            Guard::Protection { from, giver, .. } => {
+                let ctx = || self.ctx(giver.unwrap_or(attacker.obj.id));
+                from.as_ref().is_none_or(|f| self.matches(f, blocker, &ctx()))
+            }
             Guard::Landwalk { lands, name } if !self.ignores_landwalk(attacker, blocker, name) => {
                 let own = self.battlefield.iter().filter(|id| self.card(**id).controller == blocker.controller);
                 let ctx = ctx();
@@ -160,7 +174,9 @@ impl Game {
         let known = || self.known(o).filter(|_| !uncast);
         let source = || known().unwrap_or_else(|| Arc::clone(&by.source));
         self.guards(id).any(|g| match g {
-            Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(id))),
+            Guard::Protection { from, giver, .. } => {
+                from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(giver.unwrap_or(id))))
+            }
             Guard::HexproofFrom(f) => {
                 by.you != self.card(id).controller
                     && self.matches(f, &source(), &self.ctx(id))
@@ -173,8 +189,8 @@ impl Game {
     /// Whether `what` cannot be attached to it; `stays` if it is attached already.
     pub(crate) fn guarded_from_attachment(&self, id: CardId, what: CardId, stays: bool) -> bool {
         self.guards(id).any(|g| match g {
-            Guard::Protection { from, except, except_attached } => {
-                let (what, ctx) = (self.snap(what), self.ctx(id));
+            Guard::Protection { from, except, giver, except_attached } => {
+                let (what, ctx) = (self.snap(what), self.ctx(giver.unwrap_or(id)));
                 let excepted = (stays || !except_attached)
                     && match except {
                         None => false,
@@ -193,8 +209,8 @@ impl Game {
         host.zone == Zone::Battlefield
             && host.rules.guards().any(|g| match g {
                 Guard::Prevent { by: deals, to, combat } => (if by { *deals } else { *to }) && (!combat || in_combat),
-                Guard::Protection { from, .. } if !by => {
-                    from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(host.obj.id)))
+                Guard::Protection { from, giver, .. } if !by => {
+                    from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(giver.unwrap_or(host.obj.id))))
                 }
                 _ => false,
             })

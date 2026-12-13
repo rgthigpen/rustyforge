@@ -1130,7 +1130,11 @@ impl Game {
             _ => false,
         };
         let about_entering = |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering());
-        if !self.cards.iter().any(about_entering) || !self.cards.iter().any(|c| c.rules.statics.iter().any(changes)) {
+        let counts = |(i, c): &(usize, &Card)| {
+            *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
+        };
+        let mut could = self.cards.iter().enumerate().filter(counts);
+        if !self.cards.iter().any(about_entering) || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();

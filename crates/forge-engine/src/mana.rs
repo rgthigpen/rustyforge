@@ -550,8 +550,9 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for &id in &self.battlefield {
-            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate) {
+        for id in self.static_sources() {
+            let zone = self.card(id).zone;
+            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {

@@ -1,5 +1,7 @@
 //! The flow of a game: turns, priority and state-based actions.
 
+use std::sync::Arc;
+
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
@@ -138,6 +140,15 @@ impl Game {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Does what this card does from an opening hand, for a game that is followed from after that.
+    pub fn open_with(&mut self, io: Io<'_, '_>, id: CardId) -> Result<(), Stop> {
+        let rules = Arc::clone(&self.card(id).rules);
+        for (effect, _) in &rules.opening {
+            self.run_now(io, effect, self.ctx(id))?;
         }
         Ok(())
     }
