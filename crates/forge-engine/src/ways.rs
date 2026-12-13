@@ -241,6 +241,38 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     Ok(AltCast { alt: Alt::AltCost, cost, extras: true, from, face: None, instead: None, conditions })
 }
 
+/// Whether a static ability offers another cost only for the card it is on.
+pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
+    s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self")
+}
+
+/// Another cost for spells of other cards.
+pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
+    if r.get("ValidSA") != Some("Spell") || r.get("ValidPlayer") != Some("You") {
+        return Err("static AlternativeCost for other cards".to_owned());
+    }
+    if r.get("EffectZone").is_some_and(|z| z != "Battlefield") {
+        return Err("param AlternativeCost EffectZone".to_owned());
+    }
+    let text = r.need("Cost")?;
+    let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    Ok(Static::MayPlay(Box::new(MayPlay {
+        affected: l.filter(r.get("ValidCard").unwrap_or("Card"))?,
+        zones: vec![Zone::Hand],
+        active: Zone::Battlefield,
+        elsewhere: false,
+        conditions,
+        limit: None,
+        free: false,
+        cost: Some(cost),
+        raise: None,
+        flash: false,
+        spell: None,
+        exile: false,
+        instead_of_mana: true,
+    })))
+}
+
 /// Permission to play cards of some kind.
 pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
@@ -282,6 +314,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         flash: r.flag("MayPlayWithFlash")?,
         spell: r.get("ValidAfterStack").map(|f| l.filter(f)).transpose()?,
         exile,
+        instead_of_mana: false,
     })))
 }
 
@@ -411,7 +444,7 @@ impl AltCast {
 
 impl Game {
     /// The static ability behind a permit.
-    pub(crate) fn may_play(&self, permit: Option<Permit>) -> Option<MayPlay> {
+    pub fn may_play(&self, permit: Option<Permit>) -> Option<MayPlay> {
         let Some(Permit::Static(id, i)) = permit else { return None };
         match &**self.card(id).rules.statics.get(i)? {
             Static::MayPlay(m) => Some((**m).clone()),

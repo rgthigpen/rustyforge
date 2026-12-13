@@ -242,7 +242,7 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
         }
         for s in &f.statics {
-            if s.modes == [StaticMode::AlternativeCost] {
+            if s.modes == [StaticMode::AlternativeCost] && crate::ways::is_own_cost(s) {
                 note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
             } else {
                 note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
@@ -525,7 +525,7 @@ impl<'a> Lower<'a> {
             "dashed" => return yes(Prop::CastFor(Alt::Dash)),
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
-            "foretold" => return yes(Prop::CastFor(Alt::Foretold)),
+            "foretold" => return yes(Prop::Foretold),
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             _ => {}
         }
@@ -1224,6 +1224,7 @@ impl<'a> Lower<'a> {
                 };
                 Static::Continuous { affected, modifiers, conditions }
             }
+            StaticMode::AlternativeCost => crate::ways::cost_for_others(self, &r, conditions)?,
             StaticMode::CastWithFlash => {
                 let everywhere = match r.get("EffectZone") {
                     None | Some("Battlefield") => false,

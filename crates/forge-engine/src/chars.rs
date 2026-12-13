@@ -271,6 +271,7 @@ impl Game {
                 let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
                 c.from == *zone && whose && (!by_you || c.by == ctx.you)
             }),
+            Prop::Foretold => card.foretold,
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
             Prop::FaceDown => card.rules.face == Face::FaceDown,
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),

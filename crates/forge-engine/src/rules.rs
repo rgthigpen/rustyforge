@@ -217,6 +217,8 @@ pub enum Prop {
         by_you: bool,
     },
     CastByYou,
+    /// Foretold and in exile, or cast from there.
+    Foretold,
     FaceDown,
     CastFor(Alt),
 }
@@ -806,6 +808,8 @@ pub struct MayPlay {
     /// What the spell has to be.
     pub spell: Option<Filter>,
     pub exile: bool,
+    /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
+    pub instead_of_mana: bool,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.

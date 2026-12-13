@@ -699,6 +699,9 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, w
         (_, Ok(java)) => !ids.contains_key(&java),
         _ => true,
     };
+    if g.may_play(way.permit).is_some_and(|m| m.instead_of_mana) {
+        return r.get(7) == format!("{:?}", way.face) && r.get(8) == "OtherCost" && r.get(9) == "-";
+    }
     let alt = match g.way_alt(card, way) {
         // Java knows this from the face alone
         None | Some(Alt::Fuse) => "-".to_owned(),

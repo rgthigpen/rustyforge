@@ -340,6 +340,9 @@ public final class Record {
             if (sa.getApi() == ApiType.UnlockDoor) {
                 return sa.getCardStateName() == forge.card.CardStateName.LeftSplit ? "UnlockLeft" : "UnlockRight";
             }
+            if (sa.isSpell() && !sa.isBasicSpell() && sa.getMayPlay() == null && !sa.getOptionalCosts().iterator().hasNext()) {
+                return "OtherCost";
+            }
             return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
 

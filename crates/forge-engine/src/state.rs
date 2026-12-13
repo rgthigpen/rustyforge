@@ -134,6 +134,7 @@ pub struct Snap {
     pub cast: Option<Cast>,
     pub transformed: u64,
     pub prepared: bool,
+    pub foretold: bool,
     pub remembered: Vec<Target>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
@@ -472,6 +473,7 @@ impl Game {
             cast: c.cast,
             transformed: c.transformed,
             prepared: c.prepared.is_some(),
+            foretold: c.foretold || c.cast.is_some_and(|cast| cast.alt == Some(Alt::Foretold)),
             remembered: c.remembered.clone(),
             uses: c.uses.clone(),
         })
