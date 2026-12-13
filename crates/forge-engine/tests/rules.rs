@@ -576,6 +576,20 @@ fn serra_avatar_is_shuffled_away_from_wherever_it_dies() {
 }
 
 #[test]
+fn a_condition_can_be_about_what_the_effect_targets() {
+    for (mine, dies) in [("Isamaru, Hound of Konda", true), ("Grizzly Bears", false)] {
+        let mut p = with_lands();
+        p.field(ME, &[mine]);
+        // one toughness more than either deals without a counter
+        let beast = p.field(YOU, &["Beast Token"])[0];
+        p.hand(ME, &["Ancient Animus"]);
+        p.moves(ME, &["cast Ancient Animus", mine, "Beast Token"]);
+        p.run(1);
+        assert_eq!(p.zone(beast) != Zone::Battlefield, dies, "{}", p.log());
+    }
+}
+
+#[test]
 fn three_players_play_on_after_one_loses() {
     use forge_engine::Game;
     use forge_engine::agents::Simple;

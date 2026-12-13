@@ -1265,7 +1265,8 @@ impl<'a> Lower<'a> {
                 Some(d) => {
                     // Forge does not look at the zone then
                     r.get(names[2]);
-                    Group::Where(Box::new(Group::Defined(self.defined(d)?)), filter)
+                    let targets = !prefix.is_empty() && r.get("ValidTgts").is_some();
+                    Group::Where(Box::new(Group::Defined(self.defined_with(d, targets)?)), filter)
                 }
                 None => {
                     let zones = r.get(names[2]).map_or(Ok(vec![Zone::Battlefield]), zones)?;
