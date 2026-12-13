@@ -388,6 +388,43 @@ fn life_totals_can_be_set_at_once() {
     assert_eq!((p.life(ME), p.life(YOU)), (4, 4), "{}", p.log());
 }
 
+#[test]
+fn goaded_creatures_attack() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Disrupt Decorum"]);
+    p.moves(ME, &["cast Disrupt Decorum"]);
+    p.run(2);
+    // it did not choose to, and the next turn it does not have to
+    assert_eq!((p.game.card(bear).tapped, p.life(ME)), (true, 18), "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+}
+
+#[test]
+fn a_detained_creature_does_nothing() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    p.hand(ME, &["Inaction Injunction"]);
+    p.moves(ME, &["cast Inaction Injunction", "Grizzly Bears"]);
+    p.run(1);
+    assert!(!p.game.can_block(bear, goblin), "{}", p.log());
+    // until my next turn
+    p.run(2);
+    assert!(p.game.can_block(bear, goblin), "{}", p.log());
+}
+
+#[test]
+fn life_totals_change_places_only_in_the_upkeep() {
+    let mut p = with_lands();
+    p.field(ME, &["Mirror Universe"]);
+    p.game.player_mut(ME).life = 3;
+    p.moves(ME, &["upkeep", "use Mirror Universe"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 3), "{}", p.log());
+}
+
 // --- triggers ---
 
 #[test]

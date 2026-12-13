@@ -366,3 +366,19 @@ Colors:white
 Types:Creature Knight
 PT:2/2
 K:Vigilance
+
+Name:Disrupt Decorum
+ManaCost:2 R R
+Types:Sorcery
+A:SP$ Goad | Defined$ Valid Creature.YouDontCtrl | SpellDescription$ Goad all creatures you don't control. (Until your next turn, those creatures attack each combat if able and attack a player other than you if able.)
+
+Name:Inaction Injunction
+ManaCost:1 U
+Types:Sorcery
+A:SP$ Detain | ValidTgts$ Creature.OppCtrl | ValidTgtsDesc$ creature an opponent controls | SubAbility$ DBDraw | SpellDescription$ Detain target creature an opponent controls. (Until your next turn, that creature can't attack or block and its activated abilities can't be activated.)
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+
+Name:Mirror Universe
+ManaCost:6
+Types:Artifact
+A:AB$ ExchangeLife | Cost$ T Sac<1/CARDNAME> | ValidTgts$ Opponent | ActivationPhases$ Upkeep | PlayerTurn$ True | SpellDescription$ Exchange life totals with target opponent. Activate only during your upkeep.
