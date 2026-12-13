@@ -85,6 +85,8 @@ impl Game {
 
     pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
+        // a copy of a spell was not cast
+        let cast = || card.cast.filter(|c| !c.copied);
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
             // Java: `CardStateProperty`, where "Nonland" can be chosen too
@@ -208,16 +210,16 @@ impl Game {
             }
             Prop::AdventureCard => card.rules.layout == Layout::Adventure,
             Prop::Prepared => card.prepared,
-            Prop::WasCast => card.cast.is_some(),
-            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+            Prop::WasCast => cast().is_some(),
+            Prop::CastFrom { zone, yours, by_you } => cast().is_some_and(|c| {
                 let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
                 c.from == *zone && whose && (!by_you || c.by == ctx.you)
             }),
             Prop::Foretold => card.foretold,
-            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::CastByYou => cast().is_some_and(|c| c.by == ctx.you),
             Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
             Prop::FaceDown => card.rules.face.is_down(),
-            Prop::CastThanksToSource => card.cast.is_some_and(|c| match c.way.permit {
+            Prop::CastThanksToSource => cast().is_some_and(|c| match c.way.permit {
                 Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
                 _ => false,
             }),

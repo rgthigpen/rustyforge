@@ -855,12 +855,14 @@ impl Follower {
             Question::PlayAs => {
                 // `PlayEffect` first asks which card to play. If there is only one it says that this is not
                 // optional, but takes no for an answer, and that is not a question of its own here.
-                self.next("picks", |r| {
+                let picks = self.next("picks", |r| {
                     let about_it = r.get(3) == "refused" || list(r.get(4)).any(|c| Some(c) == source);
                     about_it && player(r.get(1)) == Some(d.player)
                 });
                 // it is asked whether to play the card first, and can still fail to do it after that
-                self.next("confirm", |r| r.get(2).starts_with("action"));
+                if picks.is_none_or(|r| r.get(3) != "refused") {
+                    self.next("confirm", |r| r.get(2).starts_with("action"));
+                }
                 let mut source = source;
                 if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
                     // the copy of a card, which Java numbers when it is cast

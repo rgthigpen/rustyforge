@@ -63,6 +63,8 @@ pub struct Cast {
     pub alt: Option<Alt>,
     pub from: Zone,
     pub by: PlayerId,
+    /// It is a copy of the spell that was cast like this.
+    pub copied: bool,
 }
 
 #[derive(Clone, Debug)]

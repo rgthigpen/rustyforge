@@ -219,7 +219,7 @@ impl Game {
     fn more_ways(&self, card: &Snap) -> Casting {
         let mut out = Casting::default();
         // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
-        let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner };
+        let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner, copied: false };
         let mut spell = None;
         for source in self.battlefield.iter().copied().chain(self.cards_in(Zone::Command)) {
             for s in &self.card(source).rules.statics {
@@ -312,7 +312,7 @@ impl Game {
         let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(source) };
         // what changes costs can ask how it is cast
         let alt = terms.as_ref().and_then(|t| t.alt).or(way.alt.map(|i| listed.rules.ways[i].alt));
-        Arc::make_mut(&mut ctx.source).cast = Some(Cast { way, alt, from: self.card(id).zone, by: p });
+        Arc::make_mut(&mut ctx.source).cast = Some(Cast { way, alt, from: self.card(id).zone, by: p, copied: false });
         if let Some(i) = way.alt {
             let alt = &listed.rules.ways[i];
             if alt.alt == Alt::Plotted && !self.sorcery_time(p) || !self.all_hold(&alt.conditions, &ctx) {
@@ -550,7 +550,7 @@ impl Game {
         let rules = Arc::clone(&source.rules);
         let from = self.card(id).zone;
         let alt = terms.and_then(|t| t.alt).or(way.alt.map(|i| listed.ways[i].alt));
-        let cast = Cast { way, alt, from, by: p };
+        let cast = Cast { way, alt, from, by: p, copied: false };
         let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(Arc::clone(&source)) };
         Arc::make_mut(&mut ctx.source).cast = Some(cast);
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {

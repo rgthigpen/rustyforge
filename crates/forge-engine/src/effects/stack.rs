@@ -11,7 +11,7 @@ use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, CardRules, Defined, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{CardId, Cast, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Thing;
 
@@ -167,6 +167,8 @@ impl Game {
         let time = self.tick();
         let card = self.card_mut(copy);
         (card.x_paid, card.extras, card.timestamp) = (item.ctx.x, extras, time);
+        // it is not cast, but still knows for which cost the original was
+        card.cast = item.ctx.source.cast.map(|c| Cast { copied: true, ..c });
         let ctx = Ctx { source: self.snap(copy), you, ..item.ctx.clone() };
         io[usize::from(you.0)].copied(self, copy);
         self.stack_copy(io, item, Some(copy), ctx, new_targets)?;

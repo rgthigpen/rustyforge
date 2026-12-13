@@ -758,7 +758,7 @@ impl Game {
             return false;
         }
         // Java has already put it on the stack when it asks
-        let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p };
+        let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p, copied: false };
         let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
         self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {

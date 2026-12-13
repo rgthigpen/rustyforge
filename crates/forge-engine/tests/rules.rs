@@ -2333,3 +2333,16 @@ fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
     p.run(1);
     assert_eq!(p.life(YOU), 17, "{}", p.log());
 }
+
+#[test]
+fn a_copy_of_a_spell_knows_for_which_cost_the_original_was_cast() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Forest", "Island"]);
+    let overlord = p.hand(ME, &["Overlord of the Balemurk", "Double Major"])[0];
+    let name = "Overlord of the Balemurk";
+    p.moves(ME, &["cast Overlord of the Balemurk with Impending", "cast Double Major", name]);
+    p.run(1);
+    let both: Vec<_> = p.game.battlefield.iter().copied().filter(|id| p.game.name(*id) == name).collect();
+    assert!(both.len() == 2 && both.contains(&overlord), "{}", p.log());
+    assert!(both.iter().all(|id| !p.game.card(*id).rules.is(CoreType::Creature)), "{}", p.log());
+}
