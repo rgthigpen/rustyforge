@@ -930,6 +930,408 @@ PT:3/1
 K:Flying
 K:Ward:2
 
+Name:Rush of Ice
+ManaCost:U
+Types:Sorcery
+A:SP$ Tap | ValidTgts$ Creature | SubAbility$ DBPump | SpellDescription$ Tap target creature. It doesn't untap during its controller's next untap step.
+SVar:DBPump:DB$ Pump | Defined$ ParentTarget | KW$ HIDDEN This card doesn't untap during your next untap step. | Duration$ Permanent
+K:Awaken:3:4 U
+
+Name:Latchkey Faerie
+ManaCost:3 U
+Types:Creature Faerie Rogue
+PT:3/1
+K:Flying
+K:Prowl:2 U
+T:Mode$ ChangesZone | Origin$ Stack | Destination$ Battlefield | ValidCard$ Card.Self+prowled | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, if its prowl cost was paid, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Shady Informant
+ManaCost:3 B R
+Types:Creature Ogre Rogue
+PT:4/2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigDamage | TriggerDescription$ When CARDNAME dies, it deals 2 damage to any target.
+SVar:TrigDamage:DB$ DealDamage | ValidTgts$ Any | NumDmg$ 2
+K:Disguise:2 BR BR
+
+Name:Armor of Thorns
+ManaCost:1 G
+Types:Enchantment Aura
+K:MayFlashSac
+K:Enchant:Creature.nonBlack:nonblack creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | Description$ Enchanted creature gets +2/+2.
+
+Name:Keldon Halberdier
+ManaCost:4 R
+Types:Creature Human Warrior
+PT:4/1
+K:First Strike
+K:Suspend:4:R
+
+Name:Midnight Scavengers
+ManaCost:4 B
+Types:Creature Human Rogue
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChangeZone | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may return target creature card with mana value 3 or less from your graveyard to your hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Creature.YouCtrl+cmcLE3 | TgtPrompt$ Select target creature card with mana value 3 or less
+MeldPair:Graf Rats
+AlternateMode:Meld
+
+Name:Dreamtail Heron
+ManaCost:4 U
+Types:Creature Elemental Bird
+PT:3/4
+K:Mutate:3 U
+K:Flying
+T:Mode$ Mutates | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ Whenever this creature mutates, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Glowering Rogon
+ManaCost:5 G
+Types:Creature Beast
+PT:4/4
+K:Amplify:1
+
+Name:Surging Dementia
+ManaCost:1 B
+Types:Sorcery
+A:SP$ Discard | ValidTgts$ Player | NumCards$ 1 | Mode$ TgtChoose | SpellDescription$ Target player discards a card.
+K:Ripple:4
+
+Name:Surging Flame
+ManaCost:1 R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+K:Ripple:4
+
+Name:Bane of the Living
+ManaCost:2 B B
+Types:Creature Insect
+PT:4/3
+K:Morph:X B B
+T:Mode$ TurnFaceUp | ValidCard$ Card.Self | Execute$ TrigPumpAll | TriggerZones$ Battlefield | TriggerDescription$ When CARDNAME is turned face up, all creatures get -X/-X until end of turn.
+SVar:TrigPumpAll:DB$ PumpAll | ValidCards$ Creature | NumAtt$ -X | NumDef$ -X
+SVar:X:Count$xPaid
+
+Name:Graf Rats
+ManaCost:1 B
+Types:Creature Rat
+PT:2/1
+A:AB$ Meld | Cost$ 1 | Name$ Chittering Host | Primary$ Graf Rats | Secondary$ Midnight Scavengers | SpellDescription$ Exile them, then meld them into Chittering Host.
+MeldPair:Midnight Scavengers
+AlternateMode:Meld
+ALTERNATE
+Name:Chittering Host
+ManaCost:no cost
+Types:Creature Eldrazi Horror
+PT:5/6
+K:Haste
+K:Menace
+
+Name:Aluren
+ManaCost:2 G G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.nonLand+cmcLE3 | MayPlay$ True | MayPlayPlayer$ Player | MayPlayWithoutManaCost$ True | MayPlayWithFlash$ True | MayPlayDontGrantZonePermissions$ True | AffectedZone$ Hand,Graveyard,Library,Exile,Command | Description$ Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash.
+
+Name:Make Your Own Luck
+ManaCost:3 G U
+Types:Sorcery
+A:SP$ Dig | DigNum$ 3 | ChangeNum$ 1 | Optional$ True | ChangeValid$ Card.nonLand | ChangeValidDesc$ nonland | DestinationZone$ Exile | DestinationZone2$ Hand | RememberChanged$ True | SubAbility$ DBPlot | StackDescription$ SpellDescription | SpellDescription$ Look at the top three cards of your library. You may exile a nonland card from among them.
+SVar:DBPlot:DB$ AlterAttribute | Defined$ Remembered | Attributes$ Plotted | SubAbility$ DBCleanup | StackDescription$ SpellDescription | SpellDescription$ If you do, it becomes plotted. Put the rest into your hand. (You may cast it as a sorcery on a later turn without paying its mana cost.)
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Transporter Malfunction
+ManaCost:1 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to any target.
+K:Beam me up:3 R R R
+
+Name:Kheru Mind-Eater
+ManaCost:2 B
+Types:Creature Vampire
+PT:1/3
+K:Menace
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigExile | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, that player exiles a card from their hand face down.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Hand | Destination$ Exile | ChangeType$ Card | DefinedPlayer$ TriggeredTarget | Chooser$ TriggeredTarget | ExileFaceDown$ True | Mandatory$ True | ChangeNum$ 1
+S:Mode$ Continuous | MayPlay$ True | MayLookAt$ You | Affected$ Card.ExiledWithSource | AffectedZone$ Exile | Description$ You may look at cards exiled with CARDNAME, and you may play lands and cast spells from among those cards.
+
+Name:Cursecloth Wrappings
+ManaCost:2 B B
+Types:Artifact
+S:Mode$ Continuous | Affected$ Zombie.YouCtrl | AddPower$ 1 | AddToughness$ 1 | Description$ Zombies you control get +1/+1.
+A:AB$ Pump | Cost$ T | TgtZone$ Graveyard | ValidTgts$ Creature.YouOwn | TgtPrompt$ Select target creature card in your graveyard | PumpZone$ Graveyard | KW$ Embalm:CardManaCost | SpellDescription$ Target creature card in your graveyard gains embalm until end of turn. The embalm cost is equal to its mana cost. (Exile that card and pay its embalm cost: Create a token that's a copy of it, except it's a white Zombie in addition to its other types and has no mana cost. Embalm only as a sorcery.)
+
+Name:Thrumming Stone
+ManaCost:5
+Types:Legendary Artifact
+S:Mode$ Continuous | Affected$ Card.YouCtrl+wasCast | AffectedZone$ Stack | AddKeyword$ Ripple:4 | Description$ Spells you cast have ripple 4. (Whenever you cast a spell, you may reveal the top four cards of your library. You may cast spells with the same name as that spell from among the revealed cards without paying their mana costs. Put the rest on the bottom of your library.)
+
+Name:Pyxis of Pandemonium
+ManaCost:1
+Types:Artifact
+A:AB$ SetState | Cost$ 7 T Sac<1/CARDNAME> | Defined$ ValidExile Card.ExiledWithSource | Mode$ TurnFaceUp | SubAbility$ DBChangeZone | SpellDescription$ Each player turns face up all cards they own exiled with CARDNAME, then puts all permanent cards among them onto the battlefield.
+A:AB$ Dig | Cost$ T | Defined$ Player | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | ExileFaceDown$ True | SpellDescription$ Each player exiles the top card of their library face down.
+SVar:DBChangeZone:DB$ ChangeZoneAll | ChangeType$ Permanent.ExiledWithSource | Origin$ Exile | Destination$ Battlefield
+
+Name:Epochrasite
+ManaCost:2
+Types:Artifact Creature Construct
+PT:1/1
+K:etbCounter:P1P1:3:ValidCard$ Card.Self+!wasCastFromYourHandByYou:CARDNAME enters with three +1/+1 counters on it if you didn't cast it from your hand.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigExile | TriggerDescription$ When CARDNAME dies, exile it with three time counters on it and it gains suspend.
+SVar:TrigExile:DB$ ChangeZone | Defined$ TriggeredNewCardLKICopy | Origin$ Graveyard | Destination$ Exile | SubAbility$ DBPutCounter | RememberChanged$ True
+SVar:DBPutCounter:DB$ PutCounter | Defined$ Remembered | CounterType$ TIME | CounterNum$ 3 | SubAbility$ GiveSuspend
+SVar:GiveSuspend:DB$ Pump | Defined$ Remembered | KW$ Suspend | PumpZone$ Exile | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Six
+ManaCost:2 G
+Types:Legendary Creature Treefolk
+PT:2/4
+K:Reach
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigMill | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, mill three cards. You may put a land card from among them into your hand.
+SVar:TrigMill:DB$ Mill | NumCards$ 3 | Defined$ You | RememberMilled$ True | SubAbility$ DBChangeZone
+SVar:DBChangeZone:DB$ ChangeZone | Hidden$ True | Origin$ Graveyard,Exile | Destination$ Hand | ChangeType$ Land.IsRemembered | Optional$ True | SelectPrompt$ You may select a land card milled this way | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+S:Mode$ Continuous | AffectedZone$ Graveyard | Affected$ Card.nonLand+Permanent+YouOwn | Condition$ PlayerTurn | AddKeyword$ Retrace | Description$ During your turn, nonland permanent cards in your graveyard have retrace.
+SVar:HasAttackEffect:TRUE
+
+Name:Hunting Velociraptor
+ManaCost:2 R
+Types:Creature Dinosaur
+PT:3/2
+K:First Strike
+S:Mode$ Continuous | Affected$ Dinosaur.YouCtrl+wasCast | AddKeyword$ Prowl:2 R | AffectedZone$ Stack | Description$ Dinosaur spells you cast have prowl {2}{R}. (You may cast a spell for its prowl cost if you dealt combat damage to a player this turn with a creature with any of its creature types.)
+
+Name:Thrash of Raptors
+ManaCost:3 R
+Types:Creature Dinosaur
+PT:3/3
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 2 | AddKeyword$ Trample | IsPresent$ Dinosaur.Other+YouCtrl | Description$ As long as you control another Dinosaur, CARDNAME gets +2/+0 and has trample.
+
+Name:Roil Spout
+ManaCost:1 W U
+Types:Sorcery
+A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Library | LibraryPosition$ 0 | SpellDescription$ Put target creature on top of its owner's library.
+K:Awaken:4:4 W U
+
+Name:Museum Nightwatch
+ManaCost:3 W
+Types:Creature Centaur Soldier
+PT:3/2
+K:Disguise:1 W
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When CARDNAME dies, create a 2/2 white and blue Detective creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ wu_2_2_detective
+
+Name:Cubwarden
+ManaCost:3 W
+Types:Creature Cat
+PT:3/5
+K:Mutate:2 W W
+K:Lifelink
+T:Mode$ Mutates | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Whenever this creature mutates, create two 1/1 white Cat creature tokens with lifelink.
+SVar:TrigToken:DB$ Token | TokenAmount$ 2 | TokenScript$ w_1_1_cat_lifelink | TokenOwner$ You
+
+Name:Cat Token
+ManaCost:no cost
+Types:Creature Cat
+Colors:white
+PT:1/1
+K:Lifelink
+
+Name:Detective Token
+ManaCost:no cost
+Types:Creature Human
+Colors:white,blue
+PT:2/2
+
+Name:Wretched Gryff
+ManaCost:7
+Types:Creature Eldrazi Hippogriff
+PT:3/4
+K:Flying
+K:Emerge:5 U
+T:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When you cast this spell, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Unending Whisper
+ManaCost:U
+Types:Sorcery
+A:SP$ Draw | SpellDescription$ Draw a card.
+K:Harmonize:5 U
+
+Name:Belfry Spirit
+ManaCost:3 W W
+Types:Creature Spirit
+PT:1/1
+K:Flying
+K:Haunt:TrigToken
+SVar:TrigToken:DB$ Token | TokenScript$ b_1_1_bat_flying | TokenOwner$ You | TokenAmount$ 2 | SpellDescription$ Create two 1/1 black Bat creature tokens with flying.
+
+Name:Resize
+ManaCost:1 G
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +3 | NumDef$ +3 | SpellDescription$ Target creature gets +3/+3 until end of turn.
+K:Recover:1 G
+
+Name:Chromatic Orrery
+ManaCost:7
+Types:Legendary Artifact
+S:Mode$ ManaConvert | ValidPlayer$ You | ManaConversion$ AnyType->AnyColor | Description$ You may spend mana as though it were mana of any color.
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ 5 | SpellDescription$ Add {C}{C}{C}{C}{C}.
+A:AB$ Draw | Cost$ 5 T | NumCards$ X | SpellDescription$ Draw a card for each color among permanents you control.
+SVar:X:Count$Valid Permanent.YouCtrl$Colors
+
+Name:Bat Token
+ManaCost:no cost
+Types:Creature Beast
+Colors:black
+PT:1/1
+K:Flying
+
+Name:Chief Engineer
+ManaCost:1 U
+Types:Creature Vedalken Artificer
+PT:1/3
+S:Mode$ Continuous | Affected$ Card.Artifact+YouCtrl+wasCast | AffectedZone$ Stack | AddKeyword$ Convoke | Description$ Artifact spells you cast have convoke. (Your creatures can help cast those spells. Each creature you tap while casting an artifact spell pays for {1} or one mana of that creature's color.)
+
+Name:Mosswort Bridge
+ManaCost:no cost
+Types:Land
+K:Hideaway:4
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ G | SpellDescription$ Add {G}.
+A:AB$ Play | Cost$ G T | Defined$ ExiledWith | Amount$ All | Controller$ You | WithoutManaCost$ True | Optional$ True | ConditionCheckSVar$ X | ConditionSVarCompare$ GE10 | SpellDescription$ You may play the exiled card without paying its mana cost if creatures you control have total power 10 or greater.
+SVar:X:Count$Valid Creature.YouCtrl$CardPower
+
+Name:Decorum Dissertation
+ManaCost:3 B B
+Types:Sorcery Lesson
+A:SP$ Draw | NumCards$ 2 | ValidTgts$ Player | SubAbility$ DBLoseLife | SpellDescription$ Target player draws two cards and loses 2 life.
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 2 | Defined$ Targeted
+K:Paradigm
+
+Name:Aloe Alchemist
+ManaCost:1 G
+Types:Creature Plant Warlock
+PT:3/2
+K:Trample
+T:Mode$ BecomesPlotted | ValidCard$ Card.Self | TriggerZones$ Exile | Execute$ TrigPump | TriggerDescription$ When CARDNAME becomes plotted, target creature gets +3/+2 and gains trample until end of turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature | NumAtt$ +3 | NumDef$ +2 | KW$ Trample
+K:Plot:1 G
+
+Name:Dream Chisel
+ManaCost:2
+Types:Artifact
+S:Mode$ ReduceCost | ValidCard$ Creature | ValidSpell$ Spell.isCastFaceDown | Activator$ You | Amount$ 1 | Description$ Face-down creature spells you cast cost {1} less to cast.
+
+Name:Fierce Retribution
+ManaCost:1 W
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature.attacking | TgtPrompt$ Select target attacking creature | SpellDescription$ Destroy target [attacking] creature.
+A:SP$ Destroy | Cost$ 5 W | ValidTgts$ Creature | PrecostDesc$ Cleave | CostDesc$ {5}{W} | NonBasicSpell$ True | SpellDescription$ (You may cast this spell for its cleave cost. If you do, remove the words in square brackets.)
+
+Name:Bolas's Citadel
+ManaCost:3 B B B
+Types:Legendary Artifact
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayLookAt$ You | Description$ You may look at the top card of your library any time.
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True | MayPlayAltManaCost$ PayLife<ConvertedManaCost> | Description$ You may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.
+A:AB$ LoseLife | Cost$ T Sac<10/Permanent.nonLand/nonland permanent> | Defined$ Player.Opponent | LifeAmount$ 10 | SpellDescription$ Each opponent loses 10 life.
+
+Name:Nourishing Shoal
+ManaCost:X G G
+Types:Instant Arcane
+S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromHand<1/Card.Green+Other+cmcEQX/green card> | Announce$ X | Description$ You may exile a green card with mana value X from your hand rather than pay this spell's mana cost.
+A:SP$ GainLife | LifeAmount$ X | SpellDescription$ You gain X life.
+SVar:X:Count$xPaid
+
+Name:Kentaro, the Smiling Cat
+ManaCost:1 W
+Types:Legendary Creature Human Samurai
+PT:2/1
+K:Bushido:1
+S:Mode$ AlternativeCost | ValidSA$ Spell.Samurai | ValidPlayer$ You | Cost$ X | XAlternative$ Count$CardManaCost | Description$ You may pay {X} rather than pay the mana cost for Samurai spells you cast, where X is that spell's mana value.
+
+Name:Devoted Retainer
+ManaCost:W
+Types:Creature Human Samurai
+PT:1/1
+K:Bushido:1
+
+Name:Defiler of Vigor
+ManaCost:3 G G
+Types:Creature Phyrexian Wurm
+PT:6/6
+K:Trample
+S:Mode$ OptionalCost | ValidCard$ Permanent.Green | ValidSA$ Spell | Activator$ You | Cost$ PayLife<2> | ReduceColor$ G | Description$ As an additional cost to cast green permanent spells, you may pay 2 life. Those spells cost {G} less to cast if you paid life this way. This effect reduces only the amount of green mana you pay.
+T:Mode$ SpellCast | ValidCard$ Permanent.Green | ValidActivatingPlayer$ You | Execute$ TrigCounters | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a green permanent spell, put a +1/+1 counter on each creature you control.
+SVar:TrigCounters:DB$ PutCounterAll | ValidCards$ Creature.YouCtrl | CounterType$ P1P1
+SVar:BuffedBy:Permanent.Green
+
+Name:Torrent of Stone
+ManaCost:3 R
+Types:Instant Arcane
+K:Splice:Arcane:Sac<2/Mountain>
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to target creature.
+
+Name:Glacial Ray
+ManaCost:1 R
+Types:Instant Arcane
+K:Splice:Arcane:1 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Steeling Stance
+ManaCost:1 W W
+Types:Instant
+A:SP$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +1 | NumDef$ +1 | SpellDescription$ Creatures you control get +1/+1 until end of turn.
+A:AB$ Pump | Cost$ W Reveal<1/CARDNAME> | ValidTgts$ Creature | NumAtt$ +1 | NumDef$ +1 | Forecast$ True | SpellDescription$ Target creature gets +1/+1 until end of turn. (Activate only during your upkeep and only once each turn.)
+
+Name:Leonin Shikari
+ManaCost:1 W
+Types:Creature Cat Soldier
+PT:2/2
+S:Mode$ CastWithFlash | ValidSA$ Activated.Equip | Caster$ You | Description$ You may activate equip abilities any time you could cast an instant.
+
+Name:Melek, Reforged Researcher
+ManaCost:3 U R
+Types:Legendary Creature Weird Detective
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to twice the number of instant and sorcery cards in your graveyard.
+S:Mode$ ReduceCost | OnlyFirstSpell$ True | Type$ Spell | ValidSpell$ Spell.Instant,Spell.Sorcery | Activator$ You | Amount$ 3 | Description$ The first instant or sorcery spell you cast each turn costs {3} less to cast.
+SVar:X:Count$ValidGraveyard Instant.YouOwn,Sorcery.YouOwn/Times.2
+
+Name:Might of Old Krosa
+ManaCost:G
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +X | NumDef$ +X | AILogic$ Main1IfAble | SpellDescription$ Target creature gets +2/+2 until end of turn. If you cast this spell during your main phase, that creature gets +4/+4 until end of turn instead.
+SVar:X:Count$IfCastInOwnMainPhase.4.2
+
+Name:Patron of the Akki
+ManaCost:4 R R
+Types:Legendary Creature Spirit
+PT:5/5
+K:Offering:Goblin
+T:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Whenever CARDNAME attacks, creatures you control get +2/+0 until end of turn.
+SVar:TrigPump:DB$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +2
+
+Name:Imperiosaur
+ManaCost:2 G G
+Types:Creature Dinosaur
+PT:5/5
+S:Mode$ ManaRestriction | ValidSource$ Land.Basic+inZoneBattlefield | EffectZone$ All | Description$ Spend only mana produced by basic lands to cast this spell.
+
+Name:Hogaak, Arisen Necropolis
+ManaCost:5 BG BG
+Types:Legendary Creature Avatar
+PT:8/8
+K:Convoke
+K:Delve
+K:Trample
+S:Mode$ ManaRestriction | ValidSource$ Card,Emblem | InvertValidSource$ True | EffectZone$ All | Description$ You can't spend mana to cast this spell.
+S:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard | Description$ You may cast CARDNAME from your graveyard.
+
 Name:Private Research
 ManaCost:U
 Types:Enchantment Aura

@@ -85,6 +85,7 @@ and worth keeping.
 | Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
 | Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
+| Casts a spell for free that has no legal target. The spell goes back to where it was cast from, but counts as played, so what was meant for a card that was not cast does not happen: with Chaos Wand it stays in exile instead of going to the bottom of the library | `ComputerUtil.playStack` returns true whatever `MagicStack.add` did; `abortIllegalAddition` takes the spell back | Read in Java |
 | Targets a land with "target creature you control explores", if that land is the only permanent it has: Enter the Unknown on turn 1. The spell is cancelled, and the card is lost | `ExploreAi.canPlay` gives all its permanents to `ComputerUtilCard.getBestCreatureAI`, which returns the only card of a list without looking whether it is a creature, and targets it without asking `canTarget` | Read in Java |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
@@ -114,8 +115,7 @@ bad choice has to be made.
 | What happens | Java | Status |
 |---|---|---|
 | Never chooses new targets, so cards that change targets do nothing for it | `PlayerControllerAi.chooseNewTargetsFor` always returns `null` | Read in Java |
-| Casts a spell for free that has no target. The spell is cancelled, but counts as played, and the card is lost: Chaos Wand | `ComputerUtil.playStack` returns true whatever `MagicStack.add` did | Read in Java |
-| When two replacement effects could apply, mostly takes the first. An Adventure or Omen that another effect let it cast is therefore exiled for good | `AiController.chooseSingleReplacementEffect` | Traced |
+| When two replacement effects could apply, mostly takes the first. An Adventure that another effect let it cast is therefore exiled without a way to cast the creature, and an Omen is exiled instead of shuffled into the library | `AiController.chooseSingleReplacementEffect` has no case for cards that change zones | Read in Java |
 | Leaves most of the 2,423 cards whose scripts say `AI:RemoveDeck:All` out of the decks it builds, because it cannot play them well | `CardAiHints` | Counted |
 
 ## 8. Not explained yet

@@ -207,16 +207,7 @@ impl Follower {
             java.sort_unstable();
             here.sort_unstable();
             if java != here {
-                let mut only_java = java.clone();
-                let mut only_here = here.clone();
-                only_here.retain(|e| {
-                    let at = only_java.iter().position(|j| j == e);
-                    at.map(|i| only_java.remove(i)).is_none()
-                });
-                only_java.retain(|e| !has_no_effect_here(g, e));
-                if !only_java.is_empty() || !only_here.is_empty() {
-                    differences.push(format!("effects: Java {java:?}, here {here:?}"));
-                }
+                differences.push(format!("effects: Java {java:?}, here {here:?}"));
             }
         }
         self.compare_stack(g, start, end, &mut differences);
@@ -357,8 +348,9 @@ impl Follower {
             }
             Zone::Battlefield if card.unearthed => Some(format!("Unearth Effect of p{}", card.owner.0)),
             Zone::Battlefield => {
-                let by = g.card(card.prepared?).owner;
-                Some(format!("{}'s Prepared Spell of p{}", called(g.name(id)), by.0))
+                // called what the permanent was at that time, even if it has mutated since
+                let copy = g.card(card.prepared?);
+                Some(format!("{}'s Prepared Spell of p{}", called(&copy.whole.name), copy.owner.0))
             }
             _ => None,
         }
@@ -1036,6 +1028,26 @@ impl Follower {
         }
     }
 
+    /// Which of several ways to cast a card that only differ in what they cost was used, such as warp twice.
+    /// The line does not say, but the mana follows.
+    fn by_mana_paid(&self, g: &Game, d: &Decision, act: usize, extra: Option<&str>, card: CardId) -> Option<usize> {
+        let r = &self.records[act];
+        let fits = d.choices.iter().enumerate().filter_map(|(i, c)| match c {
+            Choice::CastAs(id, way) if *id == card && r.get(2) == "cast" => {
+                let alt = way.alt.filter(|_| way_fits(g, r, &self.ids, extra, card, *way))?;
+                Some((i, g.as_face(card, way.face).rules.ways[alt].cost.mana.mana_value()))
+            }
+            _ => None,
+        });
+        let fits: Vec<_> = fits.collect();
+        if fits.len() < 2 {
+            return None;
+        }
+        let after = self.records[act + 1..self.until].iter().take_while(|r| r.kind() != "stack");
+        let paid = i32::try_from(after.filter(|r| r.kind() == "mana").count()).ok()?;
+        fits.into_iter().min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
+    }
+
     fn chose(&self, r: &Record, wanted: Wanted, d: &Decision) -> bool {
         let kind = match wanted {
             Wanted::Objects => "entity",
@@ -1126,21 +1138,31 @@ impl Follower {
             let mut options = self.records[i].get(3).split(',');
             options.find(|o| matches!(*o, "Buyback" | "Entwine")).map(str::to_owned)
         });
-        let picked = d.choices.iter().position(|c| match (r.get(2), c) {
-            ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
-                *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, Way::default())
-            }
-            ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
-                *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, *way)
-            }
-            ("special", Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
-            ("use", Choice::Activate(id, n) | Choice::MakeMana(id, n))
-                if *id == card && (r.get(5) == "mana") == matches!(c, Choice::MakeMana(..)) =>
-            {
-                let a = &g.card(card).rules.activated[*n];
-                same_text(g, card, &a.text, r.get(4)) && (a.cost_text.is_empty() || a.cost_text == r.get(6))
-            }
-            _ => false,
+        let by_cost = || self.by_mana_paid(g, d, i, extra.as_deref(), card);
+        let picked = by_cost().or_else(|| {
+            d.choices.iter().position(|c| match (r.get(2), c) {
+                ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
+                    *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, Way::default())
+                }
+                ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
+                    *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, *way)
+                }
+                ("special", Choice::Special(id, kind)) => {
+                    // older recordings call it the same when something cloaked is turned up for its mana cost
+                    let named = match r.get(8) {
+                        "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                        named => named,
+                    };
+                    *id == card && named == format!("{kind:?}")
+                }
+                ("use", Choice::Activate(id, n) | Choice::MakeMana(id, n))
+                    if *id == card && (r.get(5) == "mana") == matches!(c, Choice::MakeMana(..)) =>
+                {
+                    let a = &g.card(card).rules.activated[*n];
+                    same_text(g, card, &a.text, r.get(4)) && (a.cost_text.is_empty() || a.cost_text == r.get(6))
+                }
+                _ => false,
+            })
         });
         let any = || {
             d.choices.iter().position(|c| match c {
@@ -1981,17 +2003,6 @@ fn effect_name(name: &str) -> String {
     out
 }
 
-/// Whether this is an effect that Forge makes and the engine does not: for what happens to a spell that a
-/// card lets be cast and then exiles (`PlayEffect.addReplaceGraveyardEffect`), or for whom the creatures
-/// made by encore attack. Both only last for the turn, and show in what then happens.
-fn has_no_effect_here(g: &Game, effect: &str) -> bool {
-    let Some((name, _)) = effect.rsplit_once("'s Effect of p") else { return false };
-    g.cards.iter().filter(|c| c.whole.name == name || c.whole.faces.iter().any(|f| f.name == name)).any(|c| {
-        let rules = format!("{:?}", c.whole);
-        rules.contains("exile: true") || rules.contains("Encore(")
-    })
-}
-
 fn is_choice(c: &Choice, t: Target) -> bool {
     match (c, t) {
         (Choice::Card(id), Target::Card(o)) => *id == o.id,
@@ -2082,7 +2093,11 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
 
 /// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
-    if matches!(face, Face::Bestowed | Face::Prototype) { Face::Original } else { face }
+    match face {
+        Face::Bestowed | Face::Prototype => Face::Original,
+        Face::Cloaked => Face::FaceDown,
+        face => face,
+    }
 }
 
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
@@ -2091,6 +2106,11 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     if r.fields.len() <= 7 {
         let alt = g.way_alt(card, way).map(|a| format!("{a:?}"));
         return Way { alt: None, ..way } == Way::default() && alt.as_deref() == extra;
+    }
+    // with a permission, only the text says that it is the second spell of the card
+    let cleaves = g.way_alt(card, way) == Some(Alt::Cleave);
+    if r.get(2) == "cast" && cleaves != r.get(4).starts_with("(You may cast this spell for its cleave cost") {
+        return false;
     }
     // with several permissions, Java says which card gives it
     let permitted = match (way.permit, r.get(9).parse::<JavaId>()) {
@@ -2109,11 +2129,13 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     let alt = match g.way_alt(card, way) {
         // Java knows this from the face alone
         None | Some(Alt::Fuse) => "-".to_owned(),
+        // only a spell that is not the usual one
+        Some(Alt::Cleave) => if way.permit.is_none() { "OtherCost" } else { "-" }.to_owned(),
         Some(alt) => format!("{alt:?}"),
     };
     let face = match g.face_cast(card, way) {
         // Java names the face that has the ability
-        Face::FaceDown => Face::Original,
+        face if face.is_down() => Face::Original,
         face => java_face(face),
     };
     // a spell that always costs one of several things in addition is not a basic one in Java
