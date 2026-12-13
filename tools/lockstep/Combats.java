@@ -180,7 +180,7 @@ public final class Combats {
         game.getAction().checkStaticAbilities();
         for (Card c : cards) {
             Card on = c.getAttachedTo();
-            out.println(String.join("\t", "card", "" + c.getId(), c.getName(), who(c.getController()), c.isTapped() ? "tapped" : "untapped",
+            out.println(String.join("\t", "card", "" + c.getId(), c.getName(), who(c.getOwner()), c.isTapped() ? "tapped" : "untapped",
                     c.isSick() ? "sick" : "ready", on == null ? "-" : "" + on.getId(),
                     c.isCreature() ? c.getNetPower() + "/" + c.getNetToughness() : "-"));
         }
@@ -263,7 +263,10 @@ public final class Combats {
             Card blocker = any(own);
             Card attacker = any(new ArrayList<>(combat.getAttackers()));
             blocker.addMustBlockCard(game.getNextTimestamp(), attacker);
-            out.println("must\t" + blocker.getId() + "\t" + attacker.getId());
+        }
+        // in the order in which Forge goes through them: that of a HashMap with timestamps, which means nothing
+        for (Card blocker : own) {
+            blocker.getMustBlockCards().forEach(attacker -> out.println("must\t" + blocker.getId() + "\t" + attacker.getId()));
         }
         List<Card[]> open = new ArrayList<>();
         for (Card b : own) {

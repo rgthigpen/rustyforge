@@ -1163,9 +1163,6 @@ impl Follower {
                     blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
                 let blocks: Vec<_> = blocks.collect();
-                if blocks.is_empty() {
-                    self.check_lost_block(g, d);
-                }
                 // who blocks one of a band blocks all of it, even those that it could not block alone
                 let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
                 let mut bands: BTreeMap<_, Option<usize>> = BTreeMap::new();
@@ -2503,11 +2500,14 @@ impl Follower {
     /// `AiBlockController.makeRequiredBlocks` puts a creature that has to block in front of the first
     /// attacker it can, even alone in front of one that takes two. `removeIllegalBlocks` undoes that
     /// and leaves it out, although there was another attacker it had to block then.
-    fn check_lost_block(&mut self, g: &Game, d: &Decision) {
-        let attackers = || d.choices.iter().filter_map(|c| if let Choice::Card(id) = c { Some(*id) } else { None });
-        let menace = attackers().any(|id| g.has(id, Kw::Menace));
-        let other = attackers().any(|id| !g.has(id, Kw::Menace));
-        if d.min > 0 && menace && other {
+    fn check_lost_block(&mut self, g: &Game, blocker: CardId) {
+        let attacks = || g.combat.iter().flat_map(|c| &c.attacks);
+        let open = |menace| {
+            let mut attackers = attacks().map(|a| a.attacker.id).filter(|id| g.has(*id, Kw::Menace) == menace);
+            attackers.any(|id| g.can_block(blocker, id))
+        };
+        let blocks = attacks().flat_map(|a| &a.blockers).any(|b| b.id == blocker);
+        if !blocks && open(true) && open(false) {
             self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
         }
     }
@@ -3015,10 +3015,14 @@ impl Agent for Seat {
     /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
-        let f = self.0.borrow();
+        let mut f = self.0.borrow_mut();
         let p = g.card(blocker).controller;
         let declares = g.player(p).blocks_by.unwrap_or(p);
-        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+        if f.problem.is_some() || f.is_random(declares) {
+            return Then::Change;
+        }
+        if !g.needs_several_blockers(attacker) {
+            f.check_lost_block(g, blocker);
             return Then::Change;
         }
         let nobody = f.java(attacker).map(|id| format!("{id}<"));
