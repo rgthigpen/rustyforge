@@ -54,8 +54,8 @@ struct Later {
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let act: Arc<dyn Act> = match api {
-        ApiType::Effect => Arc::new(make_effect(l, r)?),
-        ApiType::DelayedTrigger | ApiType::ImmediateTrigger => Arc::new(later(l, r, api)?),
+        ApiType::Effect => Arc::new(make_effect(l, r, aim.targets)?),
+        ApiType::DelayedTrigger | ApiType::ImmediateTrigger => Arc::new(later(l, r, api, aim.targets)?),
         _ => return Ok(None),
     };
     // they only refer to targets by name
@@ -63,11 +63,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(act)))
 }
 
-fn remembered(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Vec<Defined>> {
-    r.get("RememberObjects").map_or(Ok(Vec::new()), |list| list.split(" & ").map(|d| l.defined(d)).collect())
+fn remembered(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Vec<Defined>> {
+    r.get("RememberObjects")
+        .map_or(Ok(Vec::new()), |list| list.split(" & ").map(|d| l.defined_with(d, targets)).collect())
 }
 
-fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
+fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffect> {
     let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
     let names = |key: &str| r.get(key).into_iter().flat_map(|list| list.split(',')).map(str::trim);
     // a boon is over once it has triggered
@@ -110,12 +111,13 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
         }
     }
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
-    let remember = remembered(l, r)?;
+    let remember = remembered(l, r, targets)?;
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
     let on_cast = r.get("ForgetOnCast");
-    if remember.is_empty() && (needs_counter.is_some() || forget.is_some() || exile.is_some() || on_cast.is_some()) {
-        return Err("value Effect RememberObjects".to_owned());
-    }
+    // Java only looks at these if there can be something to remember
+    let known = !remember.is_empty();
+    let (forget, exile) = (forget.filter(|_| known), exile.filter(|_| known));
+    let needs_counter = needs_counter.filter(|_| known);
     let mut watch = |event: Event, act: Arc<dyn Act>| {
         let trigger = Trigger::new(event, simple(Op::Act(act)), String::new());
         rules.triggers.push(Arc::new(Trigger { zones: here(), immediate: true, ..trigger }));
@@ -128,6 +130,8 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
         }
     } else if let Some(from) = exile {
         watch(Event::RememberedLeft { from: any_zones(from)?, to_any: true }, Arc::new(End));
+    } else if let Some(card) = on_cast.filter(|_| !known) {
+        watch(Event::SpellCast { card: Some(inside.filter(card)?), player: None }, Arc::new(Forget));
     }
     rules.complete();
     Ok(MakeEffect {
@@ -160,7 +164,7 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
     CardRules { name, ..CardRules::default() }
 }
 
-fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
+fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<Later> {
     for key in ["RememberNumber", "RememberEach"] {
         if r.get(key).is_some() {
             return Err(format!("param {api} {key}"));
@@ -176,7 +180,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
     let turn_of = r.get("DelayedTriggerDefinedPlayer").map(|d| l.defined(d)).transpose()?;
     Ok(Later {
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),
-        remember: remembered(l, r)?,
+        remember: remembered(l, r, targets)?,
         amount: r.get("RememberSVarAmount").map(|n| l.amount(n)).transpose()?,
         times: l.amount(r.get("TriggerAmount").unwrap_or("1"))?,
         this_turn: r.get("ThisTurn").is_some() || turn_of.is_none() && r.get("NextTurn").is_some(),

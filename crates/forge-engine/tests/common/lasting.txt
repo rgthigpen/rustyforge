@@ -296,3 +296,9 @@ ManaCost:1 W
 Types:Creature Human Wizard
 PT:1/3
 S:Mode$ CantBeCast | ValidCard$ Card.!wasCastFromTheirHand | Caster$ Opponent | Description$ Your opponents can't cast spells from anywhere other than their hands.
+
+Name:Quicken the Next
+ManaCost:U
+Types:Instant
+A:SP$ Effect | StaticAbilities$ Quicken | ForgetOnCast$ Sorcery.YouCtrl | Duration$ Permanent | SpellDescription$ The next sorcery spell you cast can be cast as though it had flash.
+SVar:Quicken:Mode$ CastWithFlash | ValidCard$ Sorcery | ValidSA$ Spell | Caster$ You

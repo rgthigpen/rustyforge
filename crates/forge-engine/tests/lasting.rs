@@ -495,3 +495,15 @@ fn a_spell_may_only_come_from_a_hand() {
     p.run(1);
     assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
 }
+
+#[test]
+fn an_effect_for_the_next_spell_is_gone_after_that() {
+    for (then, effects) in [(None, 1), (Some("cast Mind Rot"), 0)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Quicken the Next", "Mind Rot"]);
+        p.moves(ME, &["cast Quicken the Next"]);
+        p.moves(ME, &then.map_or(vec![], |cast| vec![cast, "you"]));
+        p.run(1);
+        assert_eq!(p.game.cards_in(Zone::Command).len(), effects, "{}", p.log());
+    }
+}
