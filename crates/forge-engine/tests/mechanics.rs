@@ -721,3 +721,54 @@ fn a_card_without_a_mana_cost_can_be_spliced() {
     // one from each, as nothing is drawn on the first turn
     assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
 }
+
+#[test]
+fn a_shield_for_the_next_damage_is_gone_once_it_is_used() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Barbed Wire"]);
+    p.moves(ME, &["respond", "use Barbed Wire"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).command.len()), (20, 0), "{}", p.log());
+}
+
+#[test]
+fn an_effect_can_let_cards_be_played_from_exile() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.hand(ME, &["Act on Impulse"]);
+    p.moves(ME, &["main1", "cast Act on Impulse", "play Forest"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Forest").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn what_enters_with_counters_for_a_price_needs_the_price() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 6]);
+    let despoiler = p.hand(ME, &["Ulamog's Despoiler"])[0];
+    p.moves(ME, &["cast Ulamog's Despoiler", "yes"]);
+    p.run(1);
+    // nobody has anything in exile
+    assert_eq!((p.zone(despoiler), p1p1(&p, despoiler)), (Zone::Battlefield, 0), "{}", p.log());
+}
+
+#[test]
+fn mana_with_a_card_is_no_mana_ability() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Sungrass Egg"]);
+    p.moves(ME, &["main2", "use Sungrass Egg"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+    assert!(p.log().contains("activates Sungrass Egg"), "{}", p.log());
+}
+
+#[test]
+fn as_many_cards_are_drawn_as_were_discarded_to_pay() {
+    let mut p = Position::new();
+    p.field(ME, &["Forgotten Creation"]);
+    let old = p.hand(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.moves(ME, &["yes"]);
+    p.run(1);
+    assert!(old.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 2, "{}", p.log());
+}

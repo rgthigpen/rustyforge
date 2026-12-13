@@ -438,10 +438,10 @@ impl Game {
     /// Java: `StaticAbilityCantBeCast.cantBeActivatedAbility`.
     fn activation_forbidden(&self, p: PlayerId, id: CardId, a: &Activated) -> bool {
         let mut own = None;
-        self.battlefield.iter().any(|s| {
-            self.card(*s).rules.statics.iter().any(|st| {
+        self.rule_sources().any(|s| {
+            self.card(s).rules.statics.iter().any(|st| {
                 let Static::NoActivation { card, sa, activator, zone, conditions } = &**st else { return false };
-                let ctx = self.ctx(*s);
+                let ctx = self.ctx(s);
                 let own = own.get_or_insert_with(|| self.ctx(id));
                 let bill = Bill { ctx: own, payer: p, of: Of::Ability(a), steps: None };
                 zone.is_none_or(|z| self.card(id).zone == z)
@@ -563,7 +563,7 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for &id in &self.battlefield {
+        for id in self.rule_sources() {
             for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate) {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);

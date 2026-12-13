@@ -238,6 +238,28 @@ public final class Record {
             return state;
         }
 
+        private static final Set<String> LATER = Set.of("Buyback", "Entwine", "MayFlash");
+
+        /**
+         * Says how the last spell was really cast. A person decides about buyback, entwine and the like only after
+         * picking the spell, and the AI before that.
+         */
+        void correct(int card) {
+            String way = null;
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String[] f = lines.get(i).split("\t", -1);
+                if (f[0].equals("stack") && f[1].equals("spell") && f[2].equals(String.valueOf(card))) {
+                    way = f[10];
+                } else if (f[0].equals("act")) {
+                    if (LATER.contains(String.valueOf(way)) && f[3].equals(String.valueOf(card)) && f[8].equals("-")) {
+                        f[8] = way;
+                        lines.set(i, String.join("\t", f));
+                    }
+                    return;
+                }
+            }
+        }
+
         void forget(int mark) {
             lines.subList(mark, lines.size()).clear();
         }
@@ -291,7 +313,6 @@ public final class Record {
         public void priority(GameEventPlayerPriority e) {
             if (!started) {
                 started = true;
-                line("writes", "effects");
                 for (Player p : game.getPlayers()) {
                     for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
                         for (Card c : p.getCardsIn(z)) {
@@ -580,6 +601,8 @@ public final class Record {
                 if (!same) {
                     throw new IllegalStateException("taking back " + sa + " left something behind");
                 }
+            } else if (sa.isSpell()) {
+                out.correct(sa.getHostCard().getId());
             }
             return done;
         }

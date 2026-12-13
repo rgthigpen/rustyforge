@@ -180,23 +180,11 @@ impl Game {
             return Ok(true);
         }
 
-        if let Some(t) = &item.trigger {
+        if let Some(t) = item.trigger.clone() {
             if !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(false);
             }
-            if t.optional {
-                let decider = self.defined_players(&t.decider, &item.ctx, &item.steps).first().copied();
-                let question = Question::May(t.text.clone());
-                if !self.ask_yes(io, decider.unwrap_or(item.ctx.you), question, Some(item.ctx.source.obj.id))? {
-                    return Ok(false);
-                }
-            }
-            if let Some(cost) = &t.cost
-                && {
-                    let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                    self.pay(io, cost, &bill, None)?.is_none()
-                }
-            {
+            if !self.is_wanted(io, &t, &mut item.ctx, &item.steps)? {
                 return Ok(false);
             }
         }
@@ -235,6 +223,28 @@ impl Game {
         }
         self.run_steps(io, &mut item.ctx, &item.steps, &item.text)?;
         Ok(false)
+    }
+
+    /// Asks whether to use a triggered ability, if that is optional, and lets its controller pay for it.
+    pub(crate) fn is_wanted(
+        &mut self,
+        io: Io<'_, '_>,
+        t: &crate::rules::Trigger,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<bool, Stop> {
+        if t.optional {
+            let decider = self.defined_players(&t.decider, ctx, steps).first().copied();
+            let question = Question::May(t.text.clone());
+            if !self.ask_yes(io, decider.unwrap_or(ctx.you), question, Some(ctx.source.obj.id))? {
+                return Ok(false);
+            }
+        }
+        let Some(cost) = &t.cost else { return Ok(true) };
+        let bill = Bill { ctx, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
+        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+        ctx.paid = receipt.cards;
+        Ok(true)
     }
 
     /// Carries out an effect right away, without the stack. Nothing is targeted. Returns its context

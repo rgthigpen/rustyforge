@@ -90,7 +90,7 @@ impl Game {
 
     fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
         let mut total: Option<Cost> = None;
-        for source in self.battlefield.iter().copied() {
+        for source in self.rule_sources() {
             for s in &self.card(source).rules.statics {
                 if !matches!(**s, Static::AttackCost { .. } | Static::BlockCost { .. }) {
                     continue;

@@ -497,7 +497,7 @@ impl Game {
     /// Cards in hidden zones that `p` gets to see because of a static ability.
     pub fn shown_to(&self, p: PlayerId) -> Vec<CardId> {
         let mut out = Vec::new();
-        for &source in &self.battlefield {
+        for source in self.rule_sources() {
             let controller = self.card(source).controller;
             for s in &self.card(source).rules.statics {
                 let (affected, zones, everyone, conditions) = match &**s {
@@ -544,7 +544,7 @@ impl Game {
     pub(crate) fn permits(&self, p: PlayerId, card: &Arc<Snap>, allowed: bool) -> Vec<Permit> {
         let mut out = Vec::new();
         let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
-        for source in self.battlefield.iter().copied().chain(own) {
+        for source in self.rule_sources().chain(own) {
             let s = self.card(source);
             if s.controller != p {
                 continue;

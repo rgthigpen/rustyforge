@@ -546,11 +546,17 @@ class RandomPlayer extends PlayerControllerAi {
                 return true;
             }
             checked = true;
+            // a trigger was never asked whether it can be paid for, and mana that is not enough would be given back
+            if (ability.isTrigger() && !ComputerUtilCost.canPayCost(ability, player, isEffect())) {
+                return false;
+            }
             // one of its own, as the AI's part of it remembers what it has given away
             RandomCosts trial = new RandomCosts(player, ability, isEffect());
             trial.checked = true;
             for (CostPart part : ability.getPayCosts().getCostParts()) {
-                if ((part instanceof CostSacrifice || part instanceof CostDiscard || part instanceof CostReturn) && part.accept(trial) == null) {
+                // the whole hand is always there, and asking would put it in order twice
+                boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostDiscard && !part.getType().equals("Hand");
+                if (chosen && part.accept(trial) == null) {
                     return false;
                 }
             }
