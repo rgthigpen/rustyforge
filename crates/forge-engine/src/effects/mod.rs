@@ -10,8 +10,8 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -386,6 +386,10 @@ impl Game {
             if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
                 continue;
             }
+            if i > 0 {
+                // for filters, which do not know about steps
+                ctx.parent = self.defined(&Defined::ParentTargets, ctx, steps);
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
@@ -397,8 +401,13 @@ impl Game {
                     // the others may pay as well, for nothing
                     if self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless { text: text.to_owned(), paid };
-                        paid |= self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
-                            && self.pay(io, &unless.cost, &bill, None)?.is_some();
+                        if self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
+                            && let Some(receipt) = self.pay(io, &unless.cost, &bill, None)?
+                        {
+                            paid = true;
+                            // what follows can be about what was given up
+                            ctx.paid.extend(receipt.cards);
+                        }
                     }
                 }
                 if unless.then.is_some_and(|then| then != paid) {
@@ -585,9 +594,11 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                let equips = matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Equip);
+                let source = ctx.source.obj.id;
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && self.can_attach(ctx.source.obj.id, host, false)
+                    && (self.can_attach(source, host, false) || equips && self.can_equip(source, host))
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);

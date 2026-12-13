@@ -660,7 +660,13 @@ impl Card {
         let base = self.base();
         let (mut power, mut toughness) = (base.power, base.toughness);
         let (mut more, mut switched) = ((0, 0), false);
+        let mut lone = power;
         for a in self.in_order() {
+            match a.what {
+                What::SetSize(Some(p), _) if a.order == 0 => lone = p,
+                What::Size(p, _) if a.order == 0 => lone += p,
+                _ => {}
+            }
             match a.what {
                 What::SetSize(p, t) => (power, toughness) = (p.unwrap_or(power), t.unwrap_or(toughness)),
                 What::Size(p, t) => more = (more.0 + p, more.1 + t),
@@ -677,7 +683,9 @@ impl Card {
         for (kind, n) in &self.counters {
             let (p, t) = kind.size();
             more = (more.0 + p * n, more.1 + t * n);
+            lone += p * n;
         }
+        self.now.lone_power = lone;
         (power, toughness) = (power + more.0, toughness + more.1);
         (self.now.power, self.now.toughness) = if switched { (toughness, power) } else { (power, toughness) };
     }
@@ -1357,6 +1365,6 @@ fn reads(layer: Layer, f: &Filter) -> bool {
 impl Chars {
     pub(crate) fn of(rules: &CardRules) -> Self {
         let (power, toughness) = (rules.power, rules.toughness);
-        Self { power, toughness, own_size: (power, toughness), kws: rules.kws, ..Self::default() }
+        Self { power, toughness, own_size: (power, toughness), lone_power: power, kws: rules.kws, ..Self::default() }
     }
 }

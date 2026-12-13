@@ -1216,7 +1216,7 @@ impl Game {
             target_snap: self.target_snap(defender),
             defender: player,
             player: Some(card.controller),
-            // for melee, which only counts players, not whose planeswalker or battle is attacked
+            // Java: `TriggeredPlayersDefenders`, which leaves out planeswalkers and battles
             amount: attacked.iter().filter(|t| matches!(t, Target::Player(_))).count() as i32,
             ..Cause::default()
         };

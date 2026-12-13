@@ -1007,9 +1007,12 @@ impl<'a> Lower<'a> {
             ("TriggeredCard", Defined::TriggerCard),
             ("Triggered", Defined::TriggerCard),
         ];
-        let Some((name, about)) = found.into_iter().find(|(name, _)| begins(name)) else { return self.filter(text) };
+        let Some((name, mut about)) = found.into_iter().find(|(name, _)| begins(name)) else {
+            return self.filter(text);
+        };
         if about == Defined::TriggerCard {
-            self.defined("TriggeredCard")?;
+            // where it is kept depends on the event
+            about = self.defined("TriggeredCard")?;
             if text.contains("Attached") {
                 return Err("filter about what was attached to it".to_owned());
             }

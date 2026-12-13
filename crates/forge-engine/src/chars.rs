@@ -174,7 +174,7 @@ impl Game {
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
                 attacks
                     .filter(|a| a.attacker.id == ctx.source.obj.id)
-                    .any(|a| a.defender == Target::Player(card.controller))
+                    .any(|a| self.defending_player(a.defender) == Some(card.controller))
             }
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,

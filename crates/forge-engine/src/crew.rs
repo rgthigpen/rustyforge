@@ -10,9 +10,7 @@ use crate::events::Happened;
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::alternative;
-use crate::rules::{
-    AbilityChange, Activated, Amount, Base, CounterKind, Filter, Gained, Kw, KwSet, Prop, Static, Tag, Use,
-};
+use crate::rules::{AbilityChange, Activated, Amount, Base, Filter, Gained, Kw, KwSet, Prop, Static, Tag, Use};
 use crate::state::{CardId, Cause, Ctx, Game, Obj, Paid, PlayerId, Root, Snap, Target};
 use crate::statics::{Law, Rule, TapPower};
 
@@ -69,9 +67,7 @@ impl Game {
         let now = self.known(card.obj);
         let card = now.as_deref().unwrap_or(card);
         if !self.is_current(card.obj) {
-            // nothing changes a card any more that is not there, not even what it says itself
-            let counters = card.counters(&CounterKind::P1P1) - card.counters(&CounterKind::M1M1);
-            return (card.base.power + counters).max(0);
+            return card.now.lone_power.max(0);
         }
         let Some(Root::Activated(a)) = &ctx.root else { return card.now.power.max(0) };
         self.tap_power_for(card, a, ctx, ctx.you)

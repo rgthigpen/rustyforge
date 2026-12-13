@@ -33,6 +33,17 @@ impl Game {
 
     /// The same for something that `you` are about to control.
     pub(crate) fn can_attach_for(&self, you: PlayerId, what: CardId, host: CardId, stays: bool) -> bool {
+        self.attachable(you, what, host, stays, false)
+    }
+
+    /// The same for an equip ability, which goes by what it can target. That need not be a creature.
+    ///
+    /// Java: `Card.cantBeEquippedByMsg`.
+    pub(crate) fn can_equip(&self, what: CardId, host: CardId) -> bool {
+        self.attachable(self.card(what).controller, what, host, false, true)
+    }
+
+    fn attachable(&self, you: PlayerId, what: CardId, host: CardId, stays: bool, equips: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
         // an Aura says so if it enchants something in a graveyard
@@ -46,7 +57,7 @@ impl Game {
         };
         (is("Aura") || is("Equipment") || is("Fortification"))
             && (!is("Aura") || enchants())
-            && (!is("Equipment") || h.rules.is(CoreType::Creature))
+            && (!is("Equipment") || equips || h.rules.is(CoreType::Creature))
             && !self.guarded_from_attachment(host, what, stays)
             && !self.cant_attach(what, host, stays)
             && (!is("Fortification") || h.rules.is(CoreType::Land) && !c.rules.is(CoreType::Land))
