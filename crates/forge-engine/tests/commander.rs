@@ -564,3 +564,24 @@ fn skullbriar_loses_its_counters_in_a_hand() {
     assert_eq!((p.zone(card), counters(&p, card)), (Zone::Hand, 0), "{}", p.log());
     assert_eq!(p.game.card(card).now.power, 1);
 }
+
+/// Everything returns to its owner's hand, with a Background that gives my commander an ability.
+fn upheaval(to_command: bool) -> Position {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Island", "Candlekeep Sage"]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.game.make_commander(wurm);
+    p.hand(ME, &["Upheaval"]);
+    p.moves(ME, &["cast Upheaval", if to_command { "yes" } else { "no" }]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), if to_command { Zone::Command } else { Zone::Hand }, "{}", p.log());
+    p
+}
+
+#[test]
+fn a_commander_still_has_what_leaves_together_with_it() {
+    for to_command in [false, true] {
+        let p = upheaval(to_command);
+        assert!(p.log().contains("Craw Wurm triggers"), "to the command zone {to_command}: {}", p.log());
+    }
+}

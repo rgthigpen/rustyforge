@@ -888,6 +888,8 @@ pub struct Game {
     pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
+    /// Those of them that are looked at even if they went to the command zone, as something else moved too.
+    pub seen_leaving: Vec<Obj>,
     pub creature_died: bool,
     /// What dealt combat damage to a player this turn, as it was then.
     pub hit_players: Vec<Arc<Snap>>,
@@ -987,6 +989,7 @@ impl Game {
             resolving: None,
             applying: Vec::new(),
             departed: Vec::new(),
+            seen_leaving: Vec::new(),
             creature_died: false,
             hit_players: Vec::new(),
             abilities_resolved: Vec::new(),

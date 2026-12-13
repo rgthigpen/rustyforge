@@ -817,6 +817,11 @@ impl Game {
         if self.holding_moves == 0 && !self.table.moves.is_empty() {
             let there = &self.table.there;
             self.departed.retain(|gone| there.contains(&gone.obj));
+            // what only goes to the command zone is in no such table, and then nothing is listed anew. Java:
+            // `GameAction.moveTo` leaves out the parameters with the table for that zone
+            if self.table.moves.iter().any(|(_, to, ..)| *to != Zone::Command) {
+                self.seen_leaving.extend(there);
+            }
         }
     }
 
