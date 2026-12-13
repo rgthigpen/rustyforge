@@ -601,3 +601,18 @@ fn what_would_happen_to_a_creature_does_not_happen_to_the_back_of_a_saga() {
     // it is its front again when the Crystal looks at it, and that is no creature
     assert_eq!((p.zone(saga), p.zone(wurm)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
 }
+
+#[test]
+fn what_is_discovered_and_must_not_be_cast_is_offered_anyway() {
+    for (answer, zone) in [("then yes", Zone::Exile), ("then no", Zone::Hand)] {
+        let mut p = Position::new();
+        p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
+        // I can only cast spells from my hand
+        p.field(YOU, &["Drannith Magistrate"]);
+        let found = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Walk with the Ancestors"]);
+        p.moves(ME, &["cast Walk with the Ancestors", answer]);
+        p.run(1);
+        assert_eq!(p.zone(found), zone, "{answer}: {}", p.log());
+    }
+}

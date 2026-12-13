@@ -139,6 +139,14 @@ cards remember is written down (`keeps`) but not compared yet.
 The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
 version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
 
+Where Java seems to be wrong itself, it is followed all the same, and written down here:
+
+- What leaves the battlefield is turned to its front before replacement effects look at it
+  (`GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved`). "If a
+  creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature.
+- A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway.
+  Whoever says yes leaves it in exile (`DiscoverEffect`), although it should go to the hand.
+
 Some rules rest on the Java source alone, because no recording can show them yet:
 
 - Attacks on several players trigger in the order of `Combat.getDefenders` (`PhaseHandler`), whoever was
