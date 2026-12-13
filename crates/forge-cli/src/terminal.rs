@@ -143,7 +143,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
         Question::Splice => "Splice onto this spell:".to_owned(),
-        Question::PayAttack(_) => "Pay to attack with this?".to_owned(),
+        Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
         Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
         Question::NewTarget(old) => format!("New target instead of {old}:"),
         Question::Gift => "Promise a gift?".to_owned(),

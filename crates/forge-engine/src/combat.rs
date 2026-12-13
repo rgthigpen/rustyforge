@@ -64,7 +64,8 @@ impl Game {
             }
         }
         for id in able {
-            if self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
+            let free = self.attack_cost(id, first).is_none();
+            if free && self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
                 attacks.push((id, first));
             }
         }
@@ -92,10 +93,15 @@ impl Game {
     /// CR 509.1c: a requirement to block this attacker, unless that is not possible.
     fn must_block(&self, blocker: CardId, attacker: Obj) -> bool {
         let required = self.card(blocker).marks.must_block.iter().any(|(a, _)| *a == attacker);
+        required && self.can_be_made_to_block(blocker, attacker.id)
+    }
+
+    /// Nothing has to block if that costs something or needs a creature that is not there.
+    fn can_be_made_to_block(&self, blocker: CardId, attacker: CardId) -> bool {
         let p = self.card(blocker).controller;
-        let another =
-            |id: &CardId| *id != blocker && self.card(*id).controller == p && self.can_block(*id, attacker.id);
-        required && (!self.has(attacker.id, Kw::Menace) || self.battlefield.iter().any(another))
+        let another = |id: &CardId| *id != blocker && self.card(*id).controller == p && self.can_block(*id, attacker);
+        self.block_cost(blocker, attacker).is_none()
+            && (!self.has(attacker, Kw::Menace) || self.battlefield.iter().any(another))
     }
 
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -116,13 +122,24 @@ impl Game {
                 }
                 let must: Vec<_> =
                     open.iter().copied().filter(|i| self.must_block(id, combat.attacks[*i].attacker)).collect();
-                let (open, least) = if must.is_empty() { (open, 0) } else { (must, 1) };
+                let any = self.is_under(id, Kw::MustBlock)
+                    && open.iter().any(|i| self.can_be_made_to_block(id, combat.attacks[*i].attacker.id));
+                let (open, least) = if must.is_empty() { (open, usize::from(any)) } else { (must, 1) };
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
                 let picked = self.ask(io, p, Question::Block(id), None, choices, least, 1)?;
                 if let Some(i) = picked.first() {
                     combat.attacks[open[*i]].blockers.push(self.obj(id));
                     // let the next decision see this block
                     self.combat = Some(combat.clone());
+                }
+            }
+        }
+        for i in 0..combat.attacks.len() {
+            for b in combat.attacks[i].blockers.clone() {
+                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
+                    && !self.pay_in_combat(io, b.id, &cost)?
+                {
+                    combat.attacks[i].blockers.retain(|o| *o != b);
                 }
             }
         }

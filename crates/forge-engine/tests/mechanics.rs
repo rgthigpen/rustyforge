@@ -416,3 +416,45 @@ fn a_spell_can_be_turned_around() {
     p.run(1);
     assert_eq!((p.life(ME), p.life(YOU)), (18, 20), "{}", p.log());
 }
+
+#[test]
+fn a_champion_gives_back_what_it_exiled() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    let elemental = p.field(ME, &["Elemental Token"])[0];
+    let chaser = p.hand(ME, &["Nova Chaser"])[0];
+    p.moves(ME, &["cast Nova Chaser", "Elemental Token"]);
+    p.run(1);
+    assert_eq!((p.zone(chaser), p.zone(elemental)), (Zone::Battlefield, Zone::Exile));
+    p.moves(YOU, &["cast Shock", "Nova Chaser"]);
+    p.run(1);
+    assert_eq!((p.zone(chaser), p.zone(elemental)), (Zone::Graveyard, Zone::Battlefield));
+}
+
+#[test]
+fn a_creature_that_blocks_if_able_does() {
+    let mut p = Position::new();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Iron Golem"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20);
+}
+
+#[test]
+fn blocking_can_cost_mana() {
+    for (lands, life) in [(3, 20), (2, 18)] {
+        let mut p = Position::new();
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        let aura = p.field(ME, &["Awesome Presence"])[0];
+        p.game.card_mut(aura).attached_to = Some(bears);
+        p.field(YOU, &vec!["Forest"; lands]);
+        p.field(YOU, &["Gorger Wurm"]);
+        p.moves(ME, &["attack Grizzly Bears"]);
+        p.moves(YOU, &["Gorger Wurm blocks Grizzly Bears", "yes"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life);
+    }
+}

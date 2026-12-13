@@ -58,6 +58,7 @@ evergreen! {
     Toxic = "Toxic",
     CantBlock = "can't block",
     CantAttack = "can't attack",
+    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
 }
@@ -691,6 +692,13 @@ impl PartialEq for dyn Act {
     }
 }
 
+/// A cost, or an amount of mana that is worked out when it is paid.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Price {
+    Cost(Cost),
+    Mana(Amount),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cost {
     pub mana: ManaCost,
@@ -854,7 +862,14 @@ pub enum Static {
     AttackCost {
         attacker: Filter,
         defender: Option<Filter>,
-        cost: Cost,
+        cost: Price,
+        conditions: Vec<Condition>,
+    },
+    /// What it costs to block this attacker, or anything.
+    BlockCost {
+        blocker: Filter,
+        attacker: Option<Filter>,
+        cost: Price,
         conditions: Vec<Condition>,
     },
     CantBlockBy {

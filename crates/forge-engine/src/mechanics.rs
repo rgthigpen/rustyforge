@@ -87,6 +87,20 @@ impl Lower<'_> {
                 }
                 self.overridden(&ENTERS.replace("Self", "Self+PromisedGift"), effect)?
             }
+            Keyword::Champion => {
+                let types: Vec<_> = k.details.split(',').map(|t| format!("{t}.YouCtrl+Other")).collect();
+                let exile = format!(
+                    "DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | Hidden$ True \
+                     | Optional$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
+                     SVar:Sacrifice:DB$ Sacrifice | ConditionDefined$ Remembered | ConditionPresent$ Card \
+                     | ConditionCompare$ EQ0",
+                    types.join(",")
+                );
+                let back = "DB$ ChangeZone | Defined$ Remembered | Origin$ Exile | Destination$ Battlefield \
+                            | SubAbility$ Forget\nSVar:Forget:DB$ Cleanup | ClearRemembered$ True";
+                rules.triggers.push(Arc::new(self.scripted(ENTERS, &exile)?));
+                self.scripted("Mode$ ChangesZone | Origin$ Battlefield | ValidCard$ Card.Self", back)?
+            }
             Keyword::Extort => self.overridden(
                 "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
                 simple(Op::Act(named::extort())),
@@ -116,12 +130,16 @@ impl Lower<'_> {
 
     /// A trigger made from one line, with an effect of its own. Java: `setOverridingAbility`.
     pub(crate) fn overridden(self, line: &str, effect: Arc<crate::rules::Effect>) -> Lowered<Trigger> {
-        let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:DB$ Cleanup"));
+        Ok(Trigger { effect, ..self.scripted(line, "DB$ Cleanup")? })
+    }
+
+    /// A trigger made from one line and the effect it has.
+    fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
+        let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:{effect}"));
         let (card, _) = compile(&raw, self.types, |_| None);
         let face: &Face = card.face(0).ok_or("trigger line")?;
         let read = Lower { face, trigger: None::<TriggerType>, ..self };
-        let trigger = read.trigger(face.triggers.first().ok_or("trigger line")?)?;
-        Ok(Trigger { effect, ..trigger })
+        read.trigger(face.triggers.first().ok_or("trigger line")?)
     }
 
     /// `Class:2:1 G:AddTrigger$ A | AddStaticAbility$ B & C`. The abilities of a level are those of the

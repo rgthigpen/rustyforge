@@ -21,8 +21,8 @@ use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Super
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Deed, Defined, Duration, Effect, Enters, Event, Filter, Fold, Group, Kw, KwSet, MathOp, Measure,
-    Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Produced, Prop, Shared, Static, TargetLimit, TargetSpec,
-    Trait, Trigger, Unless, Whose, Zone,
+    Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Price, Produced, Prop, Shared, Static, TargetLimit,
+    TargetSpec, Trait, Trigger, Unless, Whose, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -1611,25 +1611,24 @@ impl<'a> Lower<'a> {
             StaticMode::MustAttack => rule(Kw::MustAttack, self.filter(r.need("ValidCreature")?)?, conditions),
             StaticMode::CantAttackUnless => {
                 r.get("Trigger");
-                let cost =
-                    ScriptCost::parse(r.need("Cost")?).map_err(|_| "cost to attack of some amount".to_owned())?;
-                let cost = self.cost(&cost)?;
-                let simple = Cost { mana: cost.mana.clone(), sacrifice: cost.sacrifice.clone(), ..Cost::default() };
-                // one that can be paid for several attackers only once would be lost
-                if cost != simple || cost.mana.symbols.contains(&ManaSymbol::X) {
-                    return Err("cost to attack".to_owned());
-                }
                 Static::AttackCost {
                     attacker: self.filter(r.need("ValidCard")?)?,
+                    // nothing but a player can be attacked yet
                     defender: match r.get("Target") {
                         None => None,
-                        // nothing but a player can be attacked yet
                         Some(t) => Some(self.filter(t.strip_suffix(",Planeswalker.YouCtrl").unwrap_or(t))?),
                     },
-                    cost,
+                    cost: self.price(r.need("Cost")?)?,
                     conditions,
                 }
             }
+            StaticMode::CantBlockUnless => Static::BlockCost {
+                blocker: r.get("ValidCard").map_or_else(|| self.filter("Creature"), |f| self.filter(f))?,
+                attacker: r.get("Attacker").map(|f| self.filter(f)).transpose()?,
+                cost: self.price(r.need("Cost")?)?,
+                conditions,
+            },
+            StaticMode::MustBlock => rule(Kw::MustBlock, self.filter(r.need("ValidCreature")?)?, conditions),
             StaticMode::CantBlockBy => {
                 let attacker = self.filter(r.need("ValidAttacker")?)?;
                 match r.get("ValidBlocker") {
@@ -1641,6 +1640,20 @@ impl<'a> Lower<'a> {
         };
         r.finish()?;
         Ok(out)
+    }
+
+    /// A cost to attack or block. Java: `StaticAbilityCantAttackBlock.getAttackCost`.
+    fn price(self, text: &str) -> Lowered<Price> {
+        if self.face.svars.get(text).is_some() {
+            return Ok(Price::Mana(self.amount(text)?));
+        }
+        let cost = self.cost(&ScriptCost::parse(text).map_err(|_| "cost to attack".to_owned())?)?;
+        let simple = Cost { mana: cost.mana.clone(), sacrifice: cost.sacrifice.clone(), ..Cost::default() };
+        // these are the parts that can be added up
+        if cost != simple || cost.mana.symbols.contains(&ManaSymbol::X) {
+            return Err("cost to attack".to_owned());
+        }
+        Ok(Price::Cost(cost))
     }
 
     /// Only effects that change how the card itself enters.

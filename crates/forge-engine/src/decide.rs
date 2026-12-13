@@ -17,7 +17,7 @@ pub enum Question {
     Kick,
     /// Cards to splice onto a spell.
     Splice,
-    /// Whether to pay for this creature's attack.
+    /// Whether to pay for this creature's attack or block.
     PayAttack(CardId),
     /// What to tap to enlist it for this attacker.
     Enlist(CardId),

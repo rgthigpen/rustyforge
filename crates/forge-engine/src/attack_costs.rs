@@ -1,4 +1,4 @@
-//! What attacking costs, and what can be done for an attack. Java: the end of
+//! What attacking and blocking cost, and what can be done for an attack. Java: the end of
 //! `PhaseHandler.declareAttackersTurnBasedAction` and `CombatUtil.checkPropagandaEffects`.
 
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use forge_cards::CoreType;
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::named;
 use crate::lower::simple;
-use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Static, Trigger};
+use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger};
 use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId};
 use crate::turn::Stop;
 
@@ -38,14 +38,10 @@ impl Game {
         let mut kept = Vec::new();
         for ((id, defender), cost) in attacks.drain(..).zip(costs) {
             let ctx = self.ctx(id);
-            if let Some(cost) = cost {
-                let question = Question::PayAttack(id);
-                let paid = self.can_pay(&cost, 0, p, &ctx)
-                    && self.ask_yes(io, p, question, Some(id))?
-                    && self.pay(io, &cost, 0, p, &ctx)?;
-                if !paid {
-                    continue;
-                }
+            if let Some(cost) = cost
+                && !self.pay_in_combat(io, id, &cost)?
+            {
+                continue;
             }
             if enlists(self, id) {
                 self.enlist(io, p, id, &all, &ctx)?;
@@ -62,25 +58,64 @@ impl Game {
     }
 
     /// Everything that has to be paid for this attack, if anything.
-    fn attack_cost(&self, id: CardId, defender: PlayerId) -> Option<Cost> {
-        let mut total: Option<Cost> = None;
+    pub(crate) fn attack_cost(&self, id: CardId, defender: PlayerId) -> Option<Cost> {
         let attacker = self.snap(id);
+        self.total_cost(|s, ctx| match s {
+            Static::AttackCost { attacker: f, defender: d, cost, conditions }
+                if self.matches(f, &attacker, ctx)
+                    && d.as_ref().is_none_or(|d| self.player_matches(d, defender, ctx))
+                    && self.all_hold(conditions, ctx) =>
+            {
+                Some(cost.clone())
+            }
+            _ => None,
+        })
+    }
+
+    /// The same for a block.
+    pub(crate) fn block_cost(&self, blocker: CardId, attacker: CardId) -> Option<Cost> {
+        let (blocker, attacker) = (self.snap(blocker), self.snap(attacker));
+        self.total_cost(|s, ctx| match s {
+            Static::BlockCost { blocker: f, attacker: a, cost, conditions }
+                if self.matches(f, &blocker, ctx)
+                    && a.as_ref().is_none_or(|a| self.matches(a, &attacker, ctx))
+                    && self.all_hold(conditions, ctx) =>
+            {
+                Some(cost.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
+        let mut total: Option<Cost> = None;
         for source in self.battlefield.iter().copied() {
             for s in &self.card(source).rules.statics {
-                let Static::AttackCost { attacker: f, defender: d, cost, conditions } = &**s else { continue };
+                if !matches!(**s, Static::AttackCost { .. } | Static::BlockCost { .. }) {
+                    continue;
+                }
                 let ctx = self.ctx(source);
-                if self.matches(f, &attacker, &ctx)
-                    && d.as_ref().is_none_or(|d| self.player_matches(d, defender, &ctx))
-                    && self.all_hold(conditions, &ctx)
-                {
-                    let total = total.get_or_insert_with(Cost::default);
-                    total.mana.generic += cost.mana.generic;
-                    total.mana.symbols.extend(&cost.mana.symbols);
-                    total.sacrifice = total.sacrifice.take().or_else(|| cost.sacrifice.clone());
+                let Some(price) = of(s, &ctx) else { continue };
+                let total = total.get_or_insert_with(Cost::default);
+                match price {
+                    Price::Mana(n) => total.mana.generic += self.amount(&n, &ctx, &[]).max(0),
+                    Price::Cost(cost) => {
+                        total.mana.generic += cost.mana.generic;
+                        total.mana.symbols.extend(&cost.mana.symbols);
+                        total.sacrifice = total.sacrifice.take().or(cost.sacrifice);
+                    }
                 }
             }
         }
         total
+    }
+
+    /// Pays for a creature in combat. False if it is not paid for.
+    pub(crate) fn pay_in_combat(&mut self, io: Io<'_, '_>, id: CardId, cost: &Cost) -> Result<bool, Stop> {
+        let (p, ctx) = (self.card(id).controller, self.ctx(id));
+        Ok(self.can_pay(cost, 0, p, &ctx)
+            && self.ask_yes(io, p, Question::PayAttack(id), Some(id))?
+            && self.pay(io, cost, 0, p, &ctx)?)
     }
 
     fn enlist(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, attackers: &[CardId], ctx: &Ctx) -> Result<(), Stop> {
