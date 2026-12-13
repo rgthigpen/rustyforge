@@ -933,3 +933,56 @@ fn a_filter_can_be_about_what_an_earlier_part_targets() {
     p.run(1);
     assert_eq!((p.zone(land), p.zone(bear)), (Zone::Hand, Zone::Graveyard), "{}", p.log());
 }
+
+#[test]
+fn an_aura_can_enchant_a_card_in_a_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let bear = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let aura = p.hand(ME, &["Animate Dead"])[0];
+    p.moves(ME, &["cast Animate Dead", "Grizzly Bears"]);
+    p.run(1);
+    let c = p.game.card(bear);
+    assert_eq!((c.zone, c.controller, c.now.power), (Zone::Battlefield, ME, 1), "{}", p.log());
+    assert_eq!(p.game.card(aura).attached_to, Some(bear), "{}", p.log());
+}
+
+#[test]
+fn targets_are_remembered_whatever_the_conditions_say() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Sami, Wildcat Captain"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Sylvan Smite"]);
+    p.moves(ME, &["cast Sylvan Smite", "Sami, Wildcat Captain", "Grizzly Bears"]);
+    p.run(1);
+    // no counter for the starting player, but the creature still deals its damage
+    assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_part_without_a_target_is_passed_over() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Stunning Shot"]);
+    p.moves(ME, &["cast Stunning Shot", "Grizzly Bears"]);
+    p.run(1);
+    // Java: `getParentTargetingCard`. Nothing of an opponent is there, so the creature that got the +1/+1
+    // counters also gets the one that stuns
+    let counters = p.game.snap(bear);
+    assert_eq!((counters.counters(&CounterKind::P1P1), counters.counters(&CounterKind::Stun)), (2, 1), "{}", p.log());
+}
+
+#[test]
+fn an_aura_that_falls_off_still_knows_what_it_was_on() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let aura = p.field(ME, &["Parallax Dementia"])[0];
+    p.game.card_mut(aura).attached_to = Some(bear);
+    p.game.card_mut(aura).counters.push((CounterKind::Named("FADE".into()), 3));
+    p.hand(ME, &["Black Ward"]);
+    p.moves(ME, &["main1", "cast Black Ward", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
+}

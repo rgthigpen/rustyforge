@@ -2,8 +2,17 @@
 
 use forge_cards::CoreType;
 
-use crate::rules::Zone;
+use crate::rules::{Face, Filter, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId};
+
+/// Where what this Aura enchants is: some enchant a card in a graveyard.
+pub(crate) fn zone_enchanted(enchant: &Filter) -> Zone {
+    let mut zones = enchant.0.iter().flat_map(|a| &a.props).filter_map(|(negated, p)| match p {
+        Prop::InZone(z) if !negated => Some(*z),
+        _ => None,
+    });
+    zones.next().unwrap_or(Zone::Battlefield)
+}
 
 impl Game {
     /// Whether the rules let `what` be attached to `host`; `stays` if it is already.
@@ -28,7 +37,8 @@ impl Game {
     fn attachable(&self, you: PlayerId, what: CardId, host: CardId, stays: bool, equips: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
-        if what == host || c.rules.is(CoreType::Creature) || h.zone != Zone::Battlefield {
+        let zone = c.rules.enchant.as_ref().filter(|_| is("Aura")).map_or(Zone::Battlefield, zone_enchanted);
+        if what == host || c.rules.is(CoreType::Creature) || h.zone != zone {
             return false;
         }
         let enchants = || {
@@ -53,6 +63,12 @@ impl Game {
             if let Some(host) = self.card(id).attached_to
                 && !self.can_attach(id, host, true)
             {
+                let c = self.card(id);
+                if c.rules.types.has_subtype("Aura") && c.face != Face::Bestowed {
+                    // abilities that look back still see it attached
+                    fallen.push(id);
+                    continue;
+                }
                 self.detach(id, self.snap(host));
                 changed = true;
             }

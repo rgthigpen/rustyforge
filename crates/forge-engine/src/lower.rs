@@ -2775,7 +2775,7 @@ impl CardRules {
     pub(crate) fn set_enchant(&mut self, filter: Filter) {
         let target = TargetSpec {
             filter: filter.clone(),
-            zones: vec![Zone::Battlefield],
+            zones: vec![crate::attach::zone_enchanted(&filter)],
             min: Amount::Fixed(1),
             max: Amount::Fixed(1),
             unique: false,

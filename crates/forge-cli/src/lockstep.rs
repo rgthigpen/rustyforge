@@ -882,9 +882,12 @@ impl Follower {
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
-                // it can be wanted and then not be paid for
+                // it can be wanted and then not be paid for. A random player can want to pay with something
+                // that it then does not choose
+                let random = self.is_random(d.player);
                 let refused = |r: &Record| {
-                    trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "no"
+                    let mine = player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
+                    trigger && mine && (random || r.get(3) == "no")
                 };
                 yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.was_refused(i)))
             }
@@ -1738,6 +1741,8 @@ impl Follower {
                     && !nothing
                     && offered(r)
             };
+            // a random player can also want none of them
+            let none = d.min == 0 && d.source.is_some() && out.is_empty() && self.is_random(d.player);
             let alone = (self.at..self.until).find(|i| {
                 let r = &self.records[*i];
                 let twin = self.records.get(i + 1).is_some_and(|p| p.kind() == "picks" && p.get(4) == r.get(4));
@@ -1746,7 +1751,7 @@ impl Follower {
                     && r.get(3) == "entity"
                     && same(r)
                     && !twin
-                    && !r.get(4).is_empty()
+                    && (none || !r.get(4).is_empty())
                     && offered(r)
             });
             let Some(i) = self.find("picks", same).into_iter().chain(alone).min() else { break };
@@ -1849,14 +1854,23 @@ impl Follower {
         };
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
-        Some(wanted && self.next("cost", mine)?.get(3) == "yes")
+        let refused = self.is_random(d.player) && self.find("cost", mine).is_some_and(|i| self.was_refused(i));
+        Some(wanted && self.next("cost", mine)?.get(3) == "yes" && !refused)
     }
 
     /// What was chosen to be sacrificed. Older recordings only have what moved.
     fn sacrificed(&mut self, d: &Decision) -> Option<Vec<usize>> {
         let source = d.source.and_then(|id| self.java(id));
         let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
-        let ids = self.next("sacrifice", same)?.get(3).to_owned();
+        // a random player tries it out before it decides to cast something
+        let act = (self.at..self.until).rfind(|i| self.records[*i].kind() == "act" && self.records[*i].used);
+        let i = (act.unwrap_or(self.at)..self.until).find(|i| {
+            let r = &self.records[*i];
+            r.kind() == "sacrifice" && !r.used && same(r)
+        });
+        let i = i.or_else(|| self.find("sacrifice", same))?;
+        self.records[i].used = true;
+        let ids = self.records[i].get(3).to_owned();
         list(&ids).map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
     }
 
@@ -2678,6 +2692,14 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     skip_inner_picks(&mut records);
+    // what was going on when Java was stopped is left out
+    if records.last().is_some_and(|r| r.kind() == "end" && r.get(1).starts_with("failed"))
+        && let Some(state) = records.iter().rposition(|r| r.kind() == "state")
+        && let Some(act) = records[state..].iter().position(|r| matches!(r.kind(), "act" | "pass" | "attack"))
+    {
+        let end = records.len() - 1;
+        records.drain(state + act..end);
+    }
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();

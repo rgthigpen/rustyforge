@@ -1184,7 +1184,9 @@ impl Game {
             if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
                 return Err(format!("{} has impossible counters or damage", c.rules.name));
             }
-            if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
+            if c.attached_to.is_some_and(|to| {
+                c.zone == Zone::Battlefield && !matches!(self.card(to).zone, Zone::Battlefield | Zone::Graveyard)
+            }) {
                 return Err(format!("{} is attached to something that left", c.rules.name));
             }
         }

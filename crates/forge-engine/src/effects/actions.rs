@@ -113,6 +113,7 @@ impl Act for Connive {
                     let n = usize::try_from(n).unwrap_or(0).min(hand.len());
                     let choices = hand.into_iter().map(Choice::Card).collect();
                     let gone = g.ask_cards(io, p, Question::Discard, Some(source), choices, n, n)?;
+                    let gone = g.in_graveyard_order(io, &gone);
                     let land = |id: &CardId| g.card(*id).rules.is(CoreType::Land);
                     let spells = gone.iter().filter(|id| !land(id)).count() as i32;
                     let still_there = g.on_battlefield(o);

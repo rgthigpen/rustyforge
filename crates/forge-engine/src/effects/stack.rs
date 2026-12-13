@@ -167,12 +167,11 @@ impl Game {
         let mut steps = item.steps.clone();
         if new_targets && steps.iter().any(|s| !s.targets.is_empty()) {
             for i in 0..steps.len() {
-                let Some(spec) = steps[i].effect.target.clone() else { continue };
-                let effect = Arc::clone(&steps[i].effect);
-                // with nothing else to aim at, it keeps its targets
-                if let Some((targets, shares)) = self.choose_targets(io, you, &effect, &spec, &ctx, &steps[..i])? {
+                let copy = spell.unwrap_or(ctx.source.obj.id);
+                let targets = self.choose_again(io, you, &ctx, &steps, i, copy, |_| true)?;
+                if targets != steps[i].targets {
                     steps[i].controllers = self.controllers(&targets);
-                    (steps[i].targets, steps[i].shares) = (targets, shares);
+                    steps[i].targets = targets;
                 }
             }
         }

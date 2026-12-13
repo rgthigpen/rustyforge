@@ -10,7 +10,7 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Tag, Trigger, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -387,6 +387,14 @@ impl Game {
                 // for filters, which do not know about steps
                 ctx.parent = self.defined(&Defined::ParentTargets, ctx, steps);
             }
+            // Java: `AbilityUtils.handleRemembering`, which comes before anything else
+            if effect.remember_targets {
+                if effect.forget_others {
+                    self.change_memory(ctx, |remembered, _| remembered.clear());
+                }
+                let targets = steps[i].targets.clone();
+                self.remember(ctx, targets);
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
@@ -417,13 +425,6 @@ impl Game {
                 if paid != unless.switched {
                     continue;
                 }
-            }
-            if effect.remember_targets {
-                if effect.forget_others {
-                    self.change_memory(ctx, |remembered, _| remembered.clear());
-                }
-                let targets = steps[i].targets.clone();
-                self.remember(ctx, targets);
             }
             crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
@@ -689,7 +690,11 @@ impl Game {
                         && !self.guarded_from_attachment(*h, id, false)
                         && !self.cant_attach(id, *h, false)
                 };
-                let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+                let mut hosts = match crate::attach::zone_enchanted(&enchant) {
+                    Zone::Battlefield => self.battlefield.clone(),
+                    zone => self.cards_in(zone),
+                };
+                hosts.retain(fits);
                 let players: Vec<_> =
                     self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
                 if !players.is_empty() && !creature {
@@ -699,9 +704,7 @@ impl Game {
                     entering.push(id);
                     continue;
                 }
-                // Java: `Card.cantBeEnchantedByMsg`
-                let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
-                if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
+                if hosts.is_empty() {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();

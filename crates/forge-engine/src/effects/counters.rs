@@ -542,6 +542,12 @@ impl Act for Remove {
         }
         let n = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
         let mut taken = 0;
+        // Java: `CountersRemoveEffect`. If there are too few to choose from, nothing is chosen
+        if let To::Choose { from, filter, min, optional: false, .. } = &self.from
+            && (g.find(*from, filter, ctx).len() as i32) < g.amount(min, ctx, steps)
+        {
+            return Ok(());
+        }
         for t in g.counter_objects(io, &self.from, ctx, steps, |_| true)? {
             let take = |g: &mut Game, kind: &CounterKind, n: i32| match t {
                 Target::Card(o) => g.remove_counters(o.id, kind, n),

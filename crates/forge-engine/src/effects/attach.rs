@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::attach::zone_enchanted;
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::replace::{self, Attempt};
@@ -86,7 +87,8 @@ impl Game {
 
     fn may_attach(&self, id: CardId, host: CardId) -> bool {
         let c = self.card(id);
-        if id == host || self.card(host).zone != Zone::Battlefield || c.rules.is(CoreType::Creature) {
+        let zone = c.rules.enchant.as_ref().map_or(Zone::Battlefield, zone_enchanted);
+        if id == host || self.card(host).zone != zone || c.rules.is(CoreType::Creature) {
             return false;
         }
         match &c.rules.enchant {

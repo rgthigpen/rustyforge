@@ -247,6 +247,8 @@ class RandomPlayer extends PlayerControllerAi {
         while (!picked.isEmpty() && !affordable(GameActionUtil.addOptionalCosts(chosen, picked))) {
             picked.remove(0);
         }
+        // every copy adds to the same list, also those that were only tried out
+        chosen.clearPipsToReduce();
         return picked;
     }
 

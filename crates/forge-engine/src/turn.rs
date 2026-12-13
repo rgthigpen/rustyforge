@@ -524,6 +524,7 @@ impl Game {
                 self.check().map_err(Stop::Broken)?;
             }
             self.state_triggers();
+            self.effect_state_triggers(io)?;
             if self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
