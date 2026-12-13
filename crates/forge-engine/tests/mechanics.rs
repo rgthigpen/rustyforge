@@ -1411,3 +1411,15 @@ fn mana_that_copies_what_it_is_spent_on_copies_abilities() {
     p.run(1);
     assert!(p.log().contains("copies Dragonborn Immolator"), "{}", p.log());
 }
+
+#[test]
+fn face_down_cards_share_no_name() {
+    let mut p = Position::new();
+    p.field(ME, &["Eye of Singularity"]);
+    p.field(ME, &["Mountain"; 6]);
+    let down = p.hand(ME, &["Battering Craghorn", "Battering Craghorn"]);
+    let cast = "cast Battering Craghorn with FaceDown";
+    p.moves(ME, &[cast, "main2", cast]);
+    p.run(1);
+    assert!(down.iter().all(|id| p.zone(*id) == Zone::Battlefield), "{}", p.log());
+}
