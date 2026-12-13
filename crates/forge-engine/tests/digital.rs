@@ -258,3 +258,37 @@ fn one_returns_from_exile() {
     assert_eq!(p.zone(immortal), Zone::Battlefield, "{}", p.log());
     assert!(p.game.card(immortal).tapped, "{}", p.log());
 }
+
+const HIDDEN: &str = "a face-down card";
+
+/// Lukamina has specialized, and then she is turned face down.
+fn hidden_druid(then: &[&str], theirs: &[&str]) -> (Position, forge_engine::state::CardId) {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Mountain", "Mountain", "Swamp", "Swamp", "Swamp"]);
+    let druid = p.field(ME, &["Lukamina, Moon Druid"])[0];
+    assert!(p.game.specialize_into(druid, 4));
+    p.hand(ME, &["Cyber Conversion", "Murder"]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(YOU, &["Break Open"]);
+    let form = p.game.name(druid).to_owned();
+    assert_ne!(form, "Lukamina, Moon Druid");
+    p.moves(ME, &["cast Cyber Conversion", &form]);
+    p.moves(ME, then);
+    p.moves(YOU, theirs);
+    p.run(1);
+    (p, druid)
+}
+
+#[test]
+fn a_specialized_card_turns_up_as_its_front() {
+    let (p, druid) = hidden_druid(&[], &[]);
+    assert_eq!(p.game.name(druid), HIDDEN, "{}", p.log());
+    let (p, druid) = hidden_druid(&[], &["main2", "cast Break Open"]);
+    assert_eq!(p.game.name(druid), "Lukamina, Moon Druid", "{}", p.log());
+}
+
+#[test]
+fn a_specialized_card_that_dies_face_down_stays_nameless() {
+    let (p, druid) = hidden_druid(&["main2", "cast Murder", HIDDEN], &[]);
+    assert_eq!((p.zone(druid), p.game.name(druid)), (Zone::Graveyard, HIDDEN), "{}", p.log());
+}

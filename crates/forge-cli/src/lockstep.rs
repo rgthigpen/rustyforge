@@ -640,6 +640,9 @@ impl Follower {
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
             let face = match &c.specialized {
+                // it has been face down, and is its front again or stays like that
+                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
+                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
                 Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
                 None => format!("{:?}", java_face(c.rules.face)),
             };
