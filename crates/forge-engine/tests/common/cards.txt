@@ -594,3 +594,8 @@ ManaCost:1 G
 Types:Instant
 A:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Choose target creature you control | CounterType$ P1P1 | CounterNum$ 1 | ConditionDefined$ ThisTargetedCard | ConditionPresent$ Legendary | AILogic$ Fight | SubAbility$ DBFight | SpellDescription$ Put a +1/+1 counter on target creature you control if it's legendary. Then it fights target creature an opponent controls. (Each deals damage equal to its power to the other.)
 SVar:DBFight:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.OppCtrl | AILogic$ Always | TgtPrompt$ Choose target creature an opponent controls
+
+Name:Mist Lesson
+ManaCost:R
+Types:Sorcery
+A:SP$ Play | ValidZone$ Graveyard | Valid$ Card.YouOwn | Controller$ You | WithoutManaCost$ True | ValidSA$ Instant.cmcLE4,Sorcery.cmcLE4 | Optional$ True | Amount$ 1 | ReplaceGraveyard$ Exile | SpellDescription$ You may cast an instant or sorcery spell from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.

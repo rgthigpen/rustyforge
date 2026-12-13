@@ -972,3 +972,18 @@ fn cascade_finds_a_cheaper_spell() {
     assert_eq!(library.len(), before + 2);
     assert!(library[before..].iter().any(|id| p.game.name(*id) == "Craw Wurm"));
 }
+
+#[test]
+fn an_adventure_that_would_be_exiled_anyway_goes_where_its_controller_wants() {
+    for (answer, again) in [("yes", false), ("no", true)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        let knight = p.put(ME, Zone::Graveyard, &["Rimrock Knight"])[0];
+        p.hand(ME, &["Mist Lesson"]);
+        p.moves(ME, &["cast Mist Lesson", "cast Boulder Rush", answer]);
+        p.run(1);
+        assert_eq!(p.zone(knight), Zone::Exile, "{}", p.log());
+        // only its own text lets it be cast from there
+        assert_eq!(p.game.card(knight).adventurer.is_some(), again, "{}", p.log());
+    }
+}
