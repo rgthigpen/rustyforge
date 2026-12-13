@@ -6,13 +6,16 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
+use crate::annals::Used;
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
+use crate::filters::Fact;
 use crate::layers::Casting;
 use crate::mana::ManaUse;
+use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
     Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
@@ -492,6 +495,8 @@ impl Game {
 
     pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, way: Way) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
+        let land = self.snap(id);
+        self.past_mut(p).lands.push(land);
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
         let by = Some((By::Land, p));
@@ -503,7 +508,6 @@ impl Game {
             ..Arrival::default()
         };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
-        // Java: after `playChosenSpellAbility` in `PhaseHandler`
         let cause = Cause { player: Some(p), ..Cause::default() }
             .with(Key::Card, [Thing::Card(self.snap(id))])
             .with(Key::Player, [Thing::Player(p)])
@@ -644,6 +648,8 @@ impl Game {
         if rules.remembers_battlefield {
             let now = self.battlefield.iter().map(|id| self.snap(*id)).collect();
             self.card_mut(id).battlefield_when_cast = Arc::new(now);
+            let now = self.cards_in(Zone::Graveyard).into_iter().map(|id| self.snap(id)).collect();
+            self.card_mut(id).graveyards_when_cast = Arc::new(now);
         }
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
@@ -721,10 +727,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
-        if rules.remembers_battlefield {
-            let shown = ctx.paid.iter().filter(|(how, _)| *how == Paid::Revealed);
-            self.card_mut(id).revealed_when_cast = shown.map(|(_, c)| Arc::clone(c)).collect();
-        }
+        self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
@@ -765,6 +768,7 @@ impl Game {
 
     /// Tells the controller of what went on the stack last.
     pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        self.note_stack();
         let x = io[self.who_decides(p)].stacked(self, p);
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
@@ -822,6 +826,10 @@ impl Game {
             self.paying_item = outer;
             return Ok(true);
         }
+        // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
+        // in a graveyard
+        let source = self.snap(id);
+        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p });
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
@@ -837,6 +845,7 @@ impl Game {
             power_up: ability.power_up,
             text: ability.text.clone(),
         });
+        self.number_top();
         self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.activated_event();
@@ -966,33 +975,59 @@ impl Game {
         }) && self.enough_for_each(effect, ctx)
     }
 
-    /// Whether the parts that each need another target than those before them can all have one.
+    /// Whether targets can be chosen for one part after the other where those of one decide what is left for the
+    /// next. Java: `SpellAbility.setupTargets`, after which a person has to take it back.
     fn enough_for_each(&self, effect: &Effect, ctx: &Ctx) -> bool {
-        fn fill(parts: &[(bool, usize, Vec<Target>)], from: usize, missing: usize, taken: &mut Vec<Target>) -> bool {
-            let [(unique, _, legal), rest @ ..] = parts else { return true };
-            if missing == 0 {
-                return rest.first().is_none_or(|(_, min, _)| fill(rest, 0, *min, taken));
-            }
-            (from..legal.len()).any(|i| {
-                if *unique && taken.contains(&legal[i]) {
-                    return false;
-                }
-                taken.push(legal[i]);
-                let done = fill(parts, i + 1, missing - 1, taken);
-                taken.pop();
-                done
-            })
-        }
-        if !effect.chain().any(|e| e.target.as_ref().is_some_and(|t| t.unique)) {
+        let linked = |t: &TargetSpec| t.unique || depends_on_targets(t);
+        if !effect.chain().any(|e| e.target.as_ref().is_some_and(&linked)) {
             return true;
         }
-        let specs = effect.chain().filter_map(|e| e.target.as_ref()).filter(|t| !depends_on_targets(t));
-        let part = |t: &TargetSpec| {
-            let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
-            (t.unique, min, self.legal_targets(t, ctx, &[]))
-        };
-        let parts: Vec<_> = specs.map(part).collect();
-        parts.first().is_none_or(|(_, min, _)| fill(&parts, 0, *min, &mut Vec::new()))
+        let parts: Vec<_> = effect.chain().filter(|e| e.target.is_some()).map(|e| Arc::new(e.clone())).collect();
+        self.fill_targets(&parts, ctx, &mut Vec::new(), &mut 1000)
+    }
+
+    /// Looks for targets for these parts after those that have some. Gives up after trying `left` of them, and then
+    /// says yes.
+    fn fill_targets(&self, parts: &[Arc<Effect>], ctx: &Ctx, steps: &mut Vec<Step>, left: &mut u32) -> bool {
+        let Some((effect, rest)) = parts.split_first() else { return true };
+        let Some(spec) = &effect.target else { return true };
+        let min = usize::try_from(self.amount(&spec.min, ctx, steps)).unwrap_or(0);
+        let legal = self.legal_targets(spec, ctx, steps);
+        self.fill_part((effect, spec, min, &legal), Vec::new(), rest, ctx, steps, left)
+    }
+
+    fn fill_part(
+        &self,
+        part: (&Arc<Effect>, &TargetSpec, usize, &[Target]),
+        have: Vec<Target>,
+        rest: &[Arc<Effect>],
+        ctx: &Ctx,
+        steps: &mut Vec<Step>,
+        left: &mut u32,
+    ) -> bool {
+        let (effect, spec, min, legal) = part;
+        if have.len() >= min {
+            let controllers = self.controllers(&have);
+            steps.push(Step { effect: Arc::clone(effect), targets: have, controllers, shares: Vec::new() });
+            let done = self.fill_targets(rest, ctx, steps, left);
+            steps.pop();
+            return done;
+        }
+        legal.iter().enumerate().any(|(i, t)| {
+            if *left == 0 {
+                return true;
+            }
+            *left -= 1;
+            self.within_limits(*t, spec, ctx, steps, &have)
+                && self.fill_part(
+                    (effect, spec, min, &legal[i + 1..]),
+                    [&have[..], &[*t]].concat(),
+                    rest,
+                    ctx,
+                    steps,
+                    left,
+                )
+        })
     }
 
     /// Modes that can be chosen now.
@@ -1043,7 +1078,8 @@ impl Game {
     pub(crate) fn kept_controller(&self, t: Target, spec: &TargetSpec, step: &Step) -> bool {
         let Target::Card(o) = t else { return true };
         let now = (o.id, self.card(o.id).controller);
-        !spec.limits.contains(&TargetLimit::EachPlayer) || step.controllers.contains(&now)
+        let bound = |l: &TargetLimit| matches!(l, TargetLimit::EachPlayer | TargetLimit::Choosers);
+        !spec.limits.iter().any(bound) || step.controllers.contains(&now)
     }
 
     /// Whether a target goes together with the others of the same effect.
@@ -1060,6 +1096,11 @@ impl Game {
         let size = |s: &Arc<Snap>| s.now.power;
         spec.limits.iter().all(|l| match l {
             TargetLimit::ControllerIn(d) => self.defined_players(d, ctx, steps).contains(&card.controller),
+            TargetLimit::Choosers => {
+                // any of them while it is not known which one it will be
+                let who = spec.chooser.as_ref().map_or_else(Vec::new, |d| self.defined_players(d, ctx, steps));
+                who.contains(&card.controller)
+            }
             TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
@@ -1142,7 +1183,7 @@ impl Game {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
-                    && (card.now.kws.has(Kw::Shroud)
+                    && (card.now.kws.has(Kw::Shroud) && !self.is_odd(Quirk::IgnoresShroud, Some(&card), Some(ctx.you))
                         || card.now.kws.has(Kw::Hexproof)
                             && card.controller != ctx.you
                             && !self.ignores_hexproof(ctx.you, t));
@@ -1157,7 +1198,10 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                // Java: `canTargetSpellAbility` keeps an ability from targeting itself, but compares what is in the
+                // wrapper of a triggered ability on the stack with the wrapper, which is never the same
+                let itself = a.item == ctx.item && ctx.kind != AbilityKind::Triggered;
+                let open = !itself && (spec.spells.is_some() || spec.any_ability);
                 let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;
@@ -1317,6 +1361,9 @@ impl Game {
             }
         };
         let mut legal = self.legal_targets(spec, ctx, steps);
+        if spec.limits.contains(&TargetLimit::Choosers) {
+            legal.retain(|t| matches!(t, Target::Card(o) if self.card(o.id).controller == p));
+        }
         // how many there can be may depend on what was targeted before
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
@@ -1402,7 +1449,7 @@ pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> boo
     let certain = |what: &What| match what {
         What::Cards(f) => *f != Filter::any_card(),
         What::Random => false,
-        What::Source | What::This(_) | What::Hand => true,
+        What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,
     };
     let parts = plain_cost(rules, way, Some(terms)).parts;
     parts.iter().any(|p| matches!(&p.pay, Pay::Discard(what) | Pay::Reveal(_, what) if certain(what)))
@@ -1497,6 +1544,10 @@ fn depends_on_targets(spec: &TargetSpec) -> bool {
             Prop::ControlledBy(Whose::Defined(d)) | Prop::OwnedBy(Whose::Defined(d)) | Prop::In(d) => refers(d),
             Prop::Shares(_, Some(d)) => refers(d),
             Prop::AttachedTo(w) => matches!(&**w, Whose::Defined(d) if refers(d)),
+            Prop::Look(look) => look.about().is_some_and(refers),
+            Prop::Fact(Fact::Blocking(d) | Fact::SameController(d) | Fact::AttachedBy(d) | Fact::Attacking(d)) => {
+                refers(d)
+            }
             _ => false,
         })
 }

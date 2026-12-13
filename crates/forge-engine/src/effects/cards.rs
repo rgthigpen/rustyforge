@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::quirks::Quirk;
 use crate::rules::{Amount, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -19,6 +20,8 @@ struct Draw {
     amount: Amount,
     up_to: bool,
     remember: bool,
+    /// Also what a replacement effect lets somebody draw instead.
+    replaced: bool,
 }
 
 /// Java: `DiscardEffect`.
@@ -102,14 +105,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             // whoever draws is asked, whatever this says
             let optional = r.get("OptionalDecider").is_some();
             let up_to = r.flag("Upto")?;
-            let remember = match r.get("RememberDrawn") {
-                None => false,
-                // nothing replaces draws
-                Some("True" | "AllReplaced") => true,
+            let (remember, replaced) = match r.get("RememberDrawn") {
+                None => (false, false),
+                Some("True") => (true, false),
+                Some("AllReplaced") => (true, true),
                 Some(v) => return Err(r.bad("RememberDrawn", v)),
             };
             if optional || up_to || remember {
-                let draw = Draw { who, amount, up_to, remember };
+                let draw = Draw { who, amount, up_to, remember, replaced };
                 if optional || up_to { Op::Act(Arc::new(Optional(draw))) } else { Op::Act(Arc::new(draw)) }
             } else {
                 Op::Draw { who, amount }
@@ -232,7 +235,11 @@ impl Draw {
                 let choices = (0..=n).map(Choice::Number).collect();
                 n = g.ask(io, p, Question::DrawUpTo, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);
             }
-            let drawn = g.draw(io, p, n)?;
+            let before = if self.replaced { g.drawn_anyway.replace(Vec::new()) } else { None };
+            let mut drawn = g.draw(io, p, n)?;
+            if self.replaced {
+                drawn = std::mem::replace(&mut g.drawn_anyway, before).unwrap_or_default();
+            }
             if self.remember {
                 g.remember(ctx, drawn.into_iter().map(Target::Card));
             }
@@ -407,6 +414,13 @@ impl Act for LookAtTop {
             }
         }
         for p in players {
+            let (more, sources) = if self.surveil { g.odd_sum(Quirk::SurveilsMore, p) } else { (0, 0) };
+            let mut n = n;
+            for _ in 0..sources {
+                if g.ask_yes(io, p, Question::May("look at more cards".to_owned()), source)? {
+                    n += usize::try_from(more / sources).unwrap_or(0);
+                }
+            }
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
             let question = if self.surveil { Question::Surveil } else { Question::ScryBottom };
             let away = g.ask_cards(io, p, question, source, choices(&top), 0, top.len())?;

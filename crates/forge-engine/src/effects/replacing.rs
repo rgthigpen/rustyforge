@@ -73,7 +73,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 (name, event),
                 ("DamageAmount", T::DamageDone)
                     | ("LifeGained", T::GainLife)
-                    | ("Amount", T::LifeReduced)
+                    | ("Amount", T::LifeReduced | T::CopySpell)
                     | ("Number", T::RollDice)
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {

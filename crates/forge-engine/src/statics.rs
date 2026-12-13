@@ -8,6 +8,7 @@ use forge_cards::{StaticMode, TriggerType};
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones};
+use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
     Static, Trigger, Way, Zone,
@@ -121,8 +122,11 @@ pub enum Rule {
         optional: bool,
     },
     MustBlock(Option<Filter>),
-    CantSacrifice(Option<Filter>),
-    CantPhaseIn(Option<Filter>),
+    CantSacrifice {
+        card: Option<Filter>,
+        /// Only because of a spell or ability of one of these players that is resolving.
+        by: Option<Filter>,
+    },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -221,6 +225,8 @@ pub enum Rule {
         to: Option<Filter>,
         combat: Option<bool>,
     },
+    /// What hardly any card says.
+    Odd(Box<crate::quirks::Oddity>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -319,7 +325,7 @@ impl Lower<'_> {
                 M::CantAttack => vec![Rule::CantAttack {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
-                    unless: r.get("UnlessDefender").map(|p| self.filter(&format!("Player.{p}"))).transpose()?,
+                    unless: r.get("UnlessDefender").map(|p| self.defender_is(p)).transpose()?,
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
@@ -388,9 +394,15 @@ impl Lower<'_> {
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
+                M::CantSacrifice => {
+                    let by = match (r.get("ValidCause"), r.get("ForCost")) {
+                        (None, None) => None,
+                        (Some("SpellAbility.OppCtrl"), Some("False")) => Some(self.filter("Opponent")?),
+                        _ => return Err("param CantSacrifice ValidCause".to_owned()),
+                    };
+                    vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
+                }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
-                M::CantPhaseIn => vec![Rule::CantPhaseIn(filter("ValidCard")?)],
-                M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
                     // Java does not look at that here
@@ -543,7 +555,10 @@ impl Lower<'_> {
                     to: filter("Affected")?,
                     combat: r.get("IsCombat").map(|v| v == "True"),
                 }],
-                _ => return Ok(None),
+                _ => match self.quirk(*mode, r)? {
+                    Some(rule) => vec![rule],
+                    None => return Ok(None),
+                },
             };
             out.extend(rules);
         }
@@ -584,7 +599,7 @@ impl Game {
 
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
     /// count wherever it is.
-    fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
+    pub(crate) fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
         self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
     }
 
@@ -646,11 +661,11 @@ impl Game {
         None
     }
 
-    fn fits(&self, f: &Option<Filter>, card: &Snap, ctx: &Ctx) -> bool {
+    pub(crate) fn fits(&self, f: &Option<Filter>, card: &Snap, ctx: &Ctx) -> bool {
         f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
     }
 
-    fn fits_player(&self, f: &Option<Filter>, p: PlayerId, ctx: &Ctx) -> bool {
+    pub(crate) fn fits_player(&self, f: &Option<Filter>, p: PlayerId, ctx: &Ctx) -> bool {
         f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }
 
@@ -765,6 +780,8 @@ impl Game {
             0
         } else if self.any_law(None, |r, ctx| matches!(r, Rule::DamageByToughness(c) if self.fits(c, card, ctx))) {
             card.now.toughness
+        } else if self.is_odd(Quirk::NegatesPower, Some(card), None) {
+            -card.now.power
         } else {
             card.now.power
         }
@@ -781,6 +798,7 @@ impl Game {
         (rule(false), rule(true))
     }
 
+    /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.
     pub(crate) fn has_to_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
     }
@@ -807,17 +825,19 @@ impl Game {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
     }
 
-    pub(crate) fn cant_phase_in(&self, id: CardId) -> bool {
-        let card = self.snap(id);
-        self.any_law(None, |rule, ctx| matches!(rule, Rule::CantPhaseIn(c) if self.fits(c, &card, ctx)))
-    }
-
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
-        if !self.knows(|r| matches!(r, Rule::CantSacrifice(_))) {
+        if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
             return false;
         }
         let card = self.snap(id);
-        self.any_law(None, |rule, ctx| matches!(rule, Rule::CantSacrifice(c) if self.fits(c, &card, ctx)))
+        let cause = self.resolving_item.as_ref().map(|i| i.ctx.you);
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantSacrifice { card: c, by } => {
+                by.as_ref().is_none_or(|f| cause.is_some_and(|p| self.player_matches(f, p, ctx)))
+                    && self.fits(c, &card, ctx)
+            }
+            _ => false,
+        })
     }
 
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
@@ -1166,6 +1186,30 @@ impl Game {
                         self.fits(others, &self.snap(*b), ctx) && attacking.iter().any(|a| a != b && starts(a))
                     };
                     out.extend(able.iter().copied().filter(|b| !attacking.contains(b) && follows(b)));
+                },
+            );
+        }
+        out
+    }
+
+    /// Which of the others have to attack if this creature does, and how many rules say so. Java: the same.
+    pub(crate) fn attack_causes(&self, id: CardId, others: &[CardId]) -> Vec<(CardId, usize)> {
+        let mut out: Vec<(CardId, usize)> = Vec::new();
+        if self.knows(|r| matches!(r, Rule::AttackTogether { .. })) {
+            let card = self.snap(id);
+            self.each_law(
+                |r| matches!(r, Rule::AttackTogether { .. }),
+                |rule, ctx| {
+                    let Rule::AttackTogether { card: c, others: f } = rule else { return };
+                    if !self.fits(c, &card, ctx) {
+                        return;
+                    }
+                    for other in others.iter().filter(|o| self.fits(f, &self.snap(**o), ctx)) {
+                        match out.iter_mut().find(|(o, _)| o == other) {
+                            Some((_, n)) => *n += 1,
+                            None => out.push((*other, 1)),
+                        }
+                    }
                 },
             );
         }

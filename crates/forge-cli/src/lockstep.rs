@@ -70,6 +70,7 @@ const OTHER_X: &str = "it chose a target for another X than it paid";
 const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
 /// `CountersMultiplyAi.setTargets` never forgets what it chose the last time that it thought about it.
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
+const NEGATIVE_DAMAGE: &str = "it assigned less than no damage to a blocker, and the player got the rest";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 /// `PlayerControllerAi.playSaFromPlayEffect` goes on with what has to be cast even if no targets were found.
@@ -310,6 +311,8 @@ impl Follower {
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
             let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
+        } else if self.assigned_less_than_nothing(start) {
+            self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
         } else if differences.iter().flat_map(|d| d.lines()).all(is_refund) && self.gave_up(self.at, start) {
@@ -438,6 +441,13 @@ impl Follower {
             let lethal = toughness.unwrap_or(0) - last(blocker, 7).parse().unwrap_or(0);
             n.parse().is_ok_and(|n: i32| n < lethal) && !last(r.get(1), 11).contains("Deathtouch")
         })
+    }
+
+    /// `ComputerUtilCombat.distributeAIDamage` gives a blocker that it cannot kill `Card.getLethalDamage`, and
+    /// that is negative if others have assigned more than enough to it. So there is more left than there was.
+    fn assigned_less_than_nothing(&self, until: usize) -> bool {
+        let mut assigned = self.records[self.at..until].iter().filter(|r| r.kind() == "damage");
+        assigned.any(|r| r.get(2).split(',').any(|share| share.contains("=-")))
     }
 
     /// `AnimateAi.becomeAnimated` tries an effect out on a copy of each permanent that it could target, and with
@@ -839,7 +849,9 @@ impl Follower {
     fn compare_stacked(&mut self, g: &Game, r: &[String], top: &StackItem) {
         let mut differences = Vec::new();
         self.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
-        if !differences.is_empty() {
+        if !differences.is_empty() && self.assigned_less_than_nothing(self.until) {
+            self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
+        } else if !differences.is_empty() {
             self.fail(differences.join("\n"));
         }
     }
@@ -855,6 +867,8 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // `PlayerControllerAi.chooseTarget` takes the first
+            Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
                 // what a copy targets is written down like this too, right before it goes on the stack
@@ -1038,6 +1052,10 @@ impl Follower {
                     return None;
                 }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                if self.forgot_mode(g, i) {
+                    self.fail(format!("{AI_ODDITY}it lost the mode of a triggered ability that it copied"));
+                    return None;
+                }
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
                 let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
@@ -1157,9 +1175,6 @@ impl Follower {
                     blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
                 let blocks: Vec<_> = blocks.collect();
-                if blocks.is_empty() {
-                    self.check_lost_block(g, d);
-                }
                 // who blocks one of a band blocks all of it, even those that it could not block alone
                 let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
                 let mut bands: BTreeMap<_, Option<usize>> = BTreeMap::new();
@@ -1279,6 +1294,9 @@ impl Follower {
                 // recordings from before picks were written down; `DigEffect` moves what was picked
                 // in reverse
                 None if matches!(&d.question, Question::Find(what) if what.starts_with("looked-at")) => {
+                    if d.min == 0 && self.chose_nothing(d) {
+                        return Some(Vec::new());
+                    }
                     self.moved(g, d).map(|picked| picked.into_iter().rev().collect())
                 }
                 None => self.moved(g, d),
@@ -2427,6 +2445,16 @@ impl Follower {
         list(&ids).map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
     }
 
+    /// Whether the next thing this player chose for the same card was nothing. What goes to the bottom of
+    /// a library then was not picked.
+    fn chose_nothing(&mut self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "entity";
+        let Some(i) = self.find("choose", same).filter(|i| self.records[*i].get(4).is_empty()) else { return false };
+        self.records[i].used = true;
+        true
+    }
+
     /// What an Aura or Equipment was attached to. `AttachEffect.resolve` does not allow nothing, but
     /// `AttachAi.chooseSingleCard` answers that if it no longer likes the only target.
     fn picked_host(&mut self, d: &Decision) -> Option<Vec<usize>> {
@@ -2500,11 +2528,14 @@ impl Follower {
     /// `AiBlockController.makeRequiredBlocks` puts a creature that has to block in front of the first
     /// attacker it can, even alone in front of one that takes two. `removeIllegalBlocks` undoes that
     /// and leaves it out, although there was another attacker it had to block then.
-    fn check_lost_block(&mut self, g: &Game, d: &Decision) {
-        let attackers = || d.choices.iter().filter_map(|c| if let Choice::Card(id) = c { Some(*id) } else { None });
-        let menace = attackers().any(|id| g.has(id, Kw::Menace));
-        let other = attackers().any(|id| !g.has(id, Kw::Menace));
-        if d.min > 0 && menace && other {
+    fn check_lost_block(&mut self, g: &Game, blocker: CardId) {
+        let attacks = || g.combat.iter().flat_map(|c| &c.attacks);
+        let open = |menace| {
+            let mut attackers = attacks().map(|a| a.attacker.id).filter(|id| g.has(*id, Kw::Menace) == menace);
+            attackers.any(|id| g.can_block(blocker, id))
+        };
+        let blocks = attacks().flat_map(|a| &a.blockers).any(|b| b.id == blocker);
+        if !blocks && open(true) && open(false) {
             self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
         }
     }
@@ -2542,6 +2573,32 @@ impl Follower {
         let Some(card) = card else { return false };
         let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
         next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// Whether a triggered ability went on the stack without a mode although the same one had a mode before.
+    /// `CharmAi.checkApiLogic` takes the mode away as it looks for new targets for a copy, and only puts one
+    /// back for spells. Seen in seed 6103600, game 147.
+    ///
+    /// So that nothing else hides behind it, it has to be a copy here too: something is resolving, which is
+    /// never so when triggered abilities go on the stack by themselves, and the original is still on the stack
+    /// with a mode. In the recording, the last one of the same ability has to have had a mode.
+    fn forgot_mode(&self, g: &Game, i: usize) -> bool {
+        let modes = |r: &Record| r.fields.get(11..).is_some_and(|m| m.iter().any(|m| !m.is_empty()));
+        let this = &self.records[i];
+        let same = |r: &&Record| {
+            r.kind() == "stack" && r.get(1) == "trigger" && r.id(2) == this.id(2) && r.get(7) == this.get(7)
+        };
+        let original = |s: &StackItem| {
+            let modal = s.steps.iter().position(|s| matches!(s.effect.op, Op::Charm { .. }));
+            let source = self.java(s.ctx.source.obj.id);
+            s.trigger.is_some() && source == Some(this.id(2)) && modal.is_some_and(|at| s.steps.len() > at + 1)
+        };
+        g.resolving_item.is_some()
+            && g.stack.iter().any(original)
+            && this.get(1) == "trigger"
+            && this.fields.get(11..).is_some_and(|m| !m.is_empty())
+            && !modes(this)
+            && self.records[..i].iter().rev().find(same).is_some_and(modes)
     }
 
     /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.
@@ -3024,10 +3081,14 @@ impl Agent for Seat {
     /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
-        let f = self.0.borrow();
+        let mut f = self.0.borrow_mut();
         let p = g.card(blocker).controller;
         let declares = g.player(p).blocks_by.unwrap_or(p);
-        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+        if f.problem.is_some() || f.is_random(declares) {
+            return Then::Change;
+        }
+        if !g.needs_several_blockers(attacker) {
+            f.check_lost_block(g, blocker);
             return Then::Change;
         }
         let nobody = f.java(attacker).map(|id| format!("{id}<"));

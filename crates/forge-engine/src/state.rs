@@ -230,8 +230,10 @@ pub struct Card {
     pub effect_of: Option<Arc<Snap>>,
     /// What was on the battlefield just before it was cast, for cards that ask.
     pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
-    /// What was revealed to pay for it, for the same cards.
-    pub revealed_when_cast: Vec<Arc<Snap>>,
+    /// All graveyards then, for the same cards.
+    pub graveyards_when_cast: Arc<Vec<Arc<Snap>>>,
+    /// The cards that the spell it was was paid with.
+    pub paid_when_cast: Vec<(Paid, Arc<Snap>)>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
@@ -630,6 +632,8 @@ pub struct Ctx {
     /// What a delayed trigger was told to remember.
     pub recalled: Vec<Target>,
     pub recalled_amount: i32,
+    /// How cards among those were at that time, if the script wants to know that.
+    pub recalled_then: Vec<Arc<Snap>>,
     /// How many votes each card or player got.
     pub votes: Vec<(Target, i32)>,
     /// While a replacement effect is applied: the event it changes.
@@ -644,6 +648,8 @@ pub struct Ctx {
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
     pub item: u64,
+    /// The ability whose cost is being worked out, which counts as activated. Java: `Game.costPaymentStack`.
+    pub paying: Option<Arc<crate::annals::Used>>,
 }
 
 /// What happened to a card to pay a cost.
@@ -749,6 +755,8 @@ pub struct PhasedOut {
     pub direct: bool,
     /// The permanents that entered after it.
     pub after: Vec<CardId>,
+    /// It does not come back by itself.
+    pub stays: bool,
 }
 
 /// A card that changed zones this turn.
@@ -760,13 +768,16 @@ pub struct MoveNote {
     pub to: Zone,
 }
 
+/// What happens once a card is back, and for whom.
+pub type Afterwards = (Arc<Effect>, Ctx);
+
 /// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
 #[derive(Clone, Debug)]
 pub struct UntilLeft {
     pub host: Obj,
     pub cards: Vec<(Obj, Zone)>,
     /// What waits for a card to come back, for each of them.
-    pub then: Option<(Arc<Effect>, Ctx)>,
+    pub then: Option<Afterwards>,
 }
 
 #[derive(Clone, Debug)]
@@ -858,6 +869,8 @@ pub struct Game {
     /// are not waiting for the stack yet.
     pub waiting: Vec<Waiting>,
     pub delayed: Vec<Delayed>,
+    /// Numbers of abilities in line for the stack that something else has triggered on. They keep them there.
+    pub lined_up: Vec<u64>,
     /// While something resolves or is paid for, triggers have to wait.
     pub frozen: bool,
     /// What was drawn to pay for something, and the how many-th card of the turn that was.
@@ -895,8 +908,9 @@ pub struct Game {
     pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
-    /// From whom or what counters were removed this turn, with the card as it was right after that.
-    pub counters_removed_this_turn: Vec<(Target, Option<Arc<Snap>>, CounterKind, i32)>,
+    /// What has been drawn since an effect began to draw that also wants to know what is drawn because a
+    /// replacement effect took the place of a draw. Java: `AllReplaced` in `Player.doDraw`.
+    pub drawn_anyway: Option<Vec<Obj>>,
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
     /// The same for all damage in this turn.
@@ -932,9 +946,10 @@ pub struct Game {
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
-    pub returning: Vec<(Obj, Zone, Option<(Arc<Effect>, Ctx)>)>,
+    pub returning: Vec<(Obj, Zone, Option<Afterwards>)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
+    pub annals: crate::annals::Annals,
     pub rng: JavaRandom,
     /// What a recording says about chance.
     pub drawn: Given,
@@ -972,6 +987,7 @@ impl Game {
             last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),
+            lined_up: Vec::new(),
             frozen: false,
             drawn_to_pay: Vec::new(),
             gone_uses: Vec::new(),
@@ -992,7 +1008,7 @@ impl Game {
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
-            counters_removed_this_turn: Vec::new(),
+            drawn_anyway: None,
             last_excess: Vec::new(),
             excess_this_turn: Vec::new(),
             blocked_this_turn: Vec::new(),
@@ -1011,6 +1027,7 @@ impl Game {
             settling: false,
             returning: Vec::new(),
             resolved: 0,
+            annals: Default::default(),
             rng: JavaRandom::new(seed),
             drawn: Given::default(),
             timestamp: 0,
@@ -1055,6 +1072,7 @@ impl Game {
                 sheets,
                 ..player
             });
+            game.annals.players.push(crate::annals::PlayerPast::default());
         }
         game
     }
@@ -1148,7 +1166,8 @@ impl Game {
             last: None,
             effect_of: None,
             battlefield_when_cast: Arc::default(),
-            revealed_when_cast: Vec::new(),
+            graveyards_when_cast: Arc::default(),
+            paid_when_cast: Vec::new(),
             made_by: None,
             until: Vec::new(),
             made_during: None,
@@ -1282,7 +1301,8 @@ impl Game {
                     // what enters attacking counts as unblocked at once. Java: `AttackingBand.setBlocked`, where the
                     // rules only know that after blockers have been declared
                     || self.combat.as_ref().is_some_and(|c| !c.declared.contains(&obj))),
-            blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            // also what had its attacker taken out of combat
+            blocking: attacks().chain(self.combat.iter().flat_map(|c| &c.removed)).any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
             intensity: c.intensity,
             new: !c.settled,
