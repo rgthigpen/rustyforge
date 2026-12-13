@@ -213,9 +213,7 @@ impl Lower<'_> {
             let text = part.arg(type_at).unwrap_or("CARDNAME");
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
-                "OriginalHost" if matches!(part.kind, CostKind::Sacrifice | CostKind::Unattach | CostKind::Exile) => {
-                    What::Giver
-                }
+                "OriginalHost" if part.kind == CostKind::Exile => What::This(crate::rules::GIVER.id),
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
@@ -248,6 +246,9 @@ impl Lower<'_> {
                 };
                 Pay::GainLife(self.filter(part.arg(1).unwrap_or_default())?, players)
             }
+            CostKind::Sacrifice if part.arg(1) == Some("OriginalHost") => Pay::SacrificeThis(crate::rules::GIVER.id),
+            CostKind::Unattach if part.arg(0) == Some("OriginalHost") => Pay::UnattachThis(crate::rules::GIVER.id),
+            CostKind::TapType if part.arg(1) == Some("OriginalHost") => Pay::TapThis(crate::rules::GIVER.id),
             CostKind::TapType => {
                 let text = part.arg(1).unwrap_or_default();
                 if text == "OriginalHost" || text.contains("sharesCreatureTypeWith") {
@@ -320,7 +321,6 @@ impl Lower<'_> {
             CostKind::BeholdExile => exile(vec![Zone::Hand, Zone::Battlefield], Owners::Payer)?,
             CostKind::Unattach => Pay::Unattach(match part.arg(0) {
                 Some("CARDNAME" | "NICKNAME") => What::Source,
-                Some("OriginalHost") => What::Giver,
                 _ => return Err(missing()),
             }),
             _ => return Err(missing()),

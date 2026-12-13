@@ -333,8 +333,7 @@ impl<'a> Lower<'a> {
         let (mut missing, mut rules) = (Vec::new(), self.blank());
         for t in &f.types.core {
             use CoreType as T;
-            if matches!(t, T::Battle | T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard)
-            {
+            if matches!(t, T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
                 missing.push(format!("type {t}"));
             }
         }
@@ -391,12 +390,22 @@ impl<'a> Lower<'a> {
                 note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
             }
         }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Cipher)) {
+            let encode = simple(Op::Act(Arc::new(crate::effects::cipher::Encode)));
+            rules.spell = rules.spell.take().map(|spell| spell.then(&encode));
+        }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Epic)) {
+            note(self.epic().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
+        }
         if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Paradigm)) {
             note(self.paradigm().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
         }
         if let Some(loyalty) = &f.loyalty {
             let own = self.amount(loyalty).and_then(|n| self.enters_with_own(CounterKind::Loyalty, n));
             note(own.map(|r| rules.replacements.push(Arc::new(r))));
+        }
+        if f.types.is(CoreType::Battle) {
+            note(self.battle(&mut rules));
         }
         if rules.chapters > 0 && f.types.has_subtype("Saga") {
             let lore = self.enters_with_own(CounterKind::Lore, Amount::Fixed(1));
@@ -641,6 +650,9 @@ impl<'a> Lower<'a> {
             }
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
+            }
+            "TriggerCount" if self.trigger == Some(TriggerType::SpellCast) && e.body == "CurrentStormCount" => {
+                count(Count::TriggerAmount)
             }
             "TriggerCount" if let Some(known) = self.trigger.and_then(|t| self.watched_amount(t, &e.body)) => {
                 if known {
@@ -1015,9 +1027,12 @@ impl<'a> Lower<'a> {
             ("TriggeredCard", Defined::TriggerCard),
             ("Triggered", Defined::TriggerCard),
         ];
-        let Some((name, about)) = found.into_iter().find(|(name, _)| begins(name)) else { return self.filter(text) };
+        let Some((name, mut about)) = found.into_iter().find(|(name, _)| begins(name)) else {
+            return self.filter(text);
+        };
         if about == Defined::TriggerCard {
-            self.defined("TriggeredCard")?;
+            // where it is kept depends on the event
+            about = self.defined("TriggeredCard")?;
             if text.contains("Attached") {
                 return Err("filter about what was attached to it".to_owned());
             }
@@ -1158,6 +1173,8 @@ impl<'a> Lower<'a> {
             "sharesOwnerWith" => return yes(Prop::SharesOwner),
             "suspended" => return yes(Prop::Suspended),
             "HauntedBy" => return yes(Prop::Haunted),
+            "OppProtect" => return yes(Prop::ProtectedBy(None)),
+            "EncodedWithSource" => return yes(Prop::Encoded),
             "CastSa Spell.MayPlaySource" => return yes(Prop::CastThanksToSource),
             "CastSa Spell.Mayhem" => return yes(Prop::CastFor(Alt::Mayhem)),
             "CastSa Spell.Warp" => return yes(Prop::CastFor(Alt::Warp)),
@@ -1170,6 +1187,7 @@ impl<'a> Lower<'a> {
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
             "ThisTurnCast" => return yes(Prop::CastThisTurn),
+            "CastSaSource" => return yes(Prop::SameCast),
             "ExiledWithEffectSource" if self.in_effect => return yes(Prop::ExiledWithEffectSource),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
             "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),
@@ -1270,6 +1288,9 @@ impl<'a> Lower<'a> {
         }
         if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
             return yes(Prop::Landwalk(walk.to_owned()));
+        }
+        if let Some(who) = name.strip_prefix("ProtectedBy ") {
+            return yes(Prop::ProtectedBy(Some(Box::new(self.defined(who)?))));
         }
         // "withFlash" would find flashback in Java
         if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {
@@ -1424,6 +1445,8 @@ impl<'a> Lower<'a> {
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
+            "OriginalHost" => Defined::OriginalHost,
+            "OriginalHostController" => controller(Defined::OriginalHost),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -1473,7 +1496,6 @@ impl<'a> Lower<'a> {
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
             }
-            "OriginalHost" => Defined::Giver,
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
@@ -2433,6 +2455,7 @@ impl<'a> Lower<'a> {
             once: r.get("OneOff").is_some(),
             immediate,
             mixed_up: None,
+            giver: None,
             finds_aura: mode == T::ChangesZone
                 && r.get("Origin") == Some("Battlefield")
                 && r.get("ValidCard").is_some_and(|c| c.starts_with("Card.EnchantedBy")),
@@ -2441,7 +2464,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Counters that a card of some type always enters with.
-    fn enters_with_own(self, kind: CounterKind, n: Amount) -> Lowered<Replacement> {
+    pub(crate) fn enters_with_own(self, kind: CounterKind, n: Amount) -> Lowered<Replacement> {
         let text = format!("CARDNAME enters with {} counters.", kind.name());
         let put = simple(Op::Act(crate::effects::enters_with(kind, n)));
         Ok(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text))
@@ -2822,9 +2845,12 @@ impl<'a> Lower<'a> {
 impl CardRules {
     /// Also sets the spell, which for an Aura that enchants players targets one of them.
     pub(crate) fn set_enchant(&mut self, filter: Filter) {
+        // some enchant a card in a graveyard
+        let zone = |(_, p): &(bool, Prop)| if let Prop::InZone(z) = p { Some(*z) } else { None };
+        let named: Vec<_> = filter.0.iter().flat_map(|a| a.props.iter().filter_map(zone)).collect();
         let target = TargetSpec {
             filter: filter.clone(),
-            zones: vec![Zone::Battlefield],
+            zones: if named.is_empty() { vec![Zone::Battlefield] } else { named },
             min: Amount::Fixed(1),
             max: Amount::Fixed(1),
             unique: false,
@@ -2859,6 +2885,7 @@ pub(crate) fn simple(op: Op) -> Arc<Effect> {
 pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     Activated {
         cost,
+        giver: None,
         effect,
         zone: Zone::Battlefield,
         tag: Tag::Plain,
@@ -3036,9 +3063,10 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "M1M1" => CounterKind::M1M1,
         "LOYALTY" => CounterKind::Loyalty,
         "LORE" => CounterKind::Lore,
+        "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
         // these change the rules for whatever has them, or go on players
-        "Any" | "ALL" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
+        "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));
         }
         _ if name.contains(',') => return Err(format!("counter {name}")),

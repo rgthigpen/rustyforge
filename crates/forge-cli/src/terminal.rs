@@ -164,6 +164,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
         Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
         Question::NewTarget { old, .. } => format!("New target instead of {old}:"),
+        Question::KeepTargets { .. } => "Keep its targets, which are not legal any more?".to_owned(),
         Question::Gift => "Promise a gift?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),

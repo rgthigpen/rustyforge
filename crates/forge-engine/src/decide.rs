@@ -44,6 +44,12 @@ pub enum Question {
         old: String,
         chosen: usize,
     },
+    /// Whether a part of a copy keeps these targets although they are no longer legal, instead of new ones.
+    /// `part` counts as for `Target`.
+    KeepTargets {
+        old: Vec<Target>,
+        part: usize,
+    },
     /// Which opponent to promise a gift, if any.
     Gift,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.

@@ -10,8 +10,8 @@ use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
-use crate::rules::{Amount, Cost, CounterKind, Deed, Gained, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Obj, Paid, PlayerId, Snap, Target};
+use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -158,12 +158,12 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
             }
-            Pay::Sacrifice(What::Source | What::Giver)
+            Pay::Sacrifice(What::Source)
             | Pay::Unattach(_)
             | Pay::Discard(What::Source)
             | Pay::Return(What::Source)
             | Pay::Reveal(_, What::Source)
-            | Pay::Exile { what: What::Source | What::Giver, .. }
+            | Pay::Exile { what: What::Source | What::This(_), .. }
             | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
             _ => self.payable_with(part, bill).len() >= count,
         }
@@ -180,35 +180,6 @@ impl Game {
 
     fn counters_left(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
         counters_of(&self.snap(id), kind)
-    }
-
-    /// The permanent that gives an ability to a card, such as an Equipment. Java: `getOriginalHost`.
-    /// `before` is how often the card has the same ability before this one: several can give it, and then
-    /// each gives its own.
-    pub(crate) fn giver(&self, to: CardId, before: usize, gives: impl Fn(&Gained) -> bool) -> Option<Obj> {
-        let has = |id: &CardId| {
-            self.card(*id).rules.statics.iter().any(|s| match &**s {
-                Static::Continuous { modifiers, .. } => modifiers.abilities.as_ref().is_some_and(|a| gives(&a.gain)),
-                _ => false,
-            })
-        };
-        let mut all: Vec<_> = self.battlefield.iter().copied().filter(has).collect();
-        if all.iter().any(|id| self.card(*id).attached_to == Some(to)) {
-            all.retain(|id| self.card(*id).attached_to == Some(to));
-        }
-        all.sort_by_key(|id| self.card(*id).timestamp);
-        all.get(before).or(all.first()).map(|id| self.obj(*id))
-    }
-
-    /// The same for what a cost is about.
-    fn giver_in(&self, bill: &Bill<'_>) -> Option<CardId> {
-        let current = |o: Obj| self.is_current(o).then_some(o.id);
-        if let Some(o) = bill.ctx.giver {
-            return current(o);
-        }
-        let Of::Ability(a) = bill.of else { return None };
-        let gives = |gain: &Gained| gain.activated.iter().any(|g| std::ptr::eq(&raw const **g, a));
-        self.giver(bill.source(), 0, gives).and_then(current)
     }
 
     /// The cards a part of a cost can be paid with.
@@ -243,13 +214,16 @@ impl Game {
                 let all = self.battlefield.iter().copied();
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
-            Pay::Sacrifice(What::Giver) => field().filter(|id| self.giver_in(bill) == Some(*id)).collect(),
             Pay::Unattach(what) => {
-                let what = if *what == What::Giver { self.giver_in(bill) } else { Some(source) };
+                let what = (*what == What::Source).then_some(source);
                 let on = |id: &CardId| self.card(*id).attached_to.is_some() && self.card(*id).zone == Zone::Battlefield;
                 what.filter(on).into_iter().collect()
             }
             Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
+            Pay::UnattachThis(id) => {
+                let there = |c: &CardId| c == id && self.card(*c).attached_to.is_some();
+                self.battlefield.iter().copied().filter(there).collect()
+            }
             Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
             Pay::Sacrifice(What::Cards(f))
@@ -260,7 +234,7 @@ impl Game {
             Pay::Discard(what) => {
                 let hand = self.player(p).hand.iter().copied();
                 match what {
-                    What::Source | What::Giver => here(Zone::Hand),
+                    What::Source | What::This(_) => here(Zone::Hand),
                     What::Hand => hand.collect(),
                     What::Random => hand.filter(|id| *id != source).collect(),
                     What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
@@ -280,7 +254,7 @@ impl Game {
                     _ => self.cards_in(*z),
                 });
                 match what {
-                    What::Giver => all.filter(|id| self.giver_in(bill) == Some(*id)).collect(),
+                    What::This(this) => all.filter(|id| id == this).collect(),
                     What::Source => all.filter(|id| *id == source).collect(),
                     // only ever the top cards, whatever they are
                     What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
@@ -390,10 +364,10 @@ impl Game {
                         continue;
                     }
                     Pay::Discard(What::Hand) | Pay::SacrificeAll(_) => continue,
-                    Pay::Sacrifice(What::Source | What::Giver)
+                    Pay::Sacrifice(What::Source)
                     | Pay::Discard(What::Source)
                     | Pay::Return(What::Source)
-                    | Pay::Exile { what: What::Source | What::Giver, .. }
+                    | Pay::Exile { what: What::Source | What::This(_), .. }
                     | Pay::ToLibrary { what: What::Source, .. } => 1,
                     _ => usize::try_from(n).unwrap_or(0),
                 };
@@ -689,12 +663,12 @@ impl Game {
             }
             Pay::Unattach(_) => {
                 for id in self.payable_with(part, bill) {
-                    self.take_off(id);
+                    self.unattach(id);
                 }
             }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);
-                if !matches!(what, What::Source | What::Giver) {
+                if !matches!(what, What::Source | What::This(_)) {
                     cards = self.pick(io, bill, Question::Sacrifice, cards, n, None)?;
                 }
                 note(self, Paid::Sacrificed, &cards);
@@ -706,6 +680,12 @@ impl Game {
                 for id in &cards {
                     self.tap(*id);
                 }
+            }
+            Pay::UnattachThis(_) => {
+                for id in self.payable_with(part, bill) {
+                    self.unattach(id);
+                }
+                self.refresh();
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
@@ -738,7 +718,7 @@ impl Game {
             Pay::Discard(what) => {
                 let mut cards = self.payable_with(part, bill);
                 match what {
-                    What::Source | What::Giver => {}
+                    What::Source | What::This(_) => {}
                     What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
                         cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {
@@ -759,7 +739,7 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] {
                     cards.truncate(count);
-                } else if !matches!(what, What::Source | What::Giver) {
+                } else if !matches!(what, What::Source | What::This(_)) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
                 }

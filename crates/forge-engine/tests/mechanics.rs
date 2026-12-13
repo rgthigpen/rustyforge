@@ -888,3 +888,48 @@ fn a_saga_that_cannot_be_sacrificed_stays() {
     p.run(1);
     assert_eq!(p.zone(saga), Zone::Battlefield, "{}", p.log());
 }
+
+#[test]
+fn equipment_can_enter_attached() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 3]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let blade = p.hand(ME, &["Grifter's Blade"])[0];
+    p.moves(ME, &["cast Grifter's Blade", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.game.card(blade).attached_to, p.life(YOU)), (Some(bear), 17), "{}", p.log());
+}
+
+#[test]
+fn equip_goes_by_what_it_can_target() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 3]);
+    let walker = p.hand(ME, &["Domri, Anarch of Bolas"])[0];
+    p.field(ME, &["Mountain"; 2]);
+    let gift = p.field(ME, &["Luxior, Giada's Gift"])[0];
+    p.moves(ME, &["cast Domri, Anarch of Bolas", "use Luxior, Giada's Gift", "Domri, Anarch of Bolas"]);
+    p.run(1);
+    assert_eq!(p.game.card(gift).attached_to, Some(walker), "{}", p.log());
+}
+
+#[test]
+fn what_follows_knows_what_was_sacrificed_to_make_it_happen() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Swamp", "Swamp", "Grizzly Bears"]);
+    p.hand(ME, &["Vraska, Golgari Queen"]);
+    p.moves(ME, &["cast Vraska, Golgari Queen", "use Vraska, Golgari Queen", "yes", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).hand.len()), (21, 1), "{}", p.log());
+}
+
+#[test]
+fn a_filter_can_be_about_what_an_earlier_part_targets() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Swamp", "Grizzly Bears"]);
+    p.field(YOU, &["Goblin Token"]);
+    p.hand(ME, &["Intruder's Inquisition"]);
+    let [land, bear] = p.hand(YOU, &["Forest", "Grizzly Bears"])[..] else { panic!("two cards") };
+    p.moves(ME, &["cast Intruder's Inquisition", "Grizzly Bears", "Goblin Token"]);
+    p.run(1);
+    assert_eq!((p.zone(land), p.zone(bear)), (Zone::Hand, Zone::Graveyard), "{}", p.log());
+}

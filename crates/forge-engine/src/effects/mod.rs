@@ -10,8 +10,8 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
@@ -24,6 +24,7 @@ mod cascade;
 mod chance;
 mod change_zone;
 mod choose;
+pub(crate) mod cipher;
 mod control;
 mod copy;
 mod counters;
@@ -249,7 +250,7 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
-            let by = item.ctx.source.cast.is_some().then_some((By::Cast, item.ctx.you));
+            let by = item.ctx.source.cast.is_some_and(|c| !c.copied).then_some((By::Cast, item.ctx.you));
             let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
             let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
@@ -401,6 +402,10 @@ impl Game {
             if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
                 continue;
             }
+            if i > 0 {
+                // for filters, which do not know about steps
+                ctx.parent = self.defined(&Defined::ParentTargets, ctx, steps);
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
@@ -412,8 +417,13 @@ impl Game {
                     // the others may pay as well, for nothing
                     if self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless { text: text.to_owned(), paid };
-                        paid |= (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
-                            && self.pay(io, &unless.cost, &bill, None)?.is_some();
+                        if (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                            && let Some(receipt) = self.pay(io, &unless.cost, &bill, None)?
+                        {
+                            paid = true;
+                            // what follows can be about what was given up
+                            ctx.paid.extend(receipt.cards);
+                        }
                     }
                 }
                 if unless.then.is_some_and(|then| then != paid) {
@@ -438,6 +448,7 @@ impl Game {
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
+                self.forget_departed();
                 self.moves_event();
             }
             self.refresh();
@@ -599,9 +610,11 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                let equips = matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Equip);
+                let source = ctx.source.obj.id;
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && self.can_attach(ctx.source.obj.id, host, false)
+                    && (self.can_attach(source, host, false) || equips && self.can_equip(source, host))
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);
@@ -700,7 +713,8 @@ impl Game {
                         && !self.guarded_from_attachment(*h, id, false)
                         && !self.cant_attach(id, *h, false)
                 };
-                let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+                let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
+                let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
                 let players: Vec<_> =
                     self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
                 if !players.is_empty() && !creature {
@@ -711,8 +725,7 @@ impl Game {
                     continue;
                 }
                 // Java: `Card.cantBeEnchantedByMsg`
-                let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
-                if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
+                if hosts.is_empty() {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();

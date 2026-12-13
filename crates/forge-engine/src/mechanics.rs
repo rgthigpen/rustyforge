@@ -21,8 +21,6 @@ use crate::state::{CardId, Game, Obj, PlayerId};
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
-    /// What the spell was cast for that this is a copy of.
-    pub copied_alt: Option<crate::rules::Alt>,
     pub tributed: bool,
     pub ring_bearer: bool,
     /// Levels a Class has reached beyond the first.
@@ -36,6 +34,8 @@ pub struct Marks {
     pub suspected: bool,
     pub solved: bool,
     pub harnessed: bool,
+    /// Who protects this battle.
+    pub protector: Option<PlayerId>,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// Attackers it has to block if able, and whether only in this combat.
@@ -178,7 +178,7 @@ impl Lower<'_> {
     }
 
     /// A trigger made from one line and the effect it has.
-    fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
+    pub(crate) fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
         let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:{effect}"));
         let (card, _) = compile(&raw, self.types, |_| None);
         let mut face: Face = card.face(0).cloned().ok_or("trigger line")?;

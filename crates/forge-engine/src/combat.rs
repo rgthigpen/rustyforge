@@ -22,6 +22,7 @@ impl Game {
         let c = self.card(id);
         c.zone == Zone::Battlefield
             && c.rules.is(CoreType::Creature)
+            && !c.rules.is(CoreType::Battle)
             && !c.tapped
             && (c.settled
                 || self.has(id, Kw::Haste)
@@ -46,6 +47,7 @@ impl Game {
         let (has, can) = (|k| a.now.kws.has(k), |k| b.now.kws.has(k));
         let artifact = b.types().is(CoreType::Artifact);
         b.types().is(CoreType::Creature)
+            && !b.types().is(CoreType::Battle)
             && !b.tapped
             && !self.cant_block(&b)
             && self.card(blocker).detained.is_empty()
@@ -195,7 +197,7 @@ impl Game {
         attacks.retain(|a| kept.contains(a));
     }
 
-    /// Opponents and their planeswalkers.
+    /// Opponents, their planeswalkers, and the battles that they protect, whoever has those.
     pub(crate) fn defenders(&self, p: PlayerId) -> Vec<Target> {
         let mut out = Vec::new();
         for q in self.opponents(p) {
@@ -206,6 +208,12 @@ impl Game {
             });
             out.extend(walkers.map(|id| Target::Card(self.obj(id))));
         }
+        let opponents = self.opponents(p);
+        out.extend(self.battlefield.iter().copied().map(|id| Target::Card(self.obj(id))).filter(|t| {
+            let Target::Card(o) = t else { return false };
+            let protector = self.card(o.id).marks.protector;
+            self.card(o.id).rules.is(CoreType::Battle) && protector.is_some_and(|q| opponents.contains(&q))
+        }));
         out
     }
 

@@ -12,6 +12,8 @@ use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
 pub enum Fact {
     /// One of these is attached to it.
     AttachedBy(Defined),
+    AttackingBattle,
+    AttackedBattle,
     /// Its controller has not controlled it since the turn began.
     New,
     Monstrous,
@@ -75,6 +77,8 @@ impl Lower<'_> {
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
             "attackedThisTurn" => Fact::AttackedThisTurn,
             "attackingYou" => Fact::AttackingYou,
+            "attackingBattle" => Fact::AttackingBattle,
+            "attackedBattleThisTurn" => Fact::AttackedBattle,
             "blocked" => Fact::Blocked,
             "unblocked" => Fact::Unblocked,
             "blockedBySource" => Fact::BlockedBySource,
@@ -123,6 +127,8 @@ fn extreme(name: &str, of: impl Fn(&str) -> Lowered<Defined>) -> Lowered<Option<
 
 impl Game {
     pub(crate) fn fact_holds(&self, f: &Fact, card: &Snap, ctx: &Ctx) -> bool {
+        let battle =
+            |t: Target| matches!(t, Target::Card(o) if self.known(o).is_some_and(|s| s.types().is(CoreType::Battle)));
         let these = |d: &Defined| -> Vec<Obj> {
             // the source as it was when this was asked of it, not what became of it
             if *d == Defined::Source {
@@ -165,8 +171,14 @@ impl Game {
             Fact::Monstrous => card.monstrous,
             Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
-            Fact::DamagedBy(d) => these(d).iter().any(|o| card.damaged_by.contains(o)),
+            // Java: `Game.getCardState`. A token that has left is still what it was, anything else is not
+            Fact::DamagedBy(d) => these(d).iter().any(|o| {
+                let same = |by: &Obj| by == o || by.id == o.id && self.card(o.id).token;
+                card.damaged_by.iter().any(same)
+            }),
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,
+            Fact::AttackingBattle => card.fight.defender.is_some_and(battle),
+            Fact::AttackedBattle => self.attacked_this_turn.iter().any(|(s, whom)| s.obj == card.obj && battle(*whom)),
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
             Fact::Blocked => card.fight.blocked == Some(true),
             Fact::Unblocked => card.fight.blocked == Some(false),

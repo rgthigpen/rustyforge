@@ -202,8 +202,8 @@ impl Game {
         }
     }
 
-    /// The same if it is attached to something.
-    pub(crate) fn take_off(&mut self, id: CardId) {
+    /// The same, whatever it is attached to now.
+    pub(crate) fn unattach(&mut self, id: CardId) {
         if let Some(host) = self.card(id).attached_to {
             self.detach(id, self.snap(host));
         }
@@ -324,11 +324,11 @@ impl Game {
             || card.exile_after
             || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::Harmonize | Alt::JumpStart));
         // together with another cost
-        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+        let jumps = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Graveyard && c.way.permit.is_none())
             && alt != Some(Alt::Retrace)
             && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
         let spent = spent || jumps;
-        let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
+        let from_hand = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
         let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);

@@ -456,6 +456,9 @@ impl Game {
                             how.haste.push(id);
                         }
                     }
+                    Enters::Protector(opponent) => {
+                        marks.protector = self.choose_protector(io, you, id, *opponent)?;
+                    }
                     Enters::Tribute(n) => {
                         let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
                         let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
@@ -506,7 +509,7 @@ impl Act for Unattach {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.0, ctx, steps) {
             if g.on_battlefield(o) {
-                g.take_off(o.id);
+                g.unattach(o.id);
             }
         }
         Ok(())
