@@ -31,6 +31,7 @@ struct Animate {
     duration: Duration,
     /// What to ask its controller first, if this is optional.
     ask: Option<String>,
+    name: Option<Arc<str>>,
     /// It loses the ability that does this.
     lose_this: bool,
     /// Its controller can end it for this at any time.
@@ -108,6 +109,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             None => None,
             Some(c) => Some(ColorChange { colors: colors(c, ",")?, add: !overwrite }),
         },
+        name: r.get("Name").map(Arc::from),
         lose_this,
         revert,
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
@@ -143,6 +145,7 @@ impl Act for Animate {
             return Ok(());
         }
         let mut what = Vec::new();
+        what.extend(self.name.clone().map(What::Name));
         what.extend(self.types.clone().map(What::Types));
         what.extend(self.colors.map(What::Colors));
         if self.lose_this || self.revert.is_some() {

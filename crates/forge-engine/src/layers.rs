@@ -88,6 +88,7 @@ impl AbilityChange {
 /// What a continuous static ability changes about what it affects.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modifiers {
+    pub name: Option<Arc<str>>,
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
@@ -150,6 +151,8 @@ pub enum MaxHand {
 enum Layer {
     Copy,
     Control,
+    /// Names, the only text that changes.
+    Names,
     Types,
     Colors,
     Abilities,
@@ -160,8 +163,9 @@ enum Layer {
     Rules,
 }
 
-const LAYERS: [Layer; 8] = [
+const LAYERS: [Layer; 9] = [
     Layer::Control,
+    Layer::Names,
     Layer::Types,
     Layer::Colors,
     Layer::Abilities,
@@ -176,6 +180,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
+            Layer::Names => self.name.is_some(),
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => self.abilities.is_some() || self.copies.is_some(),
@@ -207,6 +212,7 @@ pub enum What {
     /// It is a copy of this. What it remembered comes back when that ends.
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
+    Name(Arc<str>),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
     Abilities(Arc<AbilityChange>),
@@ -417,7 +423,7 @@ impl Card {
     fn changed_rules(&self) -> Arc<CardRules> {
         let base = self.base();
         let matters = |w: &What| match w {
-            What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -436,6 +442,7 @@ impl Card {
                     // CR 305.7
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
+                What::Name(name) => rules.name = name.to_string(),
                 What::Colors(c) => rules.colors = if c.add { Colors(rules.colors.0 | c.colors.0) } else { c.colors },
                 _ => {}
             }
@@ -764,6 +771,13 @@ impl Game {
                 for &id in affects {
                     self.card_mut(id).put(new(What::Control(p)));
                     self.card_mut(id).apply_control();
+                }
+            }
+            Layer::Names => {
+                let Some(name) = &m.name else { return };
+                for &id in affects {
+                    self.card_mut(id).put(new(What::Name(Arc::clone(name))));
+                    self.card_mut(id).apply_changes();
                 }
             }
             Layer::Types => {
@@ -1152,6 +1166,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
+            Self::Name(_) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

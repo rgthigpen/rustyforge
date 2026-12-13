@@ -66,6 +66,10 @@ impl<'a> Lower<'a> {
             (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
         };
         let modifiers = Modifiers {
+            name: match r.get("SetName") {
+                Some("ChosenName") => return Err(r.bad("SetName", "ChosenName")),
+                name => name.map(Arc::from),
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             colors: match (r.get("SetColor"), r.get("AddColor")) {
