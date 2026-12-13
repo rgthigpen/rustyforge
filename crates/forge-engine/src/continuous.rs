@@ -103,6 +103,12 @@ impl<'a> Lower<'a> {
             },
         };
         check_players(&affected, &modifiers)?;
+        // triggers are only looked for on the battlefield
+        let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());
+        if affected_zones[..] != [Zone::Battlefield] && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
+        {
+            return Err(format!("trigger for cards in {}", r.get("AffectedZone").unwrap_or_default()));
+        }
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 

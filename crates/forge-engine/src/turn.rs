@@ -284,6 +284,7 @@ impl Game {
             if self.battlefield.len() > MOST_PERMANENTS {
                 return Err(Stop::Endless);
             }
+            self.leave_combat();
             if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
                 return Ok(changed);
             }

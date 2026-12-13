@@ -240,6 +240,15 @@ impl Game {
         combat.attacks.iter_mut().filter(|a| a.band == band).for_each(|a| a.blockers.push(o));
     }
 
+    /// CR 506.4: what is no longer a creature stops attacking and blocking.
+    pub(crate) fn leave_combat(&mut self) {
+        let Some(mut combat) = self.combat.take() else { return };
+        let stays = |o: &Obj| !self.on_battlefield(*o) || self.card(o.id).rules.is(CoreType::Creature);
+        combat.attacks.retain(|a| stays(&a.attacker));
+        combat.attacks.iter_mut().for_each(|a| a.blockers.retain(stays));
+        self.combat = Some(combat);
+    }
+
     /// Creatures in combat that are still there.
     fn fighters(&self) -> impl Iterator<Item = Obj> {
         let attacks = self.combat.iter().flat_map(|c| &c.attacks);

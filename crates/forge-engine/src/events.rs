@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
 use crate::state::{
-    AbilityRef, CardId, Cause, Chars, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+    AbilityRef, CardId, Cause, Chars, Ctx, Game, Obj, PendingTrigger, PlayerId, Root, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
 
@@ -200,6 +200,7 @@ impl Game {
                     continue;
                 }
                 ctx.cause = Some(Arc::new(cause.clone()));
+                ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
                 if !self.all_hold(&trigger.conditions, &ctx) {
                     continue;
                 }

@@ -15,7 +15,7 @@ use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Gained, KwSet, Op, Static, Zone,
 };
-use crate::state::{Ctx, Game, Obj, Snap, Step, Target};
+use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// How a copy differs from what it copies. Java: `CardFactory.getCloneStates`.
@@ -181,6 +181,8 @@ struct Become {
     except: Except,
     pump: Arc<AbilityChange>,
     pump_until: Duration,
+    /// It keeps the ability that does this.
+    keeps_ability: bool,
     duration: Duration,
     optional: bool,
     remember: bool,
@@ -228,6 +230,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             except,
             pump: Arc::new(pump),
             pump_until,
+            keeps_ability: r.flag("GainThisAbility")?,
             duration: match r.get("Duration") {
                 None => Duration::Permanent,
                 Some(_) => l.duration(r)?,
@@ -293,7 +296,13 @@ impl Act for Become {
         if self.optional && !g.ask_yes(io, host, question, Some(ctx.source.obj.id))? {
             return Ok(());
         }
-        let rules = Arc::new(self.except.copy(&copied(g, &of), |a| g.amount(a, ctx, steps)));
+        let mut rules = self.except.copy(&copied(g, &of), |a| g.amount(a, ctx, steps));
+        match &ctx.root {
+            Some(Root::Activated(a)) if self.keeps_ability => rules.activated.push(Arc::clone(a)),
+            Some(Root::Trigger(t)) if self.keeps_ability => rules.triggers.push(Arc::clone(t)),
+            _ => {}
+        }
+        let rules = Arc::new(rules);
         let time = g.tick();
         let cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
         for o in cards {

@@ -7,7 +7,7 @@ use forge_cards::mana::ManaSymbol;
 
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -165,6 +165,7 @@ impl Game {
         let ability = Arc::clone(&self.card(id).rules.activated[index]);
         let used = AbilityRef::activated(&self.card(id).rules, index);
         let mut ctx = self.ctx(id);
+        ctx.root = Some(Root::Activated(Arc::clone(&ability)));
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };

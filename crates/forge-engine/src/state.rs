@@ -9,7 +9,7 @@ use forge_cards::types::TypeLine;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -195,6 +195,14 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// The ability itself, which a copy of something else can keep.
+    pub root: Option<Root>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Root {
+    Activated(Arc<Activated>),
+    Trigger(Arc<Trigger>),
 }
 
 /// One effect of a spell or ability with the targets chosen for it.

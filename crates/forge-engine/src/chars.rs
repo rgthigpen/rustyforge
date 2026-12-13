@@ -23,6 +23,7 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            root: None,
         }
     }
 
