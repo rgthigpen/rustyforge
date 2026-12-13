@@ -854,3 +854,257 @@ fn abilities_can_be_used_as_though_with_haste() {
     p.run(1);
     assert!(p.log().contains("activates Samite Healer"), "{}", p.log());
 }
+
+#[test]
+fn gigadrowse_is_replicated_for_each_time_it_is_paid() {
+    let mut p = with_lands();
+    let theirs = p.field(YOU, &["Grizzly Bears", "Craw Wurm", "Serra Angel"]);
+    p.hand(ME, &["Gigadrowse"]);
+    p.moves(ME, &["cast Gigadrowse", "2", "Grizzly Bears", "Craw Wurm", "Serra Angel"]);
+    p.run(1);
+    let tapped = theirs.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 3, "{}", p.log());
+}
+
+#[test]
+fn conspirators_copy_a_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Raging Goblin", "Goblin Brawler"]);
+    p.hand(ME, &["Burn Trail"]);
+    p.moves(ME, &["cast Burn Trail", "yes", "you", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}
+
+#[test]
+fn a_cockatrice_destroys_what_blocks_it_after_combat() {
+    let mut p = with_lands();
+    p.field(ME, &["Cockatrice"]);
+    let angel = p.field(YOU, &["Serra Angel"])[0];
+    p.moves(ME, &["attack Cockatrice"]);
+    p.moves(YOU, &["Serra Angel blocks Cockatrice"]);
+    p.run(1);
+    // two damage would not have been enough
+    assert_eq!(p.zone(angel), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn the_anger_of_the_gods_exiles() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Anger of the Gods", "Shock"]);
+    p.moves(ME, &["cast Anger of the Gods", "main2", "cast Shock", "Craw Wurm"]);
+    p.run(1);
+    // what was dealt damage is exiled later in the turn too
+    assert_eq!((p.zone(bears), p.zone(wurm)), (Zone::Exile, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn a_simic_guildmage_moves_auras_to_the_same_side_only() {
+    let mut p = with_lands();
+    // with the second of its abilities only
+    p.field(ME, &["Simic Guildmage"]);
+    p.field(YOU, &["Craw Wurm", "Grizzly Bears"]);
+    p.hand(ME, &["Pacifism"]);
+    p.moves(ME, &["cast Pacifism", "Craw Wurm", "main2", "use Simic Guildmage"]);
+    p.run(1);
+    let aura = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Pacifism");
+    let host = aura.and_then(|id| p.game.card(*id).attached_to);
+    assert!(host.is_some_and(|h| p.game.card(h).controller == YOU), "{}", p.log());
+    assert!(host.is_some_and(|h| p.game.name(h) != "Craw Wurm"), "{}", p.log());
+}
+
+#[test]
+fn an_isochron_scepter_copies_its_card_every_turn() {
+    use forge_engine::state::{Obj, Target};
+    let mut p = with_lands();
+    let scepter = p.field(ME, &["Isochron Scepter"])[0];
+    let shock = p.put(ME, Zone::Exile, &["Shock"])[0];
+    // as if it had been exiled when the scepter entered
+    let obj = |p: &Position, id| Obj { id, stay: p.game.card(id).stay };
+    let (here, there) = (obj(&p, scepter), obj(&p, shock));
+    p.game.card_mut(scepter).imprinted.push(Target::Card(there));
+    p.game.card_mut(shock).exiled_with = Some(here);
+    p.moves(ME, &["use Isochron Scepter", "cast Shock", "you", "use Isochron Scepter", "cast Shock", "you"]);
+    p.run(3);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 16), "{}", p.log());
+}
+
+#[test]
+fn swampwalk_does_not_help_in_a_quagmire() {
+    for (land, life) in [(&["Quagmire"][..], 20), (&[][..], 17)] {
+        let mut p = with_lands();
+        p.field(ME, &["Bog Wraith"]);
+        p.field(YOU, &["Craw Wurm"]);
+        p.field(YOU, land);
+        p.moves(ME, &["attack Bog Wraith"]);
+        if !land.is_empty() {
+            p.moves(YOU, &["Craw Wurm blocks Bog Wraith"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn primal_clay_is_molded_as_it_enters() {
+    let mut p = with_lands();
+    let clay = p.hand(ME, &["Primal Clay"])[0];
+    p.moves(ME, &["cast Primal Clay"]);
+    p.run(1);
+    let now = &p.game.card(clay).now;
+    assert_eq!((p.zone(clay), now.power, now.toughness), (Zone::Battlefield, 3, 3), "{}", p.log());
+}
+
+#[test]
+fn a_chain_of_smog_can_be_passed_on() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.hand(ME, &["Chain of Smog", "Shock", "Shock"]);
+    p.hand(YOU, &["Craw Wurm", "Craw Wurm"]);
+    p.moves(ME, &["cast Chain of Smog", "you", "no"]);
+    p.moves(YOU, &["yes", "me"]);
+    p.run(1);
+    assert!(p.game.cards_in(Zone::Hand).is_empty(), "{}", p.log());
+}
+
+#[test]
+fn an_assault_suit_keeps_its_creature_from_being_sacrificed() {
+    for (suit, creatures) in [(&["Assault Suit"][..], 1), (&[][..], 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        p.field(ME, suit);
+        p.hand(ME, &["Soulblast"]);
+        if !suit.is_empty() {
+            p.moves(ME, &["use Assault Suit", "Grizzly Bears"]);
+        }
+        p.moves(ME, &["main2", "cast Soulblast", "you"]);
+        p.run(1);
+        let left = p.board(ME).iter().filter(|n| **n == "Grizzly Bears").count();
+        assert_eq!(left, creatures, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_devouring_greed_counts_the_spirits() {
+    let mut p = with_lands();
+    p.field(ME, &["Moonlight Geist", "Moonlight Geist", "Moonlight Geist"]);
+    p.hand(ME, &["Devouring Greed"]);
+    p.moves(ME, &["cast Devouring Greed", "2", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (26, 14), "{}", p.log());
+}
+
+#[test]
+fn a_goblin_welder_swaps_artifacts_of_one_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Goblin Welder"]);
+    let there = p.field(YOU, &["Trinisphere"])[0];
+    let back = p.put(YOU, Zone::Graveyard, &["Bonesplitter"])[0];
+    p.put(ME, Zone::Graveyard, &["Academy Manufactor"]);
+    p.moves(ME, &["use Goblin Welder"]);
+    p.run(1);
+    assert_eq!((p.zone(there), p.zone(back)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.game.card(back).controller, YOU);
+}
+
+#[test]
+fn ghave_takes_counters_from_any_of_its_side() {
+    let mut p = with_lands();
+    let ghave = p.hand(ME, &["Ghave, Guru of Spores"])[0];
+    p.moves(ME, &["cast Ghave, Guru of Spores", "main2", "use Ghave, Guru of Spores"]);
+    p.run(1);
+    assert_eq!(p.game.card(ghave).counters.iter().map(|(_, n)| *n).sum::<i32>(), 4, "{}", p.log());
+    assert!(p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}
+
+#[test]
+fn a_suicidal_charge_is_not_optional() {
+    let mut p = with_lands();
+    p.field(ME, &["Suicidal Charge"]);
+    p.field(YOU, &["Craw Wurm", "Raging Goblin"]);
+    // a sorcery, so it is their turn
+    p.hand(YOU, &["Taunt"]);
+    p.moves(YOU, &["cast Taunt", "you"]);
+    p.moves(ME, &["respond", "use Suicidal Charge"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 20 - 5, "{}", p.log());
+}
+
+#[test]
+fn a_sacred_boon_leaves_counters_for_what_it_prevented() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Sacred Boon"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.moves(ME, &["respond", "cast Sacred Boon"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.card(bears).now.toughness), (Zone::Battlefield, 4), "{}", p.log());
+}
+
+#[test]
+fn a_spike_cannibal_eats_all_counters() {
+    let mut p = with_lands();
+    p.field(YOU, &["Heartfire Hero"]);
+    let hero = p.field(ME, &["Heartfire Hero"])[0];
+    p.hand(ME, &["Verdant Rebirth"]);
+    let spike = p.hand(ME, &["Spike Cannibal"])[0];
+    p.moves(ME, &["cast Verdant Rebirth", "Heartfire Hero", "main2", "cast Spike Cannibal"]);
+    p.run(1);
+    let sizes = [hero, spike].map(|id| p.game.card(id).now.power);
+    assert_eq!(sizes.iter().sum::<i32>(), 3, "{sizes:?}\n{}", p.log());
+}
+
+#[test]
+fn a_hero_is_valiant_once_each_turn() {
+    let mut p = with_lands();
+    let hero = p.field(ME, &["Heartfire Hero"])[0];
+    p.hand(ME, &["Verdant Rebirth", "Verdant Rebirth"]);
+    let name = "Heartfire Hero";
+    p.moves(ME, &["cast Verdant Rebirth", name, "main2", "cast Verdant Rebirth", name]);
+    p.run(1);
+    assert_eq!(p.game.card(hero).now.power, 2, "{}", p.log());
+}
+
+#[test]
+fn harsh_mercy_spares_one_type_of_each_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Craw Wurm"]);
+    p.field(YOU, &["Grizzly Bears", "Raging Goblin"]);
+    p.hand(ME, &["Harsh Mercy"]);
+    p.moves(ME, &["cast Harsh Mercy"]);
+    p.run(1);
+    assert!(p.log().contains("is destroyed"), "{}", p.log());
+}
+
+#[test]
+fn an_academy_manufactor_makes_one_of_each() {
+    let mut p = with_lands();
+    p.field(ME, &["Academy Manufactor"]);
+    p.hand(ME, &["Krenko's Command"]);
+    p.moves(ME, &["cast Krenko's Command"]);
+    p.run(1);
+    let count = |name| p.board(ME).iter().filter(|n| **n == name).count();
+    assert_eq!([count("Goblin Token"), count("Food Token"), count("Rebel Token")], [2, 2, 2], "{}", p.log());
+}
+
+#[test]
+fn flourishing_defenses_notice_every_counter() {
+    let mut p = with_lands();
+    p.field(ME, &["Flourishing Defenses", "Gore Vassal", "Craw Wurm"]);
+    p.moves(ME, &["use Gore Vassal", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}
+
+#[test]
+fn an_ion_storm_is_paid_with_counters_on_something_else() {
+    let mut p = with_lands();
+    p.field(ME, &["Ion Storm"]);
+    p.hand(ME, &["Ghave, Guru of Spores"]);
+    p.moves(ME, &["cast Ghave, Guru of Spores", "main2", "use Ion Storm", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
