@@ -214,6 +214,8 @@ pub struct Card {
     pub imprinted: Vec<Target>,
     /// What exiled it, for abilities about the cards exiled with something.
     pub exiled_with: Option<Obj>,
+    /// The player who did that. Java: `Card.getExiledBy`.
+    pub exiled_by: Option<PlayerId>,
     /// The zone it came from when it last moved, and how.
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
@@ -584,6 +586,10 @@ pub struct Cause {
     pub damage: Vec<(Arc<Snap>, Thing, i32)>,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
+    /// The kinds of mana that something was paid with.
+    pub spent: Vec<usize>,
+    /// For a delayed trigger: the event that led to it.
+    pub spawner: Option<Arc<Cause>>,
     /// Who voted for each choice that got votes.
     pub votes: Vec<Vec<PlayerId>>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
@@ -646,6 +652,8 @@ pub struct Ctx {
     pub before_event: bool,
     /// Counters that were removed to pay for it.
     pub counters_paid: i32,
+    /// Life that was paid for it. Java only knows of the last time, if there were several.
+    pub life_paid: i32,
     /// A color that might still be chosen, to find out what would happen then.
     pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
@@ -869,6 +877,10 @@ pub struct Game {
     pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
+    pub piles_this_turn: i32,
+    /// What has been countered since something began to resolve.
+    pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
     pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -1003,6 +1015,8 @@ impl Game {
             reversed: false,
             first_seat: PlayerId(0),
             resolving_item: None,
+            countered: Vec::new(),
+            piles_this_turn: 0,
             paying_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1202,6 +1216,7 @@ impl Game {
             got_counters: Vec::new(),
             imprinted: Vec::new(),
             exiled_with: None,
+            exiled_by: None,
             came_from: None,
             how: None,
             uses: Vec::new(),

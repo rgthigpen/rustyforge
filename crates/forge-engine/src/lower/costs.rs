@@ -272,6 +272,15 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
+                    if let Some(of) = text.strip_suffix("+WithDifferentNames") {
+                        What::Named(self.filter(&list(of))?, false)
+                    } else if let Some(of) = text.strip_suffix("+WithSameName") {
+                        What::Named(self.filter(&list(of))?, true)
+                    } else {
+                        What::Cards(self.filter(&list(text))?)
+                    }
+                }
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };
@@ -478,6 +487,15 @@ impl Lower<'_> {
                     all.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
                 }
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
+                if let Some(list) = r.get("ActivationGameTypes") {
+                    // there is no other kind of game with commanders here
+                    if !list.split(',').any(|t| t == "Commander") {
+                        return Err(r.bad("ActivationGameTypes", list));
+                    }
+                    let value = Measured::Rare(crate::rarities::Rare::Commanders);
+                    let value = Amount::Count(Box::new(Count::Measured(value)));
+                    all.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+                }
                 all
             },
             ..activated(cost, effect, text)
@@ -723,6 +741,7 @@ impl Lower<'_> {
                     let itself = |d: &Defined| *d == Defined::OriginalHost;
                     match tally {
                         Some(Tally::ChosenColors(d)) if itself(d) => Times::ChosenColors,
+                        _ if crate::rarities::is_about_target(&n) => Times::AboutTarget(n),
                         _ => Times::Relative(n),
                     }
                 }

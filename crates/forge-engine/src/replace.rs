@@ -58,6 +58,7 @@ pub enum Occasion {
         card: Option<Filter>,
         own_step: Option<Filter>,
     },
+    /// `cause` is the spell or ability that does it.
     Countered {
         card: Option<Filter>,
         cause: Option<crate::watched::SpellFilter>,
@@ -487,7 +488,9 @@ impl Game {
 
     /// Whether any card has something to do with this kind of event.
     pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
-        let shielded = |c: &Card| matches!(what, What::Damage(_)) && c.zone == Zone::Battlefield && c.rules.shields();
+        let shielded = |c: &Card| {
+            matches!(what, What::Damage(_)) && matches!(c.zone, Zone::Battlefield | Zone::Stack) && c.rules.shields()
+        };
         let counters = |c: &Card| {
             matches!(what, What::Damage(_) | What::Destroy { .. })
                 && c.zone == Zone::Battlefield

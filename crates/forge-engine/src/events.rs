@@ -41,6 +41,7 @@ pub struct Arrival {
     /// The card that let the land be played or the spell be cast.
     pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
+    pub exiled_by: Option<PlayerId>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
@@ -711,6 +712,7 @@ impl Game {
         card.got_counters.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
+        card.exiled_by = how.exiled_by.filter(|_| to == Zone::Exile && !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
@@ -1090,10 +1092,11 @@ impl Game {
             card = Arc::new(Snap { zone, ..Snap::clone(&card) });
         }
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
-        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
-            .with(Key::Activator, [Thing::Player(item.ctx.you)])
-            .with(Key::Card, [Thing::Card(card)]);
+        let cause =
+            Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), amount: item.ctx.life_paid, ..Cause::default() }
+                .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
+                .with(Key::Activator, [Thing::Player(item.ctx.you)])
+                .with(Key::Card, [Thing::Card(card)]);
         self.activated_this_turn.push(ability);
         self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
@@ -1120,6 +1123,7 @@ impl Game {
 
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
+        self.countered.push(Arc::new(item.clone()));
         let by = self.cause_now().map(Thing::Spell);
         let spell = Spell::of(item, Arc::clone(&card));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }

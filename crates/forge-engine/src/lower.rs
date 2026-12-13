@@ -311,6 +311,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) x_names: &'a [&'a str],
     /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
     pub(crate) own_x: bool,
+    /// The trigger whose effect made the delayed trigger that is being translated.
+    pub(crate) spawner: Option<TriggerType>,
 }
 
 impl<'a> Lower<'a> {
@@ -328,6 +330,7 @@ impl<'a> Lower<'a> {
             giving: 0,
             x_names: &[],
             own_x: false,
+            spawner: None,
         }
     }
 
@@ -641,6 +644,9 @@ impl<'a> Lower<'a> {
         let missing = || format!("count {}", e.head());
         if e.scope.as_deref() == Some("Spawner") && self.reflexive {
             return self.expr(&Expr { scope: None, ..e.clone() });
+        }
+        if let Some(amount) = self.scoped(e)? {
+            return Ok(amount);
         }
         // about the mana for the spell that the source was, whatever ability asks
         if e.scope.as_deref() == Some("CastSA")
@@ -1747,6 +1753,7 @@ impl<'a> Lower<'a> {
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
+            "RememberedFirst" => Defined::First(Box::new(Defined::Remembered)),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -2023,6 +2030,8 @@ impl<'a> Lower<'a> {
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
+        // Java: `CharmEffect.makeChoices` starts by taking away whatever follows, so only the modes are left
+        let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
         let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
@@ -2269,6 +2278,8 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberCounteredSA",
+                    "ConditionWouldDestroy",
                     "DestroyPermanent",
                     "DestinationChoice",
                 ]
@@ -2730,7 +2741,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn delayed_trigger(self, r: &Reader<'_>) -> Lowered<Trigger> {
         let mode = r.need("Mode")?;
         let mode = TriggerType::from_script(mode).ok_or_else(|| format!("trigger {mode}"))?;
-        self.recalling().trigger_from(mode, r)
+        Self { spawner: self.trigger, ..self.recalling() }.trigger_from(mode, r)
     }
 
     fn trigger_from(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Trigger> {
@@ -3004,7 +3015,14 @@ impl<'a> Lower<'a> {
                 }
                 Some(key) => return Err(r.bad("ResolvingCheck", key)),
             },
-            lasts: r.get("BoonAmount").map(|n| n.parse().map_err(|_| r.bad("BoonAmount", n))).transpose()?,
+            lasts: match (r.get("BoonAmount"), cx.face.svars.get(r.need("Execute")?)) {
+                (Some(n), _) => Some(n.parse().map_err(|_| r.bad("BoonAmount", n))?),
+                // it only wants to know how often that was
+                (None, Some(SVar::Ability(a))) if a.params.iter().any(|(_, v)| v == "Count$ActivatedThisGame") => {
+                    Some(u32::MAX)
+                }
+                _ => None,
+            },
             per_game: match r.get("GameActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -3381,7 +3399,7 @@ impl<'a> Lower<'a> {
                         continue;
                     }
                     // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
-                    let effect = Self { trigger: Some(TriggerType::CounterAdded), ..self }.sub(name)?;
+                    let (effect, cost) = Self { trigger: Some(TriggerType::CounterAdded), ..self }.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
@@ -3394,6 +3412,9 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            // as for any trigger with a cost
+                            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+                            cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };
                         rules.triggers.push(Arc::new(trigger));
@@ -3759,6 +3780,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
+        "Shield" => CounterKind::Named("SHIELD".into()),
         // these change the rules for whatever has them, or go on players
         "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));

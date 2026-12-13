@@ -28,6 +28,8 @@ enum Fate {
     SacrificeByAnyone,
     Destroy,
     Move(Zone),
+    /// Shuffled into its owner's library.
+    Shuffle,
 }
 
 pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
@@ -44,6 +46,7 @@ pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
         "Destroy" => Fate::Destroy,
         "Exile" => Fate::Move(Zone::Exile),
         "Hand" => Fate::Move(Zone::Hand),
+        "Library" => Fate::Shuffle,
         _ => return Err(r.bad("AtEOT", text)),
     };
     // only in a turn of the player who did this, or in any
@@ -137,6 +140,16 @@ impl Act for Fate {
             Self::Move(to) => {
                 let all: Vec<_> = there.collect();
                 g.move_cards(io, &all, *to)?;
+            }
+            Self::Shuffle => {
+                let all: Vec<_> = there.collect();
+                let owners: Vec<_> = g.in_turn_order(g.alive(), None);
+                let owns = |g: &Game, p| all.iter().any(|id| g.card(*id).owner == p);
+                let owners: Vec<_> = owners.into_iter().filter(|p| owns(g, *p)).collect();
+                g.move_cards(io, &all, Zone::Library)?;
+                for p in owners {
+                    g.shuffle(io, p);
+                }
             }
         }
         Ok(())
