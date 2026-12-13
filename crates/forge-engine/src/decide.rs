@@ -83,6 +83,8 @@ pub enum Question {
     OrderCopies,
     /// Whether to use a "may" ability.
     May(String),
+    /// What to pay for an ability: its own cost, or what something else allows instead.
+    AbilityCost,
     /// Whether to reveal a card that was just drawn, for its miracle cost.
     Miracle,
     PayUnless {
@@ -134,6 +136,11 @@ pub enum Question {
     UntapSome,
     /// Whether to untap a permanent that may stay tapped.
     Untap,
+    /// How much of a shield that can't take all the damage this player or permanent gets.
+    Shield {
+        name: String,
+        of: Target,
+    },
     /// Whose damage a shield that can't take all of it takes first.
     DamageSource,
     /// Which of several replacement effects is applied first.
@@ -347,6 +354,13 @@ pub trait Agent {
     /// Whether this player chooses targets that should be random. Forge's AI does that.
     fn chooses_random_targets(&self) -> bool {
         false
+    }
+
+    /// Whether what triggers while a static triggered ability of this player resolves does so before the next one
+    /// resolves. Java does that for people (`PlaySpellAbility.playAbility` ends with `unfreezeStack`), and only
+    /// its AI leaves it for later (`ComputerUtil.playNoStack`).
+    fn settles_triggers(&self, _game: &Game, _p: PlayerId) -> bool {
+        true
     }
 
     /// A copy of a spell was made and is about to go on the stack.

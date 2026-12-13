@@ -39,6 +39,7 @@ impl Game {
             vars: Vec::new(),
             paid: Vec::new(),
             spent: Arc::default(),
+            mode_chooser: None,
             choose: Vec::new(),
             tapped_for_mana: false,
             attached: Vec::new(),
@@ -1322,6 +1323,10 @@ impl Game {
                 let giver = self.defined(&Defined::OriginalHost, ctx, steps);
                 let of = |t: &Target| if let Target::Card(o) = t { Some(o.id) } else { None };
                 giver.iter().filter_map(of).flat_map(|id| self.card(id).remembered.clone()).collect()
+            }
+            Defined::ModeChooser => {
+                let known = steps.iter().find_map(|s| s.chooser).or(ctx.mode_chooser);
+                known.map(Target::Player).into_iter().collect()
             }
             Defined::OriginalHost => {
                 let giver = match &ctx.root {

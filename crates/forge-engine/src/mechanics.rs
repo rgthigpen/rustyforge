@@ -44,6 +44,8 @@ pub struct Marks {
     pub sprocket: i32,
     /// An Attraction that was visited this turn.
     pub visited: bool,
+    /// It was turned face up this turn.
+    pub turned_up: bool,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.

@@ -282,6 +282,16 @@ fn nothing_on_the_battlefield_changes_what_is_phased_out() {
     assert_eq!((p.zone(bears), p.game.card(bears).now.power), (Zone::PhasedOut, 3), "{}", p.log());
     p.run(2);
     assert_eq!((p.zone(bears), p.game.card(bears).now.power), (Zone::Battlefield, 4), "{}", p.log());
+    // nor does what it says about itself
+    let mut p = Position::new();
+    p.field(ME, &["Island"]);
+    let courier = p.field(ME, &["Transguild Courier"])[0];
+    p.hand(ME, &["Slip Out the Back"]);
+    p.moves(ME, &["cast Slip Out the Back", "Transguild Courier"]);
+    for (zone, colors) in [(Zone::PhasedOut, 0), (Zone::PhasedOut, 0), (Zone::Battlefield, 5)] {
+        p.run(1);
+        assert_eq!((p.zone(courier), p.game.card(courier).rules.colors.count()), (zone, colors), "{}", p.log());
+    }
 }
 
 #[test]
@@ -374,4 +384,119 @@ fn an_aura_goes_to_the_player_who_attacked() {
     p.moves(YOU, &["attack Grizzly Bears"]);
     p.run(1);
     assert_eq!(p.game.card(aura).marks.enchants, Some(YOU), "{}", p.log());
+}
+
+#[test]
+fn the_first_equip_of_a_turn_can_be_free() {
+    let mut p = Position::new();
+    p.field(ME, &["Bruenor Battlehammer", "Grizzly Bears"]);
+    let stars = p.field(ME, &["Vulshok Morningstar", "Vulshok Morningstar"]);
+    let lands = p.field(ME, &["Plains", "Plains", "Plains"]);
+    p.moves(ME, &["use Vulshok Morningstar", "another cost", "Grizzly Bears"]);
+    // the second one is paid for
+    p.moves(ME, &["use Vulshok Morningstar #1", "Grizzly Bears"]);
+    p.run(1);
+    assert!(stars.iter().all(|id| p.game.card(*id).attached_to.is_some()), "{}", p.log());
+    assert_eq!(lands.iter().filter(|id| p.game.card(**id).tapped).count(), 2, "{}", p.log());
+    // whoever can pay both ways chooses
+    for (answer, tapped) in [("another cost", 0), ("2", 2)] {
+        let mut p = Position::new();
+        p.field(ME, &["Bruenor Battlehammer", "Grizzly Bears", "Vulshok Morningstar"]);
+        let lands = p.field(ME, &["Plains", "Plains"]);
+        p.moves(ME, &["use Vulshok Morningstar", answer, "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(lands.iter().filter(|id| p.game.card(**id).tapped).count(), tapped, "{}", p.log());
+    }
+}
+
+#[test]
+fn cycling_can_be_free_too() {
+    let mut p = Position::new();
+    p.field(ME, &["Gavi, Nest Warden"]);
+    let lands = p.field(ME, &["Plains", "Plains", "Plains"]);
+    let cards = p.hand(ME, &["Gilded Light", "Gilded Light"]);
+    p.moves(ME, &["use Gilded Light", "another cost", "use Gilded Light"]);
+    p.run(1);
+    assert!(cards.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!(lands.iter().filter(|id| p.game.card(**id).tapped).count(), 2, "{}", p.log());
+    // with seven cards in hand always, and with six never
+    for (others, free) in [(6, true), (5, false)] {
+        let mut p = Position::new();
+        p.field(ME, &["New Perspectives"]);
+        p.hand(ME, &["Gilded Light"]);
+        p.hand(ME, &vec!["Forest"; others]);
+        p.run(1);
+        assert_eq!(could(&p, "use Gilded Light"), free, "{others}: {}", p.log());
+    }
+}
+
+#[test]
+fn a_planeswalker_can_crew() {
+    let mut p = Position::new();
+    let [garruk, _] = p.field(ME, &["Garruk, Curse Breaker", "Heart of Kiran"])[..] else { panic!() };
+    p.game.card_mut(garruk).counters = vec![(CounterKind::Loyalty, 5)];
+    p.moves(ME, &["use Heart of Kiran", "attack Heart of Kiran"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    assert_eq!(p.game.snap(garruk).counters(&CounterKind::Loyalty), 4, "{}", p.log());
+}
+
+#[test]
+fn a_card_incorporates_mana_for_good() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest"]);
+    let bears = p.hand(ME, &["Guildpact Greenwalker", "Grizzly Bears"])[1];
+    p.moves(ME, &["cast Guildpact Greenwalker", "Grizzly Bears"]);
+    p.run(1);
+    let mana = |p: &Position, id| p.game.card(id).rules.mana_cost.clone().map(|m| (m.generic, m.symbols.len()));
+    assert_eq!(mana(&p, bears), Some((2, 2)), "{}", p.log());
+    // three lands are not enough now, and four are
+    p.offered.borrow_mut().clear();
+    p.run(2);
+    assert!(!could(&p, "cast Grizzly Bears"), "{}", p.log());
+    p.field(ME, &["Forest"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(2);
+    let now = p.game.card(bears).now;
+    assert_eq!((p.zone(bears), now.power, now.toughness), (Zone::Battlefield, 6, 6), "{}", p.log());
+    assert_eq!(mana(&p, bears), Some((2, 2)), "{}", p.log());
+
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Mountain"]);
+    let murder = p.hand(ME, &["Construction Arsonist", "Murder"])[1];
+    p.moves(ME, &["cast Construction Arsonist", "Murder"]);
+    p.run(2);
+    assert_eq!(p.game.card(murder).rules.colors.count(), 2, "{}", p.log());
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Murder", "Craw Wurm"]);
+    p.run(1);
+    // it deals 2 damage as it is cast, and the Arsonist likes two colors
+    assert_eq!((p.life(YOU), p.board(YOU).contains(&"Craw Wurm")), (18, false), "{}", p.log());
+}
+
+#[test]
+fn a_card_gets_another_mana_cost_for_good() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"]);
+    p.hand(ME, &["Thought Partition"]);
+    let bears = p.hand(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Thought Partition", "Grizzly Bears"]);
+    p.run(1);
+    let rules = &p.game.card(bears).rules;
+    let mana = rules.mana_cost.clone().unwrap_or_default();
+    assert_eq!((mana.generic, mana.symbols.len(), rules.colors.0), (5, 0, 1), "{}", p.log());
+}
+
+#[test]
+fn a_source_that_the_ability_itself_has_returned_is_animated() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.put(ME, Zone::Graveyard, &["Craving of Yeenoghu"]);
+    p.moves(ME, &["use Craving of Yeenoghu", "Craw Wurm"]);
+    p.run(1);
+    // +3/+2 for the Aura, and -1/-1 for what it has gained
+    let now = p.game.card(wurm).now;
+    assert_eq!((now.power, now.toughness), (8, 5), "{}", p.log());
 }

@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use forge_cards::mana::Colors;
+use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
@@ -16,8 +16,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Extra, Face, Filter, Kinds, Kw,
-    KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cmp, Cost, Count, Defined, Extra, Face, Filter, Kinds,
+    Kw, KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -236,6 +236,8 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     /// Also the type that the source has chosen.
     pub chosen_type: bool,
+    /// The name that the source has chosen.
+    pub chosen_name: bool,
     /// Also the creature types of the card that was imprinted last.
     pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
@@ -357,7 +359,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some(),
+            Layer::Names => self.name.is_some() || self.chosen_name,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
@@ -393,6 +395,9 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// Another mana cost, or with `true` this in addition, which also adds its colors. Java: `PerpetualManaCost`
+    /// and `PerpetualIncorporate`.
+    Mana(Arc<ManaCost>, bool),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
     Abilities(Arc<AbilityChange>),
@@ -437,6 +442,19 @@ impl Lasting {
     pub(crate) fn is_about(&self, g: &Game, o: Obj) -> bool {
         g.is_current(o) || self.until.contains(&Until::Never)
     }
+}
+
+/// Ends a change of control as soon as a number of the card compares like this to one of the permanent that did it.
+/// It only looks while that is there. Java: `Card.getStaticCommandList`.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    pub source: Obj,
+    pub card: Obj,
+    /// The time of the change.
+    pub time: u64,
+    pub value: Amount,
+    pub cmp: Cmp,
+    pub to: Amount,
 }
 
 /// A static ability that applies now.
@@ -651,7 +669,7 @@ impl Card {
         let base = self.base();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
-            What::Name(_) | What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Mana(..) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -672,6 +690,14 @@ impl Card {
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
                 What::Name(name) => rules.name = name.to_string(),
+                What::Mana(mana, false) => rules.mana_cost = Some(ManaCost::clone(mana)),
+                What::Mana(more, true) => {
+                    if let Some(mana) = &mut rules.mana_cost {
+                        mana.generic += more.generic;
+                        mana.symbols.extend(&more.symbols);
+                    }
+                    rules.colors = more.symbols.iter().fold(rules.colors, |all, s| all.union(s.colors()));
+                }
                 What::Colors(c) => rules.colors = if c.add { Colors(rules.colors.0 | c.colors.0) } else { c.colors },
                 _ => {}
             }
@@ -797,7 +823,8 @@ impl Game {
         for _ in 0..10 {
             self.start_over();
             self.apply_statics();
-            if !self.correct_controllers() {
+            let ended = self.look_at_watches();
+            if !self.correct_controllers() && !ended {
                 break;
             }
         }
@@ -842,7 +869,7 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
-            p.untouchable = false;
+            p.safe_from = None;
             p.untap_limits.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by) = (None, None);
@@ -851,7 +878,8 @@ impl Game {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
-                    self.player_mut(p).untouchable |= crate::continuous::from_everything(change);
+                    let safe = crate::continuous::safe_from(change);
+                    self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
                 }
             }
         }
@@ -944,7 +972,8 @@ impl Game {
         let mut out: Vec<Live> = Vec::new();
         for s in &c.rules.statics {
             if let Static::Continuous { zones, cda, .. } = &**s
-                && (*cda || zones.contains(&c.zone))
+                // Java: `StaticAbility.zonesCheck`
+                && (*cda && c.zone != Zone::PhasedOut || zones.contains(&c.zone))
             {
                 let nth = out.iter().filter(|l| Arc::ptr_eq(&l.ability, s)).count();
                 let ability = Arc::clone(s);
@@ -1012,8 +1041,8 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
-                self.player_mut(p).untouchable |=
-                    m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
+                let safe = m.abilities.as_ref().and_then(|a| crate::continuous::safe_from(a));
+                self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
                 continue;
             }
             let votes = &mut self.player_mut(p).votes;
@@ -1075,9 +1104,10 @@ impl Game {
                 }
             }
             Layer::Names => {
-                let Some(name) = &m.name else { return };
+                let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
+                let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Name(Arc::clone(name))));
+                    self.card_mut(id).put(new(What::Name(Arc::clone(&name))));
                     self.card_mut(id).apply_changes();
                 }
             }
@@ -1296,6 +1326,23 @@ impl Game {
         (0..todo.len()).filter(|i| !waits(*i)).min_by_key(|i| live[todo[*i]].time).unwrap_or(0)
     }
 
+    /// Java: `GameAction.checkStaticAbilities`, after all static abilities were applied. True if something ended.
+    fn look_at_watches(&mut self) -> bool {
+        if self.watches.is_empty() {
+            return false;
+        }
+        let mut watches = std::mem::take(&mut self.watches);
+        watches.retain(|w| self.has_stayed(w.source) && self.has_stayed(w.card));
+        let (over, left): (Vec<_>, _) = watches.into_iter().partition(|w| {
+            let (value, to) = (self.ctx(w.card.id), self.ctx(w.source.id));
+            self.on_battlefield(w.source)
+                && w.cmp.test(self.amount(&w.value, &value, &[]), self.amount(&w.to, &to, &[]))
+        });
+        self.watches = left;
+        over.iter().for_each(|w| self.end_changes_of(w.time));
+        !over.is_empty()
+    }
+
     /// Java: `GameAction.controllerChangeZoneCorrection`, for everything whose controller is no
     /// longer the player on whose side it is. True if there was anything.
     fn correct_controllers(&mut self) -> bool {
@@ -1503,7 +1550,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) => Layer::Names,
+            Self::Name(_) | Self::Mana(..) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

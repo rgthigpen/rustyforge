@@ -13,7 +13,7 @@ use crate::lower::{CARD, Lower, Lowered, Missing, Reader, Tokens};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, Occasion, Replacement, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
-use crate::state::{CardId, Chars, Game, Snap, Target};
+use crate::state::{CardId, Chars, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -291,7 +291,13 @@ impl Game {
     }
 
     /// Turns a permanent face up. False if it was not face down.
-    pub(crate) fn turn_up(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, counter: bool) -> Result<bool, Stop> {
+    pub(crate) fn turn_up(
+        &mut self,
+        io: &mut [Box<dyn Agent + '_>],
+        id: CardId,
+        by: PlayerId,
+        counter: bool,
+    ) -> Result<bool, Stop> {
         if !self.card(id).face.is_down() {
             return Ok(false);
         }
@@ -301,6 +307,7 @@ impl Game {
         self.show_face(id, Face::Original);
         let time = self.tick();
         self.card_mut(id).timestamp = time;
+        self.card_mut(id).marks.turned_up = true;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
             let puts = vec![(Target::Card(self.obj(id)), CounterKind::P1P1, 1)];
@@ -310,7 +317,7 @@ impl Game {
         let mut event = self.turning_up(id);
         self.replace(io, &mut event)?;
         self.refresh();
-        self.turned_up_event(id);
+        self.turned_up_event(id, by);
         Ok(true)
     }
 

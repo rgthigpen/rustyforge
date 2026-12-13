@@ -101,8 +101,11 @@ impl Act for BidLife {
         let source = ctx.source.obj.id;
         let mut bid = match &self.start {
             Some(n) => g.amount(n, ctx, steps),
-            // nobody can lose more than they have
-            None => g.choose_number(io, ctx.you, source, (0..=g.player(ctx.you).life.max(0)).collect())?,
+            // Java has no limit, not even the bidder's life. More than anybody has makes no difference
+            None => {
+                let most = g.alive().into_iter().map(|p| g.player(p).life).max().unwrap_or(0).max(20);
+                g.choose_number(io, ctx.you, source, (0..=most).collect())?
+            }
         };
         let mut bidders: Vec<PlayerId> = match &self.other {
             Some(d) => std::iter::once(ctx.you).chain(g.defined_players(d, ctx, steps)).collect(),

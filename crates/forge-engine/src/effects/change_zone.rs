@@ -58,6 +58,8 @@ struct Landing {
     /// They come back when the source leaves the battlefield.
     /// A rule about what enters, as long as it stays.
     effect: Option<Arc<CardRules>>,
+    /// Only then.
+    effect_if: Option<Condition>,
     until_left: bool,
     /// A trigger for what comes back because of that. Java: `ReturnAbility`.
     returned: Option<Arc<Effect>>,
@@ -280,6 +282,13 @@ impl Landing {
                 transformed => transformed,
             },
             effect: r.get("StaticEffect").map(|name| super::effect::for_what_enters(l, name)).transpose()?,
+            effect_if: match r.get("StaticEffectCheckSVar") {
+                None => None,
+                Some(value) => {
+                    let (cmp, to) = l.compare(r.get("StaticEffectSVarCompare").unwrap_or("GE1"))?;
+                    Some(Condition { value: l.amount(value)?, cmp, to })
+                }
+            },
             until_left: match r.get("Duration") {
                 None => false,
                 Some("UntilHostLeavesPlay") => true,
@@ -471,7 +480,9 @@ impl Landing {
             let whom = whom.as_ref().map(|d| g.defined(d, ctx, steps));
             how.attacks.extend(entering.iter().map(|id| (*id, Joins::chosen(ctx, whom.clone()))));
         }
-        if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty()) {
+        if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty())
+            && self.effect_if.iter().all(|c| g.all_hold_in(std::slice::from_ref(c), ctx, steps))
+        {
             let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
             how.effect = Some(g.add_effect(Arc::clone(rules), ctx.you, &source, Vec::new()));
         }

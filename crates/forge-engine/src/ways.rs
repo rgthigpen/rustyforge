@@ -18,6 +18,7 @@ use crate::rules::{
     TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
+use crate::statics::{Law, Rule};
 use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
@@ -197,6 +198,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 zones: vec![Zone::Battlefield],
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
+                at_first: None,
                 unique: false,
                 divide: None,
                 chooser: None,
@@ -327,6 +329,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 zones: vec![Zone::Battlefield],
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
+                at_first: None,
                 unique: false,
                 limits: Vec::new(),
                 divide: None,
@@ -456,26 +459,41 @@ pub(crate) fn cleave(cost: Cost, effect: Arc<Effect>) -> AltCast {
 
 /// Whether a static ability offers another cost only for the card it is on.
 pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
-    s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self")
+    let ability = s.params.get("ValidSA").is_some_and(|sa| sa.starts_with("Activated"));
+    !ability && (s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self"))
 }
 
-/// Another cost for spells of other cards.
+/// Another cost for spells of other cards, or for abilities.
 pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let spells = r.need("ValidSA")?;
+    // Highway Reaver gives itself this while it is on the battlefield, and it only works in a graveyard. So it never
+    // does anything
+    if l.giving > 0 && spells == "Activated.Unearth" && r.get("EffectZone") == Some("Graveyard") {
+        r.get("AffectedZone");
+        r.get("ValidPlayer");
+        r.get("Cost");
+        let nothing = Some(crate::rules::Filter(Vec::new()));
+        let rule = Rule::CantPutCounter { card: nothing, player: None, kind: None };
+        return Ok(Static::Law(Law { rule, conditions, zones: None, ignore: None }));
+    }
+    if spells.starts_with("Activated") {
+        let text = r.need("Cost")?;
+        let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+        r.get("CostDesc");
+        let filter = |key: &str| r.get(key).map(|f| l.filter(f)).transpose();
+        let rule = Rule::AbilityCost {
+            ability: l.sa_filter(spells)?,
+            card: filter("ValidCard")?,
+            player: filter("ValidPlayer")?,
+            cost: Box::new(cost),
+        };
+        return Ok(Static::Law(Law { rule, conditions, zones: None, ignore: None }));
+    }
     let who = match r.get("ValidPlayer") {
         Some("You") => Permitted::You,
         None => Permitted::Anyone,
         Some(_) => return Err("static AlternativeCost for other cards".to_owned()),
     };
-    // Highway Reaver gives itself this while it is on the battlefield, and it only works in a graveyard. So it never
-    // does anything
-    if l.giving > 0 && spells == "Activated.Unearth" && r.get("EffectZone") == Some("Graveyard") {
-        r.get("AffectedZone");
-        r.get("Cost");
-        let nothing = Some(crate::rules::Filter(Vec::new()));
-        let rule = crate::statics::Rule::CantPutCounter { card: nothing, player: None, kind: None };
-        return Ok(Static::Law(crate::statics::Law { rule, conditions, zones: None, ignore: None }));
-    }
     if !spells.starts_with("Spell") {
         return Err("static AlternativeCost for other cards".to_owned());
     }
@@ -1054,7 +1072,7 @@ impl Game {
         }
         match kind {
             Special::Unmanifest => {
-                self.turn_up(io, id, false)?;
+                self.turn_up(io, id, p, false)?;
             }
             Special::Ignore => {
                 if let Some(host) = self.card(id).attached_to {
@@ -1066,7 +1084,7 @@ impl Game {
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
-                self.turn_up(io, id, counter)?;
+                self.turn_up(io, id, p, counter)?;
             }
             Special::Suspend => {
                 let counters = self.card(id).whole.suspend.clone().map_or(0, |(n, _)| self.amount(&n, &ctx, &[]));
