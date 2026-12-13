@@ -5,6 +5,7 @@ mod dump;
 mod games;
 mod idle;
 mod lockstep;
+mod offered;
 mod playable;
 mod terminal;
 
@@ -33,6 +34,8 @@ Usage: forge [--res DIR] COMMAND
   playable --names          list the cards the engine can play
   playable --for REASON     list the cards that wait for something, and what else they need
   idle [-v]       list parts of playable cards that are read but make no difference
+  offered [CARD|FILE]
+                  list playable cards, and abilities of theirs, that nobody is ever offered
   proven DIR... [-v]        replay recorded games and list the building blocks of playable cards that did
                             nothing in any of them
   decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
@@ -115,6 +118,8 @@ fn main() -> ExitCode {
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
+        ["offered"] => offered::run(&res, None),
+        ["offered", name] => offered::run(&res, Some(name)),
         ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),
         ["sim", a, b, ref rest @ ..] if rest.len() <= 2 => {
             games::simulate(&res, a, b, number(rest, 0, Some(100)), number(rest, 1, Some(1)))
