@@ -1212,3 +1212,25 @@ fn players_are_chosen_at_random_in_the_order_of_the_game() {
         assert_eq!(target(seed, ME), target(seed, YOU), "{seed}");
     }
 }
+
+/// Java: `SpellAbility.canTargetSpellAbility`, which does not recognize a triggered ability in its wrapper. Every
+/// candidate comes up for some random number: the ability that changes the target, the triggered ability itself,
+/// and what it targets now.
+#[test]
+fn a_triggered_ability_can_become_its_own_target_by_chance() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.field(ME, &["Prodigal Sorcerer"]);
+        p.field(YOU, &["Grip of Doubt"]);
+        p.hand(YOU, &["Restless Skite"]);
+        p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+        p.moves(YOU, &["respond", "cast Restless Skite"]);
+        p.run(1);
+        for line in p.log().lines().filter(|l| l.starts_with("an ability of Restless Skite now targets")) {
+            seen.insert(line.to_owned());
+        }
+    }
+    assert!(seen.iter().any(|l| l.ends_with("an ability of Restless Skite")), "{seen:?}");
+}

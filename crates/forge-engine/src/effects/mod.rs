@@ -237,7 +237,12 @@ impl Game {
                 // Java: `isZeroTargets`. A copy can be without targets that it has to have
                 aimed |= !step.targets.is_empty() || self.amount(&spec.min, &item.ctx, before) > 0;
                 let still = |t: &Target| {
-                    self.is_legal(*t, &spec, &item.ctx, before, &step.targets) && self.kept_controller(*t, &spec, step)
+                    // it is still on the stack in Java, and a triggered ability can have become its own target
+                    let itself = item.trigger.is_some()
+                        && matches!(t, Target::Ability(a) if a.item != 0 && a.item == item.ctx.item);
+                    itself
+                        || self.is_legal(*t, &spec, &item.ctx, before, &step.targets)
+                            && self.kept_controller(*t, &spec, step)
                 };
                 let legal: Vec<_> = step.targets.iter().map(still).collect();
                 let mut keep = legal.iter();

@@ -256,6 +256,8 @@ impl Game {
         new_targets: bool,
     ) -> Result<(), Stop> {
         let you = ctx.you;
+        // not the number of the original, which it can target
+        let ctx = Ctx { item: 0, ..ctx };
         let mut steps = item.steps.clone();
         if new_targets && steps.iter().any(|s| s.effect.target.is_some()) {
             for i in 0..steps.len() {

@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Filter, Op, TargetSpec};
+use crate::rules::{Defined, Filter, Op, TargetSpec, Zone};
 use crate::state::{Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -156,22 +156,29 @@ fn can_target(g: &Game, item: &StackItem, part: usize, t: Target, others: &[Targ
     spec.is_some_and(|spec| g.is_legal(t, spec, &item.ctx, &item.steps[..part], others))
 }
 
-/// What a part could target, in the order of Java's `TargetRestrictions.getAllCandidates`: the players as they
-/// sit and not the active one first, then cards, then the stack from the top. The ability that is resolving is
-/// one of them, as it is still there in Java.
+/// What a part could target, in the order of Java's `TargetRestrictions.getAllCandidates` and then of
+/// `ChangeTargetsEffect`: the players as they sit and not the active one first, then cards, then the stack from the
+/// top. The ability that is resolving is one of them, as it is still there in Java. A spell comes with the stack,
+/// but its card can be among the cards as well, which makes it twice as likely.
 fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) -> Vec<Target> {
     let resolving = g.resolving_item.as_deref().filter(|i| i.spell.is_none()).cloned();
     let there = resolving.is_some();
     g.stack.extend(resolving);
-    let open = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
+    let legal = g.legal_targets(spec, &item.ctx, &item.steps[..part]);
+    let stacked: Vec<_> = g.stack.iter().rev().map(|i| i.as_target(g)).filter(|t| legal.contains(t)).collect();
     if there {
         g.stack.pop();
     }
-    let (mut open, abilities): (Vec<_>, Vec<_>) = open.into_iter().partition(|t| !matches!(t, Target::Ability(_)));
-    let players = open.iter().filter(|t| matches!(t, Target::Player(_))).count();
-    // they come first in any case
-    open[..players].sort_unstable_by_key(|t| if let Target::Player(p) = t { p.0 } else { u8::MAX });
-    open.extend(abilities.into_iter().rev());
+    let mut open: Vec<_> = legal.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();
+    open.sort_unstable_by_key(|t| if let Target::Player(p) = t { p.0 } else { u8::MAX });
+    open.extend(legal.into_iter().filter(|t| match t {
+        Target::Card(o) => {
+            let spell = g.card(o.id).zone == Zone::Stack;
+            !spell || spec.spells.as_ref().is_none_or(|f| f.takes_card(&g.snap(o.id)))
+        }
+        Target::Player(_) | Target::Ability(_) => false,
+    }));
+    open.extend(stacked);
     open
 }
 
@@ -196,7 +203,13 @@ fn choose_new(
     let mut new: Vec<Target> = Vec::new();
     while new.len() < targets.len() {
         let mut open = open_targets(g, spec, &item, part);
+        let mut listed = Vec::new();
         open.retain(|t| {
+            // only chance makes a difference between a spell and its card
+            if listed.contains(t) {
+                return false;
+            }
+            listed.push(*t);
             let allowed = only.is_none_or(|f| g.target_matches(f, *t, &seen));
             allowed && !new.contains(t) && can_target(g, &item, part, *t, &new)
         });

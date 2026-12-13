@@ -1091,7 +1091,10 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                // Java: `canTargetSpellAbility` keeps an ability from targeting itself, but compares what is in the
+                // wrapper of a triggered ability on the stack with the wrapper, which is never the same
+                let itself = a.item == ctx.item && ctx.kind != AbilityKind::Triggered;
+                let open = !itself && (spec.spells.is_some() || spec.any_ability);
                 let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;

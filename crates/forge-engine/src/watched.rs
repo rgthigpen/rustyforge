@@ -127,6 +127,26 @@ enum SpellBase {
     Sorcery,
 }
 
+impl SpellFilter {
+    /// Whether the card of a spell that matches would do so as well, as a card. Java: `Card.isValid`, where only
+    /// instants, sorceries and Auras are a "Spell", and nothing is known about targets.
+    pub(crate) fn takes_card(&self, card: &Snap) -> bool {
+        let is = |t| card.rules.is(t);
+        let (instant, sorcery) = (is(forge_cards::CoreType::Instant), is(forge_cards::CoreType::Sorcery));
+        self.0.iter().any(|(base, props)| {
+            let kind = match base {
+                SpellBase::Kind(SpellKind::Spell) => instant || sorcery || card.rules.types.has_subtype("Aura"),
+                SpellBase::Instant => instant,
+                SpellBase::Sorcery => sorcery,
+                _ => false,
+            };
+            let known =
+                |p: &SpellProp| matches!(p, SpellProp::YouControl | SpellProp::TheyControl | SpellProp::Source(_));
+            kind && props.iter().all(|(_, p)| known(p))
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum SpellProp {
     YouControl,

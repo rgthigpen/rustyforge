@@ -728,3 +728,11 @@ ManaCost:1
 Types:Creature Rogue
 PT:1/1
 A:AB$ Mana | Cost$ T | Produced$ R | Amount$ 3 | RestrictValid$ Static.Unlock | SpellDescription$ Add {R}{R}{R}. Spend this mana only to unlock doors.
+
+Name:Restless Skite
+ManaCost:1
+Types:Creature Phyrexian Horror
+PT:0/9
+K:Flash
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, change a target of target spell or ability to CARDNAME.
+SVar:TrigChange:DB$ ChangeTargets | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card,Emblem | DefinedMagnet$ Self | ChangeSingleTarget$ True
