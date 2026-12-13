@@ -18,7 +18,8 @@ use crate::statics::{Law, Rule, TapPower};
 static SUSPECTED: LazyLock<Arc<AbilityChange>> = LazyLock::new(|| {
     let mut itself = alternative(Base::Core(CoreType::Creature));
     itself.props.push((false, Prop::SelfCard));
-    let law = Law { rule: Rule::CantBlock(Some(Filter(vec![itself]))), conditions: Vec::new(), zones: None };
+    let law =
+        Law { rule: Rule::CantBlock(Some(Filter(vec![itself]))), conditions: Vec::new(), zones: None, ignore: None };
     let statics = vec![Arc::new(Static::Law(law))];
     let gain = Gained { kws: KwSet::EMPTY.with(Kw::Menace), statics, ..Gained::default() };
     Arc::new(AbilityChange { gain, ..AbilityChange::default() })
@@ -60,8 +61,14 @@ impl Game {
         self.tap_power_for(card, a, bill.ctx, bill.payer)
     }
 
-    /// The same for an ability that was paid for already.
+    /// The same for an ability that was paid for already, with the power that the creature has by now.
     pub(crate) fn tap_power_paid(&self, card: &Snap, ctx: &Ctx) -> i32 {
+        // Java: `TappedCards` are the cards themselves, not as they were when they were tapped
+        let now = self.known(card.obj);
+        let card = now.as_deref().unwrap_or(card);
+        if !self.is_current(card.obj) {
+            return card.now.lone_power.max(0);
+        }
         let Some(Root::Activated(a)) = &ctx.root else { return card.now.power.max(0) };
         self.tap_power_for(card, a, ctx, ctx.you)
     }

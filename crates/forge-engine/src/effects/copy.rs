@@ -24,7 +24,7 @@ use crate::turn::Stop;
 
 /// How a copy differs from what it copies. Java: `CardFactory.getCloneStates`.
 #[derive(Debug)]
-struct Except {
+pub(super) struct Except {
     name: Option<String>,
     colors: Option<ColorChange>,
     non_legendary: bool,
@@ -41,7 +41,7 @@ struct Except {
 }
 
 impl Except {
-    fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
+    pub(super) fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
         let mut types = TypeLine::default();
         for name in r.get("AddTypes").into_iter().flat_map(|v| v.split(" & ")) {
             if l.type_or_color(name).is_none() {
@@ -90,6 +90,11 @@ impl Except {
         })
     }
 
+    /// The amounts that its size can depend on.
+    pub(super) fn sizes(&self) -> impl Iterator<Item = &Amount> {
+        self.power.iter().chain(&self.toughness)
+    }
+
     /// The same for every face.
     fn copy_all(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32 + Copy) -> CardRules {
         let faces = original.faces.iter().map(|f| Arc::new(self.copy(f, amount))).collect();
@@ -97,7 +102,7 @@ impl Except {
     }
 
     /// What the copy says, if `original` is what it copies.
-    fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
+    pub(super) fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
         let mut rules = original.clone();
         if let Some(name) = &self.name {
             let renamed = |text: &str| text.replace(&original.name, name);

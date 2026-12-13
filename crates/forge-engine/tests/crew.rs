@@ -87,3 +87,19 @@ fn suspected_creatures_have_menace_and_cannot_block() {
     assert!(p.game.player(YOU).graveyard.iter().any(|id| p.game.name(*id) == "Grizzly Bears"));
     assert_eq!(p.zone(lizard), Zone::Battlefield);
 }
+
+#[test]
+fn a_borg_takes_creatures_from_graveyards() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 6]);
+    let bears = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Borg Queen, Perfection Manifest"]);
+    p.moves(ME, &["cast Borg Queen, Perfection Manifest", "Grizzly Bears"]);
+    p.run(1);
+    let card = p.game.snap(bears);
+    assert_eq!((card.zone, card.controller), (Zone::Battlefield, ME), "{}", p.log());
+    // a counter, and the Queen gives it 2 more power
+    assert_eq!((card.now.power, card.now.toughness), (5, 3), "{}", p.log());
+    assert!(card.types().has_subtype("Borg") && !card.types().has_subtype("Bear"));
+    assert!(card.types().is(forge_cards::CoreType::Artifact));
+}

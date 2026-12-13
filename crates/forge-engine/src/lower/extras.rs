@@ -11,7 +11,8 @@ use forge_cards::{CoreType, Keyword};
 
 use super::{Lower, Lowered, Reader, counter_kind, simple};
 use crate::replace::Replacement;
-use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Extra, More, Op, Spent, Tag};
+use crate::rules::{Amount, CardRules, Cost, Count, CounterKind, Extra, Kw, More, Op, Spent, Tag};
+use forge_cards::types::TypeChange;
 
 impl Lower<'_> {
     /// Reads a line as if the card had it, with these SVars besides its own.
@@ -55,16 +56,15 @@ impl Lower<'_> {
             K::Delve => rules.pays_with.delve = true,
             K::Assist => rules.pays_with.assist = true,
             K::Sunburst => {
-                let kind = if rules.is(CoreType::Creature) { CounterKind::P1P1 } else { counter_kind("CHARGE")? };
-                let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
-                let put = simple(Op::Act(crate::effects::enters_with(kind, colors)));
-                let itself = self.filter("Card.Self")?;
-                rules.replacements.push(Arc::new(Replacement::entering(
-                    itself,
-                    put,
-                    Vec::new(),
-                    "Sunburst".to_owned(),
-                )));
+                // another card can give this, so it is only known as it enters what it is
+                for (what, kind) in
+                    [("Creature.Self", CounterKind::P1P1), ("Card.Self+nonCreature", counter_kind("CHARGE")?)]
+                {
+                    let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
+                    let put = simple(Op::Act(crate::effects::enters_with(kind, colors)));
+                    let entering = Replacement::entering(self.filter(what)?, put, Vec::new(), "Sunburst".to_owned());
+                    rules.replacements.push(Arc::new(entering));
+                }
             }
             K::LevelUp => {
                 let text = format!("AB$ PutCounter | Cost$ {} | SorcerySpeed$ True | CounterType$ LEVEL", field());
@@ -126,6 +126,22 @@ impl Lower<'_> {
                             | CounterNum$ StationX | SorcerySpeed$ True";
                 self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Station, rules)?;
             }
+            K::Reconfigure => {
+                rules.kws = rules.kws.with(Kw::Reconfigure);
+                let mut change = TypeChange::new(self.types);
+                change.remove.core.push(CoreType::Creature);
+                rules.no_creature = Some(Arc::new(change));
+                // Forge offers both once for each cost
+                let costs: Vec<_> = k.details.split(':').collect();
+                let attach = "AB$ Attach | FromKeyword$ True | ValidTgts$ Creature.YouCtrl+Other";
+                let off = "AB$ Unattach | Defined$ Self | IsPresent$ Card.Self+AttachedTo Creature";
+                for text in [attach, off] {
+                    for cost in &costs {
+                        let text = format!("{text} | Cost$ {cost} | SorcerySpeed$ True");
+                        self.made_up(&text, &[], Tag::Plain, rules)?;
+                    }
+                }
+            }
             K::Affinity => {
                 let what = field();
                 let join = if what.contains('.') { "+" } else { "." };
@@ -167,7 +183,8 @@ impl Lower<'_> {
                 let (what, cost) = (field().to_owned(), field().to_owned());
                 let text = format!(
                     "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
-                     | Destination$ Hand | ChangeType$ {what}"
+                     | Destination$ Hand | ChangeType$ {what} | SpellDescription$ Search your library for a {what} \
+                     card, reveal it, put it into your hand, then shuffle."
                 );
                 self.made_up(&text, &[], Tag::Cycling, rules)?;
             }
@@ -204,19 +221,24 @@ impl Lower<'_> {
                 self.made_up(&text, if n == "X" { &x } else { &[] }, Tag::Plain, rules)?;
             }
             K::Equip => {
-                let (cost, valid, _, more) = (field().to_owned(), field().to_owned(), field(), field());
+                let (cost, valid, what, more) = (field().to_owned(), field().to_owned(), field().to_owned(), field());
                 let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
                 let other = more.strip_prefix("AlternateCost$ ").map(str::to_owned);
                 let more = if other.is_some() { "" } else { more };
                 let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
+                // a card can have one for creatures and one for something else
+                let what = if what.is_empty() { "creature" } else { &what };
+                let says = format!("SpellDescription$ Attach to target {what} you control. Equip only as a sorcery.");
                 let text = format!(
-                    "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more}"
+                    "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more} \
+                     | {says}"
                 );
                 self.made_up(&text, &[], Tag::Equip, rules)?;
                 // Forge offers it once for each cost
                 if let Some(cost) = other {
                     let text = format!(
-                        "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True"
+                        "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True \
+                         | {says}"
                     );
                     self.made_up(&text, &[], Tag::Equip, rules)?;
                 }

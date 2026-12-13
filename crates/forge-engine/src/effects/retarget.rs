@@ -52,6 +52,8 @@ impl Act for ChangeTargets {
             if self.optional && !g.ask_yes(io, ctx.you, question, source)? {
                 continue;
             }
+            let spell = g.stack[at].spell.or(source);
+            let mut new_ones = Vec::new();
             for part in 0..g.stack[at].steps.len() {
                 let Some(spec) = g.stack[at].steps[part].effect.target.clone() else { continue };
                 let item = g.stack[at].clone();
@@ -65,24 +67,28 @@ impl Act for ChangeTargets {
                         targets = vec![new];
                     }
                 } else {
-                    for i in 0..targets.len() {
-                        let others: Vec<_> =
-                            targets.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, t)| *t).collect();
+                    // all of them are chosen again, or none
+                    let mut new: Vec<Target> = Vec::new();
+                    while new.len() < targets.len() {
                         let mut open = g.legal_targets(&spec, &item.ctx, &item.steps[..part]);
                         open.retain(|t| {
                             let allowed = self.only.as_ref().is_none_or(|f| g.target_matches(f, *t, ctx));
-                            allowed && !targets.contains(t) && legal(g, *t, &others)
+                            allowed && !new.contains(t) && legal(g, *t, &new)
                         });
                         let choices = open.iter().map(|t| match t {
                             Target::Card(o) => Choice::Card(o.id),
                             Target::Player(p) => Choice::Player(*p),
                             Target::Ability(a) => g.ability_choice(*a),
                         });
-                        let question = Question::NewTarget(g.target_name(targets[i]));
-                        let picked = g.ask(io, ctx.you, question, source, choices.collect(), 0, 1)?;
-                        if let Some(i_new) = picked.first() {
-                            targets[i] = open[*i_new];
-                        }
+                        let least = usize::from(!new.is_empty() && !open.is_empty());
+                        let question =
+                            Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
+                        let picked = g.ask(io, ctx.you, question, spell, choices.collect(), least, 1)?;
+                        let Some(i) = picked.first() else { break };
+                        new.push(open[*i]);
+                    }
+                    if new.len() == targets.len() {
+                        targets = new;
                     }
                 }
                 let cards = targets.iter().filter_map(|t| match t {
@@ -90,6 +96,11 @@ impl Act for ChangeTargets {
                     Target::Player(_) | Target::Ability(_) => None,
                 });
                 let controllers = cards.collect();
+                for t in targets.iter().filter(|t| !item.steps[part].targets.contains(t)) {
+                    if !new_ones.contains(t) {
+                        new_ones.push(*t);
+                    }
+                }
                 let step = &mut g.stack[at].steps[part];
                 if targets.len() < step.shares.len() {
                     // what one target gets of a divided effect is all of it then
@@ -99,6 +110,10 @@ impl Act for ChangeTargets {
             }
             let names: Vec<_> = g.stack[at].steps.iter().flat_map(|s| &s.targets).map(|t| g.target_name(*t)).collect();
             g.say(|_| format!("{name} now targets {}", names.join(", ")));
+            let (by, number) = (g.stack[at].ctx.you, g.stack[at].ctx.item);
+            let cards = new_ones.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+            g.notice_targets(by, number, cards.collect());
+            g.became_targets(at, &new_ones);
         }
         Ok(())
     }

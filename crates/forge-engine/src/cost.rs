@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
-    SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
+    SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
 use crate::statics::Rule;
@@ -143,7 +143,9 @@ impl Game {
         // before it is cast, this is about what it would have as a spell
         let ahead = if bill.is_spell() { self.rules_on_stack(source, &bill.ctx.source) } else { None };
         for id in cards {
-            let rules = ahead.as_ref().filter(|_| id == source).unwrap_or(&self.card(id).rules);
+            // a card can be face down where it is cast from
+            let own = if bill.is_spell() { &bill.ctx.source.rules } else { &self.card(id).rules };
+            let rules = if id == source { ahead.as_ref().unwrap_or(own) } else { &self.card(id).rules };
             for s in &rules.statics {
                 if matches!(&**s, Static::Price(_)) {
                     out.push((id, std::sync::Arc::clone(s)));
@@ -192,6 +194,7 @@ impl Game {
             }
             let n = self.times(id, times, cost, bill);
             if n > 0 {
+                crate::seen::worked(p);
                 let mut total = more.clone();
                 for _ in 1..n {
                     total.add(more, true);
@@ -210,8 +213,29 @@ impl Game {
         };
         // Forge's AI pays at least one for such an X
         let x = if cost.x_min > 0 { x.max(1) } else { x };
-        let mut owed = Owed::new(&cost.mana, x);
+        let mut owed = match cost.x_kind {
+            None => Owed::new(&cost.mana, x),
+            Some(kind) => {
+                let mut owed = Owed::new(&cost.mana, 0);
+                let xs = cost.mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
+                owed.symbols.extend(std::iter::repeat_n(kind, xs * usize::try_from(x).unwrap_or(0)));
+                owed
+            }
+        };
+        if let Some(more) = &cost.times_x {
+            owed.generic += more.generic * x;
+            (0..x).for_each(|_| owed.symbols.extend(&more.symbols));
+            owed.symbols.sort_by_key(|s| s.rank());
+        }
         owed.spend_as = self.spend_as(cost, bill);
+        if let Some((of, less)) = &cost.mana_of {
+            let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
+            if let Some(mana) = card.and_then(|o| self.known(o)).and_then(|c| c.rules.mana_cost.clone()) {
+                let more = Owed::new(&mana, 0);
+                owed.generic += (more.generic - less).max(0);
+                owed.symbols.extend(more.symbols);
+            }
+        }
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return owed;
         }
@@ -243,6 +267,7 @@ impl Game {
                 continue;
             }
             let n = self.times(*id, by, cost, bill);
+            crate::seen::worked(p);
             match mana {
                 Some(mana) => {
                     generic += mana.generic * n;
@@ -259,6 +284,11 @@ impl Game {
             }
         }
         owed.less_generic(generic);
+        // Java: `SpellAbility.getPipsToReduce`. Only mana of that color, each time it was paid for
+        for (pip, color) in [(Pip::W, "W"), (Pip::U, "U"), (Pip::B, "B"), (Pip::R, "R"), (Pip::G, "G")] {
+            let times = if bill.is_spell() { bill.ctx.extras.get(Extra::Reduce(pip)) } else { 0 };
+            ManaSymbol::parse(color).iter().for_each(|s| owed.less_symbol(*s, times));
+        }
         for (id, s) in &changes {
             if let Static::Price(p) = &**s
                 && let Change::AtLeast(n) = p.change
@@ -389,6 +419,7 @@ impl Game {
         };
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
+            SaProp::Taps => matches!(bill.of, Of::Ability(a) if a.cost.has(&crate::rules::Pay::Tap)),
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
             SaProp::Loyalty => matches!(bill.of, Of::Ability(a) if a.loyalty),
             SaProp::Tag(t) => tag(*t),
@@ -485,6 +516,15 @@ fn about_targets(a: &Amount) -> bool {
         },
         Amount::Math(a, _) => about_targets(a),
     }
+}
+
+/// Whether a filter asks for something that depends on what is targeted.
+pub(crate) fn waits_for_targets(f: &Filter) -> bool {
+    let asks = |p: &Prop| match p {
+        Prop::Power(_, a) | Prop::Toughness(_, a) | Prop::ManaValue(_, a) => about_targets(a),
+        _ => false,
+    };
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| asks(p)))
 }
 
 fn targets_in(group: &Group) -> bool {

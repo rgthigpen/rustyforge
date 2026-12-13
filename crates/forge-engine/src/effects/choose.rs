@@ -102,6 +102,10 @@ struct Parity {
 struct Name {
     who: Defined,
     valid: Option<Filter>,
+    /// One of these instead.
+    list: Option<Vec<String>>,
+    /// None that was chosen before.
+    new: bool,
 }
 
 /// Java: `CleanUpEffect`.
@@ -184,7 +188,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::NameCard => {
             r.get("ValidDescription");
             r.get("SelectPrompt");
-            Arc::new(Name { who: aim.who("You")?, valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()? })
+            let list = r.get("ChooseFromList").map(|t| t.split(',').map(|n| n.replace(';', ",")).collect());
+            Arc::new(Name {
+                who: aim.who("You")?,
+                valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
+                new: list.is_some() && r.get("ExcludeChosen").is_some(),
+                list,
+            })
         }
         ApiType::Cleanup => {
             let on = |key: &str| r.get(key).is_some();
@@ -304,6 +314,9 @@ impl Game {
             let cards = list.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
             cards.collect::<Vec<_>>()
         };
+        // Java still has what is resolving on the stack
+        add(ctx.source.obj.id);
+        cards(&ctx.targets).into_iter().for_each(&mut add);
         for item in self.stack.iter().rev() {
             add(item.ctx.source.obj.id);
             let about =
@@ -449,6 +462,10 @@ impl Act for Name {
         names.sort_unstable();
         names.dedup();
         names.push(String::new());
+        if let Some(list) = &self.list {
+            names.clone_from(list);
+            names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
+        }
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let choices = names.iter().map(|n| match n.as_str() {
                 "" => Choice::Text("another card".to_owned()),
@@ -543,11 +560,21 @@ impl Act for ChooseType {
 }
 
 impl Act for ChooseColor {
+    fn colors(&self) -> Option<u8> {
+        Some(COLORS.iter().enumerate().filter(|(_, c)| self.colors.contains(c)).fold(0, |set, (k, _)| set | 1 << k))
+    }
+
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+            // for mana it can be settled already
+            let kind = ctx.choose.first().copied();
+            let settled = kind.and_then(|k| self.colors.iter().position(|c| COLORS.get(k) == Some(c)));
             let question = Question::Choose(Wanted::Colors);
-            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?;
+            let picked = match settled {
+                Some(i) => vec![i],
+                None => g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?,
+            };
             let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == self.colors[*i]));
             let mask = chosen.fold(0, |mask, i| mask | 1 << i);
             if mask == 0 {

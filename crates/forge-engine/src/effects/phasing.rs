@@ -30,7 +30,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     let what = match r.get("AllValid") {
         Some(f) => What::All(aim.whose()?, l.filter_by_type(f)?),
-        None => What::These(aim.targets_first("Self")?),
+        None => What::These(aim.defined_first("Self")?),
     };
     Ok(Some(Op::Act(Arc::new(Phases { what, remember: r.flag("RememberAffected")? }))))
 }
@@ -98,6 +98,7 @@ impl Game {
         if self.card(id).attached_to.is_some_and(|to| self.card(to).zone != Zone::Battlefield) {
             self.card_mut(id).attached_to = None;
         }
+        self.phased_in_event(id);
     }
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.

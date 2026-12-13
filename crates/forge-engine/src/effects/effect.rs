@@ -198,7 +198,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         let inside = Lower { reflexive: true, ..l.recalling() };
         let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
-            optional: cost.as_ref().map(|_| Defined::You),
+            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
             cost,
             ..Trigger::new(Event::Reflexive, effect, String::new())
         }
@@ -300,12 +300,10 @@ impl Act for Later {
         if self.numbers {
             amount += g.chosen(ctx).numbers.iter().sum::<i32>();
         }
-        let asks = |t: &Arc<Trigger>| t.cost.as_ref().is_some_and(|c| c.asks_x());
-        let pays_x = matches!(&ctx.root, Some(crate::state::Root::Trigger(t)) if asks(t));
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts
-                x: if ctx.cause.is_none() || pays_x { ctx.x } else { 0 },
+                x: if ctx.cause.is_some() && !ctx.x_is_own { 0 } else { ctx.x },
                 recalled: recalled.clone(),
                 recalled_amount: amount,
                 targets: Vec::new(),

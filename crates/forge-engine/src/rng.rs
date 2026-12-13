@@ -77,7 +77,7 @@ impl Game {
     /// `MyRandom.getRandom().nextInt(bound)`.
     pub(crate) fn roll(&self, by: &str, bound: usize) -> usize {
         // `next(31)` is the upper part of 32 bits
-        below(bound, || self.given.take(by).map_or_else(|| self.rng.next(31), |n| (n.cast_unsigned() >> 1) as i32))
+        below(bound, || self.drawn.take(by).map_or_else(|| self.rng.next(31), |n| (n.cast_unsigned() >> 1) as i32))
     }
 
     /// `Aggregates.random(list)`.

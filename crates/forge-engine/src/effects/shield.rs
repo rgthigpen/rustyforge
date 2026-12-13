@@ -175,7 +175,15 @@ impl Act for Prevent {
         // Java only remembers the last of several
         let about = self.about.as_ref().and_then(|d| g.defined(d, ctx, steps).last().copied());
         let shares = steps.last().filter(|_| self.divided).map_or(&[][..], |s| &s.shares);
-        for (i, t) in g.defined(&self.whom, ctx, steps).into_iter().enumerate() {
+        let mut whom = g.defined(&self.whom, ctx, steps);
+        // Java: `getDefinedEntities` has the players in the order they sit in, whoever's turn it is
+        if !self.divided && whom.len() > 1 {
+            let mut players: Vec<_> = whom.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();
+            players.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+            let places = whom.iter_mut().filter(|t| matches!(t, Target::Player(_)));
+            places.zip(players).for_each(|(place, p)| *place = p);
+        }
+        for (i, t) in whom.into_iter().enumerate() {
             let n = shares.get(i).copied().unwrap_or(n);
             if matches!(t, Target::Player(_)) || matches!(t, Target::Card(o) if g.on_battlefield(o)) {
                 let id = g.shield_effect(&self.rules, p, ctx, vec![t], n);

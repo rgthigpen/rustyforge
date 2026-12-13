@@ -97,6 +97,7 @@ impl Game {
                 }
                 let ctx = self.ctx(source);
                 let Some(price) = of(s, &ctx) else { continue };
+                crate::seen::worked(&**s);
                 let total = total.get_or_insert_with(Cost::default);
                 match price {
                     Price::Mana(n) => total.mana.generic += self.amount(&n, &ctx, &[]).max(0),

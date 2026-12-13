@@ -219,7 +219,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             return Ok(true);
         }
         // added to the spell once that has been read
-        Keyword::Paradigm => return Ok(true),
+        Keyword::Epic | Keyword::Paradigm => return Ok(true),
         // it only does something for a card that starts outside of the game, and nothing can here
         Keyword::Companion => return Ok(true),
         Keyword::Emerge => {
@@ -273,7 +273,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             }
             let back = simple(Op::Act(Arc::new(crate::effects::set_state::Craft)));
             let craft = activated(cost.with(Pay::exile_source(Zone::Battlefield), 1), back, "Craft".to_owned());
-            rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..craft }));
+            let told = k.details.split(':').next().unwrap_or_default();
+            let cost_text = format!("Exile<1/CARDNAME> {told}");
+            rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..craft }));
             return Ok(true);
         }
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
@@ -337,7 +339,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let mut fields = k.details.split(':');
             let counters = l.amount(fields.next().unwrap_or_default())?;
             let cost = l.cost(c)?;
-            if fields.count() > 1 || cost.mana.symbols.contains(&ManaSymbol::X) {
+            if fields.count() > 1 {
                 return Err("keyword Suspend with parameters".to_owned());
             }
             rules.suspend = Some((counters, cost));
@@ -452,7 +454,8 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
     }
     Ok(Static::MayPlay(Box::new(MayPlay {
         affected: l.filter(r.get("ValidCard").unwrap_or("Card"))?,
-        zones: vec![Zone::Hand],
+        // wherever something else lets it be cast from
+        zones: vec![Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Library, Zone::Command],
         active: Some(Zone::Battlefield),
         who,
         untimely: false,
@@ -843,6 +846,7 @@ impl Game {
         if let Some(Permit::Static(id, i)) = permit {
             let rules = Arc::clone(&self.card(id).rules);
             if i < rules.statics.len() {
+                crate::seen::worked(&*rules.statics[i]);
                 self.count_use(id, AbilityRef::fixed(&rules, i));
             }
         }
@@ -898,6 +902,10 @@ impl Game {
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
             Special::Suspend => self.card(id).rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
+            Special::Ignore => self.card(id).attached_to.and_then(|host| {
+                let p = self.card(host).controller;
+                self.cost_to_ignore(id, p).cloned()
+            }),
         }
     }
 
@@ -921,6 +929,8 @@ impl Game {
             self.battlefield.iter().filter(down).flat_map(|id| [(*id, Special::TurnUp), (*id, Special::Unmanifest)]);
         let rooms = self.battlefield.iter().filter(|id| self.card(**id).controller == p);
         let rooms = rooms.flat_map(|id| [(*id, Special::UnlockLeft), (*id, Special::UnlockRight)]);
+        let curses = self.battlefield.iter().filter(|id| self.cost_to_ignore(**id, p).is_some());
+        let curses = curses.map(|id| (*id, Special::Ignore));
         let hand = self.player(p).hand.iter();
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
         let timely = |id: CardId, kind: Special| match kind {
@@ -931,6 +941,7 @@ impl Game {
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,
+            Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
@@ -940,7 +951,11 @@ impl Game {
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
         };
-        down.chain(rooms).chain(hand).filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind)).collect()
+        down.chain(rooms)
+            .chain(curses)
+            .chain(hand)
+            .filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind))
+            .collect()
     }
 
     pub(crate) fn special(
@@ -965,6 +980,12 @@ impl Game {
         match kind {
             Special::Unmanifest => {
                 self.turn_up(io, id, false)?;
+            }
+            Special::Ignore => {
+                if let Some(host) = self.card(id).attached_to {
+                    self.ignoring.push((self.obj(id), self.obj(host)));
+                    self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
+                }
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),

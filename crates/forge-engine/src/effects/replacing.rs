@@ -94,6 +94,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             "ReplaceToken" if r.get("TokenScript") != Some("Chosen") => Tokens::Instead(tokens()?),
             kind => return Err(r.bad("Type", kind)),
         }),
+        (ApiType::ReplaceMana, _) => return super::mana_change::lower(l, api, r),
         _ => return super::shield::regeneration(l, api, r),
     };
     Ok(Some(Op::Act(act)))

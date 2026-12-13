@@ -42,7 +42,7 @@ impl Act for Keep {
         let you = ctx.you;
         let bill =
             Bill { ctx, payer: you, of: if self.cumulative { Of::Upkeep } else { Of::Effect }, steps: Some(steps) };
-        let text = || Question::PayUnless(format!("keep {}", ctx.source.rules.name));
+        let text = || Question::PayUnless { text: format!("keep {}", ctx.source.rules.name), paid: false };
         let paid = g.can_pay(&cost, &bill)
             && g.ask_yes(io, you, text(), Some(o.id))?
             && g.pay(io, &cost, &bill, None)?.is_some();

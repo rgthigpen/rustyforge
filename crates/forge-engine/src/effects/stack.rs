@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
+use super::copy::Except;
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{Amount, CardRules, Defined, Filter, Op, Zone};
+use crate::state::{CardId, Cast, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::{Spell, SpellFilter, Thing};
 
@@ -26,6 +27,8 @@ struct Copy {
     /// Nothing can copy this itself.
     cant_be_copied: bool,
     others: Option<Others>,
+    /// How the copies of the card differ from it.
+    except: Option<Except>,
 }
 
 /// Copies that target something else each.
@@ -41,6 +44,8 @@ enum Others {
 enum What {
     /// The spell this effect is part of.
     Itself,
+    /// The spell with epic that made the effect in the command zone, without its last part.
+    Epic,
     /// Wherever it is by now.
     Spells(Defined),
     /// Whatever is like this on the stack.
@@ -69,6 +74,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::CopySpellAbility => {
             let what = match r.get("Defined") {
                 Some("Parent") => What::Itself,
+                Some("EffectSource") if r.flag("Epic")? => What::Epic,
                 Some(d) if d.starts_with("ValidStack ") => What::Valid(l.spell_filter(&d["ValidStack ".len()..])?),
                 Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
                     aim.mark();
@@ -78,8 +84,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None if aim.targets => What::Spells(aim.who("Self")?),
                 None => return Err("param CopySpellAbility without Defined".to_owned()),
             };
+            let differs = ["NonLegendary", "SetPower", "SetToughness", "AddTypes", "SetColor"];
             Arc::new(Copy {
                 what,
+                except: differs.iter().any(|key| r.get(key).is_some()).then(|| Except::lower(l, r)).transpose()?,
                 who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 new_targets: r.get("MayChooseTarget").is_some(),
@@ -92,7 +100,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     (None, None) => None,
                 },
                 optional: r.get("Optional").is_some(),
-                remember: r.get("RememberNewCard").is_some(),
+                remember: r.get("RememberNewCard").is_some() || r.get("RememberCopies").is_some(),
             })
         }
         ApiType::Counter => {
@@ -145,6 +153,15 @@ impl Game {
     fn spells(&self, what: &What, ctx: &Ctx, steps: &[Step]) -> Vec<StackItem> {
         let d = match what {
             What::Itself => return self.resolving_item.iter().map(|i| StackItem::clone(i)).collect(),
+            What::Epic => {
+                let made_by = self.card(ctx.source.obj.id).made_by.iter();
+                let without = |i: &Arc<StackItem>| {
+                    let mut item = StackItem::clone(i);
+                    item.steps.pop();
+                    item
+                };
+                return made_by.map(without).collect();
+            }
             What::Spells(d) => d,
             What::Valid(f) => {
                 let fits = |i: &&StackItem| {
@@ -184,16 +201,19 @@ impl Game {
         item: &StackItem,
         you: PlayerId,
         new_targets: bool,
+        change: &dyn Fn(Arc<CardRules>) -> Arc<CardRules>,
     ) -> Result<Option<CardId>, Stop> {
         let Some(original) = item.spell else {
             let ctx = Ctx { you, ..item.ctx.clone() };
             return self.stack_copy(io, item, None, ctx, new_targets).map(|()| None);
         };
-        let (printed, extras) = (Arc::clone(&self.card(original).printed), item.ctx.extras);
+        let (printed, extras) = (change(Arc::clone(&self.card(original).printed)), item.ctx.extras);
         let copy = self.create(printed, you, Zone::Stack, true);
         let time = self.tick();
         let card = self.card_mut(copy);
         (card.x_paid, card.extras, card.timestamp) = (item.ctx.x, extras, time);
+        // it is not cast, but still knows for which cost the original was
+        card.cast = item.ctx.source.cast.map(|c| Cast { copied: true, ..c });
         let ctx = Ctx { source: self.snap(copy), you, ..item.ctx.clone() };
         io[self.who_decides(you)].copied(self, copy);
         self.stack_copy(io, item, Some(copy), ctx, new_targets)?;
@@ -214,6 +234,13 @@ impl Game {
             for i in 0..steps.len() {
                 let Some(spec) = steps[i].effect.target.clone() else { continue };
                 let effect = Arc::clone(&steps[i].effect);
+                let old = steps[i].targets.clone();
+                if old.iter().any(|t| !self.is_legal(*t, &spec, &ctx, &steps[..i], &[])) {
+                    let part = steps[..i].iter().filter(|s| s.effect.target.is_some()).count();
+                    if self.ask_yes(io, you, Question::KeepTargets { old, part }, Some(ctx.source.obj.id))? {
+                        continue;
+                    }
+                }
                 // with nothing else to aim at, it keeps its targets
                 if let Some((targets, shares)) = self.choose_targets(io, you, &effect, &spec, &ctx, &steps[..i])? {
                     steps[i].controllers = self.controllers(&targets);
@@ -267,7 +294,14 @@ impl Act for Copy {
                         let from = if matches!(self.others, Some(Others::These(_))) { part } else { 0 };
                         aim_at(g, &mut item, from, part, t);
                     }
-                    let copy = g.copy_spell(io, &item, p, self.new_targets && aim.is_none())?;
+                    let sizes: Vec<_> =
+                        self.except.iter().flat_map(Except::sizes).map(|a| (a, g.amount(a, ctx, steps))).collect();
+                    let amount = |a: &Amount| sizes.iter().find(|(b, _)| *b == a).map_or(0, |(_, n)| *n);
+                    let change = |rules: Arc<CardRules>| match &self.except {
+                        Some(except) => Arc::new(except.copy(&rules, amount)),
+                        None => rules,
+                    };
+                    let copy = g.copy_spell(io, &item, p, self.new_targets && aim.is_none(), &change)?;
                     if self.remember {
                         let copy = copy.map(|id| Target::Card(g.obj(id)));
                         g.remember(ctx, copy);

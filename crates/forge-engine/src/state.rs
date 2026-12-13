@@ -59,6 +59,9 @@ pub struct Chars {
     pub toughness: i32,
     /// Without counters and what only adds to them.
     pub own_size: (i32, i32),
+    /// Power without what abilities of permanents change, which is what is left of it in Java once the
+    /// card has moved.
+    pub lone_power: i32,
     pub kws: KwSet,
     /// How many creatures it can block in addition to the usual one.
     pub more_blocks: i32,
@@ -74,6 +77,8 @@ pub struct Cast {
     pub alt: Option<Alt>,
     pub from: Zone,
     pub by: PlayerId,
+    /// It is a copy of the spell that was cast like this.
+    pub copied: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +156,8 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// The creature that it is encoded on, from exile.
+    pub encoded_on: Option<Obj>,
     /// The creature that it haunts from exile.
     pub haunting: Option<Obj>,
     /// Who may look at it while it is face down in exile.
@@ -213,6 +220,8 @@ pub struct Card {
     pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
     /// What was revealed to pay for it, for the same cards.
     pub revealed_when_cast: Vec<Arc<Snap>>,
+    /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
+    pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -543,6 +552,8 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
+    /// That X was chosen for this triggered ability itself, and is not the one of its source.
+    pub x_is_own: bool,
     pub extras: Extras,
     pub cause: Option<Arc<Cause>>,
     /// Life lost because of the last such effect of this spell or ability.
@@ -572,6 +583,10 @@ pub struct Ctx {
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
     pub before_event: bool,
+    /// Counters that were removed to pay for it.
+    pub counters_paid: i32,
+    /// A color that might still be chosen, to find out what would happen then.
+    pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
@@ -654,6 +669,9 @@ impl PendingTrigger {
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let others = cause.into_iter().flat_map(|c| c.singles());
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
+        if about.is_empty() {
+            about.extend(self.ctx.recalled.iter().copied());
+        }
         if about.is_empty() {
             about.extend(cause.and_then(|c| c.player).map(Target::Player));
         }
@@ -749,6 +767,9 @@ pub struct Game {
     pub active: PlayerId,
     pub phase: Phase,
     pub combat: Option<Combat>,
+    /// Abilities as a certain card gives them, next to what it says it gives. They have to stay the same for
+    /// limits on how often they are used.
+    pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Arc<crate::rules::AbilityChange>)>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
@@ -829,13 +850,15 @@ pub struct Game {
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
+    /// Auras whose rules are ignored this turn, with the creature that is enchanted.
+    pub ignoring: Vec<(Obj, Obj)>,
     /// Those of them that are about to.
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
     /// What a recording says about chance.
-    pub given: Given,
+    pub drawn: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
     /// What happened, for people. Off in automatic games.
@@ -856,6 +879,7 @@ impl Game {
             active: PlayerId(0),
             phase: Phase::Untap,
             combat: None,
+            given: Vec::new(),
             lasting: Vec::new(),
             pending: Vec::new(),
             at_end_of_combat: Vec::new(),
@@ -900,10 +924,11 @@ impl Game {
             later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
+            ignoring: Vec::new(),
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
-            given: Given::default(),
+            drawn: Given::default(),
             timestamp: 0,
             winner: None,
             log: keep_log.then(Vec::new),
@@ -967,6 +992,7 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            encoded_on: None,
             haunting: None,
             seen_by: Vec::new(),
             manifested: false,
@@ -1001,6 +1027,7 @@ impl Game {
             effect_of: None,
             battlefield_when_cast: Arc::default(),
             revealed_when_cast: Vec::new(),
+            made_by: None,
             until: Vec::new(),
             made_during: None,
             shield: None,
@@ -1272,8 +1299,13 @@ impl Game {
             if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
                 return Err(format!("{} has impossible counters or damage", c.rules.name));
             }
-            if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
-                return Err(format!("{} is attached to something that left", c.rules.name));
+            let left = |to: &CardId| {
+                let there = matches!(self.card(*to).zone, Zone::Battlefield | Zone::Graveyard);
+                c.zone == Zone::Battlefield && !there
+            };
+            if let Some(to) = c.attached_to.filter(left) {
+                let (host, zone) = (&self.card(to).whole.name, self.card(to).zone);
+                return Err(format!("{} is attached to {host}, which is in {zone:?}", c.rules.name));
             }
         }
         Ok(())

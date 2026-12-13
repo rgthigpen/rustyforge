@@ -562,7 +562,7 @@ impl Act for Put {
                 g.chosen_mut(ctx).numbers.push(all);
             }
         }
-        g.put_counters_up_to(io, puts, by, self.most)?;
+        g.put_counters_up_to(io, puts, (by, true), self.most)?;
         Ok(())
     }
 

@@ -336,7 +336,8 @@ impl Game {
             }
         }
         for id in self.battlefield.clone() {
-            if self.card(id).controller != p && self.card(id).tapped && self.untaps_with(id, p) {
+            let card = self.card(id);
+            if card.controller != p && card.tapped && !card.exerted_by.contains(&p) && self.untaps_with(id, p) {
                 self.untap(id, Some(p));
             }
         }
@@ -352,7 +353,7 @@ impl Game {
         let p = self.active;
         let sagas = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p && self.is_saga(*id));
         let puts = sagas.map(|id| (Target::Card(self.obj(id)), CounterKind::Lore, 1)).collect();
-        self.put_counters(io, puts, p)
+        self.put_counters_by(io, puts, (p, false))
     }
 
     fn is_saga(&self, id: CardId) -> bool {
@@ -365,6 +366,8 @@ impl Game {
         let of = |ctx: &Ctx, chapter: Option<i32>| ctx.source.obj.id == id && chapter.is_some();
         self.is_saga(id)
             && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
+            // otherwise it would be tried for ever
+            && !self.cant_sacrifice(id)
             && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
             && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
             && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))
@@ -584,6 +587,12 @@ impl Game {
             }
             if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
                 walkers.push(id);
+            }
+            if self.card(id).rules.is(CoreType::Battle) {
+                changed |= self.protect_battle(io, id)?;
+                if self.battle_is_over(id) {
+                    walkers.push(id);
+                }
             }
             if self.saga_is_over(id) {
                 sagas.push(id);

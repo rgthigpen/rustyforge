@@ -184,6 +184,8 @@ pub enum Test {
     Amount(Cmp, i32),
     Flag(Flag, bool),
     Counter(CounterKind),
+    /// So many counters of that kind are left.
+    Left(CounterKind, i32),
     Combat(bool),
     /// More mana was spent on the spell than the power or the toughness of the source.
     Increment,
@@ -341,7 +343,12 @@ impl Lower<'_> {
                     any(&mut tests, "ValidSource", Key::Source)?;
                 }
                 if let Some(kind) = r.get("CounterType") {
-                    tests.push(Test::Counter(crate::effects::counters::player_or_card(kind)?));
+                    let kind = crate::effects::counters::player_or_card(kind)?;
+                    if let Some(n) = r.get("Remaining") {
+                        let n = n.parse().map_err(|_| r.bad("Remaining", n))?;
+                        tests.push(Test::Left(kind.clone(), n));
+                    }
+                    tests.push(Test::Counter(kind));
                 }
                 let param = if mode == T::CounterAdded { "CounterAmount" } else { "NewCounterAmount" };
                 let text = r.get(param).map(|n| if mode == T::CounterAdded { n.to_owned() } else { format!("EQ{n}") });
@@ -822,6 +829,9 @@ impl Game {
                     Some(k) => k == kind,
                     None => self.narrow_counters(&mut cause, kind) > 0,
                 },
+                Test::Left(kind, n) => {
+                    cause.under(Key::Card).any(|t| matches!(t, Thing::Card(s) if s.counters(kind) == *n))
+                }
                 Test::Combat(on) => cause.combat == *on,
                 // Java: `Trigger.meetsRequirementsOnTriggeredObjects`
                 Test::Increment => spell(&cause).is_some_and(|s| {

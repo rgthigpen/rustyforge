@@ -10,12 +10,13 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
 mod animate;
+mod assimilate;
 mod attach;
 pub(crate) mod attributes;
 mod cards;
@@ -23,6 +24,7 @@ mod cascade;
 mod chance;
 mod change_zone;
 mod choose;
+pub(crate) mod cipher;
 mod control;
 mod copy;
 pub(crate) mod counters;
@@ -40,6 +42,7 @@ pub(crate) mod haunt;
 mod lessen;
 mod life;
 mod make_card;
+mod mana_change;
 mod manifest;
 pub(crate) mod merge;
 pub(crate) mod named;
@@ -63,6 +66,7 @@ pub(crate) mod upkeep;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use named::Unattach;
 pub(crate) use replacing::shield_of;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -90,6 +94,16 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
     fn shield(&self) -> Option<Amount> {
         None
     }
+
+    /// For effects that change mana: how.
+    fn mana_change(&self) -> Option<&mana_change::ManaChange> {
+        None
+    }
+
+    /// For choosing a color: out of these, as kinds of mana.
+    fn colors(&self) -> Option<u8> {
+        None
+    }
 }
 
 /// Reads an effect, or says `None` if it is not one of its own.
@@ -102,6 +116,7 @@ const FAMILIES: &[Family] = &[
     small::lower,
     actions::lower,
     animate::lower,
+    assimilate::lower,
     attach::lower,
     attributes::lower,
     cards::lower,
@@ -239,21 +254,8 @@ impl Game {
             {
                 return Ok(false);
             }
-            if let Some(decider) = &t.optional {
-                let Some(&p) = self.defined_players(decider, &item.ctx, &[]).first() else { return Ok(false) };
-                if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))? {
-                    return Ok(false);
-                }
-            }
-            if let Some(cost) = &t.cost {
-                if cost.asks_x() {
-                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
-                }
-                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
-                // the effect can be about what was given up
-                item.ctx.paid = receipt.cards;
-                self.refresh();
+            if !self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false)? {
+                return Ok(false);
             }
         }
 
@@ -264,8 +266,9 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
-            let by = item.ctx.source.cast.is_some().then_some((By::Cast, item.ctx.you));
-            let mut how = Arrival { attach_to, tapped: sneaks, by, ..Arrival::default() };
+            let by = item.ctx.source.cast.is_some_and(|c| !c.copied).then_some((By::Cast, item.ctx.you));
+            let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
+            let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;
@@ -303,22 +306,54 @@ impl Game {
         Ok(false)
     }
 
-    /// A triggered ability that does not use the stack. Java: `TriggerHandler.runSingleTriggerInternal`
-    /// with `isStatic`.
-    pub(crate) fn run_trigger_now(&mut self, io: Io<'_, '_>, t: &Trigger, mut ctx: Ctx) -> Result<(), Stop> {
+    /// Asks about an optional triggered ability and pays what it costs. False if nothing is to happen.
+    fn pay_for_trigger(
+        &mut self,
+        io: Io<'_, '_>,
+        t: &Trigger,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        at_once: bool,
+    ) -> Result<bool, Stop> {
         if let Some(decider) = &t.optional {
-            let decider = self.defined_players(decider, &ctx, &[]).first().copied().unwrap_or(ctx.you);
-            let question = Question::PayTrigger(t.text.clone());
+            let decider = self.defined_players(decider, ctx, steps).first().copied();
+            // who is to decide can be gone by the time this resolves
+            let Some(decider) = decider.or(at_once.then_some(ctx.you)) else { return Ok(false) };
+            let question = if at_once { Question::PayTrigger(t.text.clone()) } else { Question::May(t.text.clone()) };
             if !self.ask_yes(io, decider, question, Some(ctx.source.obj.id))? {
-                return Ok(());
+                return Ok(false);
             }
         }
-        if let Some(cost) = &t.cost {
-            let bill = Bill { ctx: &ctx, payer: ctx.you, of: Of::Effect, steps: None };
-            let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(()) };
-            ctx.paid = receipt.cards;
+        let Some(cost) = &t.cost else { return Ok(true) };
+        if cost.asks_x() {
+            (ctx.x, ctx.x_is_own) = (self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?, true);
         }
-        self.run_now(io, &t.effect, ctx).map(drop)
+        let own = ctx.clone();
+        let bill = Bill { ctx: &own, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
+        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+        ctx.paid = receipt.cards;
+        ctx.spent = Arc::new(receipt.mana);
+        ctx.counters_paid = receipt.counters;
+        // paying is an event of its own, so what it triggers is settled before the effect moves anything
+        self.collect_triggers(false);
+        self.refresh();
+        Ok(true)
+    }
+
+    /// A triggered ability that happens at once instead of using the stack. Returns its context as it is
+    /// afterwards.
+    pub(crate) fn trigger_now(&mut self, io: Io<'_, '_>, t: &Trigger, mut ctx: Ctx) -> Result<Ctx, Stop> {
+        // nobody is asked about what cannot be paid for
+        if let Some(cost) = &t.cost {
+            let bill = Bill { ctx: &ctx, payer: ctx.you, of: Of::Effect, steps: Some(&[]) };
+            if !self.can_pay(cost, &bill) {
+                return Ok(ctx);
+            }
+        }
+        if !self.pay_for_trigger(io, t, &mut ctx, &[], true)? {
+            return Ok(ctx);
+        }
+        self.run_now(io, &t.effect, ctx)
     }
 
     /// Carries out an effect right away, without the stack. Nothing is targeted. Returns its context
@@ -385,6 +420,10 @@ impl Game {
             if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
                 continue;
             }
+            if i > 0 {
+                // for filters, which do not know about steps
+                ctx.parent = self.defined(&Defined::ParentTargets, ctx, steps);
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
@@ -405,10 +444,16 @@ impl Game {
                 for p in self.defined_players(&unless.payer, ctx, steps) {
                     let own = ctx.clone();
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
-                    if !paid && self.can_pay(&unless.cost, &bill) {
-                        let question = Question::PayUnless(text.to_owned());
-                        paid = self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
-                            && self.pay(io, &unless.cost, &bill, None)?.is_some();
+                    // the others may pay as well, for nothing
+                    if self.can_pay(&unless.cost, &bill) {
+                        let question = Question::PayUnless { text: text.to_owned(), paid };
+                        if (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                            && let Some(receipt) = self.pay(io, &unless.cost, &bill, None)?
+                        {
+                            paid = true;
+                            // what follows can be about what was given up
+                            ctx.paid.extend(receipt.cards);
+                        }
                     }
                 }
                 if unless.then.is_some_and(|then| then != paid) {
@@ -429,9 +474,11 @@ impl Game {
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
             }
+            crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
+                self.forget_departed();
                 self.moves_event();
             }
             self.refresh();
@@ -519,9 +566,15 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                let objects = self.with_counters(what, ctx, steps).into_iter();
-                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
-                let puts = cards.map(|t| (t, kind.clone(), n));
+                // Java: `getDefinedEntities`. With several names the same card can be there twice
+                let objects: Vec<_> = match what {
+                    Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
+                    what => {
+                        let objects = self.with_counters(what, ctx, steps).into_iter();
+                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
+                    }
+                };
+                let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
@@ -589,14 +642,15 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                let equips = matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Equip);
+                let source = ctx.source.obj.id;
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && self.can_attach(ctx.source.obj.id, host, false)
+                    && (self.can_attach(source, host, false) || equips && self.can_equip(source, host))
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
-                    let time = self.tick();
-                    let card = self.card_mut(ctx.source.obj.id);
-                    (card.attached_to, card.timestamp) = (Some(host), time);
+                    self.set_host(ctx.source.obj.id, host);
+                    self.reconfigured(ctx);
                 }
             }
             Op::Mana(made) => {
@@ -687,7 +741,10 @@ impl Game {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
                 // a copy can be a creature, and those are never attached
-                let creature = self.card(id).rules.is(forge_cards::CoreType::Creature);
+                let creature = match how.face {
+                    Some(face) => self.as_face(id, face).rules.is(CoreType::Creature),
+                    None => self.card(id).rules.is(CoreType::Creature),
+                };
                 let you = how.controller.unwrap_or(self.card(id).owner);
                 if creature || !self.choose_host(io, id, you, &enchant, &mut how)? {
                     continue;
@@ -696,6 +753,8 @@ impl Game {
             entering.push(id);
         }
         self.choose_entry(io, &entering, &mut how)?;
+        // what it was to be attached to can have left to pay for how something else enters
+        how.hosts.retain(|(_, host)| self.card(*host).zone == Zone::Battlefield);
         self.move_cards_with(io, &entering, to, &how)?;
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
     }
@@ -717,7 +776,8 @@ impl Game {
                 && !self.guarded_from_attachment(*h, id, false)
                 && !self.cant_attach(id, *h, false)
         };
-        let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+        let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
+        let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
         let players: Vec<_> = self
             .alive()
             .into_iter()
@@ -730,8 +790,7 @@ impl Game {
             return Ok(true);
         }
         // Java: `Card.cantBeEnchantedByMsg`
-        let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
-        if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
+        if hosts.is_empty() {
             return Ok(false);
         }
         let choices = hosts.into_iter().map(Choice::Card).collect();

@@ -13,7 +13,7 @@ use crate::events::Arrival;
 use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
 use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
-use crate::state::{CardId, Chars, Game, Target};
+use crate::state::{CardId, Chars, Game, Snap, Target};
 use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -192,10 +192,20 @@ impl Game {
     }
 
     /// Takes an Aura or Equipment off what it is attached to.
-    pub(crate) fn detach(&mut self, id: CardId) {
+    pub(crate) fn detach(&mut self, id: CardId, from: Arc<Snap>) {
         self.card_mut(id).attached_to = None;
         if self.card(id).face == Face::Bestowed {
             self.show_face(id, Face::Original);
+        }
+        if self.card(id).zone == Zone::Battlefield {
+            self.unattached_event(id, from);
+        }
+    }
+
+    /// The same, whatever it is attached to now.
+    pub(crate) fn unattach(&mut self, id: CardId) {
+        if let Some(host) = self.card(id).attached_to {
+            self.detach(id, self.snap(host));
         }
     }
 
@@ -212,7 +222,8 @@ impl Game {
         self.card_mut(id).timestamp = time;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
-            self.add_counters(io, self.card(id).controller, id, &CounterKind::P1P1, 1)?;
+            let puts = vec![(Target::Card(self.obj(id)), CounterKind::P1P1, 1)];
+            self.put_counters_by(io, puts, (self.card(id).controller, false))?;
         }
         self.refresh();
         let mut event = self.turning_up(id);
@@ -313,11 +324,11 @@ impl Game {
             || card.exile_after
             || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::Harmonize | Alt::JumpStart));
         // together with another cost
-        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+        let jumps = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Graveyard && c.way.permit.is_none())
             && alt != Some(Alt::Retrace)
             && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
         let spent = spent || jumps;
-        let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
+        let from_hand = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
         let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);

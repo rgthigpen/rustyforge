@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use forge_cards::ability::SVar;
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::script::Layout;
 use forge_cards::{ApiType, CoreType};
@@ -54,6 +55,20 @@ enum Cards {
     /// Also if they have changed zones since.
     Anywhere(Defined),
     Valid(Vec<Zone>, Filter),
+    /// A new copy of the one of these whose name was chosen.
+    Named(Vec<Arc<CardRules>>),
+}
+
+/// The cards that this card lets somebody choose the name of.
+fn choices_of_names(l: Lower<'_>) -> Lowered<Vec<Arc<CardRules>>> {
+    let face = l.script();
+    let of_svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
+    let abilities = face.abilities.iter().chain(of_svars).filter(|a| a.api == ApiType::NameCard);
+    let lists: Vec<_> = abilities.filter_map(|a| a.params.get("ChooseFromList")).collect();
+    if lists.is_empty() {
+        return Err("param Play CopyFromChosenName".to_owned());
+    }
+    lists.into_iter().flat_map(|names| names.split(',')).map(|name| l.card(&name.replace(';', ","))).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +88,8 @@ pub(super) struct Play {
     repeats: bool,
     /// Casts copies and leaves the cards where they are.
     copy: bool,
+    /// Casts the back of it, as a battle that was defeated is cast.
+    transformed: bool,
     remember: bool,
     forget: bool,
     forget_all: bool,
@@ -92,15 +109,24 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         None => {
             r.get("ValidZone");
+            if r.flag("CopyFromChosenName")? {
+                return lower_play(l, r, Cards::Named(choices_of_names(l)?)).map(Some);
+            }
             let who = aim.who("Self")?;
             if r.flag("ZoneRegardless")? { Cards::Anywhere(who) } else { Cards::These(who) }
         }
     };
+    lower_play(l, r, cards).map(Some)
+}
+
+fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
     let price = match (r.flag("WithoutManaCost")?, r.get("PlayCost")) {
         (true, None) => Price::Free,
         (false, None) => Price::Usual,
         (false, Some(text)) => {
-            let cost = ScriptCost::parse(text).map_err(|_| r.bad("PlayCost", text))?;
+            // that of the card, whatever face of it is played: `PlayEffect` asks before it looks at those
+            let of_card = text.replace("ConvertedManaCost", "WholeManaCost");
+            let cost = ScriptCost::parse(&of_card).map_err(|_| r.bad("PlayCost", text))?;
             Price::Instead(Box::new(l.cost(&cost)?))
         }
         (true, Some(_)) => return Err("param Play PlayCost".to_owned()),
@@ -126,7 +152,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         None | Some("Spell") => r.get("ValidSA").map(|_| l.filter("Spell")).transpose()?,
         Some(f) => Some(l.filter(f)?),
     };
-    Ok(Some(Op::Act(Arc::new(Play {
+    Ok(Op::Act(Arc::new(Play {
         cards,
         who: l.defined(r.get("Controller").unwrap_or("You"))?,
         spell,
@@ -140,10 +166,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
         repeats: r.flag("AllowRepeats")?,
         copy: r.flag("CopyCard")?,
+        transformed: r.flag("CastTransformed")?,
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
-    }))))
+    })))
 }
 
 impl Act for Play {
@@ -157,9 +184,18 @@ impl Act for Play {
                 });
                 cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
             }
+            Cards::Named(_) => Vec::new(),
             Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let cards = match &self.cards {
+            Cards::Named(list) => {
+                let name = g.chosen(ctx).names.last().cloned();
+                let chosen = list.iter().find(|c| Some(&c.name) == name.as_ref());
+                chosen.map(|rules| g.create(Arc::clone(rules), p, Zone::Nowhere, true)).into_iter().collect()
+            }
+            _ => cards,
+        };
         let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
         for played in self.play(g, io, ctx, p, cards, amount)? {
             let now = Target::Card(g.obj(played));
@@ -266,6 +302,7 @@ impl Play {
     fn ways(&self, g: &Game, ctx: &Ctx, p: PlayerId, id: CardId) -> Vec<Way> {
         let whole = &g.card(id).whole;
         let faces: &[Face] = match whole.layout {
+            _ if self.transformed => &[Face::Backside],
             Layout::Split => &[Face::LeftSplit, Face::RightSplit, Face::Original],
             Layout::Modal => &[Face::Original, Face::Backside],
             Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
@@ -417,6 +454,7 @@ impl Play {
             total: None,
             repeats: false,
             copy: false,
+            transformed: false,
             remember: false,
             forget: false,
             forget_all: false,

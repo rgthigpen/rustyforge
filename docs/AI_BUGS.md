@@ -45,7 +45,10 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 | Pays two parts of one cost with the same cards. The second time nothing moves: the cumulative upkeep of Jötun Grunt, where the cards for every age counter are chosen before any of them has moved. Lamplight Phoenix is exiled for its trigger, and then again as evidence | `CostPayment.payComputerCosts` decides every part before it pays any | Read in Java |
 | Taps something for mana after it was sacrificed for other mana: Blightsoil Druid or Centaur Nurturer, sacrificed to Phyrexian Tower | mana payment | Traced |
 | Taps an artifact for mana and counts the same one for "tap another artifact": Network Terminal with a Talisman | mana payment | Traced |
+| Breaks off the game when it pays for Station and its creatures have no power: those are taken away only after they were counted | `ComputerUtil.chooseTapType` | Traced, with a random player that paid with the AI's code |
 | Exiles a card from its graveyard for mana, and the same one again for the cost that the mana is for: Molt Tender with Great Arashin City | mana payment | Traced |
+| Pays the life for a spell twice, 6 instead of 3: Krovikan Rot, cast from the library with Gwenom, Remorseless | `ComputerUtilAbility.getSpellAbilities` keeps the ways to cast a card if the usual one is not possible, and `getOriginalAndAltCostAbilities` then applies the same permission to them once more | Read in Java |
+| Pays 2 life so that a spell costs one colored mana less, and then all of the mana: Defiler of Instinct, if there is another way to cast the spell (Dream Halls) | all copies of a spell share `SpellAbility.pipsToReduce`, and `getOriginalAndAltCostAbilities` empties it when it looks at the next way | Read in Java |
 
 **In Rust:** choose and pay one part at a time, or take what is already chosen out of every later
 choice, mana included.
@@ -59,6 +62,7 @@ choice, mana included.
 | Leaves out what a mana ability costs in addition when the mana is for an effect, such as "sacrifice it unless you pay": Thran Portal for Extraplanar Lens, without the 1 life | `ComputerUtilMana.payManaCost` gives the mana ability an `AiCostDecision` with the `effect` of what is paid for, and `CostAdjustment.adjust` adds nothing to the cost of an effect | Read in Java |
 | Discards fewer cards than a cost asks for, if it has fewer | `AiController.chooseCardsToDiscard` returns whatever there is | Read in Java |
 | Removes fewer counters than a cost asks for: only those it does not mind losing. Lieutenant Commander Data | `AiCostDecision.visit(CostRemoveAnyCounter)` returns whatever it has collected, unless that is nothing | Read in Java |
+| Casts a spell without paying the additional cost that it always has, when an effect lets it cast the spell: Morkrut Behemoth ("sacrifice a creature or pay {1}{B}") cast for free because of Crabomination, Silvergill Adept because of Omen Machine, Bogslither's Embrace because of Brain in a Jar | `PlayerControllerAi.playSaFromPlayEffect` calls `ComputerUtil.playStack` with the spell as it is. Only `GameActionUtil.getAdditionalCostSpell` adds such a cost, and nobody calls that here. A person's way, `PlaySpellAbility`, does | Read in Java |
 | Pays less for X than the card allows (`XMin`): Mind Grind | `PlayerControllerAi.payManaCost` pays `new Cost(toPay, effect)`, which has lost the `CostPartMana` with the `XMin`. So the check in `ComputerUtilMana.calculateManaCost` never applies to a real payment | Read in Java |
 
 **In Rust:** whether a cost can be paid is a question for the engine (`Game::can_pay`), before
@@ -71,6 +75,7 @@ anything is tapped.
 | With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn": Goblin Firestarter, Wu Longbowman; without a Desert: Wall of Forgotten Pharaohs), it can only be used once and was (Exhaust: Selfless Germinator, Trackhand Trainer), or the discard it costs cannot be paid (Tonic Peddler) | `AiController.choosePostBlockValueAbility` only calls `canPlaySa`, never `SpellAbility.canPlay`, as every other way to play something does | Read in Java |
 | Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
+| Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -79,15 +84,19 @@ and worth keeping.
 
 | What happens | Java | Status |
 |---|---|---|
+| Chooses a target and never looks at it again: the permanent can leave and return, and is another one by then. Aetheric Amplifier doubles nothing on M.O.D.O.K., who died and came back | `CountersMultiplyAi.setTargets` adds targets without clearing those that it chose the last time it thought about it | Read in Java |
 | Chooses a target "with mana value X" without ever choosing X, which is then paid as 0: Chthonian Nightmare, in all 13 games with it | `ChangeZoneAi.doSacAndReturnFromGraveLogic` takes the best creature card in the graveyard | Read in Java |
 | Chooses a target "with power X" or "with mana value X" for one X and pays another, with other cards | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |
 | Targets something protected from spells with a certain mana value before X counts towards that | | Traced |
 | Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
 | Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |
+| Keeps a target from an earlier use, or from an earlier thought about it, that has left the graveyard since: Conduit of Worlds, seed of `fresh6a`, game 628 | `PlayAi.checkApiLogic` says yes to an ability with targets and no `AILogic` without choosing or resetting any | Read in Java; where the first target comes from is not |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
+| Divides less damage among its targets than the spell deals, if it finds no other target for the rest: Mythos of Vadrok deals 4 of its 5 damage | `DamageDealAi.damageChoosingTargets` gives each target just enough to kill it, and nothing hands out what is left | Read in Java |
 | Casts a spell for free that has no legal target. The spell goes back to where it was cast from, but counts as played, so what was meant for a card that was not cast does not happen: with Chaos Wand it stays in exile instead of going to the bottom of the library | `ComputerUtil.playStack` returns true whatever `MagicStack.add` did; `abortIllegalAddition` takes the spell back | Read in Java |
 | Targets a land with "target creature you control explores", if that land is the only permanent it has: Enter the Unknown on turn 1. The spell is cancelled, and the card is lost | `ExploreAi.canPlay` gives all its permanents to `ComputerUtilCard.getBestCreatureAI`, which returns the only card of a list without looking whether it is a creature, and targets it without asking `canTarget` | Read in Java |
+| Casts a spell from its graveyard with a target that stops being legal as the card leaves it: Nibelheim Aflame on The Warring Triad, which is only a creature with eight cards in the graveyard, and had exactly eight | `ComputerUtil.handlePlayingSpellAbility` moves the card to the stack with the targets that were chosen before, and does not look at them again. People choose them after that (`PlaySpellAbility`) | Read in Java |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
 it afterwards.
@@ -99,6 +108,7 @@ it afterwards.
 | Equip resolves, but its target is tapped by now and will not untap. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was. It can be tapped in response (Team Pennant, with Chill of the Grave), but the AI also does it to itself, by tapping and exerting the target for the mana that equip costs (Gorgon Flail on Oasis Ritualist) | `AttachAi.isUsefulAttachAction`, called from `AttachEffect`, asks `ComputerUtilCard.isUselessCreature` | Read in Java |
 | Told to return, find or choose a permanent or card, it does nothing because it likes none of them: Aviary Mechanic, Ambrosia Whiteheart | the AI returns `null` from a choice that is not optional | Read in recordings |
 | Casts a modal spell without choosing any of its modes, so the spell does nothing: Confusticate and Bebother and Pinecone Strike, both cast for free because of Omen Machine | `PlayerControllerAi.chooseModeForAbility` can return no mode at all, and `CharmEffect.makeChoices` only gives up on that for triggered abilities | Read in Java |
+| Leaves out a triggered ability that has to go on the stack, because it wants none of the targets: "up to two target creatures" of Deadly Designs. It triggers on a state, so it triggers again at once, and the game hangs | `PlayerControllerAi.orderAndPlaySimultaneousSa` only puts it on the stack if `prepareSingleSa` says yes, although it calls it mandatory | Read in Java |
 
 **In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
 bad choice has to be made.

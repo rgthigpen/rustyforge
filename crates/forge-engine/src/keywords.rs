@@ -22,6 +22,9 @@ const ATTACKS: &str = "Mode$ Attacks | ValidCard$ Card.Self";
 const UPKEEP: &str = "Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield";
 
 /// The script lines that a keyword stands for, if it is one of these.
+/// When the card itself is cast.
+const CAST: &str = "Mode$ SpellCast | ValidCard$ Card.Self | TriggerZones$ Stack";
+
 fn lines(keyword: Keyword, details: &str) -> Option<String> {
     use Keyword as K;
     let field = |i: usize| details.split(':').nth(i).unwrap_or_default();
@@ -116,6 +119,9 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                 ),
             )
         }
+        K::Firebending => {
+            trigger(ATTACKS, &format!("DB$ Mana | Defined$ You | CombatMana$ True | Produced$ R | Amount$ {n}"))
+        }
         K::Flanking => trigger(
             "Mode$ AttackerBlockedByCreature | ValidCard$ Card.Self | ValidBlocker$ Creature.withoutFlanking \
              | TriggerZones$ Battlefield",
@@ -124,6 +130,33 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         K::Prismatic => "S:Mode$ ManaConvert | EffectZone$ Stack | ValidPlayer$ You | ValidCard$ Card.Self \
                          | ValidSA$ Spell | ManaConversion$ AnyType->AnyColor"
             .to_owned(),
+        K::Storm => trigger(
+            CAST,
+            "DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Amount$ KwCount | MayChooseTarget$ True\n\
+             SVar:KwCount:TriggerCount$CurrentStormCount/Minus.1",
+        ),
+        K::Gravestorm => trigger(
+            CAST,
+            "DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Amount$ KwCount | MayChooseTarget$ True\n\
+             SVar:KwCount:Count$ThisTurnEntered_Graveyard_from_Battlefield_Permanent",
+        ),
+        K::Demonstrate => trigger(
+            CAST,
+            "DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True | Optional$ True \
+             | RememberCopies$ True | SubAbility$ KwChoose\n\
+             SVar:KwChoose:DB$ ChoosePlayer | Defined$ You | Choices$ Player.Opponent | ConditionDefined$ Remembered \
+             | ConditionPresent$ Card | SubAbility$ KwTheirs\n\
+             SVar:KwTheirs:DB$ CopySpellAbility | Controller$ ChosenPlayer | Defined$ TriggeredSpellAbility \
+             | MayChooseTarget$ True | ConditionDefined$ Remembered | ConditionPresent$ Card | SubAbility$ KwCleanup\n\
+             SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True | ClearChosenPlayer$ True",
+        ),
+        K::Cipher => {
+            "S:Mode$ Continuous | EffectZone$ Exile | Affected$ Card.EncodedWithSource | AddTrigger$ KwTrigger\n\
+                      SVar:KwTrigger:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | Execute$ KwPlay \
+                      | CombatDamage$ True | OptionalDecider$ You | TriggerDescription$ Cipher\n\
+                      SVar:KwPlay:DB$ Play | Defined$ OriginalHost | WithoutManaCost$ True | CopyCard$ True"
+                .to_owned()
+        }
         K::Hideaway => format!(
             "T:{ENTERS} | Execute$ KwEffect\n\
              SVar:KwEffect:DB$ Dig | Defined$ You | DigNum$ {n} | DestinationZone$ Exile | ExileFaceDown$ True \
@@ -288,6 +321,17 @@ impl Lower<'_> {
             Some(SVar::Ability(a)) => self.with_face(&face).effect(a),
             _ => Err("keyword without an effect".to_owned()),
         }
+    }
+
+    /// What a spell with epic does after everything else.
+    pub(crate) fn epic(self) -> Lowered<Arc<Effect>> {
+        self.effect_of_lines(
+            "SVar:KwEffect:DB$ Effect | Triggers$ KwTrigger | StaticAbilities$ KwCant | Duration$ Permanent\n\
+             SVar:KwCant:Mode$ CantBeCast | Caster$ You | EffectZone$ Command\n\
+             SVar:KwTrigger:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ KwCopy \
+             | TriggerDescription$ At the beginning of each of your upkeeps, copy CARDNAME except for its epic ability.\n\
+             SVar:KwCopy:DB$ CopySpellAbility | Defined$ EffectSource | Epic$ True | MayChooseTarget$ True",
+        )
     }
 
     /// What an instant or sorcery with paradigm does after everything else.
