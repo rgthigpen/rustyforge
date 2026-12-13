@@ -742,6 +742,8 @@ pub struct Cost {
     pub exile_hand: Option<(usize, Filter)>,
     /// Return so many matching permanents you control to their owners' hands.
     pub returns: Option<(usize, Filter)>,
+    /// Whatever has to be paid besides that in a way that the rest already uses.
+    pub also: Option<Box<Cost>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

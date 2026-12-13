@@ -119,6 +119,14 @@ impl Game {
             for (i, alt) in rules.ways.iter().enumerate() {
                 if self.offers(p, id, alt) {
                     out.push(Way { alt: Some(i), ..way });
+                    // what only adds to the cost goes with something that replaces the rest of it
+                    if alt.pays == Pays::Adds && alt.from != Zone::Hand {
+                        for permit in self.permits(p, &now, true) {
+                            if self.permit_terms(Some(permit)).is_some_and(|t| t.price != Price::Usual) {
+                                out.push(Way { alt: Some(i), permit: Some(permit), ..way });
+                            }
+                        }
+                    }
                 }
                 if adventurer && alt.is_spell() {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });

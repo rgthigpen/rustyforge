@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
-use crate::rules::{Cost, Filter, Kw, Op, Zone};
+use crate::rules::{Cost, CounterKind, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
 
@@ -42,6 +42,33 @@ struct Search<'a> {
     sources: &'a [Source],
     used: Vec<bool>,
     picks: Vec<(usize, MadeBy, usize)>,
+}
+
+impl Cost {
+    /// This and whatever has to be paid after it.
+    fn parts(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |c| c.also.as_deref())
+    }
+}
+
+/// So many out of these cards.
+type Wanted = (usize, Vec<CardId>);
+
+/// Whether so many different cards can be taken out of each list. Any of the lists together need as
+/// many cards as they want together (Hall's theorem).
+fn enough(wants: impl Iterator<Item = Wanted>) -> bool {
+    let wants: Vec<_> = wants.collect();
+    (1..1usize << wants.len()).all(|some| {
+        let some = wants.iter().enumerate().filter(|(i, _)| some & (1 << i) != 0).map(|(_, w)| w);
+        let (mut n, mut cards) = (0, Vec::<CardId>::new());
+        for (wanted, list) in some {
+            n += wanted;
+            cards.extend(list);
+        }
+        cards.sort_unstable();
+        cards.dedup();
+        cards.len() >= n
+    })
 }
 
 impl Game {
@@ -165,23 +192,25 @@ impl Game {
         {
             return false;
         }
-        if let Some(life) = &cost.life
-            && self.player(p).life < self.amount(life, ctx, &[])
+        let life: i32 = cost.parts().filter_map(|c| c.life.as_ref()).map(|life| self.amount(life, ctx, &[])).sum();
+        if life > 0 && self.player(p).life < life {
+            return false;
+        }
+        let wants = |list: &dyn Fn(&Cost) -> Option<Wanted>| enough(cost.parts().filter_map(list));
+        if !(self.can_sacrifice(cost, p, ctx, &[])
+            && wants(&|c| c.discard.as_ref().map(|(n, _)| (*n, self.discardable(c, p, ctx))))
+            && wants(&|c| c.exile_graves.as_ref().map(|(n, _)| (*n, self.exilable(c, p, ctx))))
+            && wants(&|c| c.exile_hand.as_ref().map(|(n, f)| (*n, self.others_in_hand(f, p, ctx))))
+            && wants(&|c| c.exile_either.as_ref().map(|(n, f)| (*n, self.either(f, p, ctx))))
+            && wants(&|c| c.returns.as_ref().map(|(n, f)| (*n, self.returnable(f, p, ctx)))))
         {
             return false;
         }
-        if cost.sacrifice.as_ref().is_some_and(|(n, _)| self.sacrificable(cost, p, ctx).len() < *n)
-            || cost.discard.as_ref().is_some_and(|(n, _)| self.discardable(cost, p, ctx).len() < *n)
-            || cost.exile_graves.as_ref().is_some_and(|(n, _)| self.exilable(cost, p, ctx).len() < *n)
-            || cost.exile_hand.as_ref().is_some_and(|(n, f)| self.others_in_hand(f, p, ctx).len() < *n)
-            || cost.exile_either.as_ref().is_some_and(|(n, f)| self.either(f, p, ctx).len() < *n)
-            || cost.returns.as_ref().is_some_and(|(n, f)| self.returnable(f, p, ctx).len() < *n)
-        {
-            return false;
-        }
-        if let Some((kind, n)) = &cost.remove_counters
-            && self.snap(id).counters(kind) < *n
-        {
+        let counters = |(kind, _): &(CounterKind, i32)| {
+            let same = cost.parts().filter_map(|c| c.remove_counters.as_ref()).filter(|(k, _)| k == kind);
+            self.snap(id).counters(kind) < same.map(|(_, n)| n).sum()
+        };
+        if cost.parts().filter_map(|c| c.remove_counters.as_ref()).any(counters) {
             return false;
         }
         self.plan_cost(cost, x, p, ctx).is_some()
@@ -190,13 +219,24 @@ impl Game {
     /// Mana for a whole cost. Something sacrificed for mana cannot also be the sacrifice.
     fn plan_cost(&self, cost: &Cost, x: i32, p: PlayerId, ctx: &Ctx) -> Option<Plan> {
         let excluded = Self::excluded(cost, ctx.source.obj.id);
-        let Some((n, _)) = &cost.sacrifice else { return self.plan(&cost.mana, x, p, &excluded, true) };
+        if cost.parts().all(|c| c.sacrifice.is_none()) {
+            return self.plan(&cost.mana, x, p, &excluded, true);
+        }
         self.plan(&cost.mana, x, p, &excluded, false).or_else(|| {
             let plan = self.plan(&cost.mana, x, p, &excluded, true)?;
-            let mut left = self.sacrificable(cost, p, ctx);
-            left.retain(|id| plan.uses.iter().all(|(card, ..)| card != id));
-            (left.len() >= *n).then_some(plan)
+            let used: Vec<_> = plan.uses.iter().map(|(card, ..)| *card).collect();
+            self.can_sacrifice(cost, p, ctx, &used).then_some(plan)
         })
+    }
+
+    /// Whether there is enough to sacrifice besides what is `used` for something else.
+    fn can_sacrifice(&self, cost: &Cost, p: PlayerId, ctx: &Ctx, used: &[CardId]) -> bool {
+        enough(cost.parts().filter_map(|c| {
+            let (n, _) = c.sacrifice.as_ref()?;
+            let mut list = self.sacrificable(c, p, ctx);
+            list.retain(|id| !used.contains(id) && !(cost.sacrifice_source && *id == ctx.source.obj.id));
+            Some((*n, list))
+        }))
     }
 
     fn sacrificable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
@@ -251,7 +291,6 @@ impl Game {
         }
         // in the order Forge pays: tapping, mana, life, counters, discarding, sacrificing
         let id = ctx.source.obj.id;
-        let choose = |list: Vec<CardId>| list.into_iter().map(Choice::Card).collect::<Vec<_>>();
         let chosen = io[usize::from(p.0)].mana_sources(self, p);
         let excluded = Self::excluded(cost, id);
         let plan = match &chosen {
@@ -277,6 +316,18 @@ impl Game {
             }
         }
         self.player_mut(p).pool = left;
+        for part in cost.parts() {
+            if !self.pay_part(io, part, p, ctx)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Everything but the mana and tapping.
+    fn pay_part(&mut self, io: &mut [Box<dyn Agent + '_>], cost: &Cost, p: PlayerId, ctx: &Ctx) -> Result<bool, Stop> {
+        let id = ctx.source.obj.id;
+        let choose = |list: Vec<CardId>| list.into_iter().map(Choice::Card).collect::<Vec<_>>();
         if let Some(life) = &cost.life {
             let n = self.amount(life, ctx, &[]);
             self.lose_life(p, n);
@@ -458,5 +509,19 @@ impl Search<'_> {
             owed -= spent;
         }
         Some(pool)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_card_does_not_pay_twice() {
+        let list = |ids: &[u32]| ids.iter().map(|id| CardId(*id)).collect::<Vec<_>>();
+        assert!(enough([(1, list(&[1])), (1, list(&[1, 2]))].into_iter()));
+        assert!(!enough([(1, list(&[1])), (1, list(&[1]))].into_iter()));
+        assert!(!enough([(2, list(&[1, 2])), (1, list(&[2]))].into_iter()));
+        assert!(enough(std::iter::empty()));
     }
 }

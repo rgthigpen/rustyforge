@@ -321,9 +321,6 @@ impl<'a> Lower<'a> {
                 Err(m) => missing.push(m),
             }
         }
-        if rules.ways.iter().any(|w| w.pays != crate::rules::Pays::Only && w.cost.clashes(&rules.extra_cost)) {
-            missing.push("cost twice".to_owned());
-        }
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
     }
 
@@ -1884,6 +1881,27 @@ impl Cost {
         let mut mana = self.mana.clone();
         mana.generic += other.mana.generic;
         mana.symbols.extend(&other.mana.symbols);
+        // what there is twice is paid one after the other
+        let twice = self.clashes(other);
+        let flags = Self {
+            tap: other.tap,
+            sacrifice_source: other.sacrifice_source,
+            exile_from_grave: other.exile_from_grave,
+            exile_source: other.exile_source,
+            ..Self::default()
+        };
+        let rest = Self {
+            mana: Default::default(),
+            tap: false,
+            sacrifice_source: false,
+            exile_from_grave: false,
+            exile_source: false,
+            also: None,
+            ..other.clone()
+        };
+        let other_also = other.also.clone();
+        let other = if twice { &flags } else { other };
+        let also = [self.also.clone(), twice.then(|| Box::new(rest)), other_also];
         Self {
             mana,
             tap: self.tap || other.tap,
@@ -1898,11 +1916,12 @@ impl Cost {
             returns: self.returns.clone().or_else(|| other.returns.clone()),
             exile_source: self.exile_source || other.exile_source,
             exile_either: self.exile_either.clone().or_else(|| other.exile_either.clone()),
+            also: also.into_iter().flatten().reduce(|a, b| Box::new(a.and(&b))),
         }
     }
 
-    /// Whether one kind of payment appears in both, which [`Cost::and`] cannot add up.
-    pub(crate) fn clashes(&self, other: &Self) -> bool {
+    /// Whether one kind of payment appears in both.
+    fn clashes(&self, other: &Self) -> bool {
         self.life.is_some() && other.life.is_some()
             || self.sacrifice.is_some() && other.sacrifice.is_some()
             || self.discard.is_some() && other.discard.is_some()

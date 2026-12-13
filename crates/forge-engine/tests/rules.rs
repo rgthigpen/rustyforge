@@ -1095,3 +1095,22 @@ fn flashback_is_an_ability_that_can_be_lost() {
     assert_eq!((p.zone(jailer), p.zone(bolt)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
     assert_eq!(p.life(YOU), 18);
 }
+
+#[test]
+fn two_sacrifices_take_two_permanents() {
+    for bears in [1, 2] {
+        let mut p = with_lands();
+        p.field(ME, &["Swamp", "Into the Pit"]);
+        // the enchantment can pay for itself, so one creature is enough
+        p.field(ME, &vec!["Grizzly Bears"; bears]);
+        let dispute = p.put(ME, Zone::Library, &["Deadly Dispute"])[0];
+        let library = &mut p.game.player_mut(ME).library;
+        library.retain(|c| *c != dispute);
+        library.insert(0, dispute);
+        p.moves(ME, &["cast Deadly Dispute", "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.zone(dispute), Zone::Graveyard, "{}", p.log());
+        let gone = p.game.player(ME).graveyard.iter().filter(|c| **c != dispute).count();
+        assert_eq!(gone, 2, "{}", p.log());
+    }
+}
