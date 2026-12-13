@@ -549,6 +549,8 @@ impl Trigger {
             | Event::Discarded { card, .. } => maybe(card),
             Event::Damage { source, target, .. } => maybe(source) || maybe(target),
             Event::Explored { explorer, .. } => maybe(explorer),
+            Event::Transformed { card } | Event::TurnedUp { card } => own(card),
+            Event::Unlocked { card, .. } | Event::FullyUnlocked { card, .. } => maybe(card),
             Event::Used { by, card, .. } => maybe(by) || maybe(card),
             Event::TargetedByOpponent => true,
             Event::LifeGained { .. } | Event::Phase { .. } | Event::State | Event::Did { .. } => false,

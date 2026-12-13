@@ -78,6 +78,10 @@ impl Game {
             }
         }
         for id in able {
+            if let Some(whom) = self.card(id).must_attack.map(Target::Player).filter(|t| defenders.contains(t)) {
+                attacks.retain(|(a, _)| *a != id);
+                attacks.push((id, whom));
+            }
             let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
             let defender = options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d);
             if must && self.attack_cost(id, defender).is_none() && attacks.iter().all(|(a, _)| *a != id) {

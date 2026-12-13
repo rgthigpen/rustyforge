@@ -1,0 +1,114 @@
+//! Exiling cards from the library until one can be cast for free. Java: `DiscoverEffect`, and `Cascade`
+//! in `CardFactoryUtil`.
+
+use std::sync::Arc;
+
+use forge_cards::{ApiType, CoreType};
+
+use super::play::Play;
+use super::{Act, Io};
+use crate::chars::mana_value;
+use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Alternative, Amount, Base, Cmp, Defined, Filter, Op, Prop, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+#[derive(Debug)]
+struct Discover {
+    who: Defined,
+    num: Amount,
+    remember: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::Discover {
+        return Ok(None);
+    }
+    let (who, num) = (aim.who("You")?, l.amount(r.get("Num").unwrap_or("1"))?);
+    Ok(Some(Op::Act(Arc::new(Discover { who, num, remember: r.flag("RememberDiscovered")? }))))
+}
+
+/// A spell worth at most this much mana.
+fn up_to(n: i32) -> Filter {
+    let props = vec![(false, Prop::ManaValue(Cmp::Le, Amount::Fixed(n)))];
+    Filter(vec![Alternative { negated: false, base: Base::Spell, props }])
+}
+
+impl Act for Discover {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.num, ctx, steps);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let (found, rest) = g.exile_until(p, n);
+            if let Some(id) = found {
+                if self.remember {
+                    let o = g.obj(id);
+                    g.remember(ctx, [Target::Card(o)]);
+                }
+                let play = Play::free(up_to(n));
+                if play.play(g, io, ctx, p, vec![id], Some(1))?.is_empty() {
+                    g.move_cards(&[id], Zone::Hand);
+                }
+            }
+            g.bottom_at_random(io, p, rest);
+        }
+        Ok(())
+    }
+}
+
+/// What the cascade of a spell does.
+#[derive(Debug)]
+struct Cascade;
+
+impl Act for Cascade {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let less = mana_value(&source) - 1;
+        let (found, mut rest) = g.exile_until(ctx.you, less);
+        if let Some(id) = found {
+            Play::free(up_to(less)).play(g, io, ctx, ctx.you, vec![id], Some(1))?;
+            if g.card(id).zone == Zone::Exile {
+                rest.push(id);
+            }
+        }
+        g.bottom_at_random(io, ctx.you, rest);
+        Ok(())
+    }
+}
+
+impl Game {
+    /// The triggers of a spell with cascade that was just cast.
+    pub(crate) fn cascade(&mut self, id: CardId) {
+        for _ in 0..self.card(id).rules.cascade {
+            let text = format!("Cascade - {}", self.name(id));
+            self.line_up(id, Arc::new(Cascade), &text, Vec::new());
+        }
+    }
+
+    /// Exiles cards from the top one by one until a nonland card worth at most `n`. Returns that card and
+    /// the others.
+    fn exile_until(&mut self, p: PlayerId, n: i32) -> (Option<CardId>, Vec<CardId>) {
+        let mut rest = Vec::new();
+        for id in self.player(p).library.clone() {
+            let snap = self.snap(id);
+            let fits = !snap.rules.is(CoreType::Land) && mana_value(&snap) <= n;
+            self.move_cards(&[id], Zone::Exile);
+            if fits {
+                return (Some(id), rest);
+            }
+            rest.push(id);
+        }
+        (None, rest)
+    }
+
+    fn bottom_at_random(&mut self, io: Io<'_, '_>, p: PlayerId, mut cards: Vec<CardId>) {
+        let given = io[usize::from(p.0)].random_cards(self, p, &cards, cards.len());
+        match given {
+            Some(order) => cards = order,
+            None => self.rng.shuffle(&mut cards),
+        }
+        for id in cards {
+            self.move_cards_with(&[id], Zone::Library, Arrival { position: -1, ..Arrival::default() });
+        }
+    }
+}

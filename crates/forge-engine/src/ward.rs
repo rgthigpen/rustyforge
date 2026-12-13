@@ -22,7 +22,7 @@ pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
 struct CounterCause;
 
 impl Act for CounterCause {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let item = ctx.cause.as_ref().and_then(|c| c.item);
         let Some(at) = g.stack.iter().position(|s| Some(s.ctx.item) == item) else { return Ok(()) };
         let spell = g.stack[at].spell;
@@ -32,7 +32,7 @@ impl Act for CounterCause {
         let gone = g.stack.remove(at);
         g.say(|_| format!("{} is countered", gone.text));
         if let Some(id) = spell {
-            g.move_cards(&[id], Zone::Graveyard);
+            g.leave_stack(io, id, Zone::Graveyard, true)?;
         }
         Ok(())
     }

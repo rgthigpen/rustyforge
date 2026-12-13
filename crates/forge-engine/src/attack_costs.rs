@@ -137,7 +137,7 @@ impl Game {
         let trigger = Trigger::new(event, simple(Op::Act(named::enlisted())), ENLISTED);
         let cause = Cause { card: Some(self.snap(helper)), ..Cause::default() };
         let ctx = Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() };
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
         Ok(())
     }
 }

@@ -64,6 +64,27 @@ struct Amass {
     remember: bool,
 }
 
+/// Makes one of these tokens for whoever controls the ability.
+pub(crate) fn one(token: CardRules) -> Op {
+    Op::Act(Arc::new(Make {
+        tokens: vec![Arc::new(token)],
+        amount: Amount::Fixed(1),
+        owner: Defined::You,
+        tapped: false,
+        power: None,
+        toughness: None,
+        counters: None,
+        gain: None,
+        duration: Duration::Permanent,
+        attacking: None,
+        attached_to: None,
+        remember: false,
+        remember_source: false,
+        imprint: false,
+        at_end: None,
+    }))
+}
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let op: Arc<dyn Act> = match api {
         ApiType::Token => {

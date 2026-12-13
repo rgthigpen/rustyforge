@@ -7,7 +7,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::layers::Until;
 use crate::poison::{DEADLY, poison};
-use crate::rules::{CounterKind, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -138,6 +138,7 @@ impl Game {
         self.resolved = 0;
         for card in &mut self.cards {
             card.detained.retain(|by| *by != p);
+            card.must_attack = None;
             card.uses.clear();
             card.targeted_by.clear();
             card.got_counters.clear();
@@ -334,16 +335,23 @@ impl Game {
                 continue;
             }
             passes = 0;
-            if let Choice::PlayLand(id) = choice {
-                self.play_land(player, id);
+            let land = match choice {
+                Choice::PlayLand(id) => Some((id, Way::default())),
+                Choice::PlayLandAs(id, way) => Some((id, way)),
+                _ => None,
+            };
+            if let Some((id, way)) = land {
+                self.play_land(player, id, way);
                 failed.clear();
                 continue;
             }
             // CR 728: an action that cannot be completed is taken back
             let before = self.clone();
             let done = match choice {
-                Choice::Cast(id) => self.cast(io, player, id)?,
+                Choice::Cast(id) => self.cast(io, player, id, Way::default(), None)?,
+                Choice::CastAs(id, way) => self.cast(io, player, id, way, None)?,
                 Choice::Activate(id, i) => self.activate(io, player, id, i)?,
+                Choice::Special(id, kind) => self.special(io, player, id, kind)?,
                 Choice::MakeMana(id, i) => self.make_mana(io, player, id, i)?,
                 _ => false,
             };
@@ -462,7 +470,9 @@ impl Game {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
             let c = self.card(id);
-            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Nowhere | Zone::Stack) {
+            // copies of cards may be on the stack, and wait in exile to be cast
+            let waiting = c.zone == Zone::Stack || c.zone == Zone::Exile && c.prepared_by.is_some();
+            if c.token && !waiting && !matches!(c.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Nowhere) {
                 let (owner, zone) = (c.owner, c.zone);
                 self.zone_list(owner, zone).into_iter().for_each(|l| l.retain(|c| *c != id));
                 self.card_mut(id).zone = Zone::Nowhere;

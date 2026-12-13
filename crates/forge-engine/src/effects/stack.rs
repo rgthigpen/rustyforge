@@ -185,7 +185,7 @@ impl Game {
     }
 
     /// Takes a spell off the stack. A copy stops existing instead of going anywhere.
-    pub(crate) fn leave_stack(&mut self, id: CardId, to: Zone, bottom: bool) {
+    pub(crate) fn taken_off_stack(&mut self, id: CardId, to: Zone, bottom: bool) {
         self.stack.retain(|s| s.spell != Some(id));
         if self.card(id).token {
             let card = self.card_mut(id);
@@ -257,7 +257,12 @@ impl Act for Counter {
                 continue;
             }
             g.say(|g| format!("{} is countered", g.name(id)));
-            g.leave_stack(id, self.to, self.bottom);
+            if self.to == Zone::Graveyard && !g.card(id).token {
+                g.stack.retain(|s| s.spell != Some(id));
+                g.leave_stack(io, id, Zone::Graveyard, true)?;
+            } else {
+                g.taken_off_stack(id, self.to, self.bottom);
+            }
             if self.remember {
                 let card = Target::Card(g.obj(id));
                 g.remember(ctx, [card]);
