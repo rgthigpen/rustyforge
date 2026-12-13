@@ -2447,3 +2447,215 @@ fn an_audacious_swap_gives_the_owner_something_else() {
     let exile: Vec<_> = p.game.player(YOU).exile.iter().map(|c| p.game.name(*c)).collect();
     assert_eq!((p.board(YOU).len(), exile), (16, vec![]), "{}", p.log());
 }
+
+#[test]
+fn sylvan_echoes_hears_a_won_clash() {
+    let mut p = with_lands();
+    p.field(ME, &["Sylvan Echoes"]);
+    p.field(YOU, &["Giant Spider"]);
+    p.hand(ME, &["Lash Out"]);
+    p.put(ME, Zone::Library, &["Craw Wurm"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["cast Lash Out", "yes"]);
+    p.run(1);
+    assert!(p.log().contains("Sylvan Echoes triggers"), "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn what_comes_back_for_more_fights() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Back for More"]);
+    p.moves(ME, &["cast Back for More", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_gatewatch_beacon_gives_its_loyalty_away() {
+    let mut p = with_lands();
+    p.hand(ME, &["Gatewatch Beacon", "Jace Beleren"]);
+    p.moves(ME, &["cast Gatewatch Beacon", "main2", "cast Jace Beleren", "yes"]);
+    p.run(1);
+    let all = |p: &Position, name: &str| -> i32 {
+        let id = p.game.battlefield.iter().find(|id| p.game.name(**id) == name).copied().expect(name);
+        p.game.card(id).counters.iter().map(|(_, n)| n).sum()
+    };
+    assert_eq!((all(&p, "Gatewatch Beacon"), all(&p, "Jace Beleren")), (2, 4), "{}", p.log());
+}
+
+#[test]
+fn a_berserk_is_for_the_time_before_damage() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.hand(ME, &["Berserk"]);
+    p.moves(ME, &["cast Berserk", "attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(wurm)), (8, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn a_crown_of_winter_is_cheaper_on_its_own_turn() {
+    let mut p = Position::new();
+    p.field(ME, &["Hylda's Crown of Winter"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Hylda's Crown of Winter"]);
+    p.run(1);
+    assert!(p.game.card(bears).tapped, "{}", p.log());
+}
+
+#[test]
+fn a_shadow_counter_gives_shadow() {
+    let mut p = with_lands();
+    p.field(ME, &["Minas Morgul, Dark Fortress", "Craw Wurm"]);
+    p.field(YOU, &["Giant Spider"]);
+    p.moves(ME, &["use Minas Morgul, Dark Fortress", "Craw Wurm", "attack Craw Wurm"]);
+    p.moves(YOU, &[]);
+    p.run(1);
+    let wurm = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Craw Wurm").copied().expect("it stays");
+    assert!(p.game.card(wurm).rules.types.has_subtype("Wraith") && p.life(YOU) == 14, "{}", p.log());
+}
+
+#[test]
+fn a_retraced_image_wants_a_name_that_is_there() {
+    for (card, there) in [("Grizzly Bears", Zone::Battlefield), ("Craw Wurm", Zone::Hand)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Grizzly Bears"]);
+        p.hand(ME, &["Retraced Image"]);
+        let id = p.hand(ME, &[card])[0];
+        p.moves(ME, &["cast Retraced Image"]);
+        p.run(1);
+        assert_eq!(p.zone(id), there, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_paragon_of_modernity_counts_the_colours_spent() {
+    for (lands, power) in [(["Plains", "Island", "Swamp"], 3), (["Plains", "Plains", "Swamp"], 2)] {
+        let mut p = Position::new();
+        p.field(ME, &lands);
+        let angel = p.field(ME, &["Paragon of Modernity"])[0];
+        p.moves(ME, &["use Paragon of Modernity"]);
+        p.run(1);
+        assert_eq!(p.game.card(angel).now.power, power, "{}", p.log());
+    }
+}
+
+#[test]
+fn each_vote_for_an_expropriate_counts() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Expropriate"]);
+    p.moves(ME, &["cast Expropriate"]);
+    p.run(2);
+    assert!(p.game.active == ME && p.game.turn == 2, "{}", p.log());
+}
+
+#[test]
+fn a_regenerations_restored_minds_each_time_counters_go() {
+    let mut p = with_lands();
+    p.hand(ME, &["Regenerations Restored"]);
+    p.moves(ME, &["cast Regenerations Restored"]);
+    p.run(3);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+}
+
+#[test]
+fn a_stunning_strike_takes_an_attacker_out() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Stunning Strike", "Shock"]);
+    p.run(1);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["attack Craw Wurm", "cast Shock", "me"]);
+    p.moves(ME, &["respond", "cast Stunning Strike", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.game.card(wurm).tapped && p.life(ME) == 18, "{}", p.log());
+}
+
+#[test]
+fn squandered_resources_make_what_the_land_made() {
+    let mut p = Position::new();
+    p.field(ME, &["Squandered Resources", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn a_bioessence_hydra_grows_with_loyalty() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Bioessence Hydra", "Jace Beleren"]);
+    p.game.card_mut(ids[1]).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 3)];
+    p.moves(ME, &["use Jace Beleren"]);
+    p.run(1);
+    assert_eq!(p.game.card(ids[0]).now.power, 6, "{}", p.log());
+}
+
+#[test]
+fn yarus_turns_up_what_died_face_down() {
+    let mut p = with_lands();
+    p.field(ME, &["Yarus, Roar of the Old Gods"]);
+    p.put(YOU, Zone::Graveyard, &["Craw Wurm"]);
+    p.hand(ME, &["Ghastly Conscription", "Pyroclasm"]);
+    p.moves(ME, &["cast Ghastly Conscription", "you"]);
+    p.run(2);
+    assert!(!p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
+    p.moves(ME, &["cast Pyroclasm"]);
+    p.run(1);
+    let wurms = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Craw Wurm").count();
+    assert_eq!(wurms, 1, "{}", p.log());
+}
+
+#[test]
+fn a_daniels_goes_to_the_bottom_of_the_library() {
+    let mut p = with_lands();
+    let daniels = p.put(ME, Zone::Graveyard, &["Daniels, Temporal Agent"])[0];
+    p.moves(ME, &["use Daniels, Temporal Agent"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).library.last()), (22, Some(&daniels)), "{}", p.log());
+}
+
+#[test]
+fn a_consulate_surveillance_stops_a_source() {
+    let mut p = with_lands();
+    p.hand(ME, &["Consulate Surveillance"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Consulate Surveillance"]);
+    p.run(1);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.moves(ME, &["main1", "use Consulate Surveillance", "respond", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+#[test]
+fn a_kardur_makes_the_others_attack() {
+    let mut p = with_lands();
+    p.hand(ME, &["Kardur, Doomscourge"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Kardur, Doomscourge"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 14, "{}", p.log());
+}
+
+#[test]
+fn revoked_privileges_include_driving() {
+    for (revoked, life) in [(false, 17), (true, 20)] {
+        let mut p = with_lands();
+        p.field(ME, &["Smuggler's Copter", "Grizzly Bears"]);
+        p.hand(ME, &["Plains", "Plains"]);
+        if revoked {
+            p.hand(ME, &["Revoke Privileges"]);
+            p.moves(ME, &["cast Revoke Privileges", "Grizzly Bears"]);
+        } else {
+            p.moves(ME, &["use Smuggler's Copter", "attack Smuggler's Copter"]);
+        }
+        p.run(1);
+        let crew = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Grizzly Bears").copied();
+        assert_eq!((p.life(YOU), crew.is_some()), (life, true), "{}", p.log());
+    }
+}
