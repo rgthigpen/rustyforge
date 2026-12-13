@@ -151,7 +151,9 @@ impl Game {
                 // Java: `addForgetCounterTrigger`. It goes on if what it remembered left with a player who lost
                 let mut memory = self.card(id).remembered.clone();
                 let before = memory.len();
-                memory.retain(|t| self.still_has(*t, &kind));
+                // what has left did not lose its counters there, so it is still remembered
+                let left = |t: &Target| matches!(t, Target::Card(o) if !self.has_stayed(*o));
+                memory.retain(|t| left(t) || self.still_has(*t, &kind));
                 let over = memory.is_empty() && before > 0;
                 self.card_mut(id).remembered = memory;
                 if over {

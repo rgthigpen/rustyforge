@@ -600,6 +600,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
             let pool = match (r.get("DefinedPiles"), with("DefinedCards")?) {
                 (Some(piles), _) => {
+                    // Java knows where they are
+                    r.get("Zone");
                     let (a, b) = piles.split_once(',').ok_or_else(|| r.bad("DefinedPiles", piles))?;
                     Pool::Piles(l.defined_with(a, aim.targets)?, l.defined_with(b, aim.targets)?)
                 }
@@ -688,7 +690,14 @@ impl Act for Vote {
         let source = ctx.source.obj.id;
         let mut objects = match &self.options {
             Options::Effects(_) => Vec::new(),
-            Options::Objects(d) => g.defined(d, ctx, steps),
+            Options::Objects(d) => {
+                let mut all = g.defined(d, ctx, steps);
+                if all.iter().all(|t| matches!(t, Target::Player(_))) {
+                    // Java has the players in the order they sit here, whoever has the turn
+                    all.sort_by_key(|t| if let Target::Player(p) = t { Some(*p) } else { None });
+                }
+                all
+            }
         };
         // players are offered as they sit (`Game.getPlayersInTurnOrder`), whoever's turn it is
         objects.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
@@ -869,6 +878,7 @@ impl Act for Piles {
         if !self.keep && !self.remember {
             g.forget_all(ctx);
         }
+        g.piles_this_turn += 1;
         Ok(())
     }
 }

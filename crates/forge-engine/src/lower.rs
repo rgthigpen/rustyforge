@@ -326,6 +326,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) x_names: &'a [&'a str],
     /// Whether the triggered ability has an X of its own, which is chosen as it resolves.
     pub(crate) own_x: bool,
+    /// The trigger whose effect made the delayed trigger that is being translated.
+    pub(crate) spawner: Option<TriggerType>,
 }
 
 impl<'a> Lower<'a> {
@@ -344,6 +346,7 @@ impl<'a> Lower<'a> {
             inside: 0,
             x_names: &[],
             own_x: false,
+            spawner: None,
         }
     }
 
@@ -683,6 +686,9 @@ impl<'a> Lower<'a> {
         let missing = || format!("count {}", e.head());
         if e.scope.as_deref() == Some("Spawner") && self.reflexive {
             return self.expr(&Expr { scope: None, ..e.clone() });
+        }
+        if let Some(amount) = self.scoped(e)? {
+            return Ok(amount);
         }
         // about the mana for the spell that the source was, whatever ability asks
         if e.scope.as_deref() == Some("CastSA")
@@ -1804,6 +1810,7 @@ impl<'a> Lower<'a> {
             "FlippedTails" => Defined::Flipped { heads: false },
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
+            "RememberedFirst" => Defined::First(Box::new(Defined::Remembered)),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -2087,6 +2094,8 @@ impl<'a> Lower<'a> {
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
+        // Java: `CharmEffect.makeChoices` starts by taking away whatever follows, so only the modes are left
+        let next = next.filter(|_| !matches!(op, Op::Charm { .. }));
         let remember_targets = r.flag("RememberTargets")?;
         let forget_others = r.flag("ForgetOtherTargets")?;
         let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
@@ -2342,6 +2351,8 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberCounteredSA",
+                    "ConditionWouldDestroy",
                     "DestroyPermanent",
                     "DestinationChoice",
                 ]
@@ -2856,7 +2867,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn delayed_trigger(self, r: &Reader<'_>) -> Lowered<Trigger> {
         let mode = r.need("Mode")?;
         let mode = TriggerType::from_script(mode).ok_or_else(|| format!("trigger {mode}"))?;
-        self.recalling().trigger_from(mode, r)
+        Self { spawner: self.trigger, ..self.recalling() }.trigger_from(mode, r)
     }
 
     fn trigger_from(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Trigger> {
@@ -2896,7 +2907,10 @@ impl<'a> Lower<'a> {
                 }
                 Event::Attacks { card: need("ValidCard")?, alone: r.flag("Alone")? }
             }
-            T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
+            T::Blocks => Event::Blocks {
+                card: cx.filter(r.get("ValidCard").unwrap_or("Card"))?,
+                attacker: filter("ValidBlocked")?,
+            },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
                 // the first upkeep is never asked for, see `FirstUpkeep` in `more_conditions`
@@ -3128,7 +3142,14 @@ impl<'a> Lower<'a> {
                 }
                 Some(key) => return Err(r.bad("ResolvingCheck", key)),
             },
-            lasts: r.get("BoonAmount").map(|n| n.parse().map_err(|_| r.bad("BoonAmount", n))).transpose()?,
+            lasts: match (r.get("BoonAmount"), cx.face.svars.get(r.need("Execute")?)) {
+                (Some(n), _) => Some(n.parse().map_err(|_| r.bad("BoonAmount", n))?),
+                // it only wants to know how often that was
+                (None, Some(SVar::Ability(a))) if a.params.iter().any(|(_, v)| v == "Count$ActivatedThisGame") => {
+                    Some(u32::MAX)
+                }
+                _ => None,
+            },
             per_game: match r.get("GameActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -3518,7 +3539,7 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
-                            // nobody has to pay. Java: `TriggerHandler.runSingleTriggerInternal`
+                            // as for any trigger with a cost
                             optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
                             cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
@@ -3554,6 +3575,15 @@ impl<'a> Lower<'a> {
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`
             "A deck can have any number of cards named CARDNAME." | "DeckLimit" | "CARDNAME can be your commander." => {
+            }
+            "MustBeBlockedByAll" => {
+                let rule = Rule::LuresAll(self.filter(fields.next().unwrap_or_default())?);
+                rules.statics.push(Arc::new(Static::Law(Law {
+                    rule,
+                    conditions: Vec::new(),
+                    zones: None,
+                    ignore: None,
+                })));
             }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
@@ -3844,6 +3874,8 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack or block." => &[Kw::CantAttack, Kw::CantBlock],
         "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => &[Kw::MustAttack],
         "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
+        "CARDNAME must be blocked by exactly one creature if able." => &[Kw::MustBeBlockedByOne],
+        "CARDNAME must be blocked by two or more creatures if able." => &[Kw::MustBeBlockedByTwo],
         "All creatures able to block CARDNAME do so." => &[Kw::Lure],
         "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
         "CARDNAME can only attack alone." => &[Kw::AttacksOnlyAlone],
@@ -3878,6 +3910,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
+        "Shield" => CounterKind::Named("SHIELD".into()),
         // these change the rules for whatever has them, or go on players
         "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));
@@ -3914,6 +3947,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "AttractionDeck" => Zone::AttractionDeck,
         "ContraptionDeck" => Zone::ContraptionDeck,
         "Command" => Zone::Command,
+        "Sideboard" => Zone::Sideboard,
         _ => return Err(format!("zone {name}")),
     })
 }
@@ -3974,7 +4008,21 @@ fn needs_decks(f: &Face) -> Vec<Zone> {
         f.abilities.iter().any(|a| a.api == api)
             || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))
     };
-    effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect()
+    let mut all: Vec<_> = effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect();
+    // cards that are looked for, played or counted there
+    let outside = |params: &Params| params.iter().any(|(_, v)| v.split(',').any(|z| z.trim() == "Sideboard"));
+    let wishes = f.abilities.iter().any(|a| outside(&a.params))
+        || f.statics.iter().any(|s| outside(&s.params))
+        || f.svars.iter().any(|(_, v)| match v {
+            SVar::Ability(a) => outside(&a.params),
+            SVar::Static(s) => outside(&s.params),
+            SVar::Expr(e) => format!("{e:?}").contains("ValidSideboard"),
+            _ => false,
+        });
+    if wishes || has(ApiType::Learn) {
+        all.push(Zone::Sideboard);
+    }
+    all
 }
 
 /// `Hand,Graveyard`, or `All` for every zone.
@@ -3993,6 +4041,7 @@ pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {
         ("ValidHand ", Zone::Hand),
         ("ValidLibrary ", Zone::Library),
         ("ValidExile ", Zone::Exile),
+        ("ValidSideboard ", Zone::Sideboard),
     ]
     .into_iter()
     .find_map(|(prefix, zone)| Some((zone, body.strip_prefix(prefix)?)))

@@ -214,6 +214,8 @@ pub struct Card {
     pub imprinted: Vec<Target>,
     /// What exiled it, for abilities about the cards exiled with something.
     pub exiled_with: Option<Obj>,
+    /// The player who did that. Java: `Card.getExiledBy`.
+    pub exiled_by: Option<PlayerId>,
     /// The zone it came from when it last moved, and how.
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
@@ -476,6 +478,8 @@ pub struct Player {
     /// The sprocket the CRANK! counter is on.
     pub crank: i32,
     pub junkyard: Vec<CardId>,
+    /// Cards that are owned outside the game.
+    pub sideboard: Vec<CardId>,
     pub attractions_visited: i32,
     /// Dice rolled this turn.
     pub rolls: i32,
@@ -582,6 +586,10 @@ pub struct Cause {
     pub damage: Vec<(Arc<Snap>, Thing, i32)>,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
+    /// The kinds of mana that something was paid with.
+    pub spent: Vec<usize>,
+    /// For a delayed trigger: the event that led to it.
+    pub spawner: Option<Arc<Cause>>,
     /// Who voted for each choice that got votes.
     pub votes: Vec<Vec<PlayerId>>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
@@ -644,6 +652,8 @@ pub struct Ctx {
     pub before_event: bool,
     /// Counters that were removed to pay for it.
     pub counters_paid: i32,
+    /// Life that was paid for it. Java only knows of the last time, if there were several.
+    pub life_paid: i32,
     /// A color that might still be chosen, to find out what would happen then.
     pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
@@ -876,6 +886,10 @@ pub struct Game {
     pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
+    pub piles_this_turn: i32,
+    /// What has been countered since something began to resolve.
+    pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
     pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -1016,6 +1030,8 @@ impl Game {
             reversed: false,
             first_seat: PlayerId(0),
             resolving_item: None,
+            countered: Vec::new(),
+            piles_this_turn: 0,
             paying_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1129,6 +1145,14 @@ impl Game {
         game
     }
 
+    /// Gives a player cards outside the game before it begins.
+    pub fn add_sideboard(&mut self, p: PlayerId, cards: Vec<Arc<CardRules>>) {
+        for rules in cards {
+            let id = self.create(rules, p, Zone::Sideboard, false);
+            self.player_mut(p).sideboard.push(id);
+        }
+    }
+
     /// Adds a card without putting it on any zone's list.
     pub fn create(&mut self, rules: Arc<CardRules>, owner: PlayerId, zone: Zone, token: bool) -> CardId {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
@@ -1210,6 +1234,7 @@ impl Game {
             got_counters: Vec::new(),
             imprinted: Vec::new(),
             exiled_with: None,
+            exiled_by: None,
             came_from: None,
             how: None,
             uses: Vec::new(),
@@ -1286,6 +1311,11 @@ impl Game {
     pub fn who_decides(&self, p: PlayerId) -> usize {
         let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
         usize::from(now.map_or(p, |r| r.by).0)
+    }
+
+    /// Whether somebody else decides for this player, who then cannot take anything from outside the game.
+    pub fn is_controlled(&self, p: PlayerId) -> bool {
+        self.who_decides(p) != usize::from(p.0)
     }
 
     pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {
@@ -1430,6 +1460,7 @@ impl Game {
             Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
             Zone::StickerSheets => &mut self.player_mut(owner).sheets,
             Zone::Junkyard => &mut self.player_mut(owner).junkyard,
+            Zone::Sideboard => &mut self.player_mut(owner).sideboard,
             Zone::Battlefield => &mut self.battlefield,
             Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
@@ -1447,6 +1478,7 @@ impl Game {
             Zone::ContraptionDeck => from(|p| &p.contraption_deck),
             Zone::StickerSheets => from(|p| &p.sheets),
             Zone::Junkyard => from(|p| &p.junkyard),
+            Zone::Sideboard => from(|p| &p.sideboard),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
@@ -1503,6 +1535,7 @@ impl Game {
             Zone::ContraptionDeck,
             Zone::StickerSheets,
             Zone::Junkyard,
+            Zone::Sideboard,
             Zone::Battlefield,
             Zone::PhasedOut,
             Zone::Stack,

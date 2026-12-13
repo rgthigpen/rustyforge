@@ -858,6 +858,7 @@ impl Follower {
             (10, "attraction deck", &me.attraction_deck, true),
             (11, "junkyard", &me.junkyard, true),
             (12, "contraption deck", &me.contraption_deck, true),
+            (14, "sideboard", &me.sideboard, false),
         ] {
             if i >= r.fields.len() && here.is_empty() {
                 continue;
@@ -1347,7 +1348,9 @@ impl Follower {
                     .collect();
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
-                for (text, cause) in [(true, true), (true, false), (false, true), (false, false)] {
+                // a recording can also know only one of the things that it is about, such as the blocker
+                let sure = [(true, 2), (true, 1), (true, 0), (false, 2), (false, 1), (false, 0)];
+                for (text, cause) in sure {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
                     {
@@ -1363,7 +1366,14 @@ impl Follower {
                             let Choice::Trigger { source, about, text: t } = c else { return false };
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
-                                && (!cause || about.iter().all(|t| causes.contains(&plain(g, *t))))
+                                && match cause {
+                                    2 => about.iter().all(|t| causes.contains(&plain(g, *t))),
+                                    1 => {
+                                        let about: Vec<_> = about.iter().map(|t| plain(g, *t)).collect();
+                                        !causes.is_empty() && causes.iter().all(|t| about.contains(t))
+                                    }
+                                    _ => true,
+                                }
                         };
                         let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
                         places[place] = (0..d.choices.len()).find(open);
@@ -1507,9 +1517,9 @@ impl Follower {
                     (r.get(9).to_owned(), r.get(10).to_owned())
                 });
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
-                // a card that was discovered does not go to the hand if it turns out that it can't be cast
-                let tried = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
-                if tried && wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                // a card that was discovered does not go to the hand if it turns out that it can't be cast, whether or
+                // not it was on the stack already
+                if wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
                     return Some(vec![0]);
                 }
                 let picked = d.choices.iter().position(|c| {
@@ -1542,7 +1552,23 @@ impl Follower {
                 None => self.moved(g, d),
             },
             Question::Reveal | Question::Who => self.picked(d)?,
-            Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
+            Question::KeepLegend => {
+                // Java asks for no card in particular, and newer recordings have what was chosen
+                let i = self
+                    .find("choose", |r| (r.get(2), r.get(3)) == ("-1", "entity") && player(r.get(1)) == Some(d.player));
+                let kept = i.and_then(|i| {
+                    let id = self.records[i].id(4);
+                    d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))
+                });
+                match (i, kept) {
+                    (Some(i), Some(kept)) => {
+                        self.records[i].used = true;
+                        Some(vec![kept])
+                    }
+                    _ => self.moved(g, d),
+                }
+            }
+            Question::Sacrifice => self.moved(g, d),
             // `AiController.chooseSingleReplacementEffect` takes the first, and effects in the command zone
             // come before spells on the stack in `Game.forEachCardInGame`
             Question::DiscardInstead => {
@@ -2698,7 +2724,8 @@ impl Follower {
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         // it can want to pay, find nothing to do that with that it does not need, and leave it
-        let wanted = wanted && self.next("cost", mine)?.get(3) == "yes";
+        // there is no such line for one that costs nothing
+        let wanted = wanted && self.next("cost", mine).is_none_or(|r| r.get(3) == "yes");
         Some(wanted && (!self.has_payments || self.find("paying", mine).is_some()))
     }
 
@@ -3925,6 +3952,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
             "AttractionDeck" => Zone::AttractionDeck,
+            "Sideboard" => Zone::Sideboard,
             "ContraptionDeck" => Zone::ContraptionDeck,
             "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
@@ -3963,7 +3991,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
-        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        let own =
+            [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets), (14, Zone::Sideboard)];
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;

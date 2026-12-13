@@ -40,6 +40,7 @@ pub enum Key {
     Blocker,
     Blockers,
     Defender,
+    Defenders,
     DefendingPlayer,
     Object,
     Objects,
@@ -67,6 +68,7 @@ impl Key {
             "Blocker" => Self::Blocker,
             "Blockers" => Self::Blockers,
             "Defender" => Self::Defender,
+            "Defenders" => Self::Defenders,
             "DefendingPlayer" => Self::DefendingPlayer,
             "Object" => Self::Object,
             "Objects" => Self::Objects,
@@ -84,6 +86,7 @@ impl Key {
                 | Self::Attackers
                 | Self::OtherAttackers
                 | Self::Blockers
+                | Self::Defenders
                 | Self::Objects
                 | Self::AttackedTarget
         )
@@ -180,6 +183,10 @@ enum SpellProp {
     PowerUp,
     Modular,
     Craft,
+    /// At least so many counters were removed to pay for it, or however many the script says.
+    CountersPaid(Cmp, i32),
+    /// Not the one that is resolving.
+    Other,
     /// Activated by a keyword such as equip.
     Tag(Tag),
     Boast,
@@ -320,6 +327,8 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
         T::AttackerBlockedByCreature => &[Key::Attacker, Key::Blocker],
         T::AttackerUnblocked => &[Key::Attacker, Key::Defender, Key::DefendingPlayer],
+        T::AttackerUnblockedOnce => &[Key::AttackingPlayer, Key::Defenders],
+        T::BlockersDeclared => &[Key::Blockers, Key::Attackers],
         T::CounterAdded | T::CounterAddedOnce => &[Key::Card, Key::Player],
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
@@ -361,7 +370,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         | T::DiscardedAll
         | T::MilledOnce => "Amount",
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost | T::PayLife => "LifeAmount",
+        T::LifeLost | T::PayLife | T::AbilityCast => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
@@ -569,6 +578,11 @@ impl Lower<'_> {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidBlocker", Key::Blocker)?;
             }
+            T::AttackerUnblockedOnce => {
+                any(&mut tests, "ValidDefenders", Key::Defenders)?;
+                any(&mut tests, "ValidAttackingPlayer", Key::AttackingPlayer)?;
+            }
+            T::BlockersDeclared => {}
             T::AttackerUnblocked => {
                 any(&mut tests, "ValidCard", Key::Attacker)?;
                 any(&mut tests, "ValidDefender", Key::Defender)?;
@@ -820,6 +834,14 @@ impl Lower<'_> {
                     "PowerUp" => SpellProp::PowerUp,
                     "Modular" => SpellProp::Modular,
                     "Craft" => SpellProp::Craft,
+                    "otherAbility" => SpellProp::Other,
+                    "YouDontOwn" => SpellProp::Source(self.filter("Card.YouDontOwn")?),
+                    _ if name.starts_with("CountersRemovedToPay") => {
+                        match self.compare(&name["CountersRemovedToPay".len()..])? {
+                            (cmp, Amount::Fixed(n)) => SpellProp::CountersPaid(cmp, n),
+                            _ => return Err(format!("spell filter {name}")),
+                        }
+                    }
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
                     "Outlast" => SpellProp::Tag(Tag::Outlast),
                     "Ninjutsu" => SpellProp::Tag(Tag::Ninjutsu),
@@ -1013,7 +1035,7 @@ impl Game {
         }
     }
 
-    fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
+    pub(crate) fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
         match t {
             Thing::Card(s) => self.matches(f, s, ctx),
             Thing::Player(p) => self.player_matches(f, *p, ctx),
@@ -1085,6 +1107,11 @@ impl Game {
                     SpellProp::Modular => s.item.trigger.as_ref().is_some_and(|t| t.text.starts_with("Modular")),
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Craft => s.item.text == "Craft",
+                    SpellProp::CountersPaid(cmp, n) => cmp.test(s.item.ctx.counters_paid, *n),
+                    SpellProp::Other => {
+                        let now = self.resolving_item.as_ref().map(|i| i.ctx.item);
+                        s.item.spell.is_some() || s.item.ctx.item == 0 || now != Some(s.item.ctx.item)
+                    }
                     SpellProp::Tag(tag) => s.item.tag == *tag,
                     SpellProp::Boast => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.boast),
                     SpellProp::Modal => s.item.steps.first().is_some_and(|s| matches!(s.effect.op, Op::Charm { .. })),

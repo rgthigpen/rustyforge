@@ -67,6 +67,10 @@ struct Counter {
     remember_cost: bool,
     /// Destroys what a countered ability came from.
     destroy: bool,
+    /// Remembers the spells and abilities themselves.
+    remember_item: bool,
+    /// Only what would destroy one of these.
+    destroyer_of: Option<Filter>,
     /// One of these is chosen instead of `to`.
     places: Vec<(String, Zone, bool)>,
 }
@@ -116,7 +120,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::Counter => {
             let what = match r.get("Defined") {
-                Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
+                Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted" | "Remembered")) => {
                     aim.mark();
                     What::Spells(l.defined_with(d, aim.targets)?)
                 }
@@ -137,6 +141,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     "Graveyard" => (Zone::Graveyard, false),
                     "Exile" => (Zone::Exile, false),
                     "Hand" => (Zone::Hand, false),
+                    "Battlefield" => (Zone::Battlefield, false),
                     "TopOfLibrary" => (Zone::Library, false),
                     "BottomOfLibrary" => (Zone::Library, true),
                     z => return Err(r.bad("Destination", z)),
@@ -155,6 +160,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember_anyway: r.get("RememberForCounter").is_some(),
                 remember_cost: r.get("RememberCounteredCMC").is_some(),
                 destroy: r.get("DestroyPermanent").is_some(),
+                remember_item: r.get("RememberCounteredSA").is_some(),
+                destroyer_of: r.get("ConditionWouldDestroy").map(|f| l.filter(f)).transpose()?,
                 places,
             })
         }
@@ -467,6 +474,12 @@ impl Act for Counter {
                 let card = Target::Card(g.obj(host));
                 g.remember(ctx, [card]);
             }
+            if let Some(f) = &self.destroyer_of
+                && !would_destroy(g, io, &item, f, ctx)?
+            {
+                continue;
+            }
+            let itself = item.as_target(g);
             let countered = match item.spell {
                 Some(id) => {
                     let there = g.stack.iter().any(|s| s.spell == Some(id));
@@ -492,6 +505,9 @@ impl Act for Counter {
             if self.remember {
                 let card = Target::Card(g.obj(host));
                 g.remember(ctx, [card]);
+            }
+            if self.remember_item {
+                g.remember(ctx, [itself]);
             }
         }
         Ok(())
@@ -563,6 +579,44 @@ fn aim_at(g: &Game, item: &mut StackItem, from: usize, aimed: usize, t: Target) 
     }
 }
 
+/// Java: `CounterEffect.checkForConditionWouldDestroy`, which tries it out.
+fn would_destroy(g: &Game, io: Io<'_, '_>, item: &StackItem, wanted: &Filter, ctx: &Ctx) -> Result<bool, Stop> {
+    for (i, step) in item.steps.iter().enumerate() {
+        let steps = &item.steps[..=i];
+        let (cards, regenerate) = match &step.effect.op {
+            Op::Destroy { what, regenerate } => {
+                (g.defined_cards(what, &item.ctx, steps).into_iter().map(|o| o.id).collect(), *regenerate)
+            }
+            Op::DestroyAll { filter, regenerate, .. } => (g.find(Zone::Battlefield, filter, &item.ctx), *regenerate),
+            Op::Act(act) => match act.destroys(g, &item.ctx, steps) {
+                Some(found) => found,
+                None => continue,
+            },
+            _ => continue,
+        };
+        let cards: Vec<CardId> = cards;
+        for id in cards.into_iter().filter(|id| g.card(*id).zone == Zone::Battlefield) {
+            if !g.matches(wanted, &g.snap(id), ctx) {
+                continue;
+            }
+            // it is not destroyed if it cannot be targeted any more
+            let legal = step.effect.target.as_ref().is_none_or(|spec| {
+                let before = &item.steps[..i];
+                g.is_legal(Target::Card(g.obj(id)), spec, &item.ctx, before, &[])
+            });
+            let mut trial = g.clone();
+            let there = trial.obj(id);
+            if legal {
+                trial.destroy(io, &[id], regenerate)?;
+                if !trial.on_battlefield(there) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 impl Counter {
     fn counter(&self, g: &mut Game, io: Io<'_, '_>, spell: Obj, ctx: &Ctx) -> Result<bool, Stop> {
         let (mut to, mut bottom) = (self.to, self.bottom);
@@ -571,7 +625,12 @@ impl Counter {
             let picked = g.ask(io, ctx.you, Question::Choose(Wanted::Type), Some(spell.id), choices, 1, 1)?;
             (to, bottom) = picked.first().map_or((to, bottom), |i| (self.places[*i].1, self.places[*i].2));
         }
-        let how = Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() };
+        let mut how = Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() };
+        if to == Zone::Battlefield && g.can_be_countered(spell) {
+            // it is not cast any more
+            g.card_mut(spell.id).cast = None;
+            how.controller = Some(ctx.you);
+        }
         g.counter_spell(io, spell, to, &how)
     }
 }

@@ -22,6 +22,7 @@ mod assimilate;
 mod attach;
 mod attractions;
 pub(crate) mod attributes;
+mod blocking;
 mod cards;
 mod cascade;
 pub(crate) mod chance;
@@ -61,6 +62,7 @@ mod poison;
 mod protect;
 mod pump;
 mod put_kinds;
+mod reorder;
 mod replacing;
 mod retarget;
 mod reveal;
@@ -113,6 +115,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// For effects that destroy permanents: which, and whether they can be regenerated.
+    fn destroys(&self, _g: &Game, _ctx: &Ctx, _steps: &[Step]) -> Option<(Vec<CardId>, bool)> {
+        None
+    }
+
     /// Whether no effect can copy a spell or ability with this.
     fn cant_be_copied(&self) -> bool {
         false
@@ -149,6 +156,7 @@ const FAMILIES: &[Family] = &[
     attach::lower,
     attractions::lower,
     attributes::lower,
+    blocking::lower,
     cards::lower,
     cascade::lower,
     chance::lower,
@@ -178,6 +186,7 @@ const FAMILIES: &[Family] = &[
     choose::lower,
     dig::lower,
     dungeon::lower,
+    reorder::lower,
     reveal::lower,
     set_state::lower,
     stack::lower,
@@ -228,6 +237,7 @@ impl Game {
     pub(crate) fn resolve_top(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut item) = self.stack.pop() else { return Ok(()) };
         self.frozen = true;
+        self.countered.clear();
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);

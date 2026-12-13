@@ -79,6 +79,8 @@ evergreen! {
     MayStayTapped = "may stay tapped",
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
+    MustBeBlockedByOne = "must be blocked by exactly one creature if able",
+    MustBeBlockedByTwo = "must be blocked by two or more creatures if able",
     StaysTapped = "doesn't untap during your next untap step",
     AttacksOnlyAlone = "can only attack alone",
     NotAttackingAlone = "can't attack alone",
@@ -135,6 +137,8 @@ pub enum Zone {
     ContraptionDeck,
     StickerSheets,
     Junkyard,
+    /// What a player owns outside the game.
+    Sideboard,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -1583,13 +1587,14 @@ pub enum What {
     /// Every card there.
     All,
     Cards(Filter),
+    /// Cards like this that all have the same name, or none of them the same as another.
+    Named(Filter, bool),
     /// Cards that also have to be something together.
     Set(Filter, Together),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Together {
-    DifferentNames,
     /// That many card types among them.
     Types(usize),
     /// So many symbols of these colors in their mana costs.
@@ -1601,7 +1606,7 @@ pub enum Together {
 impl Together {
     /// Whether the cost says how many cards there are. Otherwise it is any number, and at least one.
     pub(crate) fn counts(&self) -> bool {
-        matches!(self, Self::DifferentNames | Self::Types(_))
+        matches!(self, Self::Types(_))
     }
 }
 
@@ -2323,6 +2328,8 @@ pub enum Times {
     Fixed(Amount),
     /// Worked out for the spell or ability, but still with the source of the change.
     Relative(Amount),
+    /// The same, where it matters what is targeted. Before that is known it is the best there could be.
+    AboutTarget(Amount),
     /// Worked out for the card that costs more or less.
     Affected(Amount),
     /// Once for each card type that it shares with these.
@@ -2572,6 +2579,8 @@ pub enum Viewer {
     Everyone,
     /// Whoever controls the permanent that made the effect.
     ControllerOfSource,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// Who may play cards because of a [`MayPlay`].
@@ -2582,6 +2591,8 @@ pub enum Permitted {
     Owner,
     /// Whoever has the turn.
     Active,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -2832,7 +2843,9 @@ impl Event {
         match self {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
-                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
+                // all zones without some are not what Java looks for here, and only then no zone is among them
+                let named = |l: &Vec<Zone>, z| l.contains(&z) && !l.contains(&Zone::Nowhere);
+                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| named(l, z));
                 has(from, Zone::Battlefield)
                     || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])
                     || has(to, Zone::Library)

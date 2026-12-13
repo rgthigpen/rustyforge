@@ -6,9 +6,10 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::continuous::lost_keywords;
+use crate::decide::{Choice, Question};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Defined, Duration, Gained, Op, Zone};
+use crate::rules::{AbilityChange, Defined, Duration, Filter, Gained, Op, Zone};
 use crate::state::{Ctx, Game, Obj, Step};
 use crate::turn::Stop;
 
@@ -26,7 +27,11 @@ struct Debuff {
 #[derive(Debug)]
 struct MustBlock {
     blockers: Defined,
+    /// One of these instead, as this player chooses.
+    choices: Option<(Filter, Defined)>,
     attacker: Defined,
+    /// All of those and not only the first.
+    every: bool,
     this_combat: bool,
 }
 
@@ -73,6 +78,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::MustBlock => Arc::new(MustBlock {
             attacker: r.get("DefinedAttacker").map_or(Ok(Defined::Source), |d| l.defined_with(d, true))?,
+            every: r.get("BlockAllDefined").is_some(),
+            choices: match r.get("Choices") {
+                None => None,
+                Some(f) => Some((l.filter(f)?, l.defined_with(r.get("Chooser").unwrap_or("You"), aim.targets)?)),
+            },
             blockers: aim.targets_first("Self")?,
             this_combat: match r.get("Duration") {
                 None => false,
@@ -116,11 +126,29 @@ impl Act for Debuff {
 }
 
 impl Act for MustBlock {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let Some(attacker) = g.defined_cards(&self.attacker, ctx, steps).first().copied() else { return Ok(()) };
-        for o in g.defined_cards(&self.blockers, ctx, steps) {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut attackers = g.defined_cards(&self.attacker, ctx, steps);
+        if !self.every {
+            attackers.truncate(1);
+        }
+        if attackers.is_empty() {
+            return Ok(());
+        }
+        let blockers = match &self.choices {
+            None => g.defined_cards(&self.blockers, ctx, steps),
+            Some((f, chooser)) => {
+                let Some(p) = g.defined_players(chooser, ctx, steps).first().copied() else { return Ok(()) };
+                let open: Vec<_> = g.find(Zone::Battlefield, f, ctx).into_iter().map(Choice::Card).collect();
+                let n = open.len().min(1);
+                let question = Question::Find("a creature that has to block".to_owned());
+                let chosen = g.ask_cards(io, p, question, Some(ctx.source.obj.id), open, n, n)?;
+                chosen.into_iter().map(|id| g.obj(id)).collect()
+            }
+        };
+        for o in blockers {
             if g.card(o.id).zone == Zone::Battlefield {
-                g.card_mut(o.id).marks.must_block.push((attacker, self.this_combat));
+                let all = attackers.iter().map(|a| (*a, self.this_combat));
+                g.card_mut(o.id).marks.must_block.extend(all);
             }
         }
         Ok(())

@@ -62,6 +62,7 @@ impl Game {
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        let own = own.chain(&player.sideboard);
         let commanders = player.command.iter().filter(|id| self.card(**id).commander);
         // what only a permission lets somebody else play
         let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
@@ -694,6 +695,18 @@ impl Game {
         (card.extras, card.x_paid, card.controller) = (ctx.extras, ctx.x, p);
         card.cast = Some(cast);
         card.marks.gift = gift;
+        // CR 400.7g: the keyword that something gave it to be cast with stays. Java: `GameAction.changeZone`
+        if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
+            let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));
+            let given = listed.named.iter().find(has);
+            let given = given.filter(|n| !self.card(id).printed.named.iter().any(|own| own.name == n.name));
+            if let Some(n) = given.cloned() {
+                let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
+                let change = crate::rules::AbilityChange { gain, ..Default::default() };
+                let spell = self.obj(id);
+                self.alter(vec![spell], vec![crate::layers::What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
         if let Some((by, you)) = terms.filter(|t| t.exile).and_then(|t| t.by) {
             self.exiled_when_done(id, by, you);
         }
@@ -735,6 +748,7 @@ impl Game {
         ctx.paid = receipt.cards;
         self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem {
@@ -824,6 +838,7 @@ impl Game {
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
         receipt.rolled.iter().for_each(|(name, n)| ctx.set(name, *n));
+        ctx.life_paid = receipt.life;
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
@@ -1483,7 +1498,7 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
     let certain = |what: &What| match what {
-        What::Cards(f) => *f != Filter::any_card(),
+        What::Cards(f) | What::Named(f, _) => *f != Filter::any_card(),
         What::Set(..) => true,
         What::Random => false,
         What::Source | What::This(_) | What::Hand | What::LastDrawn | What::All => true,

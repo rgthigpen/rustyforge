@@ -50,6 +50,8 @@ enum These {
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let op: Arc<dyn Act> = match api {
         ApiType::Draft => {
+            // nothing looks at that here
+            r.get("TriggerZones");
             let names = r.need("Spellbook")?.split(',').map(|n| n.replace(';', ","));
             let spellbook = names.map(|n| l.balanced_card(&n)).collect::<Lowered<Vec<_>>>()?;
             if spellbook.len() < OFFERED {
@@ -110,7 +112,8 @@ impl Act for Heist {
             let choices = offered.into_iter().map(Choice::Card).collect();
             let question = Question::Find("a card to heist".to_owned());
             let picked = g.ask_cards(io, ctx.you, question, Some(ctx.source.obj.id), choices, 1, 1)?;
-            let how = Arrival { exiled_with: g.exiling(ctx, Zone::Exile), ..Arrival::default() };
+            let how =
+                Arrival { exiled_with: g.exiling(ctx, Zone::Exile), exiled_by: Some(ctx.you), ..Arrival::default() };
             for o in g.move_cards_with(io, &picked, Zone::Exile, &how)? {
                 if g.card(o.id).zone == Zone::Exile {
                     g.show_face(o.id, Face::FaceDown);

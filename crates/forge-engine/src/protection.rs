@@ -222,10 +222,11 @@ impl Game {
     /// Whether something about `host` prevents damage from this source: what it deals itself if `by`,
     /// otherwise what is dealt to it.
     pub(crate) fn prevents(&self, host: &Snap, by: bool, source: &Snap, in_combat: bool) -> bool {
-        host.zone == Zone::Battlefield
+        // Java: `CardFactoryUtil.addReplacementEffect` only says where the card has to be for protection
+        matches!(host.zone, Zone::Battlefield | Zone::Stack)
             && host.rules.guards().any(|g| match g {
                 Guard::Prevent { by: deals, to, combat } => (if by { *deals } else { *to }) && (!combat || in_combat),
-                Guard::Protection { from, giver, .. } if !by => {
+                Guard::Protection { from, giver, .. } if !by && host.zone == Zone::Battlefield => {
                     from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(giver.unwrap_or(host.obj.id))))
                 }
                 _ => false,
