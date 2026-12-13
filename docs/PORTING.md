@@ -153,6 +153,14 @@ its AI belong in [AI_BUGS.md](AI_BUGS.md).
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
 
+## Known differences
+
+What we do differently from Java for now, and knowingly.
+
+| What happens | Java | Here |
+|---|---|---|
+| A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative) | Any face of any card, `CardDb.streamAllFaces` | The same list, but if the engine cannot play the card yet, another one is picked. This shrinks with every card that becomes playable |
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.

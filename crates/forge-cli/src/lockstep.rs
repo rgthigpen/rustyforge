@@ -857,6 +857,15 @@ impl Follower {
 
     /// What has just gone on the stack, with the line that Java has about it.
     fn compare_stacked(&mut self, g: &Game, r: &[String], top: &StackItem) {
+        // the copy of a card that nobody was asked about before it was cast
+        let (java, id) = (r[2].parse().unwrap_or(0), top.ctx.source.obj.id);
+        let cast = |m: &Record| m.kind() == "move" && m.id(1) == java && m.get(2) == "None" && m.get(3) == "Stack";
+        if !self.ids.contains_key(&java)
+            && self.java(id).is_none()
+            && self.records.iter().any(|m| cast(m) && [g.name(id), g.card(id).whole.name.as_str()].contains(&m.get(4)))
+        {
+            self.ids.insert(java, id);
+        }
         let mut differences = Vec::new();
         self.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
         if !differences.is_empty() && self.assigned_less_than_nothing(self.until) {
@@ -868,7 +877,7 @@ impl Follower {
 
     // --- answering ---
 
-    /// The copy of a card that has to be cast, which nobody asks about before it is: Java numbers it when it is cast.
+    /// The copy of a card that has to be cast, which is only asked about now: Java numbers it when it is cast.
     fn match_cast_copy(&mut self, g: &Game, d: &Decision) {
         let Some(id) = d.source.filter(|id| self.java(*id).is_none() && g.card(*id).zone == Zone::Stack) else {
             return;
