@@ -57,6 +57,8 @@ struct Follower {
     problem: Option<String>,
     /// How high on the stack a triggered ability is for which Forge's AI chose X again.
     other_x: Option<usize>,
+    /// Something odd that Forge's AI did since the last state, in case the next one differs.
+    suspect: Option<String>,
 }
 
 fn player(text: &str) -> Option<PlayerId> {
@@ -177,6 +179,10 @@ impl Follower {
         };
         if self.records[self.at..start].iter().any(unattached) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
+            return;
+        }
+        if let Some(odd) = self.suspect.take().filter(|_| !differences.is_empty()) {
+            self.fail(odd);
             return;
         }
         if self.other_x.is_some() && !differences.is_empty() {
@@ -547,7 +553,11 @@ impl Follower {
                 order.iter().map(|id| cards.iter().position(|c| c == id)).collect()
             }
             Question::Type => {
-                let wanted = self.next("type", |r| Some(r.id(2)) == source)?.get(3).to_owned();
+                // a token that is only just entering is not known yet
+                let new = |id: JavaId| source.is_none() && !self.ids.contains_key(&id);
+                let i = self.find("type", |r| Some(r.id(2)) == source || new(r.id(2)))?;
+                self.records[i].used = true;
+                let wanted = self.records[i].get(3).to_owned();
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.clone()))?])
             }
             Question::ManaColor | Question::Color => {
@@ -1105,12 +1115,20 @@ impl Agent for Seat {
         self.0.borrow().order_moved(cards)
     }
 
-    fn obvious(&mut self, _: &Game, d: &Decision) {
+    fn obvious(&mut self, g: &Game, d: &Decision) {
         if d.choices.is_empty() || d.max == 0 {
             return;
         }
         let mut f = self.0.borrow_mut();
         match d.question {
+            Question::CombatDamage(..) => {
+                // only one amount is possible here, which need not be what Forge's AI assigned
+                let before = f.problem.take();
+                f.answer(g, d);
+                let odd = f.problem.take();
+                f.problem = before;
+                f.suspect = f.suspect.take().or(odd);
+            }
             Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
                 f.picked(d);
             }
@@ -1185,7 +1203,8 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
-    let follower = Follower { records, at: first, until: first, ids, states: 0, problem: None, other_x: None };
+    let follower =
+        Follower { records, at: first, until: first, ids, states: 0, problem: None, other_x: None, suspect: None };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);

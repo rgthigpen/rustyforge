@@ -223,6 +223,7 @@ impl Game {
         {
             return Ok(());
         }
+        let start = self.timestamp;
         let mut how = how.clone();
         if old.zone != to {
             let controller = if to == Zone::Battlefield {
@@ -263,6 +264,11 @@ impl Game {
             how = changed;
         }
         self.put(id, &old, to, how);
+        // what it got while it was entering is meant for what it is now
+        let new = self.obj(id);
+        for l in self.lasting.iter_mut().filter(|l| l.time > start) {
+            l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
         Ok(())
     }
     /// Puts a card into a zone, where it becomes something new.

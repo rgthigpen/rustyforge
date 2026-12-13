@@ -171,6 +171,9 @@ impl Game {
 
     /// Puts an effect into the command zone. Java: `SpellAbilityEffect.createEffect`.
     pub(crate) fn add_effect(&mut self, rules: Arc<CardRules>, you: PlayerId, from: &Arc<Snap>) -> CardId {
+        // an ability that something else gave is still the card's own
+        let name = rules.name.replace("CARDNAME", &from.rules.name);
+        let rules = if name == rules.name { rules } else { Arc::new(CardRules { name, ..CardRules::clone(&rules) }) };
         let id = self.create(rules, you, Zone::Command, false);
         let (time, turn, made_during) = (self.tick(), self.turn, self.resolving);
         let card = self.card_mut(id);

@@ -43,7 +43,7 @@ struct Regeneration {
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    let name = |what: &str| format!("{}'s {what}", l.face.name);
+    let name = |what: &str| format!("CARDNAME's {what}");
     let here = || Some(vec![Zone::Command]);
     let act: Arc<dyn Act> = match api {
         ApiType::PreventDamage => {

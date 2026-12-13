@@ -180,6 +180,8 @@ impl Game {
         match phase {
             Phase::Untap => {
                 self.untap_step(io, p)?;
+                self.phase_event(Phase::Untap);
+                self.run_waiting(io)?;
                 self.moment(When::UntapOver(p));
             }
             Phase::Draw => {

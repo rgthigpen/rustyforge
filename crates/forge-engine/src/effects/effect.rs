@@ -69,7 +69,7 @@ fn remembered(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Vec<Defined>> {
 fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
     let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
     let names = |key: &str| r.get(key).into_iter().flat_map(|list| list.split(',')).map(str::trim);
-    let name = r.get("Name").map_or_else(|| format!("{}'s Effect", l.face.name), str::to_owned);
+    let name = r.get("Name").map_or_else(|| "CARDNAME's Effect".to_owned(), str::to_owned);
     let mut rules = effect_rules(name);
     rules.colors = if rules.name.starts_with("Emblem") { rules.colors } else { l.face.colors };
     let here = || Some(vec![Zone::Command]);

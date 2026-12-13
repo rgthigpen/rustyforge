@@ -9,7 +9,7 @@ use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Amount, Deed, Defined, Effect, Op, Zone};
+use crate::rules::{AbilityChange, Amount, CardRules, Deed, Defined, Effect, Op, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -381,16 +381,7 @@ impl Game {
             Op::Token { token, amount: n, owner, tapped } => {
                 let n = amount(self, n);
                 for p in self.defined_players(owner, ctx, steps) {
-                    let mut event = Attempt::about_player(p, replace::What::Tokens(vec![(Arc::clone(token), p, n)]));
-                    if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
-                        continue;
-                    }
-                    let replace::What::Tokens(list) = event.what else { continue };
-                    let mut made = Vec::new();
-                    for (token, p, n) in list {
-                        self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
-                        made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
-                    }
+                    let made = self.make_tokens(io, p, vec![(Arc::clone(token), p, n)])?;
                     let how = Arrival { tapped: *tapped, ..Arrival::default() };
                     self.move_cards_with(io, &made, Zone::Battlefield, &how)?;
                 }
@@ -425,6 +416,26 @@ impl Game {
             }
         }
         Ok(())
+    }
+
+    /// Makes tokens that are still nowhere, after replacement effects have changed which and how many.
+    fn make_tokens(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        list: Vec<(Arc<CardRules>, PlayerId, i32)>,
+    ) -> Result<Vec<CardId>, Stop> {
+        let mut event = Attempt::about_player(p, replace::What::Tokens(list));
+        if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
+            return Ok(Vec::new());
+        }
+        let replace::What::Tokens(list) = event.what else { return Ok(Vec::new()) };
+        let mut made = Vec::new();
+        for (token, p, n) in list {
+            self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
+            made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
+        }
+        Ok(made)
     }
 
     /// Java: `CounterEffect.removeFromStack`.
@@ -470,7 +481,9 @@ impl Game {
                         && !self.cant_attach(id, *h, false)
                 };
                 let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
-                if hosts.is_empty() && !self.cards_in(Zone::Graveyard).iter().any(fits) {
+                // Java: `Card.cantBeEnchantedByMsg`
+                let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
+                if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();

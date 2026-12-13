@@ -275,12 +275,12 @@ impl Act for CopyTokens {
                 })
                 .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
                 .collect();
-            let mut made = Vec::new();
-            for s in of {
-                let rules = Arc::new(self.except.copy(&copied(g, &s), |a| g.amount(a, ctx, steps)));
-                g.say(|g| format!("{} creates {n} copies of {}", g.player(p).name, rules.name));
-                made.extend((0..n).map(|_| g.create(Arc::clone(&rules), p, Zone::Nowhere, true)));
-            }
+            let copies = of.iter().map(|s| {
+                let rules = self.except.copy(&copied(g, s), |a| g.amount(a, ctx, steps));
+                (Arc::new(rules), p, n)
+            });
+            let copies = copies.collect();
+            let made = g.make_tokens(io, p, copies)?;
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
             if *self.pump != AbilityChange::default()
