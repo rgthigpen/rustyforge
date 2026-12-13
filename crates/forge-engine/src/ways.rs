@@ -13,19 +13,10 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
 use crate::turn::Stop;
-
-/// How the cost of a keyword combines with what the spell costs anyway.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pays {
-    /// Java: `copyWithDefinedCost`.
-    Only,
-    /// Instead of the mana cost. Java: `copyWithManaCostReplaced`.
-    WithExtras,
-}
 
 /// Reads a keyword, or says `false` if it is not one of these.
 pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
@@ -34,15 +25,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         (KeywordArgs::Cost(KeywordCost::Paid(c)), None) => l.cost(c),
         _ => Err(format!("keyword {keyword} with parameters")),
     };
-    let way = |alt, cost, pays, from| AltCast {
-        alt,
-        cost,
-        extras: pays == Pays::WithExtras,
-        from,
-        face: None,
-        instead: None,
-        conditions: Vec::new(),
-    };
+    let way =
+        |alt, cost, pays, from| AltCast { alt, cost, pays, from, face: None, instead: None, conditions: Vec::new() };
     let way = match keyword {
         Keyword::Flashback => way(Alt::Flashback, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Escape => way(Alt::Escape, cost()?, Pays::WithExtras, Zone::Graveyard),
@@ -88,9 +72,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::JumpStart | Keyword::Retrace => {
             let (alt, what) =
                 if keyword == Keyword::Retrace { (Alt::Retrace, "Land") } else { (Alt::JumpStart, "Card") };
-            let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
-            let discard = Cost { mana, discard: Some((1, l.filter(what)?)), ..Cost::default() };
-            way(alt, discard, Pays::WithExtras, Zone::Graveyard)
+            let discard = Cost { discard: Some((1, l.filter(what)?)), ..Cost::default() };
+            way(alt, discard, Pays::Adds, Zone::Graveyard)
         }
         Keyword::Embalm | Keyword::Eternalize | Keyword::Encore => {
             let kind = match keyword {
@@ -122,10 +105,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 Keyword::Entwine => Alt::Entwine,
                 _ => Alt::MayFlash,
             };
-            let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
-            let cost = Cost { mana, ..Cost::default() }.and(&cost()?);
             let instead = if alt == Alt::Entwine { Some(entwined(l)?) } else { None };
-            AltCast { instead, ..way(alt, cost, Pays::WithExtras, Zone::Hand) }
+            AltCast { instead, ..way(alt, cost()?, Pays::Adds, Zone::Hand) }
         }
         Keyword::Spectacle => way(Alt::Spectacle, cost()?, Pays::Only, Zone::Hand),
         Keyword::Surge => way(Alt::Surge, cost()?, Pays::Only, Zone::Hand),
@@ -254,7 +235,7 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
     r.get("StackDescription");
     r.finish()?;
-    Ok(AltCast { alt: Alt::AltCost, cost, extras: true, from, face: None, instead: None, conditions })
+    Ok(AltCast { alt: Alt::AltCost, cost, pays: Pays::WithExtras, from, face: None, instead: None, conditions })
 }
 
 /// Whether a static ability offers another cost only for the card it is on.
@@ -413,7 +394,7 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
     simple.then_some(AltCast {
         alt: Alt::Fuse,
         cost,
-        extras: false,
+        pays: Pays::Only,
         from: Zone::Hand,
         face: None,
         instead: Some(spell),
@@ -475,26 +456,37 @@ impl AltCast {
     /// Whether it can be cast for another cost at the same time. Java: only with a spell ability that
     /// has no `AlternativeCost`.
     pub(crate) fn takes_other_cost(&self) -> bool {
-        matches!(self.alt, Alt::AltCost | Alt::FaceDown)
+        self.is_basic() || self.pays == Pays::Adds || matches!(self.alt, Alt::AltCost | Alt::FaceDown)
+    }
+
+    /// Whether it can be cast without paying. Java: `SpellAbility.isBasicSpell`, or a cost on top.
+    pub(crate) fn can_be_free(&self) -> bool {
+        self.is_basic() || self.pays == Pays::Adds
+    }
+
+    fn is_basic(&self) -> bool {
+        matches!(self.alt, Alt::Fuse | Alt::Prototype)
     }
 
     /// Whether Java has a spell ability for it all the time, which other things can allow to be cast
     /// from elsewhere.
     pub(crate) fn is_spell(&self) -> bool {
-        matches!(
-            self.alt,
-            Alt::AltCost
-                | Alt::Bestow
-                | Alt::Blitz
-                | Alt::Dash
-                | Alt::Evoke
-                | Alt::FaceDown
-                | Alt::Fuse
-                | Alt::Overload
-                | Alt::Prototype
-                | Alt::Sneak
-                | Alt::WebSlinging
-        )
+        let added = self.pays == Pays::Adds && self.from == Zone::Hand;
+        added
+            || matches!(
+                self.alt,
+                Alt::AltCost
+                    | Alt::Bestow
+                    | Alt::Blitz
+                    | Alt::Dash
+                    | Alt::Evoke
+                    | Alt::FaceDown
+                    | Alt::Fuse
+                    | Alt::Overload
+                    | Alt::Prototype
+                    | Alt::Sneak
+                    | Alt::WebSlinging
+            )
     }
 }
 

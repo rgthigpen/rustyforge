@@ -62,7 +62,13 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
-        if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
+        let lost = chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty());
+        let bestowed = item.spell.filter(|id| self.card(*id).face == Face::Bestowed);
+        if let (true, Some(id)) = (lost, bestowed) {
+            // CR 702.103e: without anything to enchant it is a creature after all
+            self.show_face(id, Face::Original);
+            item.steps.clear();
+        } else if lost {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
                 self.leave_stack(io, id, Zone::Graveyard, true);

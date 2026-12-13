@@ -863,6 +863,7 @@ impl Agent for Seat {
     fn stacked(&mut self, g: &Game, p: PlayerId) {
         let mut f = self.0.borrow_mut();
         let Some(top) = g.stack.last() else { return };
+        f.match_new_tokens(g);
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return;
@@ -985,7 +986,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")));
+    let problem = problem.filter(|p| left > 0 || !cut_short && !p.starts_with("Java's game was already over"));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

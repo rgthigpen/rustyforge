@@ -175,7 +175,7 @@ impl Play {
             };
             left -= 1;
             let way = ways[i];
-            if g.as_face(id, way.face).rules.is(CoreType::Land) {
+            if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
                 g.play_land(p, id, way);
                 played.push(id);
                 continue;
@@ -216,14 +216,20 @@ impl Play {
                 out.push(way);
             }
             for (i, alt) in rules.ways.iter().enumerate() {
-                if alt.alt == Alt::Fuse && g.card(id).zone == Zone::Hand || usual && alt.is_spell() {
+                let allowed = usual && alt.is_spell() || alt.can_be_free() && alt.from == Zone::Hand;
+                if allowed && (alt.alt != Alt::Fuse || g.card(id).zone == Zone::Hand) {
                     out.push(Way { alt: Some(i), ..way });
                 }
             }
         }
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
-            let snap = Snap { zone: Zone::Stack, controller: p, x_paid: 0, ..Snap::clone(&g.as_face(id, way.face)) };
+            let snap = Snap {
+                zone: Zone::Stack,
+                controller: p,
+                x_paid: 0,
+                ..Snap::clone(&g.as_face(id, g.face_cast(id, *way)))
+            };
             g.matches(f, &snap, ctx)
         });
         out
@@ -460,7 +466,7 @@ impl Act for Unearth {
         g.move_cards(&[o.id], Zone::Battlefield);
         if g.card(o.id).zone == Zone::Battlefield {
             g.card_mut(o.id).unearthed = true;
-            g.leave_later(&[o.id], Departure::Exile, ctx.you);
+            g.leave_later(o.id, &[o.id], Departure::Exile, ctx.you);
         }
         Ok(())
     }
@@ -480,7 +486,7 @@ impl Act for Encore {
             g.card_mut(o.id).must_attack = Some(opponent);
         }
         g.change(made, 0, 0, KwSet::EMPTY.with(Kw::Haste), Duration::EndOfTurn);
-        g.leave_later(&tokens, Departure::Sacrifice, ctx.you);
+        g.leave_later(ctx.source.obj.id, &tokens, Departure::Sacrifice, ctx.you);
         Ok(())
     }
 }
@@ -512,15 +518,14 @@ impl Game {
     }
 
     /// Java: `SpellAbilityEffect.registerDelayedTrigger`.
-    fn leave_later(&mut self, cards: &[CardId], how: Departure, you: PlayerId) {
-        let Some(&id) = cards.first() else { return };
+    fn leave_later(&mut self, host: CardId, cards: &[CardId], how: Departure, you: PlayerId) {
         let name = cards.iter().map(|id| self.name(*id)).collect::<Vec<_>>().join(" and ");
         let text = match how {
             Departure::Hand => format!("Return {name} to your hand at the beginning of the next end step."),
             Departure::Sacrifice => format!("Sacrifice {name} at the beginning of the next end step."),
             Departure::Exile | Departure::Warp => format!("Exile {name} at the beginning of the next end step."),
         };
-        let ctx = Ctx { you, ..self.ctx(id) };
+        let ctx = Ctx { you, ..self.ctx(host) };
         self.later.push(Later {
             act: Arc::new(Depart(cards.iter().map(|id| self.obj(*id)).collect(), how)),
             ctx,
@@ -539,7 +544,7 @@ impl Game {
             _ => return,
         };
         if self.card(id).zone == Zone::Battlefield {
-            self.leave_later(&[id], how, you);
+            self.leave_later(id, &[id], how, you);
         }
     }
 

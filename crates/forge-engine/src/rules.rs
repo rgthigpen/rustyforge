@@ -768,13 +768,23 @@ pub enum Special {
     UnlockRight,
 }
 
+/// How the cost of an [`AltCast`] combines with what the spell costs anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pays {
+    /// It is all there is to pay. Java: `copyWithDefinedCost`.
+    Only,
+    /// Instead of the mana cost. Java: `copyWithManaCostReplaced`.
+    WithExtras,
+    /// On top of everything else. Java: an `OptionalCost`.
+    Adds,
+}
+
 /// A way to cast a card that its rules list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AltCast {
     pub alt: Alt,
     pub cost: Cost,
-    /// Whether whatever the card costs besides mana has to be paid too.
-    pub extras: bool,
+    pub pays: Pays,
     pub from: Zone,
     /// The face it is cast as, if it is another one.
     pub face: Option<Face>,

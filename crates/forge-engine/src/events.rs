@@ -19,6 +19,14 @@ pub(crate) struct Arrival {
     pub face: Option<Face>,
 }
 
+/// What is decided for a card before it enters the battlefield.
+#[derive(Debug, Default)]
+struct Entering {
+    tapped: bool,
+    counters: Vec<(CounterKind, i32)>,
+    prepared: bool,
+}
+
 enum Happened<'a> {
     Moved { from: Zone, to: Zone, card: &'a Snap },
     Attacks { card: &'a Snap, alone: bool },
@@ -64,8 +72,17 @@ impl Game {
         let field: Vec<_> =
             if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
         self.departed.extend(before.iter().filter(|s| s.zone == Zone::Battlefield).cloned());
-        for (id, old) in ids.iter().zip(&before) {
-            self.move_one(*id, old, to(old), how);
+        let entering: Vec<_> = ids
+            .iter()
+            .zip(&before)
+            .map(
+                |(id, old)| {
+                    if to(old) == Zone::Battlefield { self.entering(*id, old, how) } else { Entering::default() }
+                },
+            )
+            .collect();
+        for ((id, old), entering) in ids.iter().zip(&before).zip(entering) {
+            self.move_one(*id, old, to(old), how, entering);
         }
         self.refresh();
 
@@ -91,42 +108,49 @@ impl Game {
         moved
     }
 
-    fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
-        let owner = old.owner;
+    /// How a card enters the battlefield. Decided before any of those that enter together is there, so
+    /// they do not count themselves or each other.
+    fn entering(&mut self, id: CardId, old: &Arc<Snap>, how: Arrival) -> Entering {
         let from_stack = old.zone == Zone::Stack;
         // a card only keeps showing another face from the stack to the battlefield
-        let dark = to == Zone::Battlefield && self.day == Some(false) && self.card(id).whole.daybound;
-        let room = to == Zone::Battlefield && self.card(id).whole.types.has_subtype("Room");
-        let usual = if room && !from_stack {
-            Face::EmptyRoom
-        } else if from_stack && to == Zone::Battlefield {
+        let usual = if self.day == Some(false) && self.card(id).whole.daybound {
+            Face::Backside
+        } else if from_stack {
             self.card(id).face
+        } else if self.card(id).whole.types.has_subtype("Room") {
+            Face::EmptyRoom
         } else {
             Face::Original
         };
-        let face = how.face.unwrap_or(if dark { Face::Backside } else { usual });
-        self.show_face(id, face);
+        self.show_face(id, how.face.unwrap_or(usual));
         let arriving = Arc::clone(&self.card(id).printed);
-        // decided before the card is there, so it does not count itself
-        let (mut tapped, mut counters, mut prepared) = (how.tapped, Vec::new(), false);
-        if to == Zone::Battlefield {
-            let mut ctx = self.ctx_of(Arc::clone(old));
-            if !Arc::ptr_eq(&arriving, &old.rules) {
-                Arc::make_mut(&mut ctx.source).rules = Arc::clone(&arriving);
-            }
-            ctx.you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { owner });
-            for e in &arriving.enters {
-                match e {
-                    Enters::Tapped(conditions) => tapped |= self.all_hold(conditions, &ctx),
-                    Enters::Counters(kind, n, conditions) => {
-                        if self.all_hold(conditions, &ctx) {
-                            counters.push((kind.clone(), self.amount(n, &ctx, &[])));
-                        }
+        let mut out = Entering { tapped: how.tapped, ..Entering::default() };
+        let mut ctx = self.ctx_of(Arc::clone(old));
+        if !Arc::ptr_eq(&arriving, &old.rules) {
+            Arc::make_mut(&mut ctx.source).rules = Arc::clone(&arriving);
+        }
+        ctx.you = how.controller.unwrap_or(if from_stack { old.controller } else { old.owner });
+        for e in &arriving.enters {
+            match e {
+                Enters::Tapped(conditions) => out.tapped |= self.all_hold(conditions, &ctx),
+                Enters::Counters(kind, n, conditions) => {
+                    if self.all_hold(conditions, &ctx) {
+                        out.counters.push((kind.clone(), self.amount(n, &ctx, &[])));
                     }
-                    Enters::Prepared => prepared = true,
                 }
+                Enters::Prepared => out.prepared = true,
             }
         }
+        out
+    }
+
+    fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival, entering: Entering) {
+        let owner = old.owner;
+        let from_stack = old.zone == Zone::Stack;
+        if to != Zone::Battlefield {
+            self.show_face(id, how.face.unwrap_or_default());
+        }
+        let Entering { tapped, counters, prepared } = entering;
 
         if let Some(list) = self.zone_list(owner, old.zone) {
             list.retain(|c| *c != id);

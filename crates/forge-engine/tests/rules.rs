@@ -607,10 +607,8 @@ fn a_bestowed_aura_becomes_a_creature() {
     assert_eq!((p.game.card(dryad).now.power, p.game.card(dryad).attached_to), (2, None));
 }
 
-/// The rules of Magic let it enter as a creature. `MagicStack.resolveStack` tries that, but resolves the
-/// attaching ability again, which does nothing, so the card goes to the graveyard.
 #[test]
-fn a_bestowed_aura_without_a_target_is_lost() {
+fn a_bestowed_aura_without_a_target_is_a_creature() {
     let mut p = with_lands();
     p.field(ME, &["Grizzly Bears"]);
     let dryad = p.hand(ME, &["Leafcrown Dryad"])[0];
@@ -618,7 +616,7 @@ fn a_bestowed_aura_without_a_target_is_lost() {
     p.moves(ME, &["cast Leafcrown Dryad with Bestow", "Grizzly Bears"]);
     p.moves(YOU, &["respond", "cast Shock", "Grizzly Bears"]);
     p.run(1);
-    assert_eq!(p.zone(dryad), Zone::Graveyard, "{}", p.log());
+    assert_eq!((p.zone(dryad), p.game.card(dryad).now.power), (Zone::Battlefield, 2), "{}", p.log());
 }
 
 #[test]

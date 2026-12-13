@@ -10,8 +10,8 @@ use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, Static, TargetSpec,
-    Way, Zone,
+    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Static,
+    TargetSpec, Way, Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Chars, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -35,8 +35,8 @@ impl Game {
         for id in own.chain(others).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
-                if self.as_face(id, way.face).rules.is(CoreType::Land) {
-                    if self.sorcery_time(p) && player.lands_played == 0 && way.alt.is_none() {
+                if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
+                    if self.sorcery_time(p) && player.lands_played == 0 {
                         out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
                     }
                 } else if self.can_cast(p, id, way) {
@@ -100,7 +100,7 @@ impl Game {
                 let way = Way { alt, ..way };
                 for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
                     let fits = match self.permit_terms(Some(permit)).map(|t| t.price) {
-                        Some(Price::Free) => alt.is_none(),
+                        Some(Price::Free) => alt.is_none_or(|i| rules.ways[i].can_be_free()),
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
@@ -155,7 +155,8 @@ impl Game {
             return false;
         }
         let terms = self.permit_terms(way.permit);
-        let priced = way.alt.is_some() || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
+        let priced = way.alt.is_some_and(|i| listed.rules.ways[i].pays != Pays::Adds)
+            || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
         if let Some(f) = permit.and_then(|m| m.spell) {
             let spell = Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&source) };
             if !self.matches(&f, &spell, &self.ctx(id)) {
@@ -517,6 +518,9 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 }
 
 fn spell_cost(rules: &CardRules, way: Way, kicked: bool, terms: Option<&Terms>) -> Cost {
+    if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays == Pays::Adds) {
+        return spell_cost(rules, Way { alt: None, ..way }, kicked, terms).and(&added.cost);
+    }
     let kicker = rules.kicker.as_ref().filter(|_| kicked);
     let (mut cost, printed) = match way.alt {
         // an effect replaces the mana, and everything else still has to be paid
@@ -528,7 +532,7 @@ fn spell_cost(rules: &CardRules, way: Way, kicked: bool, terms: Option<&Terms>) 
             }
             (cost, None)
         }
-        Some(i) if rules.ways[i].extras => (rules.ways[i].cost.and(&rules.extra_cost), None),
+        Some(i) if rules.ways[i].pays == Pays::WithExtras => (rules.ways[i].cost.and(&rules.extra_cost), None),
         Some(i) => (rules.ways[i].cost.clone(), None),
         None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),
     };

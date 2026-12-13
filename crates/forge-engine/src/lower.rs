@@ -265,7 +265,7 @@ impl<'a> Lower<'a> {
                 Err(m) => missing.push(m),
             }
         }
-        if rules.ways.iter().any(|w| w.extras && w.cost.clashes(&rules.extra_cost)) {
+        if rules.ways.iter().any(|w| w.pays != crate::rules::Pays::Only && w.cost.clashes(&rules.extra_cost)) {
             missing.push("cost twice".to_owned());
         }
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
