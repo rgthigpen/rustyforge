@@ -10,7 +10,7 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use crate::amounts::{self, Measured};
 use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
-    SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
+    SaBase, SaFilter, SaProp, Special, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
 use crate::statics::Rule;
@@ -26,7 +26,7 @@ pub(crate) enum Of<'a> {
     Upkeep,
     /// Something that neither uses the stack nor casts anything, such as turning a card face up. Java:
     /// `AbilityStatic`, which is no activated ability.
-    Special,
+    Special(Special),
 }
 
 /// A cost together with who pays it, and for what.
@@ -166,7 +166,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return out;
         }
         if bill.is_spell() && self.cast_from(bill) == Zone::Command {
@@ -240,7 +240,7 @@ impl Game {
                 owed.symbols.extend(more.symbols);
             }
         }
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep) {
             return owed;
         }
         // Java: the part about power-up in `CostAdjustment.adjust`
@@ -419,7 +419,7 @@ impl Game {
                 !bill.is_spell() && !resolving
             }
             SaBase::Upkeep => matches!(bill.of, Of::Upkeep),
-            SaBase::Special => false,
+            SaBase::Special => matches!(bill.of, Of::Special(_)),
         };
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
@@ -427,6 +427,11 @@ impl Game {
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
             SaProp::Loyalty => matches!(bill.of, Of::Ability(a) if a.loyalty),
             SaProp::Tag(t) => tag(*t),
+            SaProp::Special(kinds) => matches!(bill.of, Of::Special(kind) if kinds.contains(&kind)),
+            // Java: not `DisguiseUp`
+            SaProp::Morph => {
+                matches!(bill.of, Of::Special(Special::TurnUp)) && !self.card(bill.source()).whole.disguised
+            }
             SaProp::Kicked => bill.ctx.extras.times_kicked() > 0,
             SaProp::Paid(extra) => bill.ctx.extras.get(*extra) > 0,
             SaProp::YouControl => bill.payer == ctx.you,

@@ -863,6 +863,8 @@ pub struct Game {
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
     pub casts: Vec<PlayerId>,
+    /// Who cast each spell in the turn before.
+    pub last_casts: Vec<PlayerId>,
     pub last_active: Option<PlayerId>,
     /// What happened and has not been looked at for triggers yet, or whose triggers were found but
     /// are not waiting for the stack yet.
@@ -976,6 +978,7 @@ impl Game {
             initiative: None,
             night: None,
             casts: Vec::new(),
+            last_casts: Vec::new(),
             last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),

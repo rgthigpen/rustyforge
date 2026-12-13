@@ -1487,6 +1487,7 @@ impl<'a> Lower<'a> {
                 Prop::Fact(Fact::HitBy { by, cmp, n })
             }
             "withMostLife" => Prop::Fact(Fact::MostLife),
+            "withMostCardsInHand" => Prop::Fact(Fact::MostCardsInHand),
             _ if name.starts_with("OpponentOf ") => {
                 Prop::Fact(Fact::OpponentOf(self.defined(&name["OpponentOf ".len()..])?))
             }
@@ -2190,18 +2191,8 @@ impl<'a> Lower<'a> {
             let compare = if not.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
             let (cmp, to) = self.compare(compare)?;
             let about = r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
-            if prefix.is_empty()
-                && let Some(whose) = r.get("PresentPlayer")
-            {
-                let prop = match whose {
-                    "Any" => None,
-                    "You" => Some(self.whose("You")?),
-                    "Opponent" => Some(self.whose("Opponent")?),
-                    who => return Err(r.bad("PresentPlayer", who)),
-                };
-                for a in &mut filter.0 {
-                    a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
-                }
+            if prefix.is_empty() {
+                filter = self.controlled(r, "PresentPlayer", filter)?;
             }
             let group = match about {
                 Some(d) => {
@@ -2223,6 +2214,20 @@ impl<'a> Lower<'a> {
             out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
         }
         self.more_conditions(r, prefix, names, out)
+    }
+
+    /// Only those of the player that is named there, if one is.
+    fn controlled(self, r: &Reader<'_>, key: &str, mut filter: Filter) -> Lowered<Filter> {
+        let prop = match r.get(key) {
+            None | Some("Any") => None,
+            Some("You") => Some(self.whose("You")?),
+            Some("Opponent") => Some(self.whose("Opponent")?),
+            Some(who) => return Err(r.bad(key, who)),
+        };
+        for a in &mut filter.0 {
+            a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
+        }
+        Ok(filter)
     }
 
     fn more_conditions(
@@ -2259,8 +2264,23 @@ impl<'a> Lower<'a> {
             if let Some(text) = r.get("IsPresent2") {
                 let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
                 let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
-                let value = Amount::Count(Box::new(Count::Cards(from, self.filter(text)?)));
-                out.push(Condition { value, cmp, to });
+                let filter = self.controlled(r, "PresentPlayer2", self.filter(text)?)?;
+                out.push(Condition { value: Amount::Count(Box::new(Count::Cards(from, filter))), cmp, to });
+            }
+            // Java: `CardTraitBase.meetsCommonRequirements` and `Trigger.requirementsCheck`
+            let conditions = [
+                ("WerewolfTransformCondition", Count::SpellsLastTurn { by_one: false }, Cmp::Eq, 0),
+                ("WerewolfUntransformCondition", Count::SpellsLastTurn { by_one: true }, Cmp::Ge, 2),
+                ("APlayerHasMoreLifeThanEachOther", Count::Leaders { hand: false }, Cmp::Eq, 1),
+                ("APlayerHasMostCardsInHand", Count::Leaders { hand: true }, Cmp::Eq, 1),
+                // `PhaseHandler` counts an upkeep step before anything triggers in it, and asks for none. So this
+                // never happens
+                ("FirstUpkeep", Count::Leaders { hand: false }, Cmp::Lt, 0),
+            ];
+            for (name, count, cmp, n) in conditions {
+                if r.get(name).is_some() {
+                    out.push(Condition { value: Amount::Count(Box::new(count)), cmp, to: Amount::Fixed(n) });
+                }
             }
             if let Some(value) = r.get("FatefulHour") {
                 let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Le } else { Cmp::Gt };
@@ -2522,7 +2542,8 @@ impl<'a> Lower<'a> {
             T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
             T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
-                phases: phases(r.need("Phase")?)?,
+                // the first upkeep is never asked for, see `FirstUpkeep` in `more_conditions`
+                phases: phases(if r.peek("FirstUpkeep").is_some() { "Upkeep" } else { r.need("Phase")? })?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
                 second_main: match r.get("PhaseCount") {
                     None => false,

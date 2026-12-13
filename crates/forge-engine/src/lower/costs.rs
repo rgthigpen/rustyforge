@@ -13,7 +13,7 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
-    Prop, SaBase, SaFilter, SaProp, Spent, Tag, Times, Valid, What, Zone,
+    Prop, SaBase, SaFilter, SaProp, Special, Spent, Tag, Times, Valid, What, Zone,
 };
 
 impl Lower<'_> {
@@ -537,7 +537,7 @@ impl Lower<'_> {
                 Ok(with(true, SaBase::Spell, vec![(true, artifact)]))
             }
             "CantPayGenericCosts" => Err("value Mana RestrictValid$ CantPayGenericCosts".to_owned()),
-            _ if text.starts_with("Static") => Ok(with(false, SaBase::Special, Vec::new())),
+            "Static" => Ok(with(false, SaBase::Special, Vec::new())),
             _ => match text.strip_prefix("CantCastSpellFrom") {
                 Some(z) => Ok(with(true, SaBase::Spell, vec![(false, SaProp::CastFrom(zone(z)?))])),
                 None => self.sa_filter(text),
@@ -553,12 +553,18 @@ impl Lower<'_> {
             "Spell" => SaBase::Spell,
             "Activated" => SaBase::Activated,
             "SpellAbility" => SaBase::Any,
+            "Static" => SaBase::Special,
             other => return Err(format!("filter ability {other}")),
         };
         let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "Foretelling" => SaProp::Special(vec![Special::Foretell]),
+                "Plotting" => SaProp::Special(vec![Special::Plot]),
+                "Unlock" => SaProp::Special(vec![Special::UnlockLeft, Special::UnlockRight]),
+                "isTurnFaceUp" => SaProp::Special(vec![Special::TurnUp, Special::Unmanifest]),
+                "MorphUp" => SaProp::Morph,
                 "Loyalty" => SaProp::Loyalty,
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),

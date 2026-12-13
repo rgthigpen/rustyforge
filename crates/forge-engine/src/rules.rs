@@ -567,6 +567,14 @@ pub enum Count {
     CombatsOver,
     /// How many have begun.
     Combats,
+    /// Spells cast in the turn before this one: all of them, or the most by one player.
+    SpellsLastTurn {
+        by_one: bool,
+    },
+    /// How many players have the most life, or the most cards in hand.
+    Leaders {
+        hand: bool,
+    },
     /// How many of the lowest dice will not count.
     IgnoredRolls,
     /// The highest of the dice that were just rolled.
@@ -1224,7 +1232,7 @@ pub enum SaBase {
     Spell,
     Activated,
     NotSpell,
-    /// Turning something face up, foretelling and the like, none of which is possible yet.
+    /// Turning something face up, foretelling and the like. Java: `AbilityStatic`.
     Special,
     /// Cumulative upkeep.
     Upkeep,
@@ -1232,6 +1240,10 @@ pub enum SaBase {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
+    /// One of these special actions.
+    Special(Vec<Special>),
+    /// Turns up what was cast with morph or megamorph.
+    Morph,
     ManaAbility,
     Loyalty,
     /// Its cost has {T}.
@@ -2514,6 +2526,8 @@ pub struct CardRules {
     pub aftermath: bool,
     /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
     pub turn_up: Option<(Cost, bool)>,
+    /// It is turned up because of disguise and not of morph.
+    pub disguised: bool,
     pub foretell: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,

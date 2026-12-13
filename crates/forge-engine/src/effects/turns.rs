@@ -30,6 +30,8 @@ struct ExtraPhases {
     /// The current phase if there is none.
     after: Option<Phase>,
     phases: Vec<Phase>,
+    /// How often all of them.
+    n: Amount,
 }
 
 /// Java: `SkipTurnEffect` and `SkipPhaseEffect`. The effect does it when the time comes.
@@ -92,7 +94,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 list.push(one("FollowedBy")?);
             }
             let after = r.get("AfterPhase").map(|_| one("AfterPhase")).transpose()?;
-            Arc::new(ExtraPhases { after, phases: list })
+            Arc::new(ExtraPhases { after, phases: list, n: l.amount(r.get("NumPhases").unwrap_or("1"))? })
         }
         ApiType::SkipTurn => {
             let on = Occasion::TurnBegins { player: Some(l.filter("You")?), extra: None };
@@ -169,20 +171,22 @@ impl Act for EndTurn {
 }
 
 impl Act for ExtraPhases {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let from = self.after.unwrap_or(g.phase);
         let last = self.phases.len() - 1;
-        for (i, phase) in self.phases.iter().enumerate() {
-            let next = if i < last {
-                self.phases[i + 1]
-            } else {
-                // whatever was already added after that phase now comes after these
-                let added = g.extra_phases.iter().rposition(|(after, _)| *after == from);
-                added.map_or_else(|| after(from), |i| g.extra_phases.remove(i).1)
-            };
-            g.extra_phases.push((*phase, next));
+        for _ in 0..g.amount(&self.n, ctx, steps) {
+            for (i, phase) in self.phases.iter().enumerate() {
+                let next = if i < last {
+                    self.phases[i + 1]
+                } else {
+                    // whatever was already added after that phase now comes after these
+                    let added = g.extra_phases.iter().rposition(|(after, _)| *after == from);
+                    added.map_or_else(|| after(from), |i| g.extra_phases.remove(i).1)
+                };
+                g.extra_phases.push((*phase, next));
+            }
+            g.extra_phases.push((from, self.phases[0]));
         }
-        g.extra_phases.push((from, self.phases[0]));
         Ok(())
     }
 }

@@ -215,6 +215,7 @@ impl Game {
         self.extra_phases.clear();
         let casts = std::mem::take(&mut self.casts);
         let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
+        self.last_casts = casts;
         self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;

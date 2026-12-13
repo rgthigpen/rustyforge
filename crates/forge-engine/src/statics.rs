@@ -123,6 +123,11 @@ pub enum Rule {
     MustBlock(Option<Filter>),
     CantSacrifice(Option<Filter>),
     CantPhaseIn(Option<Filter>),
+    /// Players can foretell cards in the turns of others too.
+    ForetellAnyTurn {
+        player: Option<Filter>,
+        card: Option<Filter>,
+    },
     /// Its counters stay on it as it moves, but not into a hand or library.
     CountersRemain(Option<Filter>),
     /// Loyalty abilities of these can be activated twice a turn.
@@ -390,6 +395,9 @@ impl Lower<'_> {
                 }],
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantPhaseIn => vec![Rule::CantPhaseIn(filter("ValidCard")?)],
+                M::ForetellAnyTurn => {
+                    vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
+                }
                 M::CountersRemain => vec![Rule::CountersRemain(filter("ValidCard")?)],
                 M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
@@ -810,6 +818,15 @@ impl Game {
     pub(crate) fn cant_phase_in(&self, id: CardId) -> bool {
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| matches!(rule, Rule::CantPhaseIn(c) if self.fits(c, &card, ctx)))
+    }
+
+    /// Java: `StaticAbilityForetell.canForetellAnyTurn`.
+    pub(crate) fn can_foretell_any_turn(&self, p: PlayerId, id: CardId) -> bool {
+        let of = |f: &Option<Filter>, ctx: &Ctx| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
+        self.any_law(None, |rule, ctx| {
+            let Rule::ForetellAnyTurn { player, card } = rule else { return false };
+            of(player, ctx) && self.fits(card, &self.snap(id), ctx)
+        })
     }
 
     /// Whether a card that is about to move to a zone keeps its counters. Java:

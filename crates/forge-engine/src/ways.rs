@@ -104,6 +104,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Morph | Keyword::Megamorph | Keyword::Disguise => {
             let cost = cost()?;
             rules.turn_up = Some((cost, keyword == Keyword::Megamorph));
+            rules.disguised = keyword == Keyword::Disguise;
             let three = Cost { mana: ManaCost { generic: 3, symbols: Vec::new() }, ..Cost::default() };
             let face = if keyword == Keyword::Disguise { Face::Cloaked } else { Face::FaceDown };
             AltCast { face: Some(face), ..way(Alt::FaceDown, three, Pays::Only, Zone::Hand) }
@@ -975,13 +976,13 @@ impl Game {
                 now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
-            Special::Foretell => self.active == p,
+            Special::Foretell => self.active == p || self.can_foretell_any_turn(p, id),
             Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
-            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: None };
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: None };
             let cost = self.special_cost(id, kind);
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
@@ -1003,8 +1004,8 @@ impl Game {
         let cost = self.special_cost(id, kind);
         let Some(cost) = cost.and_then(|c| self.full_cost(id, &c).map(|c| c.into_owned())) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
-        ctx.x = self.choose_x(io, p, &cost, Of::Special, &ctx)?;
-        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: Some(&[]) };
+        ctx.x = self.choose_x(io, p, &cost, Of::Special(kind), &ctx)?;
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: Some(&[]) };
         if self.pay(io, &cost, &bill, None)?.is_none() {
             return Ok(false);
         }
