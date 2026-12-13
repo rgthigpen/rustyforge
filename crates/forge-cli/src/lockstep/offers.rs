@@ -89,8 +89,7 @@ impl Offers {
         let place = format!("turn {} {:?}, p{}", g.turn, g.phase, d.player.0);
         let (kind, blocker) = match d.question {
             Question::Attack => ("mayattack", None),
-            // one that has to block some of them is only asked about those
-            Question::Block(id) if d.min == 0 => ("mayblock", Some(id)),
+            Question::Block(id) => ("mayblock", Some(id)),
             _ => return,
         };
         let here = |(i, r): &&mut (usize, Record)| {
@@ -104,6 +103,10 @@ impl Offers {
                         .is_some_and(|(_, b)| b.parse().is_ok_and(|b: JavaId| ids.get(&b).copied() == blocker))
             });
         line.fields[2] = later.join(",");
+        // one that has to block some of them is only asked about those
+        if blocker.is_some() && d.min > 0 {
+            return;
+        }
         let mut java: Vec<String> = now.iter().map(|f| fought(g, ids, f)).collect();
         for c in &d.choices {
             let here = match (c, blocker) {
@@ -129,7 +132,12 @@ impl Offers {
         let place = format!("turn {} {:?}", g.turn, g.phase);
         let before = self.fights.iter().position(|(i, _)| *i >= at).unwrap_or(self.fights.len());
         for (_, line) in self.fights.drain(..before).collect::<Vec<_>>() {
-            for f in line.get(2).split(',').filter(|f| !f.is_empty()) {
+            // nobody is asked about the only block that a creature has to make
+            let forced = |f: &&str| {
+                let blocker = f.split_once('<').and_then(|(_, b)| ids.get(&b.parse::<JavaId>().ok()?));
+                blocker.is_some_and(|b| g.snap(*b).blocking)
+            };
+            for f in line.get(2).split(',').filter(|f| !f.is_empty() && !forced(f)) {
                 self.note(format!("only Java asks about {}", fought(g, ids, f)), &place);
             }
         }

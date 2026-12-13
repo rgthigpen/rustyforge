@@ -407,6 +407,30 @@ class RandomPlayer extends PlayerControllerAi {
         return false;
     }
 
+    /**
+     * Whether the AI says that it can pay for it, and that can be believed: it counts what would be tapped for mana
+     * again for a cost that taps something, and knows nothing of an X that cannot be 0.
+     */
+    private boolean surely(SpellAbility sa) {
+        Cost cost = sa.getPayCosts();
+        return affordable(sa) && (cost == null || !cost.hasManaCost()
+                || !cost.hasSpecificCostType(forge.game.cost.CostTapType.class) && cost.getCostMana().getXMin() == 0);
+    }
+
+    /** {@link PlaySpellAbility} gives up if nothing is sacrificed for these, and nothing looks at that before. */
+    private boolean hasOffering(SpellAbility sa) {
+        Card host = sa.getHostCard();
+        CardCollection field = CardLists.filter(player.getCardsIn(ZoneType.Battlefield), c -> c.canBeSacrificedBy(sa, false));
+        if (sa.isOffering()) {
+            return host.getKeywords(Keyword.OFFERING).stream().limit(1)
+                    .anyMatch(k -> field.anyMatch(c -> c.getType().hasStringType(k.getOriginal().split(":")[1])));
+        }
+        if (sa.isEmerge() && sa.getKeyword() instanceof forge.game.keyword.Emerge emerge) {
+            return field.anyMatch(c -> c.isValid(emerge.getValidType(), player, host, sa));
+        }
+        return true;
+    }
+
     private boolean affordable(SpellAbility sa) {
         return ComputerUtilCost.canPayCost(sa, player, false);
     }
