@@ -164,9 +164,9 @@ impl Game {
                 for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
                     let fits = match self.permit_terms(p, Some(permit)).map(|t| t.price) {
                         Some(Price::Free) => alt.is_none_or(|i| rules.ways[i].can_be_free()),
-                        // Java: `StaticAbilityAlternativeCost` is only asked about basic spells
+                        // Java: `StaticAbilityAlternativeCost` is only asked about basic spells, and a land is none
                         Some(Price::Instead(_)) if self.may_play(Some(permit)).is_some_and(|m| m.instead_of_mana) => {
-                            alt.is_none_or(|i| rules.ways[i].can_be_free())
+                            !rules.is(CoreType::Land) && alt.is_none_or(|i| rules.ways[i].can_be_free())
                         }
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
