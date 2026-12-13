@@ -210,6 +210,8 @@ public final class Record {
         final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
         volatile Game game;
         private boolean started;
+        /** How much each player has in their pool. */
+        private final Map<Player, Integer> mana = new java.util.HashMap<>();
         /** Where the last state starts that somebody had priority in. */
         private int asked;
 
@@ -359,7 +361,9 @@ public final class Record {
             if (!sa.isTrigger()) {
                 return "-";
             }
-            return sa.getTriggeringObjects().values().stream().filter(o -> o instanceof Card || o instanceof Player)
+            // what a delayed one remembers tells it apart from others of the same card
+            return java.util.stream.Stream.concat(sa.getTriggeringObjects().values().stream(), sa.getTrigger().getTriggerRemembered().stream())
+                    .filter(o -> o instanceof Card || o instanceof Player)
                     .map(o -> target((GameObject) o)).distinct().collect(Collectors.joining(","));
         }
 
@@ -378,10 +382,14 @@ public final class Record {
 
         @Subscribe
         public void mana(GameEventManaPool e) {
+            Player p = game.getPlayer(e.player().getId());
+            int now = p.getManaPool().totalMana();
+            int made = now - mana.getOrDefault(p, 0);
+            mana.put(p, now);
             if (e.mode() == EventValueChangeType.Added) {
-                line("mana", game.getPlayer(e.player().getId()).getName(), e.colors().stream()
+                line("mana", who(p), e.colors().stream()
                         .map(c -> String.valueOf(forge.card.mana.ManaAtom.getIndexOfFirstManaType(forge.card.mana.ManaAtom.fromName(c.getName()))))
-                        .collect(Collectors.joining(",")));
+                        .collect(Collectors.joining(",")), made);
             }
         }
 

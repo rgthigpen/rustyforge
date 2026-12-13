@@ -114,6 +114,10 @@ impl Game {
                 s.options.retain(|o| {
                     o.kinds & (1 << wanted.kind) != 0 && abilities[o.ability].cost.sacrifice_source == wanted.sacrificed
                 });
+                // one that makes the same kind can make more of it
+                if s.options.iter().any(|o| Some(o.amount) == wanted.amount) {
+                    s.options.retain(|o| Some(o.amount) == wanted.amount);
+                }
                 s.options.iter_mut().for_each(|o| o.kinds = 1 << wanted.kind);
                 !s.options.is_empty()
             });
@@ -196,7 +200,12 @@ impl Game {
 
     fn sacrificable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
         let Some((_, filter)) = &cost.sacrifice else { return Vec::new() };
-        let mut list = self.find(Zone::Battlefield, filter, ctx);
+        // Java: `CostSacrifice.getMaxAmountX`. Whether it fits is only known with a target
+        let mut list = if cost.sacrifice_by_target && ctx.targets.is_empty() {
+            self.cards_in(Zone::Battlefield)
+        } else {
+            self.find(Zone::Battlefield, filter, ctx)
+        };
         list.retain(|id| self.card(*id).controller == p && !(cost.sacrifice_source && *id == ctx.source.obj.id));
         list
     }

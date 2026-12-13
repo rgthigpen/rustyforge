@@ -228,6 +228,7 @@ impl Game {
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
+        ctx.targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
         if !self.pay(io, &ability.cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }

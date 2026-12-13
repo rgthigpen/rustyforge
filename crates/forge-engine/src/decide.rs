@@ -224,4 +224,6 @@ pub struct ManaSource {
     pub kind: usize,
     /// Whether the ability sacrifices the permanent.
     pub sacrificed: bool,
+    /// How much it makes, if known.
+    pub amount: Option<i32>,
 }

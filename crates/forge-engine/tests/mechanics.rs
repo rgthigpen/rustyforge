@@ -687,3 +687,15 @@ fn a_card_exiled_to_pay_for_its_own_ability_stays_there() {
     assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
     assert_eq!(p.game.battlefield.len(), 5, "{}", p.log());
 }
+
+#[test]
+fn what_can_be_sacrificed_can_depend_on_the_target() {
+    let mut p = Position::new();
+    p.field(ME, &["Sidisi, Regent of the Mire"]);
+    let [wurm, elf] = p.field(ME, &["Gorger Wurm", "Glistener Elf"])[..] else { unreachable!() };
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Sidisi, Regent of the Mire"]);
+    p.run(1);
+    let zones = [wurm, elf, bears].map(|id| p.zone(id));
+    assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard, Zone::Battlefield], "{}", p.log());
+}

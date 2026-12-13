@@ -282,6 +282,9 @@ impl PendingTrigger {
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
         if about.is_empty() {
+            about.extend(cause.into_iter().flat_map(|c| &c.remembered).copied().map(Target::Card));
+        }
+        if about.is_empty() {
             about.extend(cause.and_then(|c| c.player).map(Target::Player));
         }
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }

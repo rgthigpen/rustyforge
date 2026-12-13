@@ -1063,6 +1063,9 @@ impl<'a> Lower<'a> {
                 CostKind::PayLife => out.life = Some(self.amount(&part.amount().to_string())?),
                 CostKind::Sacrifice if of_source => out.sacrifice_source = true,
                 CostKind::Sacrifice if out.sacrifice.is_none() => {
+                    let x = self.face.svars.get("X");
+                    out.sacrifice_by_target = part.arg(1).is_some_and(|f| f.contains('X'))
+                        && matches!(x, Some(SVar::Expr(e)) if e.source == "Targeted");
                     out.sacrifice = Some((fixed()?, self.filter(&list(part.arg(1).unwrap_or_default()))?));
                 }
                 CostKind::Discard

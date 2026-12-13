@@ -764,6 +764,8 @@ pub struct Cost {
     pub life: Option<Amount>,
     pub sacrifice_source: bool,
     pub sacrifice: Option<(usize, Filter)>,
+    /// What can be sacrificed depends on the target.
+    pub sacrifice_by_target: bool,
     pub discard: Option<(usize, Filter)>,
     pub discard_source: bool,
     pub remove_counters: Option<(CounterKind, i32)>,

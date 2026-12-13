@@ -1088,7 +1088,8 @@ impl Agent for Seat {
                     if let (Some(card), Some(kind)) = (f.ids.get(&f.records[tap].id(1)).copied(), kind) {
                         let gone = |r: &Record| r.kind() == "move" && r.id(1) == f.records[tap].id(1);
                         let sacrificed = f.records[tap..i].iter().any(gone);
-                        out.push(ManaSource { card, kind, sacrificed });
+                        let amount = f.records[i].get(3).parse().ok();
+                        out.push(ManaSource { card, kind, sacrificed, amount });
                     }
                     f.records[tap].used = true;
                     f.records[i].used = true;
