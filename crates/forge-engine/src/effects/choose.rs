@@ -126,6 +126,45 @@ struct Name {
     new: bool,
     /// Nobody chooses.
     at_random: bool,
+    /// Any card that fits, and not only those in this game.
+    all: Option<Vec<FaceFilter>>,
+}
+
+/// `Creature.Legendary+cmcEQX`, for cards that are not in the game. Java: `CardFacePredicates.ValidPredicate`.
+#[derive(Debug)]
+struct FaceFilter {
+    /// Types that it has, or has not.
+    types: Vec<(bool, String)>,
+    mana_value: Option<Amount>,
+}
+
+fn faces(l: Lower<'_>, text: &str) -> Lowered<Vec<FaceFilter>> {
+    let one = |text: &str| {
+        let (base, props) = text.split_once('.').unwrap_or((text, ""));
+        let mut out = FaceFilter { types: Vec::new(), mana_value: None };
+        if base != "Card" {
+            out.types.push((false, base.to_owned()));
+        }
+        for p in props.split('+').filter(|p| !p.is_empty()) {
+            if let Some(n) = p.strip_prefix("cmcEQ") {
+                out.mana_value = Some(l.amount(n)?);
+            } else if p.contains("ManaCost") || base == "Permanent" {
+                return Err(format!("name of a card {text}"));
+            } else {
+                let (not, name) = p.strip_prefix("non").map_or((false, p), |p| (true, p));
+                out.types.push((not, name.to_owned()));
+            }
+        }
+        Ok(out)
+    };
+    text.split(',').map(one).collect()
+}
+
+/// Java: `CardType.hasStringType`.
+fn has_type(types: &forge_cards::types::TypeLine, name: &str) -> bool {
+    types.core.iter().any(|t| format!("{t:?}") == name)
+        || types.supertypes.iter().any(|t| format!("{t:?}") == name)
+        || types.has_subtype(name)
 }
 
 /// Java: `CleanUpEffect`.
@@ -224,10 +263,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 who: aim.who("You")?,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
                 new: list.is_some() && r.get("ExcludeChosen").is_some(),
-                at_random: match r.get("AtRandom") {
-                    // that would be one of all cards that exist
-                    Some(_) if list.is_none() => return Err("param NameCard AtRandom of all cards".to_owned()),
-                    other => other.is_some(),
+                at_random: r.get("AtRandom").is_some(),
+                // the card with that name is made, so it can be any card that there is
+                all: match r.get("ValidCards") {
+                    Some(text) if list.is_none() && super::make_card::makes_chosen_name(l) => Some(faces(l, text)?),
+                    None if list.is_none() && r.get("AtRandom").is_some() => {
+                        return Err("param NameCard AtRandom of all cards".to_owned());
+                    }
+                    _ => None,
                 },
                 list,
             })
@@ -571,14 +614,42 @@ impl Act for Name {
         names.sort_unstable();
         names.dedup();
         names.push(String::new());
+        if let Some(filters) = &self.all {
+            let worth: Vec<_> =
+                filters.iter().map(|f| f.mana_value.as_ref().map(|n| g.amount(n, ctx, steps))).collect();
+            let fits = |face: &forge_cards::compile::Face| {
+                filters.iter().zip(&worth).any(|(f, worth)| {
+                    let value = face.mana_cost.as_ref().map_or(0, forge_cards::mana::ManaCost::mana_value);
+                    f.types.iter().all(|(not, t)| has_type(&face.types, t) != *not) && worth.is_none_or(|n| n == value)
+                })
+            };
+            let library = g.library.clone();
+            names = library.iter().flat_map(|l| l.names(fits)).map(str::to_owned).collect();
+            names.sort_unstable();
+            names.dedup();
+        }
         if let Some(list) = &self.list {
             names.clone_from(list);
             names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
         }
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             if self.at_random {
-                let all: Vec<_> = (0..names.len()).collect();
-                if let Some(i) = g.random_one("ChooseCardNameEffect", &all) {
+                let mut all: Vec<_> = (0..names.len()).collect();
+                let picked = if self.all.is_some() {
+                    let texts: Vec<_> = names.iter().map(String::as_str).collect();
+                    let given = io[g.who_decides(p)].random_name(g, p, &texts);
+                    // one that the engine cannot play yet is not there
+                    let known = |g: &Game, i: usize| g.library.as_ref().is_some_and(|l| l.find(&names[i]).is_ok());
+                    let mut picked = given;
+                    while picked.is_none() && !all.is_empty() {
+                        let i = all.swap_remove(g.rng.below(all.len()));
+                        picked = known(g, i).then_some(i);
+                    }
+                    picked
+                } else {
+                    g.random_one("ChooseCardNameEffect", &all)
+                };
+                if let Some(i) = picked {
                     g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
                     g.chosen_mut(ctx).names.push(names[i].clone());
                 }

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
+use forge_cards::ability::SVar;
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
@@ -40,6 +41,8 @@ enum What {
     Same(Defined),
     /// Those of these whose names were chosen.
     Named(Vec<Arc<CardRules>>),
+    /// Whatever cards have the names that were chosen.
+    AnyNamed,
     /// So many out of a list.
     Pick {
         from: Vec<Arc<CardRules>>,
@@ -47,6 +50,14 @@ enum What {
         random: bool,
         filter: Option<Filter>,
     },
+}
+
+/// Whether something that this card does makes a card with the name that was chosen.
+pub(super) fn makes_chosen_name(l: Lower<'_>) -> bool {
+    let face = l.script();
+    let svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
+    let mut all = face.abilities.iter().chain(svars).filter(|a| a.api == ApiType::MakeCard);
+    all.any(|a| a.params.get("Name") == Some("ChosenName"))
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -62,7 +73,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         // it would never end to look that one up
         What::Itself(l.script().name.clone())
     } else if r.get("Name") == Some("ChosenName") {
-        What::Named(super::play::choices_of_names(l)?)
+        super::play::choices_of_names(l)?.map_or(What::AnyNamed, What::Named)
     } else if let Some(name) = r.get("Name") {
         What::Cards(vec![l.card(name)?])
     } else if let Some(names) = r.get("Names") {
@@ -118,6 +129,11 @@ impl MakeCard {
     ) -> Result<Vec<Arc<CardRules>>, Stop> {
         Ok(match &self.what {
             What::Cards(cards) => cards.clone(),
+            What::AnyNamed => {
+                let names = &g.chosen(ctx).names;
+                let library = g.library.as_ref();
+                names.iter().filter_map(|n| library?.find(n).ok()).collect()
+            }
             What::Named(cards) => {
                 let names = &g.chosen(ctx).names;
                 names.iter().filter_map(|n| cards.iter().find(|c| c.name == *n)).cloned().collect()

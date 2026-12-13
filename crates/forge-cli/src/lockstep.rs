@@ -3573,6 +3573,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");
     let players = state_players(&records[first..]).count();
     let mut game = Game::new((0..players).map(|i| (format!("p{i}"), Vec::new())).collect(), 0, true);
+    game.library = Some(library.clone());
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
     let mut named = |name: &str| match names.get(name) {

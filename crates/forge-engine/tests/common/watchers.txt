@@ -237,3 +237,18 @@ Name:Break It
 ManaCost:1
 Types:Instant
 A:SP$ Destroy | ValidTgts$ Creature | SpellDescription$ Destroy target creature.
+
+Name:Any Creature
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | AtRandom$ True | ValidCards$ Creature.nonArtifact+cmcEQX | SubAbility$ DBConjure | SpellDescription$ Conjure a random nonartifact creature card with mana value 2 onto the battlefield.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Battlefield | SubAbility$ DBClearNamed
+SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True
+SVar:X:Number$2
+
+Name:Any Legend
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AILogic$ MakeCard | SubAbility$ DBConjure | SpellDescription$ Choose a legendary creature card name and conjure that card onto the battlefield.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Battlefield | SubAbility$ DBClearNamed
+SVar:DBClearNamed:DB$ Cleanup | ClearNamedCard$ True

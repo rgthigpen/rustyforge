@@ -180,3 +180,23 @@ fn an_echo_that_is_paid() {
     p.run(3);
     assert_eq!(p.life(ME), 24, "{}", p.log());
 }
+
+/// Java: `ChooseCardNameEffect` with `ValidCards$`, where any card in Forge can be meant, and `MakeCardEffect`.
+#[test]
+fn any_card_that_there_is_can_be_made() {
+    let all = ["Grizzly Bears", "Story Dwarf", "Hill Giant", "Ornithopter", "Shock"];
+    let cast = |spell: &str, moves: &[&str], seed: i64| {
+        let mut p = watched("Fights", &[], &[spell], moves);
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.game.library = Some(common::library(&all));
+        p.run(1);
+        p
+    };
+    // the only one with that mana value, however often
+    for seed in 0..5 {
+        let p = cast("Any Creature", &["cast Any Creature"], seed);
+        assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    }
+    let p = cast("Any Legend", &["cast Any Legend"], 0);
+    assert!(p.board(ME).contains(&"Story Dwarf"), "{}", p.log());
+}

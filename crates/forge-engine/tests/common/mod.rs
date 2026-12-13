@@ -41,6 +41,21 @@ pub const YOU: PlayerId = PlayerId(1);
 /// Only in positions made with [`Position::with_players`].
 pub const THIRD: PlayerId = PlayerId(2);
 
+/// A library of these test cards only.
+#[allow(dead_code)]
+pub fn library(names: &[&str]) -> forge_engine::library::Library {
+    let types = TypeLists::parse(TYPES);
+    let entry = |name: &&str| {
+        let first = format!("Name:{name}");
+        let script = CARDS.iter().flat_map(|c| c.split("\n\n")).find(|s| s.trim().lines().next() == Some(&first));
+        let (raw, problems) = RawCard::parse(script.unwrap_or_else(|| panic!("no test card {name}")));
+        let (card, _) = compile(&raw, &types, |_| None);
+        forge_cards::db::Entry { path: std::path::PathBuf::new(), raw, card, problems }
+    };
+    let entries = names.iter().map(entry).collect();
+    forge_engine::library::Library::of(forge_cards::db::CardDb::of(entries, types.clone()), Default::default())
+}
+
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
         .iter()

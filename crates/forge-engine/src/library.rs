@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use forge_cards::compile::Face;
 use forge_cards::db::{CardDb, Entry};
 
 use crate::lower::{CARD, Missing, lower};
@@ -19,8 +20,11 @@ thread_local! {
     static TRANSLATING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Forge's cards and tokens.
-pub struct Library {
+/// Forge's cards and tokens. Clones share everything.
+#[derive(Clone)]
+pub struct Library(Arc<Shelf>);
+
+pub struct Shelf {
     pub cards: CardDb,
     tokens: HashMap<String, Entry>,
     types: forge_cards::types::TypeLists,
@@ -37,6 +41,20 @@ pub enum DeckError {
     Empty,
 }
 
+impl std::ops::Deref for Library {
+    type Target = Shelf;
+
+    fn deref(&self) -> &Shelf {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Library of {} cards", self.cards.entries.len())
+    }
+}
+
 impl Library {
     /// Loads everything from Forge's `res` folder.
     pub fn load(res: &Path) -> io::Result<Self> {
@@ -45,8 +63,21 @@ impl Library {
             let name = e.path.file_stem()?.to_str()?.to_owned();
             Some((name, e))
         });
+        let tokens = tokens.collect();
+        Ok(Self::of(cards, tokens))
+    }
+
+    pub fn of(cards: CardDb, tokens: HashMap<String, Entry>) -> Self {
         let types = cards.types.clone();
-        Ok(Self { tokens: tokens.collect(), types, cards, lowered: Known::default(), lowered_tokens: Known::default() })
+        Self(Arc::new(Shelf { tokens, types, cards, lowered: Known::default(), lowered_tokens: Known::default() }))
+    }
+}
+
+impl Shelf {
+    /// The names of all cards whose first face fits, whether the engine can play them or not.
+    pub fn names(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
+        let faces = self.cards.entries.iter().filter_map(|e| e.card.face(0));
+        faces.filter(|f| fits(f)).map(|f| f.name.as_str()).collect()
     }
 
     /// The rules of a card, or everything that is missing to play it.

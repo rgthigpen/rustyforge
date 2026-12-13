@@ -59,20 +59,17 @@ enum Cards {
     Named(Vec<Arc<CardRules>>),
 }
 
-/// The cards that this card lets somebody choose the name of.
-pub(super) fn choices_of_names(l: Lower<'_>) -> Lowered<Vec<Arc<CardRules>>> {
+/// The cards that this card lets somebody choose the name of, or `None` if that can be any.
+pub(super) fn choices_of_names(l: Lower<'_>) -> Lowered<Option<Vec<Arc<CardRules>>>> {
     let face = l.script();
     let of_svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
     let abilities = face.abilities.iter().chain(of_svars).filter(|a| a.api == ApiType::NameCard);
     let lists: Vec<_> = abilities.filter_map(|a| a.params.get("ChooseFromList")).collect();
     if lists.is_empty() {
-        return Err("the name of any card".to_owned());
+        return Ok(None);
     }
-    lists
-        .into_iter()
-        .flat_map(|names| names.split(','))
-        .map(|name| l.card(name.trim().replace(';', ",").as_str()))
-        .collect()
+    let names = lists.into_iter().flat_map(|names| names.split(','));
+    names.map(|name| l.card(name.trim().replace(';', ",").as_str())).collect::<Lowered<_>>().map(Some)
 }
 
 #[derive(Clone, Debug)]
@@ -115,7 +112,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         None => {
             r.get("ValidZone");
             if r.flag("CopyFromChosenName")? {
-                return lower_play(l, r, Cards::Named(choices_of_names(l)?)).map(Some);
+                return lower_play(l, r, Cards::Named(choices_of_names(l)?.ok_or("param Play CopyFromChosenName")?))
+                    .map(Some);
             }
             let who = aim.who("Self")?;
             if r.flag("ZoneRegardless")? { Cards::Anywhere(who) } else { Cards::These(who) }
