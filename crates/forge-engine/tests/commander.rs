@@ -585,3 +585,19 @@ fn a_commander_still_has_what_leaves_together_with_it() {
         assert!(p.log().contains("Craw Wurm triggers"), "to the command zone {to_command}: {}", p.log());
     }
 }
+
+#[test]
+fn what_would_happen_to_a_creature_does_not_happen_to_the_back_of_a_saga() {
+    let mut p = Position::new();
+    let saga = p.field(ME, &["The Dragon-Kami Reborn"])[0];
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(YOU, &["The Darkness Crystal", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+    // its third chapter turns it into an Egg
+    p.run(5);
+    assert!(p.board(ME).contains(&"Dragon-Kami's Egg"), "{}", p.log());
+    p.hand(YOU, &["Murder", "Murder"]);
+    p.moves(YOU, &["cast Murder", "Dragon-Kami's Egg", "cast Murder", "Craw Wurm"]);
+    p.run(1);
+    // it is its front again when the Crystal looks at it, and that is no creature
+    assert_eq!((p.zone(saga), p.zone(wurm)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
+}

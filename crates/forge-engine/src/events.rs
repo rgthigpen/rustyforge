@@ -559,7 +559,11 @@ impl Game {
             let rules = if to == Zone::Battlefield {
                 self.rules_on_arrival(id, controller)
             } else {
-                Arc::clone(self.card(id).base())
+                // it is turned to its front first, and only then something can happen to it instead. Java:
+                // `GameAction.changeZone` sets the original state before it runs the replacement effects
+                let card = self.card(id);
+                let turned = to != Zone::Stack && !matches!(card.face, Face::Original | Face::PreparedSpell);
+                Arc::clone(if turned { card.original() } else { card.base() })
             };
             how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
             if old.zone == Zone::Stack && to == Zone::Battlefield {
