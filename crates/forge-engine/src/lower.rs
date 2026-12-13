@@ -653,6 +653,27 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// What a trigger does, and what has to be paid for it. `AB$` with a cost there is not an
+    /// activated ability.
+    pub(crate) fn executed(self, name: &str) -> Lowered<(Arc<Effect>, Option<Cost>)> {
+        let Some(SVar::Ability(a)) = self.face.svars.get(name) else { return Err(format!("sub-ability {name}")) };
+        if a.kind == AbilityKind::Sub && a.cost.is_none() {
+            return Ok((self.effect(a)?, None));
+        }
+        if a.kind == AbilityKind::Spell {
+            return Err(format!("sub-ability {name}"));
+        }
+        let r = Reader::new(a.api.name(), &a.params);
+        r.get("Cost");
+        let cost = a.cost.as_ref().map(|c| self.cost(c)).transpose()?;
+        if cost.as_ref().is_some_and(|c| c.mana.symbols.contains(&ManaSymbol::X)) {
+            return Err("cost with X in a trigger".to_owned());
+        }
+        let effect = self.effect_from(a, &r)?;
+        r.finish()?;
+        Ok((effect, cost))
+    }
+
     /// What an ability in an SVar does first.
     pub(crate) fn api_of(self, name: &str) -> Option<ApiType> {
         match self.face.svars.get(name) {
@@ -1120,10 +1141,12 @@ impl<'a> Lower<'a> {
             Some("You") => true,
             Some(d) => return Err(r.bad("OptionalDecider", d)),
         };
+        let (effect, cost) = cx.executed(r.need("Execute")?)?;
         let trigger = Trigger {
             event,
-            effect: cx.sub(r.need("Execute")?)?,
-            optional,
+            effect,
+            optional: optional || cost.is_some(),
+            cost,
             conditions: cx.conditions(r, "")?,
             per_turn: match r.get("ActivationLimit") {
                 None => None,

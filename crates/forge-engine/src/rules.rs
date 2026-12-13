@@ -618,6 +618,8 @@ pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
     pub optional: bool,
+    /// Paid as it resolves, or else nothing happens. Nobody has to.
+    pub cost: Option<Cost>,
     /// Checked when the event happens and again on resolution.
     pub conditions: Vec<Condition>,
     pub per_turn: Option<u32>,
@@ -635,6 +637,7 @@ impl Trigger {
             event,
             effect,
             optional: false,
+            cost: None,
             conditions: Vec::new(),
             per_turn: None,
             text,

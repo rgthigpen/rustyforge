@@ -150,7 +150,8 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
     let trigger = if api == ApiType::DelayedTrigger {
         l.delayed_trigger(r)?
     } else {
-        Trigger::new(Event::Reflexive, l.recalling().sub(r.need("Execute")?)?, String::new())
+        let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
+        Trigger { optional: cost.is_some(), cost, ..Trigger::new(Event::Reflexive, effect, String::new()) }
     };
     Ok(Later {
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),

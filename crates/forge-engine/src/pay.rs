@@ -156,6 +156,11 @@ impl Game {
         let id = ctx.source.obj.id;
         let c = self.card(id);
         let on_battlefield = c.zone == Zone::Battlefield;
+        // what a triggered ability comes from can be gone by the time it is paid for
+        let uses_source = cost.tap || cost.sacrifice_source || cost.exile_from_grave || cost.remove_counters.is_some();
+        if uses_source && !self.is_current(ctx.source.obj) {
+            return false;
+        }
         if cost.tap {
             let sick = c.rules.is(CoreType::Creature) && !c.settled && !self.has(id, Kw::Haste);
             if !on_battlefield || c.tapped || sick {
