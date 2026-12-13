@@ -30,6 +30,7 @@ mod copy;
 mod counters;
 mod damage;
 mod dig;
+mod digital;
 mod dying;
 mod earthbend;
 mod effect;
@@ -118,6 +119,7 @@ const FAMILIES: &[Family] = &[
     control::lower,
     control::lower_more,
     copy::lower,
+    digital::lower,
     counters::lower,
     damage::lower,
     damage::lower_tap,
@@ -635,6 +637,10 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                if let Some(host) = host {
+                    // the target is the only choice, and it has to be taken
+                    self.ask(io, ctx.you, Question::AttachTo, Some(ctx.source.obj.id), vec![Choice::Card(host)], 1, 1)?;
+                }
                 let equips = matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Equip);
                 let source = ctx.source.obj.id;
                 if let Some(host) = host

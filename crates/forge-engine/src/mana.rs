@@ -576,7 +576,7 @@ impl Game {
                 out
             }
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
-            Kinds::Identity => Vec::new(),
+            Kinds::Identity => vec![vec![self.identity_mana(ctx.you); n]].into_iter().filter(|o| o[0] != 0).collect(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
             Kinds::Chosen { or, each } => {
@@ -596,6 +596,11 @@ impl Game {
                 vec![sets.chain(std::iter::repeat_n(COLORLESS_MANA, more)).collect()]
             }
         }
+    }
+
+    /// The colours of a player's commanders. Java: `AbilityManaPart.getComboColors`.
+    fn identity_mana(&self, p: PlayerId) -> u8 {
+        self.commander_identity(p).map_or(0, |c| c.0)
     }
 
     fn colors_among(&self, cards: &Valid, ctx: &Ctx) -> u8 {
@@ -721,7 +726,6 @@ impl Game {
         let planned = ctx.choose.clone();
         let mut kinds = Vec::new();
         match &made.kinds {
-            Kinds::Identity => return Ok(0),
             Kinds::Fixed(list) => {
                 kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
                 ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
@@ -759,10 +763,11 @@ impl Game {
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
-            Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } => {
+            Kinds::Identity | Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } => {
                 let mut set = match &made.kinds {
                     Kinds::Each(set) | Kinds::Different(set) => *set,
                     Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
+                    Kinds::Identity => self.identity_mana(ctx.you),
                     _ => 0,
                 };
                 for _ in 0..n {

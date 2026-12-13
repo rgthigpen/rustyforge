@@ -3,13 +3,12 @@
 use std::sync::{Arc, LazyLock};
 
 use forge_cards::compile::{Card, Face as ScriptFace};
-use forge_cards::mana::ManaCost;
+use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::script::Layout;
 use forge_cards::types::{TypeLine, TypeLists};
-use forge_cards::{CoreType, Keyword};
+use forge_cards::{CoreType, Keyword, TriggerType};
 
-use crate::decide::{Agent, Question};
-use crate::events::Arrival;
+use crate::decide::Agent;
 use crate::lower::{CARD, Lower, Lowered, Missing, Reader, Tokens};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, What};
@@ -33,6 +32,7 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         Layout::Flip => Face::Flipped,
         Layout::Adventure | Layout::Omen => Face::Secondary,
         Layout::Prepare => Face::PreparedSpell,
+        Layout::Specialize => return specialized(card, one(front), one),
         layout => return Err(vec![format!("layout {layout:?}")]),
     };
     let Some(back) = card.face(1) else { return Err(vec!["layout with a missing face".to_owned()]) };
@@ -73,6 +73,29 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
     }
     front.faces.push(Arc::new(back));
     Ok(front)
+}
+
+/// A card with five others that it can become, one for each colour.
+fn specialized(
+    card: &Card,
+    front: Result<CardRules, Vec<Missing>>,
+    one: impl Fn(&ScriptFace) -> Result<CardRules, Vec<Missing>>,
+) -> Result<CardRules, Vec<Missing>> {
+    let (mut faces, mut missing) = (Vec::new(), Vec::new());
+    for color in 0..5 {
+        let Some(face) = card.face(2 + color) else { return Err(vec!["layout with a missing face".to_owned()]) };
+        match one(face) {
+            Ok(rules) => {
+                faces.push(Arc::new(CardRules { face: Face::Specialized(color as u8), layout: card.layout, ..rules }));
+            }
+            Err(more) => missing.extend(more),
+        }
+    }
+    let front = front.map_err(|more| missing.extend(more));
+    match front {
+        Ok(front) if missing.is_empty() => Ok(CardRules { faces, layout: card.layout, ..front }),
+        _ => Err(missing),
+    }
 }
 
 /// Triggers of one half of a Room only care for their own door.
@@ -307,6 +330,42 @@ impl Game {
         true
     }
 
+    /// Makes a card something else for good. False if it has nothing to become, as a copy of such a card.
+    /// Java: `Card.changeCardState` and `SetStateEffect`.
+    pub(crate) fn specialize(&mut self, id: CardId, color: Colors) -> bool {
+        let into = color.0.trailing_zeros() as u8;
+        let card = self.card(id);
+        let same = Arc::ptr_eq(card.original(), &card.whole) && card.parts.is_empty() && card.zone != Zone::PhasedOut;
+        let Some(new) = card.whole.face(Face::Specialized(into)).filter(|_| same).cloned() else { return false };
+        let old = Arc::clone(&card.whole);
+        self.say(|g| format!("{} specializes into {}", g.name(id), new.name));
+        self.card_mut(id).specialized = Some((into, old));
+        self.becomes(id, Arc::new(CardRules { face: Face::Original, ..CardRules::clone(&new) }));
+        let card = self.snap(id);
+        self.card_event(TriggerType::Specializes, card, None);
+        true
+    }
+
+    /// For positions that begin after that: into one of the colours in WUBRG order.
+    pub fn specialize_into(&mut self, id: CardId, color: u8) -> bool {
+        self.specialize(id, Colors(1 << color))
+    }
+
+    pub(crate) fn unspecialize(&mut self, id: CardId) -> bool {
+        let Some((_, front)) = self.card_mut(id).specialized.take() else { return false };
+        self.say(|g| format!("{} unspecializes", g.name(id)));
+        self.becomes(id, front);
+        true
+    }
+
+    fn becomes(&mut self, id: CardId, whole: Arc<CardRules>) {
+        let card = self.card_mut(id);
+        card.whole = whole;
+        card.printed = Arc::clone(card.whole.face(card.face).unwrap_or(&card.whole));
+        card.apply_changes();
+        self.refresh();
+    }
+
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
     pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
         let card = self.card(id);
@@ -359,50 +418,5 @@ impl Game {
     fn is_bound(&self, id: CardId) -> bool {
         let rules = &self.card(id).rules;
         rules.daybound || rules.nightbound
-    }
-
-    /// Puts a spell somewhere else than on the battlefield when it is done or countered. Java: the
-    /// replacement effects with `ValidStackSa$`, such as `CardFactoryUtil.setupAdventureAbility`.
-    pub(crate) fn leave_stack(
-        &mut self,
-        io: &mut [Box<dyn Agent + '_>],
-        id: CardId,
-        to: Zone,
-        failed: bool,
-        how: &Arrival,
-    ) -> Result<(), Stop> {
-        let card = self.card(id);
-        let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
-        let alt = card.cast.and_then(|c| c.alt);
-        let spent = rules.aftermath
-            || card.exile_after
-            || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::Harmonize | Alt::JumpStart));
-        // together with another cost
-        let jumps = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Graveyard && c.way.permit.is_none())
-            && alt != Some(Alt::Retrace)
-            && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
-        let spent = spent || jumps;
-        let from_hand = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Hand);
-        let rebounds = rules.rebound && from_hand && owner == controller;
-        let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
-        let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);
-        if elsewhere && card.exile_after && self.ask_yes(io, controller, Question::ExileInstead, Some(id))? {
-            // CR 616.1: whoever controls it chooses which replacement comes first, and then there is
-            // nothing left for the other one
-            self.move_cards(io, &[id], Zone::Exile)?;
-        } else if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
-            self.move_cards(io, &[id], Zone::Exile)?;
-            self.card_mut(id).adventurer = Some(controller);
-        } else if !failed && rules.types.has_subtype("Omen") {
-            self.move_cards(io, &[id], Zone::Library)?;
-            self.shuffle(io, owner);
-        } else if !failed && to == Zone::Graveyard && alt == Some(Alt::Buyback) {
-            self.move_cards(io, &[id], Zone::Hand)?;
-        } else if !failed && to == Zone::Graveyard && rebounds {
-            self.rebound(io, id, controller)?;
-        } else {
-            self.move_cards_with(io, &[id], if spent { Zone::Exile } else { to }, how)?;
-        }
-        Ok(())
     }
 }

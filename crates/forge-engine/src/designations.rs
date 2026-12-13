@@ -44,6 +44,13 @@ controller sacrifices it at the end of combat.";
 /// Its trigger is gone at the highest speed.
 const SPEED: &str = "Name:Start Your Engines!";
 const MAX_SPEED: &str = "Name:Max Speed!";
+const COMMANDER: &str = "Name:Commander Effect
+R:Event$ Moved | ValidCard$ Card.IsCommander+YouOwn | Destination$ Hand,Library | Optional$ True | OptionalDecider$ You \
+| ReplaceWith$ Back | Description$ If a commander would be put into its owner's hand or library from anywhere, its \
+owner may put it into the command zone instead.
+SVar:Back:DB$ ChangeZone | Origin$ Battlefield,Graveyard,Exile,Library,Hand | Destination$ Command \
+| Defined$ ReplacedCard
+";
 const FASTER: &str = "Mode$ LifeLostAll | ValidPlayer$ Opponent | TriggerZones$ Command | ActivationLimit$ 1 \
 | PlayerTurn$ True | CheckSVar$ Count$YourSpeed | SVarCompare$ LT4 | TriggerDescription$ Whenever one or more \
 opponents lose life during your turn, if your speed is less than 4, your speed increases by 1. This ability triggers \
@@ -74,6 +81,7 @@ enum Kind {
     Blessing,
     Speed,
     Radiation,
+    Commander,
 }
 
 /// CR 702.179e
@@ -106,7 +114,7 @@ fn ring(level: usize) -> Arc<CardRules> {
 
 /// Made once each: an ability that triggers once each turn has to stay the same one.
 fn fixed(kind: Fixed) -> Arc<CardRules> {
-    static RULES: OnceLock<[Arc<CardRules>; 5]> = OnceLock::new();
+    static RULES: OnceLock<[Arc<CardRules>; 6]> = OnceLock::new();
     let all = RULES.get_or_init(|| {
         [
             rules(MONARCH, None),
@@ -114,6 +122,7 @@ fn fixed(kind: Fixed) -> Arc<CardRules> {
             rules(SPEED, Some((FASTER, named::faster()))),
             rules(MAX_SPEED, None),
             rules(RADIATION, Some((IRRADIATED, named::irradiate()))),
+            rules(COMMANDER, None),
         ]
     });
     Arc::clone(&all[kind as usize])
@@ -127,9 +136,17 @@ enum Fixed {
     Speed,
     MaxSpeed,
     Radiation,
+    Commander,
 }
 
 impl Game {
+    /// CR 903.9b: the owner of a commander can put it into the command zone instead of a hand or library.
+    ///
+    /// Java: `Player.createCommanderEffect`.
+    pub(crate) fn allow_commanders(&mut self, p: PlayerId) {
+        self.designate(p, Kind::Commander, fixed(Fixed::Commander));
+    }
+
     /// Puts an object with these rules into a player's command zone, always the same one for the
     /// same kind.
     fn designate(&mut self, p: PlayerId, kind: Kind, rules: Arc<CardRules>) {

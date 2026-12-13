@@ -110,6 +110,10 @@ impl Game {
                 let first = Colors(c.0 & c.0.wrapping_neg());
                 card.rules.colors.intersects(if *any { c } else { first })
             }),
+            Prop::ChosenLand => self.chosen(ctx).colors.is_some_and(|c| {
+                let lands = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+                lands.get(c.0.trailing_zeros() as usize).is_some_and(|land| types.has_subtype(land))
+            }),
             Prop::Fact(f) => self.fact_holds(f, card, ctx),
             // Java only compares ids here, so a card that went somewhere and came back is the same
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
@@ -207,6 +211,7 @@ impl Game {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
             }
             Prop::EnteredThisTurn => card.entered_this_turn,
+            Prop::Commander => card.commander,
             Prop::InZone(zone) => card.zone == *zone,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
@@ -605,6 +610,7 @@ impl Game {
             }
             Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
             Count::LevelsGained => ctx.source.marks.levels_gained,
+            Count::Began(yes, no) => self.amount(if self.first == Some(ctx.you) { yes } else { no }, ctx, steps),
             Count::SourceIs(f, yes, no) => {
                 self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
             }
@@ -659,6 +665,8 @@ impl Game {
                 let count = self.moves.iter().filter(|m| m.to == Zone::Graveyard && permanent(&m.after)).count();
                 i32::try_from(count).unwrap_or(i32::MAX)
             }
+            PlayerTrait::CommanderCasts => player.commanders.iter().map(|id| self.commander_casts(*id)).sum(),
+            PlayerTrait::StartingLife => player.starting_life,
             PlayerTrait::TopManaValue => player.library.first().map_or(0, |id| mana_value(&self.snap(*id))),
         }
     }
@@ -695,6 +703,7 @@ impl Game {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
                 self.moves.iter().any(|m| m.to == Zone::Battlefield && land(&m.after))
             }
+            Milestone::SomeRevolt => self.moves.iter().any(|m| m.from == Zone::Battlefield),
             Milestone::Revolt => self.moves.iter().any(|m| m.from == Zone::Battlefield && m.before.controller == p),
         }
     }
@@ -755,8 +764,10 @@ impl Game {
             Trait::ManaSpent => len(&c.spent),
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
+            Trait::CommanderCasts => self.commander_casts(c.obj.id),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
             Trait::X => c.x_paid,
+            Trait::Intensity => c.rules.intensity + c.intensity,
             Trait::Symbols(colors) => symbols(c, *colors),
             Trait::ChosenSymbols => symbols(c, self.chosen_colors(ctx)),
         };

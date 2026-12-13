@@ -1,0 +1,152 @@
+//! What becomes of the cards of a player who has lost while the others go on (CR 800.4a).
+//!
+//! Java: `Game.onPlayerLost` and `GameAction.ceaseToExist`.
+
+use std::sync::Arc;
+
+use crate::effects::Io;
+use crate::events::Happened;
+use crate::lasting::Until;
+use crate::layers::What;
+use crate::rules::Zone;
+use crate::state::{CardId, Cause, Game, PlayerId, Snap, Target};
+use crate::turn::Stop;
+
+impl Game {
+    /// Everything the players who have just lost own leaves with them, and nothing stays under their
+    /// control.
+    pub(crate) fn remove_losers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let losers: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost && !self.player(*p).gone).collect();
+        for p in losers {
+            self.player_mut(p).gone = true;
+            for lasting in &mut self.lasting {
+                lasting.what.retain(|w| !matches!(w, What::Control(q) if *q == p));
+            }
+            let field = Arc::new(self.battlefield.iter().map(|id| self.snap(*id)).collect::<Vec<_>>());
+            for id in self.all_in_order() {
+                if self.card(id).owner == p {
+                    self.cease(id, p, &field);
+                } else {
+                    self.take_back(io, id, p)?;
+                }
+            }
+            self.replace_lost_monarch();
+            self.stack.retain(|s| s.ctx.you != p);
+            self.pending.retain(|t| t.ctx.you != p);
+            self.at_end_of_combat.retain(|t| t.ctx.you != p);
+            self.leave_watches.retain(|w| w.ctx.you != p);
+            self.delayed.retain(|d| d.from.you != p);
+        }
+        self.refresh();
+        Ok(())
+    }
+
+    /// CR 800.4m: what lasts until some time in the next turn of a player who has left lasts until that turn
+    /// would have begun.
+    ///
+    /// Java: `PhaseHandler.handleMultiplayerEffects`.
+    pub(crate) fn pass_losers(&mut self, previous: PlayerId) {
+        let n = self.players.len();
+        let mut at = usize::from(previous.0);
+        while at != usize::from(self.active.0) {
+            at = (at + 1) % n;
+            let p = PlayerId(at as u8);
+            if self.player(p).lost {
+                self.do_phasing(p);
+                self.end(|u| match u {
+                    Until::UntapOver(q) | Until::Upkeep(q) | Until::EndStepOf(q) | Until::Turn(q) => *q == p,
+                    Until::EndOfTurnOf { player, armed } => *player == p && *armed,
+                    _ => false,
+                });
+            }
+        }
+    }
+
+    /// The order in which Java goes through them. Java: `Game.getCardsInGame`.
+    fn all_in_order(&self) -> Vec<CardId> {
+        let mut all = Vec::new();
+        for p in self.player_ids() {
+            let player = self.player(p);
+            let field = self.battlefield.iter().chain(self.phased.iter().map(|p| &p.card));
+            all.extend(player.graveyard.iter().chain(&player.hand).chain(&player.library));
+            all.extend(field.filter(|id| self.card(**id).controller == p));
+            all.extend(player.exile.iter().chain(&player.command));
+        }
+        all.extend(self.stack.iter().filter_map(|s| s.spell));
+        all
+    }
+
+    /// Takes a card out of the game. Only what leaves the battlefield is noticed.
+    fn cease(&mut self, id: CardId, p: PlayerId, field: &Arc<Vec<Arc<Snap>>>) {
+        let old = self.snap(id);
+        let emblem = old.rules.name.starts_with("Emblem");
+        if old.zone == Zone::Command && self.card(id).effect_of.is_some() && !emblem {
+            // an effect goes on without the player
+            let next = self.next_player(p);
+            self.player_mut(p).command.retain(|c| *c != id);
+            self.player_mut(next).command.push(id);
+            return;
+        }
+        self.stack.retain(|s| s.spell != Some(id));
+        self.battlefield.retain(|c| *c != id);
+        self.phased.retain(|c| c.card != id);
+        if old.zone != Zone::PhasedOut
+            && let Some(list) = self.zone_list(old.owner, old.zone)
+        {
+            list.retain(|c| *c != id);
+        }
+        let hosted: Vec<_> =
+            self.battlefield.iter().copied().filter(|o| self.card(*o).attached_to == Some(id)).collect();
+        for other in hosted {
+            self.detach(other, Arc::clone(&old));
+        }
+        let card = self.card_mut(id);
+        card.zone = Zone::Nowhere;
+        card.stay += 1;
+        card.last = Some(Arc::clone(&old));
+        card.attached_to = None;
+        if old.zone != Zone::Battlefield {
+            return;
+        }
+        self.host_left(old.obj);
+        // what the loser controlled triggers no more
+        if old.controller != p {
+            self.departed.push(Arc::clone(&old));
+        }
+        let new = self.obj(id);
+        let cause =
+            Cause { card: Some(Arc::clone(&old)), moved: Some(new), player: Some(old.controller), ..Cause::default() };
+        let obj = old.obj;
+        // what it got as it entered ends with it, if nothing else got the same. Java:
+        // `GameAction.cleanStaticEffect`
+        for effect in self.cards_in(Zone::Command) {
+            let card = self.card(effect);
+            let only = card.remembered.iter().all(|t| matches!(t, Target::Card(o) if o.id == id));
+            if only && !card.remembered.is_empty() && card.rules.name == "Static Effect" {
+                self.end_effect(effect);
+            }
+        }
+        // nothing remembers it any more when that is noticed
+        for card in &mut self.cards {
+            let other = |t: &Target| !matches!(t, Target::Card(o) if o.id == id);
+            card.remembered.retain(other);
+            card.imprinted.retain(other);
+        }
+        let after = Arc::clone(&old);
+        let happened = Happened::Moved { from: Zone::Battlefield, to: Zone::Nowhere, card: old, after };
+        self.happen_later(happened, cause, Arc::clone(field));
+        self.watch_leaving(obj, new, Zone::Nowhere);
+    }
+
+    /// Ends the control of a player over something. It is exiled if that was not only for a while.
+    fn take_back(&mut self, io: Io<'_, '_>, id: CardId, p: PlayerId) -> Result<(), Stop> {
+        let card = self.card_mut(id);
+        card.changes.retain(|a| !matches!(a.what, What::Control(q) if q == p));
+        card.apply_control();
+        if card.controller == p {
+            self.stack.retain(|s| s.spell != Some(id));
+            self.move_cards(io, &[id], Zone::Exile)?;
+        }
+        Ok(())
+    }
+}

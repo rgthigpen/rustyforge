@@ -209,7 +209,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
+        T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
@@ -298,7 +298,13 @@ impl Lower<'_> {
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
-            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
+            T::Cycled
+            | T::Untaps
+            | T::LandPlayed
+            | T::BecomeMonstrous
+            | T::BecomeRenowned
+            | T::Connives
+            | T::Specializes => {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 if mode == T::LandPlayed
                     && let Some(how) = r.get("ValidSA")

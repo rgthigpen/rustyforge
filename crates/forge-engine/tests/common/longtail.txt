@@ -507,11 +507,6 @@ A:AB$ Tap | Cost$ 3 T | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target c
 SVar:DBTap:DB$ Tap | TargetingPlayer$ Player.Opponent | TargetingPlayerControls$ True | ValidTgts$ Creature | TgtPrompt$ Select target creature you control | SubAbility$ DBFight
 SVar:DBFight:DB$ Fight | Defined$ Targeted
 
-Name:Wake the Reflections
-ManaCost:W
-Types:Sorcery
-A:SP$ CopyPermanent | Populate$ True
-
 Name:Echoing Assault
 ManaCost:4 R
 Types:Enchantment

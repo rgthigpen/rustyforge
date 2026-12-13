@@ -16,6 +16,7 @@ use crate::effects::Act;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    SharedKeywords, UntapLimit,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -78,6 +79,14 @@ evergreen! {
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
     StaysTapped = "doesn't untap during your next untap step",
+    AttacksOnlyAlone = "can only attack alone",
+    NotAttackingAlone = "can't attack alone",
+    NotBlockingAlone = "can't block alone",
+    AttacksWithTwo = "can't attack unless two others do",
+    BlocksWithTwo = "can't block unless two others do",
+    AttacksWithStronger = "can't attack unless one with greater power does",
+    BlocksWithStronger = "can't block unless one with greater power does",
+    AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,7 +124,7 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
-    /// Objects that are no cards, such as the monarch.
+    /// Where commanders wait, and objects that are no cards, such as the monarch.
     Command,
     PhasedOut,
     /// Where tokens and finished copies go.
@@ -320,6 +329,7 @@ pub enum Prop {
     Enchanted,
     Equipped,
     EnteredThisTurn,
+    Commander,
     InZone(Zone),
     Power(Cmp, Amount),
     Toughness(Cmp, Amount),
@@ -329,6 +339,8 @@ pub enum Prop {
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
+    /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
+    ChosenLand,
     Fact(Fact),
     /// It shows its back.
     BackSide,
@@ -561,6 +573,8 @@ pub enum Count {
     LevelsGained,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
+    /// If you took the first turn of the game, or else.
+    Began(Amount, Amount),
     /// Something about several cards or players.
     Of(Group, Measure),
     /// How many of the cards in a zone share their most frequent name.
@@ -601,6 +615,9 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    /// How often commanders were cast from the command zone.
+    CommanderCasts,
+    StartingLife,
     Counters(CounterKind),
     /// How often the Ring tempted them.
     Tempted,
@@ -622,6 +639,8 @@ pub enum Milestone {
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
     Revolt,
+    /// The same for any player.
+    SomeRevolt,
 }
 
 /// Cards or players to be counted or measured.
@@ -684,6 +703,9 @@ pub enum Trait {
     /// Such symbols of the color that was chosen.
     ChosenSymbols,
     Symbols(Colors),
+    /// How often it was cast from the command zone as a commander.
+    CommanderCasts,
+    Intensity,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1472,6 +1494,7 @@ pub enum Pay {
     Forage,
     /// It does not untap in its controller's next untap step.
     Exert(What),
+    ChooseColor,
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
     /// Flip this many coins.
@@ -1509,7 +1532,7 @@ impl Pay {
             Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
             Self::Flip => 22,
             Self::HalfLife | Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
@@ -1674,11 +1697,15 @@ impl Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
+    /// Happens as soon as it is paid for instead of using the stack.
+    pub immediate: bool,
     pub cost: Cost,
     /// The card that gives it, if it says something about that one. [`GIVER`] until it is given.
     pub giver: Option<Obj>,
     pub effect: Arc<Effect>,
     pub zone: Zone,
+    /// Another zone that it can be activated from.
+    pub also: Option<Zone>,
     pub tag: Tag,
     /// CR 605.1a: does not use the stack.
     pub is_mana: bool,
@@ -1875,6 +1902,7 @@ pub enum Deed {
     Seek,
     /// Milled everything that had to be.
     MillAll,
+    Conjure,
     BecomeMonarch,
     /// Day became night, or night day.
     ChangeTime,
@@ -2032,6 +2060,8 @@ pub enum Static {
     },
     /// Keeps something away from the card that has it.
     Guard(Guard),
+    /// Can be in a band in which all are like this.
+    BandsWith(Filter),
     Price(Box<PriceChange>),
     /// These creatures can tap for abilities as if they had haste.
     ActivateAsIfHaste(Filter, Vec<Condition>),
@@ -2158,6 +2188,8 @@ pub enum Face {
     Bestowed,
     /// The front with other numbers and colours.
     Prototype,
+    /// What the card becomes for good when it specializes into this colour, in WUBRG order.
+    Specialized(u8),
 }
 
 impl Face {
@@ -2454,6 +2486,8 @@ pub struct CardRules {
     pub enchant: Option<Filter>,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
+    /// What it begins with.
+    pub intensity: i32,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
@@ -2521,6 +2555,7 @@ impl Event {
                 Deed::Shuffle => "Shuffled",
                 Deed::Seek => "SeekAll",
                 Deed::MillAll => "MilledAll",
+                Deed::Conjure => "ConjureAll",
                 Deed::BecomeMonarch => "BecomeMonarch",
                 Deed::ChangeTime => "DayTimeChanges",
                 Deed::LoseLife => "LifeLostAll",

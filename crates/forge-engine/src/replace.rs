@@ -216,6 +216,11 @@ impl Replacement {
         Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
     }
 
+    /// Whether it can have something to do with a card that enters the battlefield.
+    pub(crate) fn is_about_entering(&self) -> bool {
+        matches!(&self.on, Occasion::Moved { to, .. } if to.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
+    }
+
     fn only_for_itself(&self) -> bool {
         let Occasion::Moved { card: Some(f), .. } = &self.on else { return false };
         f.0.first().is_some_and(|a| a.props.first().is_some_and(|p| p.1 == Prop::SelfCard))
@@ -228,6 +233,7 @@ pub enum Loss {
     NoLife,
     NoCards,
     Poison,
+    Commander,
     Effect,
 }
 
@@ -357,7 +363,8 @@ impl Game {
                 && c.counters(&crate::counters::shield()) > 0
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
-        self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
+        leaves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -460,6 +467,11 @@ impl Game {
                 look(&|| self.snap(id), &rules.replacements, Zone::Battlefield);
             } else if c.zone != Zone::Nowhere {
                 look(&|| self.snap(id), &c.rules.replacements, c.zone);
+            }
+        }
+        if matches!(&event.what, What::Move { how, .. } if how.with_spell) {
+            for (id, r) in self.exits.iter().filter(|(id, _)| event.affected == Target::Card(self.obj(*id))) {
+                look(&|| self.snap(*id), std::slice::from_ref(r), Zone::Stack);
             }
         }
         if let (What::Damage(d), Layer::Other) = (&event.what, layer) {

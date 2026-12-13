@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, CardRules, CounterKind, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -25,6 +25,8 @@ struct MakeCard {
     counters: Option<(CounterKind, Amount)>,
     remember: bool,
     imprint: bool,
+    /// Which some abilities notice.
+    conjures: bool,
 }
 
 #[derive(Debug)]
@@ -48,7 +50,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Ok(None);
     }
     // only for an ability that triggers on it, and for what people see
-    for key in ["Conjure", "SpellbookName", "OptionPrompt"] {
+    for key in ["SpellbookName", "OptionPrompt"] {
         r.get(key);
     }
     let list = |text: &str| text.split(',').map(|n| l.card(&n.replace(';', ","))).collect::<Lowered<Vec<_>>>();
@@ -89,6 +91,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         remember: r.flag("RememberMade")?,
         imprint: r.flag("ImprintMade")?,
+        conjures: r.flag("Conjure")?,
     }))))
 }
 
@@ -173,8 +176,13 @@ impl Act for MakeCard {
             if self.remember {
                 g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
             }
+            let cards: Vec<_> = made.iter().map(|o| g.snap(o.id)).collect();
             if self.imprint {
                 g.imprint(ctx, made);
+            }
+            if self.conjures {
+                let n = cards.len() as i32;
+                g.deed_event(Deed::Conjure, p, cards, n);
             }
             if self.to == Zone::Library && self.position.is_none() {
                 g.shuffle(io, p);
