@@ -8,7 +8,7 @@ use forge_cards::CoreType;
 use forge_cards::expr::Expr;
 use forge_cards::mana::Colors;
 
-use crate::chars::mana_value;
+use crate::chars::{creature_types, mana_value};
 use crate::lower::{Lower, Lowered, counter_kind, zone};
 use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
 use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
@@ -74,7 +74,7 @@ pub enum Measure {
     Colors,
     DifferentNames,
     Types { permanent: bool },
-    Subtypes(CoreType),
+    CreatureTypes,
     Sum(Stat),
     Least(Stat),
     Greatest(Stat),
@@ -154,6 +154,9 @@ impl Lower<'_> {
                     return cards(Group::Attacked(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix("Devoured ") {
+                    // Java: `AbilityUtils.xCount` takes the text apart at each dot first, so what comes after one is
+                    // lost, and Voracious Dragon counts more than the Goblins of its text
+                    let filter = filter.split('.').next().unwrap_or(filter);
                     return cards(Group::Devoured(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix(LAST_STATE) {
@@ -287,7 +290,7 @@ impl Lower<'_> {
             "DifferentCardNames" => Some(Measure::DifferentNames),
             "CardTypes" => Some(Measure::Types { permanent: false }),
             "CardTypesPermanent" => Some(Measure::Types { permanent: true }),
-            "CreatureType" => Some(Measure::Subtypes(CoreType::Creature)),
+            "CreatureType" => Some(Measure::CreatureTypes),
             _ => None,
         };
         if let Some(m) = plain {
@@ -384,7 +387,7 @@ impl Game {
             Measured::Party => self.party(ctx.you),
             Measured::MostOfAType(f) => {
                 let cards: Vec<_> = self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
-                let types: Vec<_> = cards.iter().map(|c| crate::chars::creature_types(c)).collect();
+                let types: Vec<_> = cards.iter().map(|c| creature_types(c)).collect();
                 let most = types.iter().flatten().map(|t| types.iter().filter(|l| l.contains(t)).count()).max();
                 most.unwrap_or(0) as i32
             }
@@ -567,9 +570,8 @@ impl Game {
                 let present = |t: &&T| cards.iter().any(|c| c.types().is(**t));
                 T::ALL.iter().filter(lasts).filter(present).count() as i32
             }
-            Measure::Subtypes(of) => {
-                let mut names: Vec<_> =
-                    cards.iter().filter(|c| c.types().is(*of)).flat_map(|c| &c.types().subtypes).collect();
+            Measure::CreatureTypes => {
+                let mut names: Vec<_> = cards.iter().flat_map(|c| creature_types(c)).collect();
                 names.sort_unstable();
                 names.dedup();
                 names.len() as i32

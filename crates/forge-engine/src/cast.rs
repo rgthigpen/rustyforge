@@ -15,8 +15,8 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, What,
-    Whose, Zone,
+    Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
+    Way, What, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -44,7 +44,8 @@ impl Game {
     pub fn allowed(&self, p: PlayerId) -> Vec<Choice> {
         let mut rich = self.clone();
         let source = self.snap(CardId(0));
-        let mana = |kind: usize| Mana { kind, snow: true, source: Arc::clone(&source), spec: None };
+        let spec = Arc::new(ManaSpec { from_anything: true, ..ManaSpec::default() });
+        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)) };
         rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
         rich.actions(p, false)
     }
@@ -53,8 +54,7 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
-        let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
-        let split_second = self.stack.iter().any(split);
+        let split_second = self.split_second();
         // something can allow to play the cards of others
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
@@ -106,6 +106,11 @@ impl Game {
             }
         }
         out
+    }
+
+    /// Whether a spell on the stack keeps everybody from casting spells and using abilities.
+    pub(crate) fn split_second(&self) -> bool {
+        self.stack.iter().any(|s| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond)))
     }
 
     /// Every way to play a card that its zone allows `p`, whether or not it could be paid for now.
@@ -160,9 +165,9 @@ impl Game {
                 for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
                     let fits = match self.permit_terms(p, Some(permit)).map(|t| t.price) {
                         Some(Price::Free) => alt.is_none_or(|i| rules.ways[i].can_be_free()),
-                        // Java: `StaticAbilityAlternativeCost` is only asked about basic spells
+                        // Java: `StaticAbilityAlternativeCost` is only asked about basic spells, and a land is none
                         Some(Price::Instead(_)) if self.may_play(Some(permit)).is_some_and(|m| m.instead_of_mana) => {
-                            alt.is_none_or(|i| rules.ways[i].can_be_free())
+                            !rules.is(CoreType::Land) && alt.is_none_or(|i| rules.ways[i].can_be_free())
                         }
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
@@ -944,7 +949,7 @@ impl Game {
         for zone in &spec.zones {
             out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
-        if spec.spells.is_some() {
+        if spec.spells.is_some() || spec.any_ability {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
@@ -1086,12 +1091,13 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let Some(item) = item.filter(|_| a.item != ctx.item && spec.spells.is_some()) else { return false };
+                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;
                 }
                 let mut host = self.known(a.source).unwrap_or_else(|| Arc::clone(&item.ctx.source));
-                if host.effect && !host.rules.name.starts_with("Emblem") {
+                if (host.effect || self.is_designation(a.source.id)) && !host.rules.name.starts_with("Emblem") {
                     match &self.card(a.source.id).effect_of {
                         Some(from) => host = self.known(from.obj).unwrap_or_else(|| Arc::clone(from)),
                         // it could be the monarch, which anything can target that does not ask for a source
@@ -1308,7 +1314,7 @@ impl Game {
                     left
                 } else {
                     let choices = (1..=left - others).map(Choice::Number).collect();
-                    let question = Question::Share(self.target_name(*t));
+                    let question = Question::Share { name: self.target_name(*t), of: *t };
                     1 + self.ask(io, p, question, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
                 };
                 shares.push(share);

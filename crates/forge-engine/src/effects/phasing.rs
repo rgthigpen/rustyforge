@@ -100,10 +100,16 @@ impl Game {
         for c in self.phased.iter().filter(|p| indirect(self, p)).map(|p| p.card).collect::<Vec<_>>() {
             self.phase_in(c);
         }
-        if self.card(id).attached_to.is_some_and(|to| self.card(to).zone != Zone::Battlefield) {
+        // what it is on can be about to phase in as well
+        self.come_loose(id, &[Zone::Battlefield, Zone::PhasedOut]);
+        self.phased_in_event(id);
+    }
+
+    /// Takes it off something that is in none of these zones any more.
+    fn come_loose(&mut self, id: CardId, zones: &[Zone]) {
+        if self.card(id).attached_to.is_some_and(|to| !zones.contains(&self.card(to).zone)) {
             self.card_mut(id).attached_to = None;
         }
-        self.phased_in_event(id);
     }
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.
@@ -113,6 +119,10 @@ impl Game {
         let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
         for id in back.into_iter().filter(|id| !self.cant_phase_in(*id)).collect::<Vec<_>>() {
             self.phase_in(id);
+        }
+        // Java: `Card.cantBeAttachedMsg`, with the next state check
+        for id in self.battlefield.clone() {
+            self.come_loose(id, &[Zone::Battlefield, Zone::Graveyard]);
         }
         for id in &away {
             // what is attached to something that phases out goes with that

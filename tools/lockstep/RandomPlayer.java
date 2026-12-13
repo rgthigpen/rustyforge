@@ -264,6 +264,8 @@ class RandomPlayer extends PlayerControllerAi {
 
     /** The same for a spell or ability that costs one of several things. */
     private boolean variants(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
+        // what was only tried out before would still make it cheaper
+        sa.clearPipsToReduce();
         List<SpellAbility> all = sa.isLandAbility() ? List.of(sa) : GameActionUtil.getAdditionalCostSpell(sa);
         if (all.size() == 1 && all.get(0) == sa) {
             return look(sa, out, order);
@@ -309,7 +311,7 @@ class RandomPlayer extends PlayerControllerAi {
     private Boolean checked(SpellAbility sa) {
         final Card host = sa.getHostCard();
         if (!sa.isSpell()) {
-            return sa.checkRestrictions(player) ? aimed(sa) : null;
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
         }
         // the card as it will be on the stack, as in Spell.canPlayFromHost
         Card seen = java.util.Objects.requireNonNullElse(sa.getAlternateHost(host), host);
@@ -324,7 +326,7 @@ class RandomPlayer extends PlayerControllerAi {
             // some rules only look at these, which are set once it is there
             seen.setCastSA(sa);
             seen.setCastFrom(host.getZone());
-            return sa.checkRestrictions(player) ? aimed(sa) : null;
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
         } finally {
             seen.setCastSA(castBefore);
             seen.setCastFrom(fromBefore);
@@ -337,14 +339,26 @@ class RandomPlayer extends PlayerControllerAi {
      * the smallest X that has some is what has to be paid.
      */
     private Boolean aimed(SpellAbility sa) {
+        // an X that cannot be as large as it has to be at least
+        if (sa.getPayCosts() != null) {
+            int least = forge.game.ability.AbilityUtils.getAnnouncementBounds(sa, "X").getMinimum();
+            for (forge.game.cost.CostPart part : sa.getPayCosts().getCostParts()) {
+                boolean some = !(part instanceof forge.game.cost.CostPartMana) && part.getAmount().startsWith("X");
+                Integer most = some ? part.getMaxAmountX(sa, player, false) : null;
+                if (most != null && most < least) {
+                    return null;
+                }
+            }
+        }
         if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
             sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
             String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
-            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min ? affordable(sa) : null;
+            long open = forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).stream().filter(this::aimable).count();
+            return open >= min ? surely(sa) : null;
         }
         if (aimable(sa)) {
-            return affordable(sa);
+            return surely(sa);
         }
         Cost cost = sa.getPayCosts();
         if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
@@ -352,11 +366,17 @@ class RandomPlayer extends PlayerControllerAi {
         }
         Integer before = sa.getXManaCostPaid();
         try {
-            for (int x = 0; x <= 20; x++) {
+            int most = 20;
+            for (forge.game.cost.CostPart part : cost.getCostParts()) {
+                boolean some = !(part instanceof forge.game.cost.CostPartMana) && part.getAmount().startsWith("X");
+                Integer max = some ? part.getMaxAmountX(sa, player, false) : null;
+                most = max == null ? most : Math.min(most, max);
+            }
+            for (int x = 0; x <= most; x++) {
                 sa.setXManaCostPaid(x);
                 if (aimable(sa)) {
                     sa.setXManaCostPaid(before);
-                    return affordable(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
+                    return surely(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
                 }
             }
             return null;
@@ -406,6 +426,32 @@ class RandomPlayer extends PlayerControllerAi {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the AI says that it can pay for it, and that can be believed: it counts what would be tapped for mana
+     * again for a cost that taps something, and knows nothing of an X that cannot be 0 or that says what else is paid.
+     */
+    private boolean surely(SpellAbility sa) {
+        Cost cost = sa.getPayCosts();
+        boolean byX = cost != null && cost.getCostParts().stream()
+                .anyMatch(p -> !(p instanceof forge.game.cost.CostPartMana) && p.getType() != null && p.getType().contains("X"));
+        return affordable(sa) && !byX && (cost == null || !cost.hasManaCost()
+                || !cost.hasSpecificCostType(forge.game.cost.CostTapType.class) && cost.getCostMana().getXMin() == 0);
+    }
+
+    /** {@link PlaySpellAbility} gives up if nothing is sacrificed for these, and nothing looks at that before. */
+    private boolean hasOffering(SpellAbility sa) {
+        Card host = sa.getHostCard();
+        CardCollection field = CardLists.filter(player.getCardsIn(ZoneType.Battlefield), c -> c.canBeSacrificedBy(sa, false));
+        if (sa.isOffering()) {
+            return host.getKeywords(Keyword.OFFERING).stream().limit(1)
+                    .anyMatch(k -> field.anyMatch(c -> c.getType().hasStringType(k.getOriginal().split(":")[1])));
+        }
+        if (sa.isEmerge() && sa.getKeyword() instanceof forge.game.keyword.Emerge emerge) {
+            return field.anyMatch(c -> c.isValid(emerge.getValidType(), player, host, sa));
+        }
+        return true;
     }
 
     private boolean affordable(SpellAbility sa) {
@@ -776,7 +822,7 @@ class RandomPlayer extends PlayerControllerAi {
         if (!isRandom()) {
             return super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
         }
-        return chance(0.5) && ComputerUtilCost.canPayCost(cost, sa, player, true)
+        return (cost.isMandatory() || chance(0.5)) && ComputerUtilCost.canPayCost(cost, sa, player, true)
                 && new CostPayment(cost, sa).payComputerCosts(new RandomCosts(player, sa, true));
     }
 

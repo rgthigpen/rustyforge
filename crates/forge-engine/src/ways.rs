@@ -194,6 +194,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
                 limits: Vec::new(),
             };
             let mutate =
@@ -319,6 +320,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,
@@ -969,7 +971,8 @@ impl Game {
             // whenever it could be cast
             Special::Suspend => {
                 let rules = &self.card(id).rules;
-                rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p)
+                let now = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p);
+                now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,

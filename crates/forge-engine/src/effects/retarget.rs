@@ -52,7 +52,8 @@ impl Act for ChangeTargets {
             if self.optional && !g.ask_yes(io, ctx.you, question, source)? {
                 continue;
             }
-            let spell = g.stack[at].spell.or(source);
+            // the question is about the spell or the ability, not about what changes its targets
+            let about = Some(g.stack[at].ctx.source.obj.id);
             let mut new_ones = Vec::new();
             for part in 0..g.stack[at].steps.len() {
                 let Some(spec) = g.stack[at].steps[part].effect.target.clone() else { continue };
@@ -83,7 +84,7 @@ impl Act for ChangeTargets {
                         let least = usize::from(!new.is_empty() && !open.is_empty());
                         let question =
                             Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
-                        let picked = g.ask(io, ctx.you, question, spell, choices.collect(), least, 1)?;
+                        let picked = g.ask(io, ctx.you, question, about, choices.collect(), least, 1)?;
                         let Some(i) = picked.first() else { break };
                         new.push(open[*i]);
                     }
