@@ -16,10 +16,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{io, thread};
 
 use forge_cards::CoreType;
+use forge_cards::script::Layout;
 use forge_engine::Library;
 use forge_engine::agents::Random;
 use forge_engine::decide::{Agent, Choice, Decision, Question};
-use forge_engine::rules::{CardRules, CounterKind, Pay, Zone};
+use forge_engine::rules::{CardRules, CounterKind, Face, Pay, Zone};
 use forge_engine::state::{CardId, Game, PlayerId};
 
 /// How many games a card gets to be offered in, and how many turns each lasts.
@@ -81,10 +82,13 @@ const EACH_LAND: usize = 6;
 const COUNTERS: i32 = 20;
 const LANDS: &[&str] = &["Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes", "Snow-Covered Forest"];
 
-/// What was offered: the card itself, and which of its abilities.
+/// A way to play a card: as what, and which of the ways that this face lists instead of its mana cost.
+type How = (Face, Option<usize>);
+
+/// What was offered: ways to play the card, and which of its abilities.
 #[derive(Default)]
 struct Offered {
-    card: bool,
+    played: Vec<How>,
     abilities: BTreeSet<usize>,
 }
 
@@ -104,15 +108,13 @@ impl Agent for Watcher {
         let mut others = Vec::new();
         for (i, c) in d.choices.iter().enumerate() {
             match c {
-                Choice::Cast(id)
-                | Choice::CastAs(id, _)
-                | Choice::PlayLand(id)
-                | Choice::PlayLandAs(id, _)
-                | Choice::Special(id, _)
-                    if *id == self.watched =>
-                {
-                    offered.card = true;
+                Choice::Cast(id) | Choice::PlayLand(id) if *id == self.watched => {
+                    offered.played.push((Face::Original, None));
                 }
+                Choice::CastAs(id, way) | Choice::PlayLandAs(id, way) if *id == self.watched => {
+                    offered.played.push((way.face, way.alt));
+                }
+                Choice::Special(id, _) if *id == self.watched => {}
                 Choice::Activate(id, n) if *id == self.watched => drop(offered.abilities.insert(*n)),
                 Choice::MakeMana(id, _) if *id == self.watched => {}
                 _ => others.push(i),
@@ -191,19 +193,35 @@ impl Around {
 /// What nobody could do with this card, if anything.
 fn never(around: &Around, rules: &Arc<CardRules>) -> Vec<String> {
     let mut out = Vec::new();
-    let lands = [&**rules].into_iter().chain(rules.faces.iter().map(|f| &**f));
-    let can_be_played = rules.mana_cost.is_some() || lands.clone().any(|f| f.is(CoreType::Land));
-    if can_be_played {
-        let offered = Rc::default();
-        for seed in 0..GAMES {
-            around.look(rules, Zone::Hand, seed, &offered);
-            if offered.borrow().card {
-                break;
-            }
+    // what an effect has to prepare first, and what can only be played from exile, is not looked at
+    let faces: &[Face] = match rules.layout {
+        Layout::Split => &[Face::LeftSplit, Face::RightSplit],
+        Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
+        Layout::Modal => &[Face::Original, Face::Backside],
+        _ => &[Face::Original],
+    };
+    let mut ways: Vec<(Zone, How)> = Vec::new();
+    for face in faces.iter().filter_map(|f| rules.face(*f)) {
+        if face.mana_cost.is_some() || face.is(CoreType::Land) {
+            ways.push((Zone::Hand, (face.face, None)));
         }
-        if !offered.borrow().card {
-            out.push("cannot be played".to_owned());
+        let others = face.ways.iter().enumerate().filter(|(_, w)| matches!(w.from, Zone::Hand | Zone::Graveyard));
+        ways.extend(others.map(|(i, w)| (w.from, (face.face, Some(i)))));
+    }
+    let offered: Rc<RefCell<Offered>> = Rc::default();
+    let missing = |zone: Zone| {
+        let here = ways.iter().filter(|(from, how)| *from == zone && !offered.borrow().played.contains(how));
+        here.map(|(_, how)| *how).collect::<Vec<_>>()
+    };
+    for zone in [Zone::Hand, Zone::Graveyard] {
+        for seed in (0..GAMES).take_while(|_| !missing(zone).is_empty()) {
+            around.look(rules, zone, seed, &offered);
         }
+        out.extend(missing(zone).into_iter().map(|(face, alt)| match (rules.face(face), alt) {
+            (Some(rules), Some(i)) => format!("cannot be cast with {:?} from {zone:?}", rules.ways[i].alt),
+            _ if face == Face::Original => "cannot be played".to_owned(),
+            _ => format!("cannot be played as {face:?}"),
+        }));
     }
     let spell = rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery);
     let wanted: BTreeSet<_> = (0..rules.activated.len()).filter(|i| !rules.activated[*i].is_mana).collect();
