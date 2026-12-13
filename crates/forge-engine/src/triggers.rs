@@ -49,6 +49,7 @@ pub struct Delayed {
 pub struct ExtraTurn {
     pub player: PlayerId,
     pub triggers: Vec<Delayed>,
+    pub skips_untap: bool,
 }
 
 /// When a delayed trigger starts to look for its event.

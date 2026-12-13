@@ -204,8 +204,10 @@ impl Follower {
                 unnamed.push(format!("causes that only Java names: {key} for {of}"));
             }
         }
-        // what comes from something that has just been done has no event in Java
-        if !only_here.is_empty() && about.fields.len() > 2 {
+        // what comes from something that has just been done has no event in Java, and a room of a dungeon only has
+        // its name
+        let room = about.fields[2..].iter().any(|f| f.starts_with("RoomName="));
+        if !only_here.is_empty() && about.fields.len() > 2 && !room {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }

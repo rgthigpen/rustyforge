@@ -111,6 +111,16 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// Whether the spell or ability goes on even if none of its targets is legal any more.
+    fn never_fizzles(&self) -> bool {
+        false
+    }
+
+    /// Whether a player says how that is divided.
+    fn divides_shield(&self) -> bool {
+        false
+    }
+
     /// For effects that change mana: how.
     fn mana_change(&self) -> Option<&mana_change::ManaChange> {
         None
@@ -272,6 +282,7 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
+        aimed &= !item.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.never_fizzles()));
         let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
         let mutates = |id: CardId| self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Mutate));
         let mutating = item.spell.is_some_and(mutates);
@@ -408,6 +419,7 @@ impl Game {
                 targets: Vec::new(),
                 controllers: Vec::new(),
                 shares: Vec::new(),
+                chooser: None,
             });
             next = e.next.as_ref();
         }
@@ -431,7 +443,13 @@ impl Game {
         let mut all = steps.to_vec();
         let mut next = Some(effect);
         while let Some(e) = next {
-            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new(), controllers: Vec::new() });
+            all.push(Step {
+                effect: Arc::clone(e),
+                targets: Vec::new(),
+                shares: Vec::new(),
+                controllers: Vec::new(),
+                chooser: None,
+            });
             next = e.next.as_ref();
         }
         self.refresh();
@@ -852,7 +870,7 @@ impl Game {
         let players: Vec<_> = self
             .alive()
             .into_iter()
-            .filter(|p| !self.player(*p).untouchable && self.player_matches(enchant, *p, &ctx))
+            .filter(|p| !self.is_safe_from(*p, you) && self.player_matches(enchant, *p, &ctx))
             .collect();
         if !players.is_empty() {
             let choices = players.iter().copied().map(Choice::Player).collect();

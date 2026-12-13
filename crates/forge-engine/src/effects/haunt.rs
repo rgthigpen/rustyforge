@@ -47,6 +47,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         zones: vec![Zone::Battlefield],
         min: Amount::Fixed(1),
         max: Amount::Fixed(1),
+        at_first: None,
         unique: false,
         divide: None,
         chooser: None,

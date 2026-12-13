@@ -88,6 +88,7 @@ impl Game {
             self.next_turn_triggers();
             let next = self.active;
             self.end(|u| *u == Until::Turn(next));
+            self.start_of_turn(io, next)?;
             self.pass_losers(previous);
         }
         Ok(Outcome::TurnLimit)
@@ -211,6 +212,7 @@ impl Game {
             card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
             card.marks.visited = false;
+            card.marks.turned_up = false;
             card.taps_this_turn = 0;
         }
 
@@ -224,16 +226,21 @@ impl Game {
         let mut phase = Phase::Untap;
         // Java: `PhaseHandler.endCombatPhaseByEffect`. What comes after it does not begin, but is just there
         let mut quiet = false;
+        let mut triggers = Vec::new();
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
+            // Java makes an effect that skips it (`SkipPhaseEffect.createSkipPhaseEffect`)
+            let skipped = phase == Phase::Untap && std::mem::take(&mut self.no_untap_step);
             if std::mem::take(&mut quiet) {
                 self.priority(io)?;
-            } else if self.replace(io, begins)?.is_some() {
+            } else if skipped || self.replace(io, begins)?.is_some() {
                 if phase == Phase::BeginCombat {
                     phase = Phase::EndCombat;
                 }
             } else {
+                // if the phase is skipped they are gone as well
+                self.delayed.append(&mut triggers);
                 if phase == Phase::Untap {
                     self.do_phasing(p);
                     spells.into_iter().for_each(|n| self.pass_time(n));
@@ -252,8 +259,11 @@ impl Game {
                 (phase, quiet) = (Phase::Cleanup, false);
                 continue;
             }
-            let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
-            phase = extra.map_or_else(|| after(phase), |i| self.extra_phases.remove(i).1);
+            let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
+            (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
+                Some((_, next, triggers)) => (next, triggers),
+                None => (after(phase), Vec::new()),
+            };
         }
     }
 
@@ -269,6 +279,7 @@ impl Game {
             let is_extra = !self.extra_turns.is_empty();
             if self.replace(io, &mut Attempt::about_player(next, What::Turn { extra: is_extra }))?.is_none() {
                 self.annals.extra_turn = is_extra;
+                self.no_untap_step = extra.as_ref().is_some_and(|e| e.skips_untap);
                 // what is only about this turn
                 self.delayed.extend(extra.into_iter().flat_map(|e| e.triggers));
                 return Ok(next);
@@ -339,7 +350,12 @@ impl Game {
                         card.combat_modes = [std::mem::take(&mut card.combat_modes[1]), Vec::new()];
                     }
                 }
-                self.end(|u| *u == Until::EndOfCombat);
+                let (active, now) = (self.active, self.turn);
+                self.end(|u| match u {
+                    Until::EndOfCombat => true,
+                    Until::EndOfCombatOf { player, after } => *player == active && now > *after,
+                    _ => false,
+                });
                 self.combat = None;
                 self.combats_over += 1;
             }

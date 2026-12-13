@@ -189,6 +189,8 @@ enum SpellProp {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
+    /// A spell did it, and no ability.
+    BySpell,
     FirstTime,
     Valiant,
     /// Every attacker attacks on its own.
@@ -231,6 +233,18 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// It attacks a player, and something else attacks another one.
+    AttackElsewhere,
+    /// The defending player has poison counters.
+    Poisoned,
+    /// How many spells you had cast this turn, with the one that became this card.
+    NthCast(Cmp, i32),
+    /// The spell could target something else that matches.
+    OtherTarget(Filter),
+    /// How many spells of one of these kinds, which this one is too, its controller has cast this turn.
+    FirstOfKind(Vec<Filter>, Cmp, i32),
+    /// The object matches for the player who did it.
+    AsTheySee(Filter),
     /// Something under the key matches, or nothing does if `inverted`.
     Any {
         key: Key,
@@ -272,8 +286,6 @@ pub enum Test {
     NoColoredMana,
     /// Snow mana of one of its colors was spent on it.
     SnowOfItsColor,
-    /// It could target another one of these.
-    CouldTarget(Filter),
     /// It was not the first land that its player played this turn.
     NotFirstLand,
     Flag(Flag, bool),
@@ -568,6 +580,9 @@ impl Lower<'_> {
             }
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
+                if let Some(f) = r.get("ValidObjectToSource") {
+                    tests.push(Test::AsTheySee(self.filter(f)?));
+                }
                 any(&mut tests, "ValidSource", Key::Source)?;
                 any(&mut tests, "ValidObject", Key::Object)?;
             }
@@ -710,7 +725,14 @@ impl Lower<'_> {
                     tests.extend(r.get(key).map(|_| test));
                 }
                 if let Some(f) = r.get("CanTargetOtherCondition") {
-                    tests.push(Test::CouldTarget(self.filter(f)?));
+                    tests.push(Test::OtherTarget(self.filter(f)?));
+                }
+                if let Some(text) = r.get("ActivatorThisTurnCastEach") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ActivatorThisTurnCastEach", text));
+                    };
+                    let each = r.get("ValidCard").unwrap_or("Card").split(',').map(|f| self.filter(f));
+                    tests.push(Test::FirstOfKind(each.collect::<Lowered<_>>()?, cmp, n));
                 }
                 if let Some(text) = r.get("ActivatorThisTurnCast") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
@@ -733,6 +755,12 @@ impl Lower<'_> {
                     let (cmp, to) = self.compare(compare)?;
                     tests.push(Test::OnCard(self.amount(value)?, cmp, to));
                 }
+                if let Some(text) = r.get("ConditionYouCastThisTurn") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ConditionYouCastThisTurn", text));
+                    };
+                    tests.push(Test::NthCast(cmp, n));
+                }
             }
             T::Attacks => {
                 if let Some(f) = r.get("Attacked") {
@@ -740,6 +768,12 @@ impl Lower<'_> {
                 }
                 if r.flag("FirstAttack")? {
                     tests.push(Test::Flag(Flag::FirstTime, true));
+                }
+                if r.flag("AttackDifferentPlayers")? {
+                    tests.push(Test::AttackElsewhere);
+                }
+                if r.flag("DefendingPlayerPoisoned")? {
+                    tests.push(Test::Poisoned);
                 }
             }
             T::AttackerBlocked => {
@@ -749,6 +783,12 @@ impl Lower<'_> {
                 }
             }
             T::LifeGained | T::Taps => {
+                if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
+                    tests.push(Test::Any { key: Key::Source, filter: self.filter(f)?, inverted: false });
+                }
+                if mode == T::LifeGained && r.flag("Spell")? {
+                    tests.push(Test::Flag(Flag::BySpell, true));
+                }
                 if let Some(f) = r.get("ValidPlayer").filter(|_| mode == T::Taps) {
                     tests.push(Test::Any { key: Key::Player, filter: self.filter(f)?, inverted: false });
                 }
@@ -875,6 +915,11 @@ impl Lower<'_> {
             let spell = Defined::Event(Key::SpellAbility);
             return match text {
                 "TriggeredSpellAbilityTargets" => Some(Ok(Defined::SpellTargets)),
+                // the players among them, and who controls the others
+                "TriggeredSpellAbilityTargetsOrController" => {
+                    let controllers = Defined::ControllerOf(Box::new(Defined::SpellTargets));
+                    Some(Ok(Defined::All(vec![Defined::SpellTargets, controllers])))
+                }
                 "TriggeredSpellAbility" => Some(Ok(spell)),
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
@@ -942,10 +987,9 @@ impl Cause {
         self.objects.iter().filter(move |(k, _)| *k == key).flat_map(|(_, list)| list).map(|(t, _)| t)
     }
 
-    /// Everything that is not in a list, or the only thing in it, to tell similar triggers apart.
+    /// Everything that is not in a list, and the only one who was attacked, to tell similar triggers apart.
     pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
-        // Java does not name the other attackers
-        let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k != Key::OtherAttackers;
+        let alone = |k: &Key, list: &Vec<_>| !k.is_list() || list.len() == 1 && *k == Key::AttackedTarget;
         let singles = self.objects.iter().filter(move |(k, list)| alone(k, list)).flat_map(|(_, list)| list);
         singles.filter_map(|(t, _)| match t {
             Thing::Card(s) => Some(Target::Card(s.obj)),
@@ -969,6 +1013,7 @@ impl Spell {
             targets: Vec::new(),
             controllers: Vec::new(),
             shares: Vec::new(),
+            chooser: None,
         };
         let parts = std::iter::successors(Some(&t.trigger.effect), |e| e.next.as_ref());
         let item = StackItem {
@@ -1216,6 +1261,49 @@ impl Game {
                     cause = cause.weighted(Key::Targets, targets);
                     !left.is_empty()
                 }
+                // what the first part that has targets could target as well, as its controller sees it
+                Test::OtherTarget(f) => spell(&cause).is_some_and(|s| {
+                    let part = s.item.steps.iter().position(|p| p.effect.target.is_some() && !p.targets.is_empty());
+                    let Some((part, spec)) = part.and_then(|i| Some((i, s.item.steps[i].effect.target.as_ref()?)))
+                    else {
+                        return false;
+                    };
+                    let theirs = Ctx { targets: s.targets.clone(), ..s.item.ctx.clone() };
+                    let open = self.legal_targets(spec, &s.item.ctx, &s.item.steps[..part]);
+                    let others = open.iter().filter(|t| !s.item.steps[part].targets.contains(t));
+                    others.filter(|t| matches!(t, Target::Card(_))).any(|t| self.target_matches(f, *t, &theirs))
+                }),
+                Test::AttackElsewhere => {
+                    let others = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender);
+                    let player = |t: &Target| matches!(t, Target::Player(_));
+                    cause.target.as_ref().is_some_and(player) && others.filter(player).any(|t| Some(t) != cause.target)
+                }
+                Test::Poisoned => {
+                    let poison = |p| self.count_on(Target::Player(p), &crate::poison::poison());
+                    cause.defender.is_some_and(|p| poison(p) > 0)
+                }
+                Test::NthCast(cmp, n) => {
+                    let cast = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
+                    // Java counts from one, and says zero if the card was not cast
+                    let at = cast.map(|s| s.obj.id).position(|id| Some(id) == cause.card.as_ref().map(|c| c.obj.id));
+                    cmp.test(at.map_or(0, |i| i as i32 + 1), *n)
+                }
+                // one of the kinds that it is
+                Test::FirstOfKind(each, cmp, n) => cause.card.as_ref().is_some_and(|card| {
+                    each.iter().filter(|f| self.matches(f, card, ctx)).any(|f| {
+                        let cast = self.cast_this_turn.iter().filter(|s| Some(s.controller) == cause.player);
+                        cmp.test(cast.filter(|s| self.matches(f, s, ctx)).count() as i32, *n)
+                    })
+                }),
+                // the filter means whoever did it by "you"
+                Test::AsTheySee(f) => {
+                    let by =
+                        cause.under(Key::Source).find_map(|t| if let Thing::Player(p) = t { Some(*p) } else { None });
+                    by.is_some_and(|you| {
+                        let theirs = Ctx { you, ..ctx.clone() };
+                        cause.under(Key::Object).any(|t| self.thing_matches(f, t, &theirs))
+                    })
+                }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
                 Test::AsksX => spell(&cause).is_some_and(|s| {
                     let cost = match &s.item.ctx.root {
@@ -1228,18 +1316,6 @@ impl Game {
                 Test::SnowOfItsColor => spell(&cause).is_some_and(|s| {
                     let colors = s.source.rules.colors.0;
                     s.mana().iter().any(|m| m.snow && m.kind < COLORS && colors & 1 << m.kind != 0)
-                }),
-                Test::CouldTarget(f) => spell(&cause).is_some_and(|s| {
-                    let Some((i, step)) = s.item.steps.iter().enumerate().find(|(_, s)| !s.targets.is_empty()) else {
-                        return false;
-                    };
-                    let Some(spec) = &step.effect.target else { return false };
-                    let all = self.legal_targets(spec, &s.item.ctx, &s.item.steps[..=i]);
-                    let theirs = Ctx { source: Arc::clone(&s.source), you: s.you, ..s.item.ctx.clone() };
-                    all.into_iter().filter(|t| !step.targets.contains(t)).any(|t| match t {
-                        Target::Card(o) => self.known(o).is_some_and(|c| self.matches(f, &c, &theirs)),
-                        Target::Player(_) | Target::Ability(_) => false,
-                    })
                 }),
                 // Java counts the land only after this
                 Test::NotFirstLand => {

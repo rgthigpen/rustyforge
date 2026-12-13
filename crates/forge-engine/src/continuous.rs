@@ -11,8 +11,9 @@ use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, sp
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
     CopiedAbilities, CopiedKind, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
-    Modifiers, Named, Pays, SharedKeywords, Static, UntapLimit, Votes, Zone,
+    Modifiers, Named, Pays, Prop, SharedKeywords, Static, UntapLimit, Votes, Zone,
 };
+use crate::state::Safe;
 
 /// How scripts say "its mana cost" in a keyword for other cards.
 const OWN_MANA: &str = "CardManaCost";
@@ -84,9 +85,10 @@ impl<'a> Lower<'a> {
         };
         let modifiers = Modifiers {
             name: match r.get("SetName") {
-                Some("ChosenName") => return Err(r.bad("SetName", "ChosenName")),
+                Some("ChosenName") => None,
                 name => name.map(Arc::from),
             },
+            chosen_name: r.get("SetName") == Some("ChosenName"),
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),
@@ -212,7 +214,7 @@ impl<'a> Lower<'a> {
             self.gain_replacement(name, &mut change.gain)?;
         }
         // whatever uses them has been translated together with them
-        for name in names("AddSVar") {
+        for name in names("AddSVar").flat_map(|names| names.split(',')) {
             if self.svar(name).is_none() {
                 return Err(format!("sub-ability {name}"));
             }
@@ -417,6 +419,8 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
+            Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,
             Some("UntilUnattached") => Duration::WhileAttached,
             Some(d) => return Err(r.bad(key, d)),
         })
@@ -464,14 +468,27 @@ pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
-        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && from_everything(a))
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && safe_from(a).is_some())
 }
 
-/// Whether it gives protection from everything, and nothing but that with a name.
-pub(crate) fn from_everything(a: &AbilityChange) -> bool {
-    let everything =
-        |s: &Arc<Static>| matches!(&**s, Static::Guard(crate::protection::Guard::Protection { from: None, .. }));
-    !a.gain.named.is_empty() && a.gain.named.iter().all(|n| n.gain.statics.iter().any(everything))
+/// What a player is safe from with this, if it is protection from everything or from opponents, and nothing but
+/// that with a name.
+pub(crate) fn safe_from(a: &AbilityChange) -> Option<Safe> {
+    let guard = |s: &Arc<Static>| match &**s {
+        Static::Guard(crate::protection::Guard::Protection { from: None, .. }) => Some(Safe::Everything),
+        Static::Guard(crate::protection::Guard::Protection { from: Some(f), .. }) => match &f.0[..] {
+            [a] if !a.negated && a.base == Base::Card && a.props == [(false, Prop::YouDontControl)] => {
+                Some(Safe::Opponents)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut all = Vec::new();
+    for n in &a.gain.named {
+        all.push(n.gain.statics.iter().find_map(guard)?);
+    }
+    all.into_iter().max()
 }
 
 fn votes_of(r: &Reader<'_>, key: &str) -> Lowered<i32> {
