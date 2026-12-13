@@ -4,6 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
+use forge_engine::Choice;
 use forge_engine::rules::Zone;
 
 fn with_lands() -> Position {
@@ -969,21 +970,33 @@ fn a_chain_of_smog_can_be_passed_on() {
     assert!(p.game.cards_in(Zone::Hand).is_empty(), "{}", p.log());
 }
 
+/// Java: `CostSacrifice.canPay` wants everything to go if the cost is to sacrifice all, so this spell cannot be cast
+/// with a creature that stays. `Spell.canPlay` asks that before anything is paid.
 #[test]
 fn an_assault_suit_keeps_its_creature_from_being_sacrificed() {
-    for (suit, creatures) in [(&["Assault Suit"][..], 1), (&[][..], 0)] {
+    for (suit, creatures, zone) in [(&["Assault Suit"][..], 1, Zone::Hand), (&[][..], 0, Zone::Graveyard)] {
         let mut p = with_lands();
         p.field(ME, &["Grizzly Bears"]);
         p.field(ME, suit);
-        p.hand(ME, &["Soulblast"]);
-        if !suit.is_empty() {
+        let soulblast = p.hand(ME, &["Soulblast"])[0];
+        if suit.is_empty() {
+            p.moves(ME, &["main2", "cast Soulblast", "you"]);
+        } else {
             p.moves(ME, &["use Assault Suit", "Grizzly Bears"]);
         }
-        p.moves(ME, &["main2", "cast Soulblast", "you"]);
         p.run(1);
         let left = p.board(ME).iter().filter(|n| **n == "Grizzly Bears").count();
-        assert_eq!(left, creatures, "{}", p.log());
+        assert_eq!((left, p.zone(soulblast)), (creatures, zone), "{}", p.log());
     }
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let suit = p.field(ME, &["Assault Suit"])[0];
+    let soulblast = p.hand(ME, &["Soulblast"])[0];
+    p.run(0);
+    let offered = |p: &Position| p.game.allowed(ME).iter().any(|c| matches!(c, Choice::Cast(id) if *id == soulblast));
+    assert!(offered(&p));
+    p.game.attach_somewhere(suit);
+    assert!(!offered(&p));
 }
 
 #[test]
