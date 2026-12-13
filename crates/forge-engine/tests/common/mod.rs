@@ -84,6 +84,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_1_1_cat" => "Cat Token",
             "g_x_x_fungus_dinosaur" => "Fungus Dinosaur Token",
             "c_a_treasure_sac" => "Treasure Token",
+            "c_3_3_a_robot" => "Robot Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
             other => panic!("no test token {other}"),
@@ -194,7 +195,13 @@ impl Agent for Scripted {
                 Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
                 _ => next.strip_prefix("then ").unwrap_or(next),
             };
-            let found = (0..d.choices.len()).find(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == wanted);
+            // `Shock #1` is the second one, and `use Nicol Bolas, Planeswalker #1` the second ability that can be used
+            let (name, skip) = match wanted.rsplit_once(" #").map(|(name, n)| (name, n.parse())) {
+                Some((name, Ok(n))) => (name, n),
+                _ => (wanted, 0),
+            };
+            let mut fits = (0..d.choices.len()).filter(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == name);
+            let found = fits.nth(skip);
             let Some(i) = found else { break };
             moves.pop_front();
             picked.push(i);
