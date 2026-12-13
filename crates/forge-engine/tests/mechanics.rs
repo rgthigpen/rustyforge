@@ -877,3 +877,14 @@ fn a_permanent_can_phase_out_itself_without_a_target() {
     p.run(1);
     assert_eq!(p.zone(ship), Zone::PhasedOut, "{}", p.log());
 }
+
+#[test]
+fn a_saga_that_cannot_be_sacrificed_stays() {
+    let mut p = Position::new();
+    let saga = p.field(ME, &["Summon: Brynhildr"])[0];
+    let suit = p.field(ME, &["Assault Suit"])[0];
+    p.game.card_mut(suit).attached_to = Some(saga);
+    p.game.card_mut(saga).counters.push((CounterKind::Lore, 3));
+    p.run(1);
+    assert_eq!(p.zone(saga), Zone::Battlefield, "{}", p.log());
+}

@@ -15,8 +15,8 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
-    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nZombie\n[WalkerTypes]\nJace\n";
+    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 6] = [
@@ -43,7 +43,13 @@ pub fn rules(name: &str) -> Arc<CardRules> {
     let (card, problems) = compile(&raw, &types, |_| None);
     assert!(problems.is_empty(), "{name}: {problems:?}");
     let token = |script: &str| {
+        if let Some(name) = script.strip_prefix(forge_engine::lower::CARD) {
+            return Ok(rules(name));
+        }
         Ok(rules(match script {
+            "b_1_1_bat_flying" => "Bat Token",
+            "w_1_1_cat_lifelink" => "Cat Token",
+            "wu_2_2_detective" => "Detective Token",
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",

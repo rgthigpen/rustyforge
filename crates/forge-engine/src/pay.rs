@@ -36,9 +36,10 @@ enum Use {
 
 fn use_of(pay: &Pay) -> Option<Use> {
     match pay {
-        Pay::TapOthers { .. } => Some(Use::Tapped),
+        Pay::TapOthers { .. } | Pay::TapThis(_) => Some(Use::Tapped),
         Pay::Sacrifice(_)
         | Pay::SacrificeAll(_)
+        | Pay::SacrificeThis(_)
         | Pay::Return(_)
         | Pay::Exile { .. }
         | Pay::ToLibrary { .. }
@@ -198,6 +199,8 @@ impl Game {
                 let all = self.battlefield.iter().copied();
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
+            Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
+            Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
             Pay::Sacrifice(What::Cards(f))
             | Pay::SacrificeAll(f)
@@ -639,7 +642,14 @@ impl Game {
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
             }
-            Pay::SacrificeAll(_) => {
+            Pay::TapThis(_) => {
+                let cards = self.payable_with(part, bill);
+                note(self, Paid::Tapped, &cards);
+                for id in &cards {
+                    self.tap(*id);
+                }
+            }
+            Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
@@ -928,7 +938,7 @@ impl Game {
         let picked = self.ask(io, bill.payer, Question::Assist, source, choices, 0, 1)?;
         let Some(helper) = picked.first().map(|i| others[*i]) else { return Ok(true) };
         let theirs = Bill { payer: helper, of: Of::Effect, ..*bill };
-        let only = |generic| Owed { generic, symbols: Vec::new() };
+        let only = |generic| Owed { generic, ..Owed::default() };
         let can = |n: &i32| self.plan(&Cost::default(), &only(*n), &theirs, &[]).is_some();
         let choices = std::iter::once(0).chain((1..=owed.generic).take_while(can)).map(Choice::Number).collect();
         let n = self.ask(io, helper, Question::Help, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);

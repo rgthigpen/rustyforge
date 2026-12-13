@@ -147,6 +147,9 @@ impl Game {
                             lost[usize::from(p.0)] += n;
                         }
                         self.player_mut(*p).damage_taken += n;
+                        if combat {
+                            self.hit_players.push(Arc::clone(&source));
+                        }
                         None
                     }
                     Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {

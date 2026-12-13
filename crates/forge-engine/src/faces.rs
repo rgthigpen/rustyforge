@@ -10,9 +10,9 @@ use forge_cards::{CoreType, Keyword};
 
 use crate::decide::{Agent, Question};
 use crate::events::Arrival;
-use crate::lower::{Lower, Lowered, Missing, Tokens};
+use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
 use crate::replace::{Attempt, What};
-use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
+use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
 use crate::state::{CardId, Chars, Game, Target};
 use crate::turn::Stop;
 
@@ -22,6 +22,11 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
     let one = |face: &ScriptFace| Lower::new(face, types, tokens).face();
     let other = match card.layout {
         Layout::Single => return one(front),
+        // only one card of the pair has what they become
+        Layout::Meld if card.face(1).is_none() => {
+            return one(front).map(|front| CardRules { layout: Layout::Meld, ..front });
+        }
+        Layout::Meld => Face::Meld,
         Layout::Transform | Layout::Modal => Face::Backside,
         Layout::Split => Face::RightSplit,
         Layout::Flip => Face::Flipped,
@@ -56,6 +61,11 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         let mut both = join(front, back);
         both.ways.extend(fuse.map(Arc::new));
         return Ok(both);
+    }
+    if card.layout == Layout::Meld {
+        let value = |r: &CardRules| r.mana_cost.as_ref().map_or(0, ManaCost::mana_value);
+        let other = card.meld_with.as_ref().and_then(|name| tokens(&format!("{CARD}{name}")).ok());
+        back.mana_value = Some(value(&front) + other.map_or(0, |other| value(&other)));
     }
     if card.layout == Layout::Transform {
         back.mana_value = Some(front.mana_cost.as_ref().map_or(0, ManaCost::mana_value));
@@ -114,6 +124,16 @@ pub(crate) static FACE_DOWN: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     Arc::new(CardRules { types: Arc::new(types), power: 2, toughness: 2, face: Face::FaceDown, ..CardRules::default() })
 });
 
+/// The same with ward {2}. Java: `Card.cloak`, and `FaceDownKeyword$ Ward:2` for disguise.
+pub(crate) static CLOAKED: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
+    let mut rules = CardRules { face: Face::Cloaked, ..CardRules::clone(&FACE_DOWN) };
+    let two = Cost { mana: ManaCost { generic: 2, symbols: Vec::new() }, ..Cost::default() };
+    crate::ward::add(two, "Ward 2".to_owned(), &mut rules);
+    let gain = Gained { triggers: rules.triggers.clone(), ..Gained::default() };
+    rules.named.push(Named { name: "Ward:2".into(), redundant: false, gain });
+    Arc::new(rules)
+});
+
 /// A Room that was not cast. Java: `CardUtil.getEmptyRoomCharacteristic`.
 pub(crate) static EMPTY_ROOM: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     let types =
@@ -142,7 +162,10 @@ impl Game {
 
     /// The face a card has on the stack when it is cast this way.
     pub fn face_cast(&self, id: CardId, way: Way) -> Face {
-        way.alt.and_then(|i| self.as_face(id, way.face).rules.ways[i].face).unwrap_or(way.face)
+        let face = way.alt.and_then(|i| self.as_face(id, way.face).rules.ways[i].face).unwrap_or(way.face);
+        // Java copies the spell for whatever lets it be played, and `CardTraitBase.copyHelper` drops the
+        // `FaceDownKeyword$` that `putParam` had added: no ward for disguise then
+        if face == Face::Cloaked && way.permit.is_some() { Face::FaceDown } else { face }
     }
 
     /// What a player gets to read about one way to play a card.
@@ -178,7 +201,7 @@ impl Game {
 
     /// Turns a permanent face up. False if it was not face down.
     pub(crate) fn turn_up(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, counter: bool) -> Result<bool, Stop> {
-        if self.card(id).face != Face::FaceDown {
+        if !self.card(id).face.is_down() {
             return Ok(false);
         }
         if !self.can_turn_up(id) {
@@ -224,7 +247,7 @@ impl Game {
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
     pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
         let card = self.card(id);
-        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) || card.face == Face::FaceDown {
+        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) || card.face.is_down() {
             return false;
         }
         let other = if card.face == Face::Backside { Face::Original } else { Face::Backside };
@@ -240,6 +263,7 @@ impl Game {
         let face = if self.card(id).face == Face::Backside { Face::Original } else { Face::Backside };
         self.say(|g| format!("{} transforms", g.name(id)));
         self.show_face(id, face);
+        self.merge_again(id);
         let time = self.tick();
         let card = self.card_mut(id);
         (card.timestamp, card.transformed) = (time, time);
@@ -285,7 +309,14 @@ impl Game {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
         let alt = card.cast.and_then(|c| c.alt);
-        let spent = rules.aftermath || card.exile_after || matches!(alt, Some(Alt::Flashback | Alt::JumpStart));
+        let spent = rules.aftermath
+            || card.exile_after
+            || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::Harmonize | Alt::JumpStart));
+        // together with another cost
+        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+            && alt != Some(Alt::Retrace)
+            && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
+        let spent = spent || jumps;
         let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));

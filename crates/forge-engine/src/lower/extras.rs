@@ -39,7 +39,7 @@ impl Lower<'_> {
         Ok(())
     }
 
-    fn extra(self, text: &str) -> Lowered<Cost> {
+    pub(crate) fn extra(self, text: &str) -> Lowered<Cost> {
         self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)
     }
 

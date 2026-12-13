@@ -621,3 +621,28 @@ SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ Tr
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
 SVar:TrigBounce:DB$ ChangeZone | Origin$ Exile | Destination$ Battlefield | Defined$ DelayTriggerRememberedLKI
 A:AB$ ChangeZone | Cost$ 2 W T Exert<1/CARDNAME> | Origin$ Battlefield | Destination$ Exile | ValidTgts$ Creature.Other | TgtPrompt$ Select another target creature | Duration$ UntilHostLeavesPlay | SpellDescription$ Exile another target creature until CARDNAME leaves the battlefield. (An exerted creature won't untap during your next untap step.)
+
+Name:Summon: Brynhildr
+ManaCost:1 R
+Types:Enchantment Creature Saga Knight
+PT:2/1
+K:Chapter:3:DBChain,DBGestaltMode,DBGestaltMode
+SVar:DBChain:DB$ Dig | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect | SpellDescription$ Chain — Exile the top card of your library. During any turn you put a lore counter on this Saga, you may play that card.
+SVar:DBEffect:DB$ Effect | StaticAbilities$ MayPlay | RememberObjects$ Remembered | ForgetOnMoved$ Exile | Duration$ Permanent | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:MayPlay:Mode$ Continuous | Affected$ Card.IsRemembered | CheckSVar$ X | AffectedZone$ Exile | MayPlay$ True | Description$ During any turn you put a lore counter on this Saga, you may play that card.
+SVar:DBGestaltMode:DB$ DelayedTrigger | Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | ThisTurn$ True | Execute$ GrantHaste | SpellDescription$ Gestalt Mode — When you next cast a creature spell this turn, it gains haste until end of turn.
+SVar:GrantHaste:DB$ Animate | Defined$ TriggeredCardLKICopy | Keywords$ Haste
+SVar:X:Count$CountersAddedThisTurn LORE You Card.EffectSource
+
+Name:Assault Suit
+ManaCost:4
+Types:Artifact Equipment
+K:Equip:3
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddKeyword$ Haste | AddPower$ 2 | AddToughness$ 2 | Description$ Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed.
+S:Mode$ CantSacrifice | ValidCard$ Creature.EquippedBy
+S:Mode$ CantAttack | ValidCard$ Creature.EquippedBy | Target$ You,Planeswalker.YouCtrl
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Opponent | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigGainControl | TriggerDescription$ At the beginning of each opponent's upkeep, you may have that player gain control of equipped creature until end of turn. If you do, untap it.
+SVar:TrigGainControl:DB$ GainControl | Defined$ Equipped | NewController$ TriggeredPlayer | LoseControl$ EOT | RememberControlled$ True | SubAbility$ DBUntap
+SVar:DBUntap:DB$ Untap | Defined$ Equipped | ConditionDefined$ Remembered | ConditionPresent$ Creature | ConditionCompare$ GE1 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

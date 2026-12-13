@@ -10,8 +10,8 @@ use crate::filters::Fact;
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    ANY_COLOR, Alternative, Amount, Base, Condition, Count, Defined, Effect, Face, Filter, Fold, Group, Kw, MathOp,
-    Measure, Milestone, OfCards, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
+    ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Face, Filter, Fold, Group,
+    Kw, MathOp, Measure, Milestone, OfCards, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
@@ -100,6 +100,12 @@ impl Game {
             // Java only compares ids here, so a card that went somewhere and came back is the same
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::Haunted => self.card(ctx.source.obj.id).haunting == Some(card.obj),
+            Prop::Suspended => {
+                let time = CounterKind::Named("TIME".into());
+                card.zone == Zone::Exile && card.rules.has_suspend && card.counters(&time) > 0
+            }
+            Prop::SharesOwner => card.owner == ctx.source.owner,
             Prop::Strictly => card.obj == ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
@@ -205,7 +211,11 @@ impl Game {
             Prop::Foretold => card.foretold,
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
             Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
-            Prop::FaceDown => card.rules.face == Face::FaceDown,
+            Prop::FaceDown => card.rules.face.is_down(),
+            Prop::CastThanksToSource => card.cast.is_some_and(|c| match c.way.permit {
+                Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
+                _ => false,
+            }),
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
@@ -229,6 +239,15 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            Prop::CastThisTurn => self.cast_this_turn.iter().any(|s| s.obj.id == card.obj.id),
+            Prop::Enchants(f) => card.rules.enchant.as_ref() == Some(f),
+            Prop::Landwalk(walk) => card.rules.statics.iter().any(
+                |s| matches!(&**s, crate::rules::Static::Guard(crate::protection::Guard::Landwalk { name, .. }) if name == walk),
+            ),
+            Prop::ExiledWithEffectSource => {
+                let from = self.card(ctx.source.obj.id).effect_of.as_ref();
+                from.is_some_and(|s| card.exiled_with == Some(s.obj))
+            }
             Prop::Named(n) => card.rules.name == *n,
             Prop::Shares(what, None) => shares(*what, card, &ctx.source),
             Prop::Shares(what, Some(d)) => {
@@ -449,6 +468,7 @@ impl Game {
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,
             Count::Var(name, otherwise) => match ctx.vars.iter().chain(&self.chosen(ctx).vars).find(|(k, _)| k == name)
             {
                 Some((_, n)) => *n,
@@ -501,6 +521,9 @@ impl Game {
             }
             Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::OwnMain => i32::from(
+                self.active == ctx.you && matches!(self.phase, crate::rules::Phase::Main1 | crate::rules::Phase::Main2),
+            ),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
             Count::TimesKicked => ctx.extras.times_kicked(),
             Count::SpentToCast(what) => self.count_mana(what, &source().spent, ctx),
@@ -520,6 +543,7 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)
@@ -861,11 +885,10 @@ impl Game {
         let cause = ctx.cause.as_deref();
         let players = |list: Vec<PlayerId>| list.into_iter().map(Target::Player).collect();
         let targeted = |steps: &[Step]| -> Vec<Target> {
-            steps
-                .iter()
-                .rev()
-                .find(|s| s.effect.target.is_some())
-                .map_or_else(Vec::new, |s| s.targets.iter().map(|t| self.follow(*t)).collect())
+            steps.iter().rev().find(|s| s.effect.target.is_some()).map_or_else(Vec::new, |s| {
+                let parts = self.parts_of_targets(&s.targets);
+                s.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
+            })
         };
         let snap = |t: &Target| match t {
             Target::Card(o) => self.known(*o),
@@ -888,13 +911,18 @@ impl Game {
             Defined::Opponents => players(self.opponents(ctx.you)),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
-            Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
+            Defined::AllTargets => {
+                let parts = self.parts_of_targets(&ctx.targets);
+                ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
+            }
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
                 let chosen = |s: &Step| s.targets.iter().filter(wanted).copied().collect::<Vec<_>>();
                 let near = steps.iter().rev().map(chosen).find(|l| !l.is_empty());
-                near.unwrap_or_else(|| ctx.targets.iter().filter(wanted).copied().collect())
+                let mut list = near.unwrap_or_else(|| ctx.targets.iter().filter(wanted).copied().collect());
+                list.extend(self.parts_of_targets(&list));
+                list
             }
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
@@ -962,6 +990,15 @@ impl Game {
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
+            }
+            Defined::NewTriggerCard => {
+                let card = self.defined(&Defined::TriggerCard, ctx, steps);
+                // Java does not do that for melded permanents
+                let melded = |t: &Target| {
+                    let Target::Card(o) = t else { return false };
+                    self.card(o.id).last.as_ref().is_some_and(|l| l.rules.face == Face::Meld)
+                };
+                if card.iter().any(melded) { card } else { self.with_parts(card) }
             }
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
