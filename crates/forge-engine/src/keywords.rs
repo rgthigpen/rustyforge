@@ -138,7 +138,7 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              | TokenAttacking$ RememberedPlayer & Valid Planeswalker.ControlledBy Remembered \
              | ForEach$ OppNonDefendingPlayer | AtEOT$ ExileCombat | CleanupForEach$ True",
         ),
-        K::DoubleTeam => format!(
+        K::DoubleTeam => {
             "T:Mode$ Attacks | ValidCard$ Card.Self+!token | TriggerZones$ Battlefield | Execute$ KwMake\n\
              SVar:KwMake:DB$ MakeCard | DefinedName$ Self | Zone$ Hand | RememberMade$ True | Conjure$ True \
              | SubAbility$ KwRemember\n\
@@ -146,7 +146,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              SVar:KwLose:DB$ Animate | Duration$ Perpetual | Defined$ Remembered | RemoveKeywords$ Double team \
              | SubAbility$ KwCleanup\n\
              SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True"
-        ),
+                .to_owned()
+        }
         // a comma would begin another filter
         K::PartnerWith => trigger(
             ENTERS,

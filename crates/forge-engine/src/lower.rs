@@ -389,7 +389,7 @@ impl<'a> Lower<'a> {
                     count(Count::Began(self.amount(yes)?, self.amount(no)?))
                 } else if e.body.starts_with("DraftNotes") {
                     // nobody takes notes in a draft that did not happen
-                    Amount::Fixed(0)
+                    Ok(Amount::Fixed(0))
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {
