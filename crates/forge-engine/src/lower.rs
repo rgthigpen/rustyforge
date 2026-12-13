@@ -3469,6 +3469,7 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "AttractionDeck" => Zone::AttractionDeck,
         "ContraptionDeck" => Zone::ContraptionDeck,
         "Command" => Zone::Command,
+        "Sideboard" => Zone::Sideboard,
         _ => return Err(format!("zone {name}")),
     })
 }
@@ -3529,7 +3530,21 @@ fn needs_decks(f: &Face) -> Vec<Zone> {
         f.abilities.iter().any(|a| a.api == api)
             || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))
     };
-    effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect()
+    let mut all: Vec<_> = effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect();
+    // cards that are looked for, played or counted there
+    let outside = |params: &Params| params.iter().any(|(_, v)| v.split(',').any(|z| z.trim() == "Sideboard"));
+    let wishes = f.abilities.iter().any(|a| outside(&a.params))
+        || f.statics.iter().any(|s| outside(&s.params))
+        || f.svars.iter().any(|(_, v)| match v {
+            SVar::Ability(a) => outside(&a.params),
+            SVar::Static(s) => outside(&s.params),
+            SVar::Expr(e) => format!("{e:?}").contains("ValidSideboard"),
+            _ => false,
+        });
+    if wishes || has(ApiType::Learn) {
+        all.push(Zone::Sideboard);
+    }
+    all
 }
 
 /// `Hand,Graveyard`, or `All` for every zone.
@@ -3547,6 +3562,7 @@ pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {
         ("ValidHand ", Zone::Hand),
         ("ValidLibrary ", Zone::Library),
         ("ValidExile ", Zone::Exile),
+        ("ValidSideboard ", Zone::Sideboard),
     ]
     .into_iter()
     .find_map(|(prefix, zone)| Some((zone, body.strip_prefix(prefix)?)))

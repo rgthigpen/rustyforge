@@ -349,11 +349,17 @@ impl Act for Become {
                 }
             }
             Self::Time(night) => g.set_night(night.unwrap_or(g.night != Some(true))),
-            // nobody has a Lesson outside the game, so only discarding a card to draw one is left
             Self::Learned(who) => {
                 for p in g.defined_players(who, ctx, steps) {
-                    let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
-                    let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
+                    let hand = g.player(p).hand.iter();
+                    let lesson = |id: &&CardId| !g.is_controlled(p) && g.card(**id).rules.types.has_subtype("Lesson");
+                    let all = g.player(p).sideboard.iter().filter(lesson).chain(hand);
+                    let all = all.copied().map(Choice::Card).collect();
+                    let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), all, 0, 1)?;
+                    if card.iter().any(|id| g.card(*id).zone == Zone::Sideboard) {
+                        g.move_cards(io, &card, Zone::Hand)?;
+                        continue;
+                    }
                     if !g.discard_by(io, &card, Some(ctx.you))?.is_empty() {
                         g.draw(io, p, 1)?;
                     }

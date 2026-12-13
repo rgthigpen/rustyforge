@@ -540,7 +540,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             // Forge has a rule for that, not the zones themselves
             let hidden = r.flag("Hidden")?
                 || from.is_none()
-                || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
+                || from.is_some_and(|z| z == "All" || ["Library", "Hand", "Sideboard"].iter().any(|h| z.contains(h)));
             // only matters to what people are asked or shown
             for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
@@ -889,7 +889,7 @@ impl Search {
             if from.is_empty() {
                 from = left;
             }
-            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand);
+            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand | Zone::Sideboard);
             mandatory |= from.iter().any(|z| public(z) && there.iter().any(|id| g.card(*id).zone == *z));
         }
         if self.optional {
@@ -897,6 +897,10 @@ impl Search {
             if !g.ask_yes(io, decider, Question::May(text), source)? {
                 return Ok(None);
             }
+        }
+        // nobody brings cards of somebody they control into the game
+        if g.is_controlled(p) {
+            from.retain(|z| *z != Zone::Sideboard);
         }
 
         let mut open: Vec<CardId> = match &self.what {

@@ -133,6 +133,8 @@ pub enum Zone {
     ContraptionDeck,
     StickerSheets,
     Junkyard,
+    /// What a player owns outside the game.
+    Sideboard,
     /// Where tokens and finished copies go.
     Nowhere,
 }

@@ -677,7 +677,8 @@ impl Game {
         card.changes.clear();
         card.altered = false;
         // CR 123.5
-        if matches!(to, Zone::Library | Zone::Hand | Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Nowhere) {
+        let hidden = [Zone::Library, Zone::Hand, Zone::AttractionDeck, Zone::ContraptionDeck, Zone::Sideboard];
+        if hidden.contains(&to) || to == Zone::Nowhere {
             card.stickers.clear();
         }
         card.rules = Arc::clone(&card.printed);

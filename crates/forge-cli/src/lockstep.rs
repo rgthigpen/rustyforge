@@ -669,6 +669,7 @@ impl Follower {
             (10, "attraction deck", &me.attraction_deck, true),
             (11, "junkyard", &me.junkyard, true),
             (12, "contraption deck", &me.contraption_deck, true),
+            (14, "sideboard", &me.sideboard, false),
         ] {
             if i >= r.fields.len() && here.is_empty() {
                 continue;
@@ -3547,6 +3548,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
             "AttractionDeck" => Zone::AttractionDeck,
+            "Sideboard" => Zone::Sideboard,
             "ContraptionDeck" => Zone::ContraptionDeck,
             "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
@@ -3585,7 +3587,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
-        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        let own =
+            [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets), (14, Zone::Sideboard)];
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
