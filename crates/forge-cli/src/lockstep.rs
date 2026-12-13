@@ -172,8 +172,7 @@ impl Follower {
         // AttachAi answers nothing at all if it no longer likes the target, which no person could
         let unattached = |r: &Record| {
             let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
-            r.kind() == "choose"
-                && r.get(3) == "-"
+            (r.kind() == "picks" && r.get(3) == "refused" || r.kind() == "choose" && r.get(3) == "-")
                 && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
         };
         if self.records[self.at..start].iter().any(unattached) {
@@ -533,10 +532,6 @@ impl Follower {
                 let wanted = self.next("type", |r| Some(r.id(2)) == source)?.get(3).to_owned();
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.clone()))?])
             }
-            Question::Player => {
-                let wanted = player(self.next("choose", |r| Some(r.id(2)) == source)?.get(3))?;
-                Some(vec![d.choices.iter().position(|c| *c == Choice::Player(wanted))?])
-            }
             Question::ManaColor | Question::Color => {
                 let mask: u8 = self.next("color", |r| player(r.get(1)) == Some(d.player))?.get(2).parse().ok()?;
                 let names = ["white", "blue", "black", "red", "green"];
@@ -572,10 +567,7 @@ impl Follower {
                     |c: &Choice| matches!(c, Choice::Card(id) if untapped.iter().any(|java| self.is(*java, *id)));
                 Some((0..d.choices.len()).filter(|i| picked(&d.choices[*i])).take(d.max).collect())
             }
-            Question::DamageSource | Question::Source => {
-                let wanted = self.next("choose", |r| Some(r.id(2)) == source)?.id(3);
-                Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(wanted, *id)))?])
-            }
+            Question::Player | Question::DamageSource | Question::Source => self.chosen_one(d),
             Question::Mulligan | Question::Bottom => None,
         }
     }
@@ -640,6 +632,17 @@ impl Follower {
             }
         }
         found.then_some(Some(out))
+    }
+
+    /// The one card or player that was chosen. Older recordings call that `choose`.
+    fn chosen_one(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        if let Some(answer) = self.picked(d) {
+            return answer;
+        }
+        let source = d.source.and_then(|id| self.java(id));
+        let wanted = self.next("choose", |r| Some(r.id(2)) == source)?.get(3).to_owned();
+        let target = self.target(&wanted)?;
+        d.choices.iter().position(|c| is_choice(c, target)).map(|i| vec![i])
     }
 
     /// What an Aura or Equipment was attached to.
@@ -1045,6 +1048,9 @@ impl Agent for Seat {
         let mut f = self.0.borrow_mut();
         match d.question {
             Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
+                f.picked(d);
+            }
+            Question::Player | Question::DamageSource | Question::Source => {
                 f.picked(d);
             }
             Question::AttachTo => {

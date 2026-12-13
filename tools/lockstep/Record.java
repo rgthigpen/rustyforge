@@ -437,18 +437,6 @@ public final class Record {
         }
 
         @Override
-        public <T extends GameEntity> T chooseSingleEntityForEffect(FCollectionView<T> options, DelayedReveal reveal, SpellAbility sa,
-                String title, boolean isOptional, Player targeted, Map<String, Object> params) {
-            T chosen = super.chooseSingleEntityForEffect(options, reveal, sa, title, isOptional, targeted, params);
-            // "-" is a choice that has to be made and was not
-            if (chosen != null || !isOptional && !options.isEmpty()) {
-                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(),
-                        chosen == null ? "-" : Recorder.target(chosen));
-            }
-            return chosen;
-        }
-
-        @Override
         public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> types, boolean isOptional) {
             String chosen = super.chooseSomeType(kind, sa, types, isOptional);
             out.line("type", Recorder.who(player), sa.getHostCard().getId(), chosen);
