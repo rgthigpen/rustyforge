@@ -2,8 +2,15 @@
 
 use forge_cards::CoreType;
 
-use crate::rules::Zone;
+use crate::rules::{Filter, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId};
+
+impl Filter {
+    /// Whether it asks for cards in this zone.
+    pub(crate) fn names_zone(&self, zone: Zone) -> bool {
+        self.0.iter().flat_map(|a| &a.props).any(|(_, p)| *p == Prop::InZone(zone))
+    }
+}
 
 impl Game {
     /// Whether the rules let `what` be attached to `host`; `stays` if it is already.
@@ -15,9 +22,22 @@ impl Game {
 
     /// The same for something that `you` are about to control.
     pub(crate) fn can_attach_for(&self, you: PlayerId, what: CardId, host: CardId, stays: bool) -> bool {
+        self.attachable(you, what, host, stays, false)
+    }
+
+    /// The same for an equip ability, which goes by what it can target. That need not be a creature.
+    ///
+    /// Java: `Card.cantBeEquippedByMsg`.
+    pub(crate) fn can_equip(&self, what: CardId, host: CardId) -> bool {
+        self.attachable(self.card(what).controller, what, host, false, true)
+    }
+
+    fn attachable(&self, you: PlayerId, what: CardId, host: CardId, stays: bool, equips: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
-        if what == host || c.rules.is(CoreType::Creature) || h.zone != Zone::Battlefield {
+        // an Aura says so if it enchants something in a graveyard
+        let there = h.zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(h.zone));
+        if what == host || c.rules.is(CoreType::Creature) || !there {
             return false;
         }
         let enchants = || {
@@ -26,7 +46,7 @@ impl Game {
         };
         (is("Aura") || is("Equipment") || is("Fortification"))
             && (!is("Aura") || enchants())
-            && (!is("Equipment") || h.rules.is(CoreType::Creature))
+            && (!is("Equipment") || equips || h.rules.is(CoreType::Creature))
             && !self.guarded_from_attachment(host, what, stays)
             && !self.cant_attach(what, host, stays)
             && (!is("Fortification") || h.rules.is(CoreType::Land) && !c.rules.is(CoreType::Land))

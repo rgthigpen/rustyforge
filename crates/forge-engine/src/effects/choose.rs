@@ -80,6 +80,10 @@ struct ChooseNumber {
 struct Name {
     who: Defined,
     valid: Option<Filter>,
+    /// One of these instead.
+    list: Option<Vec<String>>,
+    /// None that was chosen before.
+    new: bool,
 }
 
 /// Java: `CleanUpEffect`.
@@ -149,7 +153,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::NameCard => {
             r.get("ValidDescription");
             r.get("SelectPrompt");
-            Arc::new(Name { who: aim.who("You")?, valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()? })
+            let list = r.get("ChooseFromList").map(|t| t.split(',').map(|n| n.replace(';', ",")).collect());
+            Arc::new(Name {
+                who: aim.who("You")?,
+                valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
+                new: list.is_some() && r.get("ExcludeChosen").is_some(),
+                list,
+            })
         }
         ApiType::Cleanup => {
             let on = |key: &str| r.get(key).is_some();
@@ -375,6 +385,10 @@ impl Act for Name {
         names.sort_unstable();
         names.dedup();
         names.push(String::new());
+        if let Some(list) = &self.list {
+            names.clone_from(list);
+            names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
+        }
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let choices = names.iter().map(|n| match n.as_str() {
                 "" => Choice::Text("another card".to_owned()),

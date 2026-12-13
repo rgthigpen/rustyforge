@@ -164,6 +164,8 @@ pub enum Test {
     Amount(Cmp, i32),
     Flag(Flag, bool),
     Counter(CounterKind),
+    /// So many counters of that kind are left.
+    Left(CounterKind, i32),
     Combat(bool),
     /// The spell has a target that matches.
     Targets(Filter),
@@ -296,6 +298,10 @@ impl Lower<'_> {
                 }
                 if let Some(kind) = r.get("CounterType") {
                     tests.push(Test::Counter(counter_kind(kind)?));
+                    if let Some(n) = r.get("Remaining") {
+                        let n = n.parse().map_err(|_| r.bad("Remaining", n))?;
+                        tests.push(Test::Left(counter_kind(kind)?, n));
+                    }
                 }
                 let param = if mode == T::CounterAdded { "CounterAmount" } else { "NewCounterAmount" };
                 let text = r.get(param).map(|n| if mode == T::CounterAdded { n.to_owned() } else { format!("EQ{n}") });
@@ -652,6 +658,9 @@ impl Game {
                     Some(k) => k == kind,
                     None => self.narrow_counters(&mut cause, kind) > 0,
                 },
+                Test::Left(kind, n) => {
+                    cause.under(Key::Card).any(|t| matches!(t, Thing::Card(s) if s.counters(kind) == *n))
+                }
                 Test::Combat(on) => cause.combat == *on,
                 Test::Targets(f) => spell(&cause).is_some_and(|s| {
                     s.targets.iter().filter_map(|t| self.as_thing(*t)).any(|t| self.thing_matches(f, &t, ctx))

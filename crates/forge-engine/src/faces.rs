@@ -202,6 +202,13 @@ impl Game {
         }
     }
 
+    /// The same, whatever it is attached to now.
+    pub(crate) fn unattach(&mut self, id: CardId) {
+        if let Some(host) = self.card(id).attached_to {
+            self.detach(id, self.snap(host));
+        }
+    }
+
     /// Turns a permanent face up. False if it was not face down.
     pub(crate) fn turn_up(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, counter: bool) -> Result<bool, Stop> {
         if !self.card(id).face.is_down() {
@@ -317,11 +324,11 @@ impl Game {
             || card.exile_after
             || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::Harmonize | Alt::JumpStart));
         // together with another cost
-        let jumps = card.cast.is_some_and(|c| c.from == Zone::Graveyard && c.way.permit.is_none())
+        let jumps = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Graveyard && c.way.permit.is_none())
             && alt != Some(Alt::Retrace)
             && rules.ways.iter().any(|w| w.alt == Alt::JumpStart);
         let spent = spent || jumps;
-        let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
+        let from_hand = card.cast.is_some_and(|c| !c.copied && c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
         let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);

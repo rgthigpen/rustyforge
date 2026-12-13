@@ -155,6 +155,10 @@ impl Game {
 }
 
 impl Act for Deal {
+    fn divided(&self) -> Option<&Amount> {
+        matches!(self.to, To::Defined(_, true)).then_some(&self.amount)
+    }
+
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let dealers = g.dealers(&self.from, ctx, steps);
         if dealers.is_empty() {

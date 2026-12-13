@@ -379,6 +379,35 @@ fn a_copied_spell_can_aim_elsewhere() {
 }
 
 #[test]
+fn a_copy_can_keep_a_target_that_is_gone() {
+    for (keeps, life) in [("yes", 20), ("no", 18)] {
+        let mut p = with_lands();
+        let bear = p.field(YOU, &["Grizzly Bears"])[0];
+        p.field(ME, &["Mountain"]);
+        p.field(YOU, &["Mountain"]);
+        p.hand(ME, &["Shock", "Reverberate"]);
+        p.hand(YOU, &["Lightning Bolt"]);
+        p.moves(ME, &["cast Shock", "Grizzly Bears", "cast Reverberate", keeps]);
+        p.moves(YOU, &["cast Lightning Bolt", "Grizzly Bears"]);
+        if keeps == "no" {
+            p.moves(ME, &["you"]);
+        }
+        p.run(1);
+        assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, life), "{}", p.log());
+    }
+}
+
+#[test]
+fn what_the_first_of_several_players_sacrifices_does_not_notice_it() {
+    // Java looks for what triggered after the last of them, and starts anew with each one
+    let mut p = Position::new();
+    let both = [p.field(ME, &["Jund Sojourners", "Possessed Portal"])[0], p.field(YOU, &["Jund Sojourners"])[0]];
+    p.run(1);
+    assert_eq!(both.map(|id| p.zone(id)), [Zone::Graveyard; 2], "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 20), "{}", p.log());
+}
+
+#[test]
 fn proliferate_adds_one_of_each_kind() {
     let mut p = with_lands();
     let jace = p.field(ME, &["Jace Beleren"])[0];
@@ -1989,6 +2018,28 @@ fn a_spell_with_paradigm_comes_back_every_turn() {
 // --- other costs ---
 
 #[test]
+fn mana_of_any_color_pays_for_the_top_card_of_another_library() {
+    let mut p = Position::new();
+    p.field(ME, &["Xanathar, Guild Kingpin", "Island"]);
+    let shock = p.put(YOU, Zone::Library, &["Shock"])[0];
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.moves(ME, &["main1", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Graveyard, 18), "{}", p.log());
+}
+
+#[test]
+fn an_aura_can_enchant_a_card_in_a_graveyard_and_bring_it_back() {
+    let mut p = with_lands();
+    let bear = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let aura = p.hand(ME, &["Animate Dead"])[0];
+    p.moves(ME, &["cast Animate Dead", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(aura)), (Zone::Battlefield, Zone::Battlefield), "{}", p.log());
+    assert!(p.game.card(bear).controller == ME && p.game.card(aura).attached_to == Some(bear), "{}", p.log());
+}
+
+#[test]
 fn cleave_is_a_second_spell_without_the_words_in_brackets() {
     for (cast, dies) in [("cast Fierce Retribution", false), ("cast Fierce Retribution with Cleave", true)] {
         let mut p = with_lands();
@@ -2159,4 +2210,183 @@ fn a_spell_that_takes_no_mana_can_be_convoked_and_delved() {
     p.run(1);
     assert_eq!(p.zone(hogaak), Zone::Battlefield, "{}", p.log());
     assert_eq!(p.game.cards_in(Zone::Exile).len(), 5, "{}", p.log());
+}
+
+// --- copies that a spell makes of itself ---
+
+#[test]
+fn storm_copies_for_every_spell_before_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Shock", "Shock", "Grapeshot"]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you", "cast Grapeshot", "you"]);
+    p.run(1);
+    // a copy keeps its target if nothing else is chosen
+    assert_eq!(p.life(YOU) + p.life(ME), 40 - 4 - 3, "{}", p.log());
+    assert_eq!(p.log().matches("copies Grapeshot").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn gravestorm_copies_for_every_permanent_that_died() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.hand(ME, &["Shock", "Bitter Ordeal"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears", "cast Bitter Ordeal", "you"]);
+    p.run(1);
+    assert_eq!(p.log().matches("copies Bitter Ordeal").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn demonstrate_gives_an_opponent_a_copy_too() {
+    let mut p = with_lands();
+    let [shock, bear] = p.put(ME, Zone::Graveyard, &["Shock", "Grizzly Bears"])[..] else { panic!() };
+    let wurm = p.put(YOU, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.hand(ME, &["Healing Technique"]);
+    p.moves(ME, &["cast Healing Technique", "Shock", "yes", "Grizzly Bears"]);
+    // a card of mine is no target for them
+    p.moves(YOU, &["no", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!([shock, bear, wurm].map(|c| p.zone(c)), [Zone::Hand; 3], "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (23, 26), "{}", p.log());
+}
+
+#[test]
+fn a_ciphered_card_is_copied_whenever_its_creature_deals_damage() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let slice = p.hand(ME, &["Shadow Slice"])[0];
+    p.moves(
+        ME,
+        &[
+            "cast Shadow Slice",
+            "you",
+            "yes",
+            "Grizzly Bears",
+            "attack Grizzly Bears",
+            "yes",
+            "cast Shadow Slice",
+            "you",
+        ],
+    );
+    p.run(1);
+    assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 20 - 3 - 2 - 3), "{}", p.log());
+    p.moves(ME, &["attack Grizzly Bears", "yes", "cast Shadow Slice", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 12 - 2 - 3), "{}", p.log());
+}
+
+#[test]
+fn an_ability_can_sacrifice_the_equipment_that_gives_it() {
+    let mut p = with_lands();
+    let hammer = p.field(ME, &["Grizzly Bears", "Deconstruction Hammer"])[1];
+    let other = p.field(ME, &["Deconstruction Hammer"])[0];
+    let star = p.field(YOU, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["use Deconstruction Hammer", "Grizzly Bears", "use Grizzly Bears", "Vulshok Morningstar"]);
+    p.run(1);
+    let zones = [hammer, other, star].map(|c| p.zone(c));
+    assert_eq!(zones, [Zone::Graveyard, Zone::Battlefield, Zone::Graveyard], "{}", p.log());
+}
+
+#[test]
+fn a_spell_with_epic_is_copied_every_upkeep() {
+    let mut p = with_lands();
+    let hand = p.hand(ME, &["Neverending Torment", "Shock"]);
+    let library = p.game.player(YOU).library.len();
+    p.moves(ME, &["cast Neverending Torment", "you", "Forest"]);
+    p.run(2);
+    // one card in hand, so one card each time, and one was drawn
+    assert_eq!(p.game.player(YOU).library.len(), library - 2, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.log().matches("copies Neverending Torment").count(), 1, "{}", p.log());
+    assert_eq!(p.zone(hand[1]), Zone::Hand, "no spell can be cast any more: {}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_legend_can_stay_next_to_it() {
+    let mut p = with_lands();
+    p.hand(ME, &["Isamaru, Hound of Konda", "Double Major"]);
+    p.moves(ME, &["cast Isamaru, Hound of Konda", "cast Double Major", "Isamaru, Hound of Konda"]);
+    p.run(1);
+    let hounds = p.board(ME).into_iter().filter(|n| *n == "Isamaru, Hound of Konda").count();
+    assert_eq!(hounds, 2, "{}", p.log());
+}
+
+#[test]
+fn an_ability_can_take_off_the_equipment_that_gives_it() {
+    let mut p = with_lands();
+    let [bear, seeker] = p.field(ME, &["Grizzly Bears", "Heartseeker"])[..] else { panic!() };
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Heartseeker", "Grizzly Bears", "use Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.card(seeker).attached_to), (Zone::Graveyard, None), "{}", p.log());
+    assert!(p.game.card(bear).tapped && p.zone(seeker) == Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn suspend_can_cost_x_and_give_as_many_counters() {
+    let mut p = with_lands();
+    let fungus = p.hand(ME, &["Fungal Behemoth"])[0];
+    p.moves(ME, &["special Suspend Fungal Behemoth", "3"]);
+    p.run(1);
+    let time = CounterKind::Named("TIME".into());
+    let counters = p.game.card(fungus).counters.iter().find(|(k, _)| *k == time).map(|(_, n)| *n);
+    assert_eq!((p.zone(fungus), counters), (Zone::Exile, Some(3)), "{}", p.log());
+}
+
+#[test]
+fn a_spell_can_be_given_replicate_for_its_own_mana_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Djinn Illuminatus", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "2", "you"]);
+    p.run(1);
+    assert_eq!(p.log().matches("copies Shock").count(), 2, "{}", p.log());
+    assert_eq!(p.life(YOU) + p.life(ME), 40 - 6, "{}", p.log());
+}
+
+#[test]
+fn a_spell_can_be_given_casualty() {
+    let mut p = Position::new();
+    let token = p.field(ME, &["Silverquill, the Disputant", "Mountain", "Goblin Token"])[2];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "yes", "you", "Goblin Token"]);
+    p.run(1);
+    assert!(p.zone(token) != Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.log().matches("copies Shock").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
+    let mut p = with_lands();
+    p.hand(ME, &["The Duke of Midrange"]);
+    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "cast Lightning Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_suspended_creature_has_no_haste() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest", "Island"]);
+    let warrior = p.put(ME, Zone::Exile, &["Keldon Halberdier"])[0];
+    p.game.card_mut(warrior).counters.push((CounterKind::Named("TIME".into()), 1));
+    p.hand(ME, &["Double Major"]);
+    p.moves(ME, &["cast Keldon Halberdier", "cast Double Major", "Keldon Halberdier"]);
+    p.run(1);
+    let both = p.game.battlefield.iter().copied().filter(|id| p.game.name(*id) == "Keldon Halberdier");
+    let hasty: Vec<_> = both.map(|id| (id == warrior, p.game.card(id).now.kws.has(Kw::Haste))).collect();
+    assert!(hasty.len() == 2 && hasty.iter().all(|(original, haste)| original == haste), "{hasty:?} {}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_spell_knows_for_which_cost_the_original_was_cast() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Forest", "Island"]);
+    let overlord = p.hand(ME, &["Overlord of the Balemurk", "Double Major"])[0];
+    let name = "Overlord of the Balemurk";
+    p.moves(ME, &["cast Overlord of the Balemurk with Impending", "cast Double Major", name]);
+    p.run(1);
+    let both: Vec<_> = p.game.battlefield.iter().copied().filter(|id| p.game.name(*id) == name).collect();
+    assert!(both.len() == 2 && both.contains(&overlord), "{}", p.log());
+    assert!(both.iter().all(|id| !p.game.card(*id).rules.is(CoreType::Creature)), "{}", p.log());
 }

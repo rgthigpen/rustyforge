@@ -81,12 +81,14 @@ and worth keeping.
 
 | What happens | Java | Status |
 |---|---|---|
+| Chooses a target and never looks at it again: the permanent can leave and return, and is another one by then. Aetheric Amplifier doubles nothing on M.O.D.O.K., who died and came back | `CountersMultiplyAi.setTargets` adds targets without clearing those that it chose the last time it thought about it | Read in Java |
 | Chooses a target "with mana value X" without ever choosing X, which is then paid as 0: Chthonian Nightmare, in all 13 games with it | `ChangeZoneAi.doSacAndReturnFromGraveLogic` takes the best creature card in the graveyard | Read in Java |
 | Chooses a target "with power X" or "with mana value X" for one X and pays another, with other cards | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |
 | Targets something protected from spells with a certain mana value before X counts towards that | | Traced |
 | Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
 | Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |
+| Keeps a target from an earlier use, or from an earlier thought about it, that has left the graveyard since: Conduit of Worlds, seed of `fresh6a`, game 628 | `PlayAi.checkApiLogic` says yes to an ability with targets and no `AILogic` without choosing or resetting any | Read in Java; where the first target comes from is not |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
 | Casts a spell for free that has no legal target. The spell goes back to where it was cast from, but counts as played, so what was meant for a card that was not cast does not happen: with Chaos Wand it stays in exile instead of going to the bottom of the library | `ComputerUtil.playStack` returns true whatever `MagicStack.add` did; `abortIllegalAddition` takes the spell back | Read in Java |
 | Targets a land with "target creature you control explores", if that land is the only permanent it has: Enter the Unknown on turn 1. The spell is cancelled, and the card is lost | `ExploreAi.canPlay` gives all its permanents to `ComputerUtilCard.getBestCreatureAI`, which returns the only card of a list without looking whether it is a creature, and targets it without asking `canTarget` | Read in Java |

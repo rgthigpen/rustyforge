@@ -13,7 +13,7 @@ use crate::rules::{
     ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Face, Filter, Fold, Group,
     Kw, MathOp, Measure, Milestone, OfCards, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
 };
-use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
 
 impl Game {
@@ -93,6 +93,8 @@ impl Game {
 
     fn card_is(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
+        // a copy of a spell was not cast
+        let cast = || card.cast.filter(|c| !c.copied);
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
             // Java: `CardStateProperty`, where "Nonland" can be chosen too
@@ -108,6 +110,11 @@ impl Game {
             // Java only compares ids here, so a card that went somewhere and came back is the same
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::Encoded => self.card(ctx.source.obj.id).encoded_on == Some(card.obj),
+            Prop::ProtectedBy(who) => card.marks.protector.is_some_and(|p| match who {
+                None => self.opponents(ctx.you).contains(&p),
+                Some(d) => self.defined_players(d, ctx, &[]).contains(&p),
+            }),
             Prop::Haunted => self.card(ctx.source.obj.id).haunting == Some(card.obj),
             Prop::Suspended => {
                 let time = CounterKind::Named("TIME".into());
@@ -206,16 +213,16 @@ impl Game {
             }
             Prop::AdventureCard => card.rules.layout == Layout::Adventure,
             Prop::Prepared => card.prepared,
-            Prop::WasCast => card.cast.is_some(),
-            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+            Prop::WasCast => cast().is_some(),
+            Prop::CastFrom { zone, yours, by_you } => cast().is_some_and(|c| {
                 let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
                 c.from == *zone && whose && (!by_you || c.by == ctx.you)
             }),
             Prop::Foretold => card.foretold,
-            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::CastByYou => cast().is_some_and(|c| c.by == ctx.you),
             Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
             Prop::FaceDown => card.rules.face.is_down(),
-            Prop::CastThanksToSource => card.cast.is_some_and(|c| match c.way.permit {
+            Prop::CastThanksToSource => cast().is_some_and(|c| match c.way.permit {
                 Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
                 _ => false,
             }),
@@ -242,6 +249,11 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            // the permanent that a spell becomes has moved once more
+            Prop::SameCast => {
+                let (a, b) = (card, &ctx.source);
+                a.cast.is_some() && b.cast.is_some() && a.obj.id == b.obj.id && a.obj.stay.abs_diff(b.obj.stay) <= 1
+            }
             Prop::CastThisTurn => self.cast_this_turn.iter().any(|s| s.obj.id == card.obj.id),
             Prop::Enchants(f) => card.rules.enchant.as_ref() == Some(f),
             Prop::Landwalk(walk) => card.rules.statics.iter().any(
@@ -1026,6 +1038,14 @@ impl Game {
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::OriginalHost => {
+                let giver = match &ctx.root {
+                    Some(Root::Activated(a)) => a.giver,
+                    Some(Root::Trigger(t)) => t.giver,
+                    None => None,
+                };
+                vec![Target::Card(giver.unwrap_or(ctx.source.obj))]
+            }
             Defined::EffectSource => {
                 let mut root = self.card(ctx.source.obj.id).effect_of.clone();
                 // an effect can come from another effect

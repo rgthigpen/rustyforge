@@ -220,6 +220,9 @@ impl Lower<'_> {
                 };
                 Pay::GainLife(self.filter(part.arg(1).unwrap_or_default())?, players)
             }
+            CostKind::Sacrifice if part.arg(1) == Some("OriginalHost") => Pay::SacrificeThis(crate::rules::GIVER.id),
+            CostKind::Unattach if part.arg(0) == Some("OriginalHost") => Pay::UnattachThis(crate::rules::GIVER.id),
+            CostKind::TapType if part.arg(1) == Some("OriginalHost") => Pay::TapThis(crate::rules::GIVER.id),
             CostKind::TapType => {
                 let text = part.arg(1).unwrap_or_default();
                 if text == "OriginalHost" || text.contains("sharesCreatureTypeWith") {

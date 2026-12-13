@@ -143,7 +143,9 @@ impl Game {
         // before it is cast, this is about what it would have as a spell
         let ahead = if bill.is_spell() { self.rules_on_stack(source, &bill.ctx.source) } else { None };
         for id in cards {
-            let rules = ahead.as_ref().filter(|_| id == source).unwrap_or(&self.card(id).rules);
+            // a card can be face down where it is cast from
+            let own = if bill.is_spell() { &bill.ctx.source.rules } else { &self.card(id).rules };
+            let rules = if id == source { ahead.as_ref().unwrap_or(own) } else { &self.card(id).rules };
             for s in &rules.statics {
                 if matches!(&**s, Static::Price(_)) {
                     out.push((id, std::sync::Arc::clone(s)));

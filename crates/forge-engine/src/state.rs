@@ -48,6 +48,9 @@ pub struct Chars {
     pub toughness: i32,
     /// Without counters and what only adds to them.
     pub own_size: (i32, i32),
+    /// Power without what abilities of permanents change, which is what is left of it in Java once the
+    /// card has moved.
+    pub lone_power: i32,
     pub kws: KwSet,
     /// How many creatures it can block in addition to the usual one.
     pub more_blocks: i32,
@@ -63,6 +66,8 @@ pub struct Cast {
     pub alt: Option<Alt>,
     pub from: Zone,
     pub by: PlayerId,
+    /// It is a copy of the spell that was cast like this.
+    pub copied: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +143,8 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// The creature that it is encoded on, from exile.
+    pub encoded_on: Option<Obj>,
     /// The creature that it haunts from exile.
     pub haunting: Option<Obj>,
     /// Who may look at it while it is face down in exile.
@@ -191,6 +198,8 @@ pub struct Card {
     pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
+    pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -693,6 +702,9 @@ pub struct Game {
     pub active: PlayerId,
     pub phase: Phase,
     pub combat: Option<Combat>,
+    /// Abilities as a certain card gives them, next to what it says it gives. They have to stay the same for
+    /// limits on how often they are used.
+    pub given: Vec<(Arc<crate::rules::AbilityChange>, Obj, Arc<crate::rules::AbilityChange>)>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
     pub at_end_of_combat: Vec<PendingTrigger>,
@@ -793,6 +805,7 @@ impl Game {
             active: PlayerId(0),
             phase: Phase::Untap,
             combat: None,
+            given: Vec::new(),
             lasting: Vec::new(),
             pending: Vec::new(),
             at_end_of_combat: Vec::new(),
@@ -899,6 +912,7 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            encoded_on: None,
             haunting: None,
             seen_by: Vec::new(),
             manifested: false,
@@ -928,6 +942,7 @@ impl Game {
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,
+            made_by: None,
             until: Vec::new(),
             made_during: None,
             shield: None,
@@ -1192,7 +1207,10 @@ impl Game {
             if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
                 return Err(format!("{} has impossible counters or damage", c.rules.name));
             }
-            if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
+            if c.attached_to.is_some_and(|to| {
+                let there = matches!(self.card(to).zone, Zone::Battlefield | Zone::Graveyard);
+                c.zone == Zone::Battlefield && !there
+            }) {
                 return Err(format!("{} is attached to something that left", c.rules.name));
             }
         }

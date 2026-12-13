@@ -1631,10 +1631,11 @@ fn an_overlord_waits_as_an_enchantment() {
 fn a_chain_of_acid_goes_back_and_forth() {
     let mut p = with_lands();
     let mine = p.field(ME, &["Glorious Anthem"])[0];
-    let theirs = p.field(YOU, &["Glorious Anthem"])[0];
+    let theirs = p.field(YOU, &["Elfhame Sanctuary"])[0];
     p.hand(ME, &["Chain of Acid"]);
-    p.moves(ME, &["cast Chain of Acid", "Glorious Anthem"]);
-    p.moves(YOU, &["yes", "yes", "Glorious Anthem"]);
+    p.moves(ME, &["cast Chain of Acid", "Elfhame Sanctuary"]);
+    // they copy it, and do not keep what is gone as the target
+    p.moves(YOU, &["yes", "no", "Glorious Anthem"]);
     p.run(1);
     assert_eq!((p.zone(mine), p.zone(theirs)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
 }
@@ -2658,4 +2659,17 @@ fn revoked_privileges_include_driving() {
         let crew = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Grizzly Bears").copied();
         assert_eq!((p.life(YOU), crew.is_some()), (life, true), "{}", p.log());
     }
+}
+#[test]
+fn a_dance_of_the_dead_ends_with_the_aura() {
+    let mut p = with_lands();
+    let wurm = p.put(ME, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.hand(ME, &["Dance of the Dead"]);
+    p.moves(ME, &["cast Dance of the Dead", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.card(wurm).tapped), (Zone::Battlefield, true), "{}", p.log());
+    p.hand(YOU, &["Vindicate"]);
+    p.moves(YOU, &["cast Vindicate", "Dance of the Dead"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
 }

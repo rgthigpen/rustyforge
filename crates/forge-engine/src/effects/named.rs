@@ -456,6 +456,9 @@ impl Game {
                             how.haste.push(id);
                         }
                     }
+                    Enters::Protector(opponent) => {
+                        marks.protector = self.choose_protector(io, you, id, *opponent)?;
+                    }
                     Enters::Tribute(n) => {
                         let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
                         let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;

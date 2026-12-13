@@ -19,7 +19,7 @@ pub use crate::layers::{
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
-use crate::state::{CardId, Paid};
+use crate::state::{CardId, Obj, Paid};
 use crate::statics::Law;
 use crate::watched::{Key, Test};
 
@@ -141,6 +141,7 @@ pub enum CounterKind {
     P1P1,
     M1M1,
     Loyalty,
+    Defense,
     Lore,
     Stun,
     /// Gives the permanent this keyword.
@@ -176,6 +177,7 @@ impl CounterKind {
             Self::P1P1 => "P1P1",
             Self::M1M1 => "M1M1",
             Self::Loyalty => "LOYALTY",
+            Self::Defense => "DEFENSE",
             Self::Lore => "LORE",
             Self::Stun => "STUN",
             Self::Keyword(k) => k.name(),
@@ -257,6 +259,10 @@ pub enum Prop {
     Other,
     /// The source haunts it.
     Haunted,
+    /// A battle that one of these players protects, or an opponent.
+    ProtectedBy(Option<Box<Defined>>),
+    /// The source is encoded on it.
+    Encoded,
     /// In exile with suspend and a time counter.
     Suspended,
     /// Owned by the owner of the source.
@@ -379,6 +385,8 @@ pub enum Prop {
     ExiledWithEffectSource,
     /// As a spell.
     CastThisTurn,
+    /// It is the spell that the source is or was.
+    SameCast,
     /// An Aura that can enchant just this.
     Enchants(Filter),
     /// By the script name of the keyword.
@@ -848,6 +856,8 @@ pub enum Defined {
     TriggerCard,
     /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
     NewTriggerCard,
+    /// The card that gives the ability, or the source itself.
+    OriginalHost,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1373,6 +1383,8 @@ pub enum Pay {
     /// Sacrifice or tap this one, which was chosen before anything was paid.
     SacrificeThis(CardId),
     TapThis(CardId),
+    /// Take this one off what it is attached to.
+    UnattachThis(CardId),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1415,6 +1427,7 @@ impl Pay {
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
             Self::TapOthers { .. }
             | Self::TapThis(_)
+            | Self::UnattachThis(_)
             | Self::GainLife(..)
             | Self::Reveal(..)
             | Self::Forage
@@ -1548,9 +1561,33 @@ pub enum Tag {
     Station,
 }
 
+/// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.
+pub const GIVER: Obj = Obj { id: CardId(u32::MAX), stay: 0 };
+
+impl Cost {
+    fn given_by(&mut self, giver: CardId) {
+        for part in &mut self.parts {
+            if let Pay::SacrificeThis(id) | Pay::TapThis(id) | Pay::UnattachThis(id) = &mut part.pay
+                && *id == GIVER.id
+            {
+                *id = giver;
+            }
+        }
+    }
+}
+
+impl Activated {
+    pub(crate) fn given_by(&mut self, giver: Obj) {
+        self.giver = Some(giver);
+        self.cost.given_by(giver.id);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
     pub cost: Cost,
+    /// The card that gives it, if it says something about that one. [`GIVER`] until it is given.
+    pub giver: Option<Obj>,
     pub effect: Arc<Effect>,
     pub zone: Zone,
     pub tag: Tag,
@@ -1801,9 +1838,16 @@ pub struct Trigger {
     pub mixed_up: Option<Arc<Trigger>>,
     /// Whether an Aura that has it is looked for in the graveyard. Java goes by the words of the script.
     pub finds_aura: bool,
+    /// As for [`Activated::giver`].
+    pub giver: Option<Obj>,
 }
 
 impl Trigger {
+    pub(crate) fn given_by(&mut self, giver: Obj) {
+        self.giver = Some(giver);
+        self.cost.iter_mut().for_each(|c| c.given_by(giver.id));
+    }
+
     /// What Java has of this in a copy of the card. See [`Trigger::mixed_up`].
     pub(crate) fn in_copies(this: &Arc<Self>) -> Arc<Self> {
         let Some(top) = &this.mixed_up else { return Arc::clone(this) };
@@ -1833,6 +1877,7 @@ impl Trigger {
             immediate: false,
             mixed_up: None,
             finds_aura: false,
+            giver: None,
         }
     }
 
@@ -2234,6 +2279,8 @@ pub enum Enters {
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
     Amplify(i32),
+    /// An opponent has to protect it, or else its controller does.
+    Protector(bool),
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.

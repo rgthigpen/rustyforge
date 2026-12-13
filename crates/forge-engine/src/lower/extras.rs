@@ -205,19 +205,24 @@ impl Lower<'_> {
                 self.made_up(&text, if n == "X" { &x } else { &[] }, Tag::Plain, rules)?;
             }
             K::Equip => {
-                let (cost, valid, _, more) = (field().to_owned(), field().to_owned(), field(), field());
+                let (cost, valid, what, more) = (field().to_owned(), field().to_owned(), field().to_owned(), field());
                 let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
                 let other = more.strip_prefix("AlternateCost$ ").map(str::to_owned);
                 let more = if other.is_some() { "" } else { more };
                 let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
+                // a card can have one for creatures and one for something else
+                let what = if what.is_empty() { "creature" } else { &what };
+                let says = format!("SpellDescription$ Attach to target {what} you control. Equip only as a sorcery.");
                 let text = format!(
-                    "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more}"
+                    "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more} \
+                     | {says}"
                 );
                 self.made_up(&text, &[], Tag::Equip, rules)?;
                 // Forge offers it once for each cost
                 if let Some(cost) = other {
                     let text = format!(
-                        "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True"
+                        "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True \
+                         | {says}"
                     );
                     self.made_up(&text, &[], Tag::Equip, rules)?;
                 }
