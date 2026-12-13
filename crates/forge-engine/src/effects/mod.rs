@@ -570,17 +570,18 @@ impl Game {
     }
 
     pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        if let Some(order) = io[usize::from(p.0)].shuffled(self, p) {
+        let given = io[usize::from(p.0)].shuffled(self, p).filter(|order| {
             let mut same = [order.clone(), self.player(p).library.clone()];
             same.iter_mut().for_each(|l| l.sort_unstable());
-            if same[0] == same[1] {
-                self.player_mut(p).library = order;
-                return;
-            }
-        }
-        let mut library = std::mem::take(&mut self.player_mut(p).library);
-        self.rng.shuffle(&mut library);
+            same[0] == same[1]
+        });
+        let library = given.unwrap_or_else(|| {
+            let mut library = std::mem::take(&mut self.player_mut(p).library);
+            self.rng.shuffle(&mut library);
+            library
+        });
         self.player_mut(p).library = library;
+        self.player_event(forge_cards::TriggerType::Shuffled, p, 0, None);
     }
 
     fn scry(&mut self, io: Io<'_, '_>, p: PlayerId, n: usize, source: Option<CardId>) -> Result<(), Stop> {

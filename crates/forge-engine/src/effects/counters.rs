@@ -41,6 +41,8 @@ enum Kinds {
     All(Vec<CounterKind>),
     /// One of each kind it has already.
     Existing,
+    /// One more of a kind it has already.
+    OneExisting,
     /// As many as these have of each.
     LikeThese(Defined),
 }
@@ -161,7 +163,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::PutCounter => {
             let several = r.peek("CounterType").is_some_and(|t| t.contains(','));
             let kind = r.peek("CounterType").unwrap_or_default().to_uppercase();
-            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE");
+            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "EXISTINGCOUNTER");
             if !several && !player && !MORE.iter().any(|key| r.peek(key).is_some()) {
                 return Ok(None);
             }
@@ -355,6 +357,9 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
     } else if r.get("EachExistingCounter").is_some() {
         r.get("CounterType");
         Kinds::Existing
+    } else if r.peek("CounterType") == Some("ExistingCounter") {
+        r.get("CounterType");
+        Kinds::OneExisting
     } else if let Some(d) = r.get("EachFromSource") {
         if r.peek("CounterNum").is_some() {
             return Err("param PutCounter EachFromSource with CounterNum".to_owned());
@@ -482,6 +487,12 @@ impl Act for Put {
                 Kinds::OneOf(_) => puts.extend(one.clone().map(|k| (*t, k, n))),
                 Kinds::All(kinds) => puts.extend(kinds.iter().map(|k| (*t, k.clone(), n))),
                 Kinds::Existing => puts.extend(g.counters_on(*t).iter().map(|(k, _)| (*t, k.clone(), n))),
+                Kinds::OneExisting => {
+                    let has: Vec<_> = g.counters_on(*t).iter().map(|(k, _)| k.clone()).collect();
+                    if !has.is_empty() {
+                        puts.extend(g.choose_counter(io, by, ctx, &has)?.map(|k| (*t, k, n)));
+                    }
+                }
                 Kinds::LikeThese(d) => {
                     let like = g.as_they_were(d, ctx, steps).into_iter();
                     puts.extend(like.flat_map(|s| s.counters.clone()).map(|(k, n)| (*t, k, n)));

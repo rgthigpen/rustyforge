@@ -103,6 +103,8 @@ impl Game {
         self.attacked_this_turn.clear();
         self.moved_this_turn.clear();
         self.left_this_turn.clear();
+        self.combats = 0;
+        self.blocked_this_turn.clear();
         self.damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;
@@ -177,6 +179,7 @@ impl Game {
     }
 
     fn fight(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        self.combats += 1;
         self.step(io, Phase::BeginCombat)?;
         if self.winner.is_some() {
             return Ok(());

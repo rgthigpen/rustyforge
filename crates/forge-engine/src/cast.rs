@@ -88,6 +88,7 @@ impl Game {
         let used = self.uses(id, AbilityRef::Activated(index));
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
+            || a.first_combat && self.combats > u32::from(self.combat.is_some())
             || a.phases.as_ref().is_some_and(|l| !l.contains(&self.phase))
             || a.per_turn.is_some_and(|n| used >= n)
             || a.loyalty && self.used_loyalty(id)
@@ -171,6 +172,7 @@ impl Game {
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.dilemma_event();
         self.cast_event(id, p);
         self.targets_event();
         self.moves_event();
@@ -204,6 +206,7 @@ impl Game {
                 .with(Key::Player, [Thing::Player(p)]);
             self.happen_watched(TriggerType::Cycled, &cause);
         }
+        self.dilemma_event();
         self.targets_event();
         self.moves_event();
         Ok(true)

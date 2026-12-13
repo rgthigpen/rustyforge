@@ -658,6 +658,7 @@ impl<'a> Lower<'a> {
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
             "ChosenCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ChosenPlayer))),
+            "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Box::new(Defined::AllTargets))),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::AllTargets))),
             "ActivePlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ActivePlayer))),
             "EnchantedPlayerCtrl" => return Err("filter EnchantedPlayerCtrl".to_owned()),
@@ -818,7 +819,18 @@ impl<'a> Lower<'a> {
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
             "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
-            _ => return Err(format!("defined {text}")),
+            _ => {
+                // everyone but some, or all opponents but some
+                let others = if let Some(some) = text.strip_prefix("OppNon") {
+                    Some((Defined::Opponents, some))
+                } else {
+                    text.strip_prefix("Non").map(|some| (Defined::Players, some))
+                };
+                match others {
+                    Some((all, some)) => Defined::Except(Box::new(all), Box::new(self.defined_with(some, targets)?)),
+                    None => return Err(format!("defined {text}")),
+                }
+            }
         })
     }
 
@@ -1442,6 +1454,7 @@ impl<'a> Lower<'a> {
                     loyalty,
                     once,
                     phases: r.get("ActivationPhases").map(phases).transpose()?,
+                    first_combat: r.flag("ActivationFirstCombat")?,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
                     sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
@@ -1501,7 +1514,7 @@ impl<'a> Lower<'a> {
                 Event::Attacks { card: need("ValidCard")?, alone: r.flag("Alone")? }
             }
             T::Blocks => Event::Blocks { card: need("ValidCard")?, attacker: filter("ValidBlocked")? },
-            T::AttackerBlocked => Event::Blocked { card: need("ValidCard")? },
+            T::AttackerBlocked => Event::Blocked { card: cx.filter(r.get("ValidCard").unwrap_or("Card"))? },
             T::Phase => Event::Phase {
                 phase: match r.need("Phase")? {
                     "Upkeep" => Phase::Upkeep,
@@ -1859,6 +1872,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         loyalty: false,
         once: false,
         phases: None,
+        first_combat: false,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,

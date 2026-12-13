@@ -21,6 +21,8 @@ pub enum Measured {
     Domain,
     /// Mana symbols of these colours among permanents you control.
     Devotion(Colors),
+    /// Mana symbols of these colours in costs.
+    Chroma(Group, Colors),
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
     Party,
     StartingLife,
@@ -157,6 +159,16 @@ impl Lower<'_> {
                         all |= Colors::from_name(name).ok_or_else(missing)?.0;
                     }
                     return Ok(Some(Measured::Devotion(Colors(all))));
+                }
+                if let Some((word, color)) = what.split_once('.').filter(|(w, _)| w.starts_with("Chroma")) {
+                    let color = Colors::from_name(color).ok_or_else(missing)?;
+                    let cards = match word {
+                        "Chroma" => Group::In(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?),
+                        "ChromaInGrave" => Group::In(vec![Zone::Graveyard], self.filter("Card.YouOwn")?),
+                        "ChromaSource" => Group::Of(Defined::Source),
+                        _ => return Err(missing()),
+                    };
+                    return Ok(Some(Measured::Chroma(cards, color)));
                 }
                 if let Some(kind) = what.strip_prefix("YourCounters") {
                     return self.player_stat(Defined::You, &format!("Counters.{kind}")).ok_or_else(missing)?.map(Some);
@@ -338,6 +350,11 @@ impl Game {
                 symbols.filter(|s| s.kinds() & colors.0 != 0).count() as i32
             }
             Measured::Party => self.party(ctx.you),
+            Measured::Chroma(group, color) => {
+                let cards = self.group(group, ctx, steps);
+                let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
+                symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
+            }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {
                 let added = self.counters_this_turn.iter().filter(|(p, card, k, _)| {

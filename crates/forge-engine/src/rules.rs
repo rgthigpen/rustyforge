@@ -370,6 +370,8 @@ pub enum Defined {
     Only(Box<Defined>, Filter),
     Cards(Zone, Filter),
     Several(Vec<Defined>),
+    /// All players without some of them.
+    Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
     First(Box<Defined>),
     /// These cards wherever they are now, even if they have moved since.
@@ -645,6 +647,8 @@ pub struct Activated {
     pub once: bool,
     /// Only then, if it says when.
     pub phases: Option<Vec<Phase>>,
+    /// Not once a later combat phase of the turn has begun.
+    pub first_combat: bool,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,

@@ -647,6 +647,11 @@ impl Game {
             Defined::Cards(zone, f) => {
                 self.find(*zone, f, ctx).into_iter().map(|id| Target::Card(self.obj(id))).collect()
             }
+            Defined::Except(all, some) => {
+                let some = self.defined_players(some, ctx, steps);
+                let all = self.defined_players(all, ctx, steps).into_iter();
+                all.filter(|p| !some.contains(p)).map(Target::Player).collect()
+            }
             Defined::First(d) => {
                 let mut all = self.defined(d, ctx, steps).into_iter();
                 all.find(|t| matches!(t, Target::Card(_))).into_iter().collect()

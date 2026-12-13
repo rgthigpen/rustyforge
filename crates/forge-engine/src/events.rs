@@ -433,6 +433,16 @@ impl Game {
         }
     }
 
+    /// Modes were chosen for the top of the stack.
+    pub(crate) fn dilemma_event(&mut self) {
+        let Some(item) = self.stack.last() else { return };
+        // each chosen mode is a step of its own after the choice
+        let chose = matches!(&item.steps[..], [charm, _, ..] if matches!(charm.effect.op, Op::Charm { .. }));
+        if chose {
+            self.player_event(TriggerType::FacesDilemma, item.ctx.you, 0, None);
+        }
+    }
+
     /// Whether targeting this breaks the law. Java: `MagicStack.commitCrimeCheck`.
     fn is_crime(&self, you: PlayerId, t: Target) -> bool {
         match t {
@@ -709,7 +719,12 @@ impl Game {
 
     /// The same damage again, once for each source and once for everything that was damaged.
     fn damaged_once_events(&mut self, dealt: &[Dealt<'_>], combat: bool) {
-        let once = |e: &Event| matches!(e, Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce));
+        let once = |e: &Event| {
+            matches!(
+                e,
+                Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce | TriggerType::DamageAll)
+            )
+        };
         let about = dealt.iter().flat_map(|d| [Some(d.0.obj.id), d.2.as_ref().map(|s| s.obj.id)]).flatten();
         if dealt.is_empty() || !self.anything_triggers(&about.collect::<Vec<_>>(), once) {
             return;
@@ -728,6 +743,8 @@ impl Game {
                 targets.push((*target, snap));
             }
         }
+        let pairs = dealt.iter().filter_map(|(s, t, snap, n)| Some((Arc::clone(s), thing(t, snap)?, *n)));
+        let all = Cause { combat, copies: true, damage: pairs.collect(), ..Cause::default() };
         for source in sources {
             let hit = dealt.iter().filter(|d| d.0.obj == source.obj);
             let hit = hit.filter_map(|(_, t, snap, n)| Some((thing(t, snap)?, *n))).collect();
@@ -746,6 +763,7 @@ impl Game {
                 .weighted(Key::Sources, by);
             self.happen_watched(TriggerType::DamageDoneOnce, &cause);
         }
+        self.happen_watched(TriggerType::DamageAll, &all);
     }
 
     pub(crate) fn draw(&mut self, p: PlayerId, n: i32) {
@@ -845,6 +863,7 @@ impl Game {
                     self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
                     io[usize::from(p.0)].stacked(self, p);
                     self.targets_event();
+                    self.dilemma_event();
                 }
             }
         }

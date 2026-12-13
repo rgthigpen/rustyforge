@@ -166,6 +166,8 @@ pub enum Test {
     Targets(Filter),
     /// How many matching spells its controller has cast this turn.
     CastThisTurn(Filter, Cmp, i32),
+    /// Some of the damage is from such a source to such a target, and only that counts from here on.
+    Damage(Option<Filter>, Option<Filter>),
     SingleTarget,
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
@@ -180,6 +182,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         }
         T::DamageDoneOnce => &[Key::Target, Key::Sources, Key::AttackingPlayer],
         T::DamageDealtOnce => &[Key::Source, Key::Targets],
+        T::DamageAll => &[Key::Sources, Key::Targets],
         T::BecomesTarget => &[Key::Source, Key::SourceSA, Key::Target],
         T::BecomesTargetOnce => &[Key::Source, Key::SourceSA, Key::Targets],
         T::ChangesZoneAll | T::TapAll => &[Key::Cards],
@@ -195,7 +198,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
-        T::Proliferate | T::Investigated | T::CommitCrime => &[Key::Player],
+        T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma | T::Shuffled => &[Key::Player],
         _ => return None,
     })
 }
@@ -204,7 +207,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
 fn amount_name(mode: TriggerType) -> Option<&'static str> {
     use TriggerType as T;
     Some(match mode {
-        T::DamageDoneOnce | T::DamageDealtOnce => "DamageAmount",
+        T::DamageDoneOnce | T::DamageDealtOnce | T::DamageAll => "DamageAmount",
         T::ChangesZoneAll | T::CounterAddedOnce | T::CounterAddedAll | T::CounterRemovedOnce | T::DiscardedAll => {
             "Amount"
         }
@@ -259,6 +262,10 @@ impl Lower<'_> {
             T::DamageDealtOnce => {
                 any(&mut tests, "ValidSource", Key::Source)?;
                 only(&mut tests, "ValidTarget", Key::Targets)?;
+            }
+            T::DamageAll => {
+                let filter = |key| r.get(key).map(|f| self.filter(f)).transpose();
+                tests.push(Test::Damage(filter("ValidSource")?, filter("ValidTarget")?));
             }
             T::BecomesTarget | T::BecomesTargetOnce => {
                 if let Some(f) = r.get("ValidSource") {
@@ -334,7 +341,13 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime => {
+            T::LifeLost
+            | T::RolledDieOnce
+            | T::Proliferate
+            | T::Investigated
+            | T::CommitCrime
+            | T::FacesDilemma
+            | T::Shuffled => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             T::Clashed => {
@@ -345,7 +358,7 @@ impl Lower<'_> {
             }
             _ => return Err(format!("trigger {mode}")),
         }
-        if matches!(mode, T::DamageDoneOnce | T::DamageDealtOnce) {
+        if matches!(mode, T::DamageDoneOnce | T::DamageDealtOnce | T::DamageAll) {
             if let Some(c) = r.get("CombatDamage") {
                 tests.push(Test::Combat(c == "True"));
             }
@@ -679,6 +692,18 @@ impl Game {
                     let by = cause.player;
                     let cast = self.cast_this_turn.iter().filter(|s| Some(s.controller) == by);
                     cmp.test(cast.filter(|s| self.matches(f, s, ctx)).count() as i32, *n)
+                }
+                Test::Damage(from, to) => {
+                    let mut left = std::mem::take(&mut cause.damage);
+                    left.retain(|(s, t, _)| {
+                        from.as_ref().is_none_or(|f| self.matches(f, s, ctx))
+                            && to.as_ref().is_none_or(|f| self.thing_matches(f, t, ctx))
+                    });
+                    let sources = left.iter().map(|(s, ..)| Thing::Card(Arc::clone(s)));
+                    cause = cause.with(Key::Sources, sources.collect::<Vec<_>>());
+                    let targets = left.iter().map(|(_, t, n)| (t.clone(), *n)).collect();
+                    cause = cause.weighted(Key::Targets, targets);
+                    !left.is_empty()
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
                 Test::YourTurn(yours) => (self.active == ctx.you) == *yours,

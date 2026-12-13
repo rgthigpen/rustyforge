@@ -162,6 +162,7 @@ impl Game {
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
+                self.blocked_this_turn.push(*b);
                 self.block_event(b.id, a.attacker.id);
             }
             let blockers: Vec<_> = a.blockers.iter().map(|b| b.id).collect();

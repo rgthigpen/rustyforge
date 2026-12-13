@@ -29,6 +29,12 @@ pub enum Fact {
     /// There is X in its mana cost.
     CostsX,
     Monstrous,
+    BasicLandType,
+    EnchantedByAny(Filter),
+    BlockedThisTurn,
+    SameController(Defined),
+    /// The creature card that went to its owner's graveyard last.
+    TopCreature,
     Goaded,
     /// It has a name chosen for the source.
     Named,
@@ -85,6 +91,10 @@ impl Lower<'_> {
             "attackingAlone" => Fact::AttackingAlone,
             "NamedCard" => Fact::Named,
             "IsGoaded" => Fact::Goaded,
+            "hasABasicLandType" => Fact::BasicLandType,
+            "blockedThisTurn" => Fact::BlockedThisTurn,
+            "TopGraveyardCreature" => Fact::TopCreature,
+            "sharesControllerWith" => Fact::SameController(Defined::Source),
             "hasXCost" => Fact::CostsX,
             "IsMonstrous" => Fact::Monstrous,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
@@ -123,6 +133,10 @@ impl Lower<'_> {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered")) {
                     Fact::Blocking(of(d)?)
+                } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
+                    Fact::EnchantedByAny(self.filter(f)?)
+                } else if let Some(d) = name.strip_prefix("sharesControllerWith ") {
+                    Fact::SameController(of(d)?)
                 } else if let Some(z) = name.strip_prefix("inRealZone") {
                     Fact::Really(crate::lower::zone(z)?)
                 } else if let Some(d) = name.strip_prefix("sharesNameWith ") {
@@ -208,6 +222,24 @@ impl Game {
             }
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
             Fact::Goaded => self.is_current(card.obj) && !self.card(card.obj.id).goaded.is_empty(),
+            Fact::BasicLandType => {
+                let types = card.types();
+                types.is(CoreType::Land)
+                    && ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().any(|t| types.has_subtype(t))
+            }
+            Fact::EnchantedByAny(f) => {
+                let on = |id: &&crate::state::CardId| self.card(**id).attached_to == Some(card.obj.id);
+                self.battlefield.iter().filter(on).any(|id| self.matches(f, &self.snap(*id), ctx))
+            }
+            Fact::BlockedThisTurn => self.blocked_this_turn.contains(&card.obj),
+            Fact::SameController(d) => {
+                these(d).iter().any(|o| self.known(*o).is_some_and(|s| s.controller == card.controller))
+            }
+            Fact::TopCreature => {
+                let grave = self.player(card.owner).graveyard.iter().rev();
+                let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
+                creatures.next() == Some(&card.obj.id)
+            }
             Fact::CostsX => card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)),
             Fact::Monstrous => card.monstrous,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),

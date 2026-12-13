@@ -423,6 +423,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         }
         ApiType::Vote => {
             r.get("Secretly");
+            r.get("VoteMessage");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
