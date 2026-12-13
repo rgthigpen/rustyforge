@@ -69,15 +69,11 @@ impl Act for Earthbend {
             g.refresh();
         }
         for land in lands {
-            let trigger = Trigger {
-                // it waits outside of any card, so this is never looked at
-                event: Event::Phase { phase: Phase::End, player: Filter(Vec::new()) },
-                effect: simple(Op::Act(Arc::new(Return))),
-                optional: false,
-                conditions: Vec::new(),
-                per_turn: None,
-                text: "When it dies or is exiled, return it to the battlefield tapped.".to_owned(),
-            };
+            let trigger = Trigger::new(
+                Event::Phase { phases: vec![Phase::End], player: Filter(Vec::new()), second_main: false },
+                simple(Op::Act(Arc::new(Return))),
+                "When it dies or is exiled, return it to the battlefield tapped.".to_owned(),
+            );
             g.leave_watches.push(LeaveWatch { card: land, trigger: Arc::new(trigger), ctx: ctx.clone() });
         }
         Ok(())
@@ -142,7 +138,7 @@ impl Game {
             if matches!(to, Zone::Graveyard | Zone::Exile) {
                 let cause = Cause { card: self.known(old), moved: Some(new), ..Cause::default() };
                 let ctx = Ctx { cause: Some(Arc::new(cause)), targets: Vec::new(), ..ctx };
-                self.pending.push(crate::state::PendingTrigger { trigger, ctx, ask_first: false });
+                self.pending.push(crate::state::PendingTrigger { trigger, ctx, ability: None, ask_first: false });
             }
         }
     }

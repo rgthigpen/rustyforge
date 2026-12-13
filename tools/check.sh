@@ -4,6 +4,8 @@
 # Usage: tools/check.sh [RECORDINGS]
 #
 # RECORDINGS is a folder of games from tools/lockstep.sh that matched before; they still have to.
+# With FORGE_JAR, and FORGE_CLASSES if tools/lockstep.sh was told where to put Forge's classes, this
+# also compiles the recorder.
 set -eu
 cd "$(dirname "$0")/.."
 cargo fmt --check
@@ -15,5 +17,15 @@ target/checked/forge stress 20000 "$(date +%s)" > target/stress.txt || { tail -n
 tail -n 1 target/stress.txt
 grep -q ' 0 broke' target/stress.txt
 [ -z "${1:-}" ] || target/release/forge lockstep "$1"
+# the recorder is only compiled where Forge is, so that a change that breaks it is noticed there
+classes=${FORGE_CLASSES:-target/lockstep/classes}
+if [ -e "$classes/compiled" ] && [ -n "${FORGE_JAR:-}" ]; then
+    mkdir -p target/recorder-check
+    "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -nowarn -proc:none -d target/recorder-check -cp "$classes:$FORGE_JAR" \
+        tools/lockstep/Record.java
+    echo "the recorder compiles"
+else
+    echo "the recorder was not compiled: set FORGE_CLASSES and FORGE_JAR as tools/lockstep.sh has them"
+fi
 target/release/forge playable | sed -n 1p
 echo "all checks passed"

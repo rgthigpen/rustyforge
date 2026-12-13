@@ -7,7 +7,8 @@ use forge_cards::ApiType;
 use super::pump::On;
 use super::{Act, Io};
 use crate::decide::Question;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{AbilityChange, Defined, Duration, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
@@ -125,7 +126,7 @@ impl Act for GainControl {
             let time = g.tick();
             g.alter_at(time, vec![o], vec![What::Control(who)], until);
             if self.untap {
-                g.untap(o.id);
+                g.untap(o.id, None);
             }
             if *self.gain != AbilityChange::default() {
                 let what = vec![What::Abilities(Arc::clone(&self.gain))];

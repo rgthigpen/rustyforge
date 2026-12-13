@@ -1,0 +1,304 @@
+Name:Drudge Skeletons
+ManaCost:1 B
+Types:Creature Skeleton
+PT:1/1
+A:AB$ Regenerate | Cost$ B | SpellDescription$ Regenerate CARDNAME. (The next time this creature would be destroyed this turn, instead tap it, remove it from combat, and heal all damage on it.)
+
+Name:Samite Healer
+ManaCost:1 W
+Types:Creature Human Cleric
+PT:1/1
+A:AB$ PreventDamage | Cost$ T | ValidTgts$ Any | Amount$ 1 | SpellDescription$ Prevent the next 1 damage that would be dealt to any target this turn.
+SVar:NonCombatPriority:10
+
+Name:Holy Day
+ManaCost:W
+Types:Instant
+A:SP$ Fog | SpellDescription$ Prevent all combat damage that would be dealt this turn.
+
+Name:Alhammarret's Archive
+ManaCost:5
+Types:Legendary Artifact
+R:Event$ GainLife | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ GainDouble | AILogic$ DoubleLife | Description$ If you would gain life, you gain twice that much life instead.
+SVar:GainDouble:DB$ ReplaceEffect | VarName$ LifeGained | VarValue$ X
+SVar:X:ReplaceCount$LifeGained/Twice
+R:Event$ Draw | ActiveZones$ Battlefield | ValidPlayer$ You | NotFirstCardInDrawStep$ True | ReplaceWith$ DrawTwo | Description$ If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead.
+SVar:DrawTwo:DB$ Draw | Defined$ You | NumCards$ 2
+
+Name:Honor Troll
+ManaCost:2 G
+Types:Creature Troll Druid
+PT:2/3
+K:Vigilance
+R:Event$ GainLife | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ GainLife | AILogic$ DoubleLife | Description$ If you would gain life, you gain that much life plus 1 instead.
+SVar:GainLife:DB$ ReplaceEffect | VarName$ LifeGained | VarValue$ X
+SVar:X:ReplaceCount$LifeGained/Plus.1
+SVar:PlayMain1:True
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 2 | AddToughness$ 1 | CheckSVar$ Y | SVarCompare$ GE25 | Description$ CARDNAME gets +2/+1 as long as you have 25 or more life.
+SVar:Y:Count$YourLifeTotal
+
+Name:Time Walk
+ManaCost:1 U
+Types:Sorcery
+A:SP$ AddTurn | NumTurns$ 1 | SpellDescription$ Take an extra turn after this one.
+
+Name:Panharmonicon
+ManaCost:4
+Types:Artifact
+S:Mode$ Panharmonicon | ValidMode$ ChangesZone,ChangesZoneAll | ValidCard$ Permanent.YouCtrl | ValidCause$ Artifact,Creature | Destination$ Battlefield | Description$ If an artifact or creature entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.
+
+Name:Torpor Orb
+ManaCost:2
+Types:Artifact
+S:Mode$ DisableTriggers | ValidCause$ Creature | ValidMode$ ChangesZone,ChangesZoneAll | Destination$ Battlefield | Description$ Creatures entering don't cause abilities to trigger.
+
+Name:Platinum Angel
+ManaCost:7
+Types:Artifact Creature Angel
+PT:4/4
+K:Flying
+R:Event$ GameLoss | ActiveZones$ Battlefield | ValidPlayer$ You | Layer$ CantHappen | Description$ You can't lose the game and your opponents can't win the game.
+R:Event$ GameWin | ActiveZones$ Battlefield | ValidPlayer$ Opponent | Layer$ CantHappen | Secondary$ True | Description$ You can't lose the game and your opponents can't win the game.
+
+Name:Skullcrack
+ManaCost:1 R
+Types:Instant
+A:SP$ Effect | StaticAbilities$ STCantGain,STCantPrevent | AILogic$ Burn | SubAbility$ DBDamage | SpellDescription$ Players can't gain life this turn. Damage can't be prevented this turn. CARDNAME deals 3 damage to target player or planeswalker.
+SVar:STCantGain:Mode$ CantGainLife | ValidPlayer$ Player | Description$ Players can't gain life this turn.
+SVar:STCantPrevent:Mode$ CantPreventDamage | Description$ Damage can't be prevented.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Player,Planeswalker | TgtPrompt$ Select target player or planeswalker | NumDmg$ 3
+
+Name:Elvish Visionary
+ManaCost:1 G
+Types:Creature Elf Shaman
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Pacifism
+ManaCost:1 W
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Curse
+S:Mode$ CantAttack,CantBlock | ValidCard$ Creature.EnchantedBy | Description$ Enchanted creature can't attack or block.
+
+Name:Wrath of God
+ManaCost:2 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature | NoRegen$ True | SpellDescription$ Destroy all creatures. They can't be regenerated.
+
+Name:Rule of Law
+ManaCost:2 W
+Types:Enchantment
+S:Mode$ CantBeCast | ValidCard$ Card | Caster$ Player | NumLimitEachTurn$ 1 | Description$ Each player can't cast more than one spell each turn.
+
+Name:Meditate
+ManaCost:2 U
+Types:Instant
+A:SP$ Draw | NumCards$ 4 | Defined$ You | SpellDescription$ Draw four cards. You skip your next turn. | SubAbility$ DBSkip
+SVar:DBSkip:DB$ SkipTurn | Defined$ You | NumTurns$ 1
+
+Name:Kami of False Hope
+ManaCost:W
+Types:Creature Spirit
+PT:1/1
+A:AB$ Fog | Cost$ Sac<1/CARDNAME> | SpellDescription$ Prevent all combat damage that would be dealt this turn.
+
+Name:Doom Later
+ManaCost:B
+Types:Instant
+A:SP$ DelayedTrigger | ValidTgts$ Creature | Mode$ Phase | Phase$ End of Turn | RememberObjects$ Targeted | Execute$ TrigDestroy | TriggerDescription$ Destroy it at the beginning of the next end step. | SpellDescription$ At the beginning of the next end step, destroy target creature.
+SVar:TrigDestroy:DB$ Destroy | Defined$ DelayTriggerRememberedLKI
+
+Name:Exile Instead
+ManaCost:R
+Types:Instant
+A:SP$ Effect | ValidTgts$ Creature | RememberObjects$ Targeted | ReplacementEffects$ ExileIt | ExileOnMoved$ Battlefield | SpellDescription$ If target creature would die this turn, exile it instead.
+SVar:ExileIt:Event$ Moved | ActiveZones$ Command | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.IsRemembered | ReplaceWith$ DBExile | Description$ If that creature would die this turn, exile it instead.
+SVar:DBExile:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile
+
+Name:Silver Knight
+ManaCost:W W
+Types:Creature Human Knight
+PT:2/2
+K:First Strike
+K:Protection from red
+
+Name:Bog Wraith
+ManaCost:3 B
+Types:Creature Wraith
+PT:3/3
+K:Landwalk:Swamp
+
+Name:Aggravated Assault
+ManaCost:2 R
+Types:Enchantment
+A:AB$ UntapAll | Cost$ 3 R R | ValidCards$ Creature.YouCtrl | SubAbility$ DBAddCombat | SorcerySpeed$ True | SpellDescription$ Untap all creatures you control. After this main phase, there is an additional combat phase followed by an additional main phase. Activate only as a sorcery.
+SVar:DBAddCombat:DB$ AddPhase | ExtraPhase$ Combat | FollowedBy$ Main2 | ConditionPhases$ Main1,Main2
+
+Name:Circle of Protection: Red
+ManaCost:1 W
+Types:Enchantment
+A:AB$ ChooseSource | Cost$ 1 | Choices$ Card.RedSource | AILogic$ NeedsPrevention | SubAbility$ DBEffect | SpellDescription$ The next time a red source of your choice would deal damage to you this turn, prevent that damage.
+SVar:DBEffect:DB$ Effect | ReplacementEffects$ RPreventNextFromSource | SubAbility$ DBCleanup | ConditionDefined$ ChosenCard | ConditionPresent$ Card | ConditionCompare$ GE1
+SVar:RPreventNextFromSource:Event$ DamageDone | ValidSource$ Card.ChosenCardStrict+RedSource | ValidTarget$ You | ReplaceWith$ ExileEffect | PreventionEffect$ True | Description$ The next time the chosen red source deals damage to you, prevent that damage.
+SVar:ExileEffect:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+SVar:DBCleanup:DB$ Cleanup | ClearChosenCard$ True
+SVar:NonStackingEffect:True
+
+Name:Nomads en-Kor
+ManaCost:W
+Types:Creature Kor Nomad Soldier
+PT:1/1
+A:AB$ Effect | Cost$ 0 | Name$ en-Kor Redirection | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control to redirect the damage to | ReplacementEffects$ EnKor | Duration$ UntilHostLeavesPlayOrEOT | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | SpellDescription$ The next 1 damage that would be dealt to CARDNAME this turn is dealt to target creature you control instead.
+SVar:EnKor:Event$ DamageDone | ValidTarget$ Creature.EffectSource | ReplaceWith$ EnKorDmg | DamageTarget$ Remembered | Description$ The next 1 damage that would be dealt to EFFECTSOURCE this turn is dealt to target creature you control instead.
+SVar:EnKorDmg:DB$ ReplaceSplitDamage | DamageTarget$ Remembered
+
+Name:Hardened Scales
+ManaCost:G
+Types:Enchantment
+R:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Creature.YouCtrl+inZoneBattlefield | ValidCounterType$ P1P1 | ReplaceWith$ AddOneMoreCounters | Description$ If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.
+SVar:AddOneMoreCounters:DB$ ReplaceCounter | ValidCounterType$ P1P1 | ChooseCounter$ True | Amount$ X
+SVar:X:ReplaceCount$CounterNum/Plus.1
+
+Name:Battlegrowth
+ManaCost:G
+Types:Instant
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on target creature.
+
+Name:Stinkweed Imp
+ManaCost:2 B
+Types:Creature Imp
+PT:1/2
+K:Flying
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature | CombatDamage$ True | TriggerZones$ Battlefield | Execute$ TrigDestroy | TriggerDescription$ Whenever CARDNAME deals combat damage to a creature, destroy that creature.
+SVar:TrigDestroy:DB$ Destroy | Defined$ TriggeredTargetLKICopy
+K:Dredge:5
+
+Name:Hold Still
+ManaCost:W
+Types:Instant
+A:SP$ Effect | ValidTgts$ Creature | RememberObjects$ Targeted | StaticAbilities$ Stay | ForgetOnMoved$ Battlefield | Duration$ UntilYourNextTurn | SpellDescription$ Target creature can't attack until your next turn.
+SVar:Stay:Mode$ CantAttack | ValidCard$ Card.IsRemembered | Description$ That creature can't attack.
+
+Name:Later Growth
+ManaCost:G
+Types:Instant
+A:SP$ DelayedTrigger | Mode$ Phase | Phase$ Upkeep | NextTurn$ True | Execute$ TrigGain | TriggerDescription$ You gain 3 life at the beginning of the next turn's upkeep. | SpellDescription$ You gain 3 life at the beginning of the next turn's upkeep.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 3
+
+Name:Alluring Siren
+ManaCost:1 U
+Types:Creature Siren
+PT:1/1
+A:AB$ Effect | Cost$ T | ValidTgts$ Creature.OppCtrl | TgtPrompt$ Select target creature an opponent controls | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | StaticAbilities$ MustAttack | IsCurse$ True | StackDescription$ {c:Targeted} attacks you this turn if able. | SpellDescription$ Target creature an opponent controls attacks you this turn if able.
+SVar:MustAttack:Mode$ MustAttack | ValidCreature$ Creature.IsRemembered | MustAttack$ You | Description$ This creature attacks you this turn if able.
+
+Name:Magma Spray
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 2 | ReplaceDyingDefined$ Targeted | SpellDescription$ CARDNAME deals 2 damage to target creature. If that creature would die this turn, exile it instead.
+
+Name:Spirit of the Labyrinth
+ManaCost:1 W
+Types:Enchantment Creature Spirit
+PT:3/1
+S:Mode$ CantDraw | ValidPlayer$ Player | DrawLimit$ 1 | Description$ Each player can't draw more than one card each turn.
+
+Name:Final Fortune
+ManaCost:R R
+Types:Instant
+A:SP$ AddTurn | NumTurns$ 1 | ExtraTurnDelayedTrigger$ DBDelTrig | ExtraTurnDelayedTriggerExecute$ TrigLose | SpellDescription$ Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.
+SVar:DBDelTrig:ThisTurn$ True | Mode$ Phase | Phase$ End of Turn | TriggerDescription$ At the beginning of that turn's end step, you lose the game.
+SVar:TrigLose:DB$ LosesGame | Defined$ You
+
+Name:Hyena Umbra
+ManaCost:W
+Types:Enchantment Aura
+K:Enchant:Creature
+K:Umbra armor
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 1 | AddToughness$ 1 | AddKeyword$ First Strike | Description$ Enchanted creature gets +1/+1 and has first strike.
+
+Name:Mirror Gallery
+ManaCost:5
+Types:Artifact
+S:Mode$ IgnoreLegendRule | Description$ The "legend rule" doesn't apply.
+
+Name:Prevent and Gain
+ManaCost:W
+Types:Instant
+A:SP$ PreventDamage | ValidTgts$ Any | Amount$ 3 | PreventionSubAbility$ GlowOfLife | ShieldEffectTarget$ You | SpellDescription$ Prevent the next 3 damage that would be dealt to any target this turn. You gain life equal to the damage prevented this way.
+SVar:GlowOfLife:DB$ GainLife | Defined$ ShieldEffectTarget | LifeAmount$ PreventedDamage
+
+Name:Dodecapod
+ManaCost:4
+Types:Artifact Creature Golem
+PT:3/3
+R:Event$ Moved | ActiveZones$ Hand | ValidCard$ Card.Self | ValidCause$ SpellAbility.OppCtrl | Discard$ True | EffectOnly$ True | ReplaceWith$ SurpriseETB | Description$ If a spell or ability an opponent controls causes you to discard CARDNAME, put it onto the battlefield with two +1/+1 counters on it instead of putting it into your graveyard.
+SVar:SurpriseETB:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Hand | Destination$ Battlefield | WithCountersType$ P1P1 | WithCountersAmount$ 2
+
+Name:Patient Zero
+ManaCost:2 B
+Types:Creature Zombie
+PT:2/2
+S:Mode$ NoCleanupDamage | ValidCard$ Creature.OppCtrl | Description$ Damage isn't removed from creatures your opponents control during cleanup steps.
+
+Name:Regret Next Turn
+ManaCost:B
+Types:Sorcery
+A:SP$ DelayedTrigger | ValidTgts$ Player | Mode$ Phase | Phase$ Upkeep | DelayedTriggerDefinedPlayer$ Targeted | Execute$ TrigLose | TriggerDescription$ At the beginning of that player's next upkeep, each player loses 3 life.
+SVar:TrigLose:DB$ LoseLife | Defined$ Player | LifeAmount$ 3
+
+Name:One More Spell
+ManaCost:U
+Types:Sorcery
+A:SP$ Effect | Boon$ True | Duration$ Permanent | Triggers$ SpellCast | SpellDescription$ You get a one-time boon with "When you cast a creature spell, you gain 4 life."
+SVar:SpellCast:Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | TriggerZones$ Command | Execute$ TrigGain | TriggerDescription$ When you cast a creature spell, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+
+Name:Time Stop
+ManaCost:4 U U
+Types:Instant
+A:SP$ EndTurn | SpellDescription$ End the turn.
+
+Name:Soltari Foot Soldier
+ManaCost:W
+Types:Creature Soltari Soldier
+PT:1/1
+K:Shadow
+
+Name:Heartwood Dryad
+ManaCost:1 G
+Types:Creature Dryad
+PT:2/1
+S:Mode$ CanBlockIfShadow | ValidAttacker$ Creature.withShadow | ValidBlocker$ Card.Self | Description$ CARDNAME can block creatures with shadow as though CARDNAME had shadow.
+
+Name:Spiteful Gift
+ManaCost:B
+Types:Creature Imp
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerController$ TriggeredCardController | TriggerDescription$ Whenever another creature dies, its controller gains 2 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 2
+
+Name:Rise as a Skeleton
+ManaCost:B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Creature.YouOwn | StaticEffect$ Animate | SpellDescription$ Return target creature card from your graveyard to the battlefield. It's a black Skeleton in addition to its other colors and types.
+SVar:Animate:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Skeleton | AddColor$ Black
+
+Name:Before the Fight
+ManaCost:W
+Types:Instant
+A:SP$ GainLife | LifeAmount$ 3 | OpponentTurn$ True | ActivationFirstCombat$ True | ActivationPhases$ Upkeep->Declare Blockers | SpellDescription$ Cast this spell only during an opponent's turn, before the combat damage step. You gain 3 life.
+
+Name:Drannith Magistrate
+ManaCost:1 W
+Types:Creature Human Wizard
+PT:1/3
+S:Mode$ CantBeCast | ValidCard$ Card.!wasCastFromTheirHand | Caster$ Opponent | Description$ Your opponents can't cast spells from anywhere other than their hands.
+
+Name:Quicken the Next
+ManaCost:U
+Types:Instant
+A:SP$ Effect | StaticAbilities$ Quicken | ForgetOnCast$ Sorcery.YouCtrl | Duration$ Permanent | SpellDescription$ The next sorcery spell you cast can be cast as though it had flash.
+SVar:Quicken:Mode$ CastWithFlash | ValidCard$ Sorcery | ValidSA$ Spell | Caster$ You

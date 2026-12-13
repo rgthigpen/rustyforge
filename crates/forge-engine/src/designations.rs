@@ -85,7 +85,7 @@ fn rules(script: &str, extra: Option<(&str, Arc<dyn Act>)>) -> Arc<CardRules> {
     let (card, _) = compile(&raw, &types, |_| None);
     let face = card.face(0).expect("a face");
     let none = |name: &str| Err(format!("token {name}"));
-    let l = Lower { face, types: &types, tokens: &none, trigger: None, in_effect: true, giving: 0 };
+    let l = Lower { in_effect: true, ..Lower::new(face, &types, &none) };
     let mut rules = l.face().unwrap_or_else(|m| panic!("{}: {m:?}", face.name));
     rules.triggers.extend(extra.map(|(line, act)| {
         let trigger = l.overridden(line, simple(Op::Act(act)));
@@ -164,7 +164,7 @@ impl Game {
         self.designate(p, Kind::Monarch, fixed(Fixed::Monarch));
         self.monarch = Some(p);
         self.say(|g| format!("{} becomes the monarch", g.player(p).name));
-        self.deed_event(Deed::BecomeMonarch, p, &[], 0);
+        self.deed_event(Deed::BecomeMonarch, p, Vec::new(), 0);
     }
 
     /// CR 724.4: if the monarch leaves, the active player becomes the monarch, or else the next one.
@@ -224,7 +224,7 @@ impl Game {
         }
         self.say(|_| format!("it becomes {}", if night { "night" } else { "day" }));
         if before.is_some() {
-            self.deed_event(Deed::ChangeTime, self.active, &[], 0);
+            self.deed_event(Deed::ChangeTime, self.active, Vec::new(), 0);
         }
     }
 

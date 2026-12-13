@@ -220,11 +220,11 @@ impl Agent for Simple {
             }
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
-            Question::Block(id) => {
-                let answer = block(g, d, *id);
-                // some creatures have to block
-                if answer.is_empty() && d.min > 0 { vec![0] } else { answer }
-            }
+            Question::Block(id) => match block(g, d, *id) {
+                // it may have to block something
+                answer if answer.is_empty() && d.min > 0 => vec![0],
+                answer => answer,
+            },
             Question::Kick
             | Question::Gift
             | Question::PayAttack(_)
@@ -232,11 +232,14 @@ impl Agent for Simple {
             | Question::May(_)
             | Question::PayUnless(_)
             | Question::PayTrigger(_)
+            | Question::Untap
             | Question::DiscardInstead => vec![0],
             // what its own text does is better
             Question::ExileInstead => vec![1],
+            Question::Replacement | Question::DamageSource => vec![0],
+            Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
             Question::X | Question::DrawUpTo => sorted(true, 1),
-            Question::Find(_) | Question::KeepLegend => sorted(true, most),
+            Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom | Question::Surveil => Vec::new(),
             // the first amount offered is the usual one

@@ -39,7 +39,7 @@ impl Act for Discover {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.num, ctx, steps);
         for p in g.defined_players(&self.who, ctx, steps) {
-            let (found, rest) = g.exile_until(p, n);
+            let (found, rest) = g.exile_until(io, p, n)?;
             if let Some(id) = found {
                 if self.remember {
                     let o = g.obj(id);
@@ -47,10 +47,10 @@ impl Act for Discover {
                 }
                 let play = Play::free(up_to(n));
                 if play.play(g, io, ctx, p, vec![id], Some(1))?.is_empty() {
-                    g.move_cards(&[id], Zone::Hand);
+                    g.move_cards(io, &[id], Zone::Hand)?;
                 }
             }
-            g.bottom_at_random(io, p, rest);
+            g.bottom_at_random(io, p, rest)?;
         }
         Ok(())
     }
@@ -64,14 +64,14 @@ impl Act for Cascade {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let less = mana_value(&source) - 1;
-        let (found, mut rest) = g.exile_until(ctx.you, less);
+        let (found, mut rest) = g.exile_until(io, ctx.you, less)?;
         if let Some(id) = found {
             Play::free(up_to(less)).play(g, io, ctx, ctx.you, vec![id], Some(1))?;
             if g.card(id).zone == Zone::Exile {
                 rest.push(id);
             }
         }
-        g.bottom_at_random(io, ctx.you, rest);
+        g.bottom_at_random(io, ctx.you, rest)?;
         Ok(())
     }
 }
@@ -87,28 +87,29 @@ impl Game {
 
     /// Exiles cards from the top one by one until a nonland card worth at most `n`. Returns that card and
     /// the others.
-    fn exile_until(&mut self, p: PlayerId, n: i32) -> (Option<CardId>, Vec<CardId>) {
+    fn exile_until(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(Option<CardId>, Vec<CardId>), Stop> {
         let mut rest = Vec::new();
         for id in self.player(p).library.clone() {
             let snap = self.snap(id);
             let fits = !snap.rules.is(CoreType::Land) && mana_value(&snap) <= n;
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
             if fits {
-                return (Some(id), rest);
+                return Ok((Some(id), rest));
             }
             rest.push(id);
         }
-        (None, rest)
+        Ok((None, rest))
     }
 
-    fn bottom_at_random(&mut self, io: Io<'_, '_>, p: PlayerId, mut cards: Vec<CardId>) {
+    fn bottom_at_random(&mut self, io: Io<'_, '_>, p: PlayerId, mut cards: Vec<CardId>) -> Result<(), Stop> {
         let given = io[usize::from(p.0)].random_cards(self, p, &cards, cards.len());
         match given {
             Some(order) => cards = order,
             None => self.rng.shuffle(&mut cards),
         }
         for id in cards {
-            self.move_cards_with(&[id], Zone::Library, Arrival { position: -1, ..Arrival::default() });
+            self.move_cards_with(io, &[id], Zone::Library, &Arrival { position: -1, ..Arrival::default() })?;
         }
+        Ok(())
     }
 }

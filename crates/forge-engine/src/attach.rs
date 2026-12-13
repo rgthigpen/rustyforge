@@ -28,6 +28,7 @@ impl Game {
             && (!is("Aura") || enchants())
             && (!is("Equipment") || h.rules.is(CoreType::Creature))
             && !self.guarded_from_attachment(host, what, stays)
+            && !self.cant_attach(what, host, stays)
             && (!is("Fortification") || h.rules.is(CoreType::Land) && !c.rules.is(CoreType::Land))
     }
 

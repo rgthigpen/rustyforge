@@ -5,26 +5,19 @@
 
 use std::sync::Arc;
 
+use forge_cards::ApiType;
+
 use crate::effects::{Act, Io};
-use crate::lower::{Lowered, Reader, simple};
-use crate::rules::{Event, Filter, Op, Phase, Trigger, Zone};
-use crate::state::{Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Step};
+use crate::lower::{Aim, Lower, Lowered, Reader, alternative, simple};
+use crate::rules::{Base, Defined, Event, Filter, Op, Phase, Trigger, Zone};
+use crate::state::{Ctx, Game, Obj, Step, Target};
+use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
 
 /// What happens to the cards and when.
 #[derive(Clone, Debug)]
 pub struct AtEnd {
-    phase: Phase,
-    /// Only in a turn of the player who did this.
-    yours: bool,
     trigger: Arc<Trigger>,
-}
-
-/// An [`AtEnd`] that waits for its time.
-#[derive(Clone, Debug)]
-pub struct Waiting {
-    what: AtEnd,
-    ctx: Ctx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,39 +46,63 @@ pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
         "Hand" => Fate::Move(Zone::Hand),
         _ => return Err(r.bad("AtEOT", text)),
     };
-    let trigger = Trigger {
-        // it waits outside of any card, so this is never looked at
-        event: Event::Phase { phase, player: Filter(Vec::new()) },
-        effect: simple(Op::Act(Arc::new(fate))),
-        optional: false,
-        conditions: Vec::new(),
-        per_turn: None,
-        text: format!("{text} at {phase:?}"),
-    };
-    Ok(Some(AtEnd { phase, yours, trigger: Arc::new(trigger) }))
+    // only in a turn of the player who did this, or in any
+    let player = Filter(vec![alternative(if yours { Base::You } else { Base::Player })]);
+    let event = Event::Phase { phases: vec![phase], player, second_main: false };
+    let effect = simple(Op::Act(Arc::new(fate)));
+    let trigger = Trigger { zones: None, ..Trigger::new(event, effect, format!("{text} at {phase:?}")) };
+    Ok(Some(AtEnd { trigger: Arc::new(trigger) }))
+}
+
+/// Java: `EndOfTurnEffect`, which does nothing else.
+#[derive(Debug)]
+struct Only {
+    what: Defined,
+    then: Option<AtEnd>,
+}
+
+pub(crate) fn effect(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::EndOfTurn {
+        return Ok(None);
+    }
+    let then = lower(r)?;
+    if then.is_none() {
+        return Err("param EndOfTurn without AtEOT".to_owned());
+    }
+    Ok(Some(Op::Act(Arc::new(Only { what: aim.who("Self")?, then }))))
+}
+
+impl Act for Only {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let cards = g.defined_cards(&self.what, ctx, steps);
+        if !cards.is_empty() {
+            g.at_end(&self.then, &cards, ctx);
+        }
+        Ok(())
+    }
 }
 
 impl Act for Fate {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        let cards = ctx.cause.as_ref().map_or(&[][..], |c| &c.remembered);
+        let cards = g.defined_cards(&Defined::Recalled, ctx, &[]);
         let there = cards.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id);
         match self {
             Self::Sacrifice => {
                 let own: Vec<_> = there.filter(|id| g.card(*id).controller == ctx.you).collect();
                 let own = g.in_graveyard_order(io, &own);
-                g.sacrifice(&own);
+                g.sacrifice(io, &own)?;
             }
             Self::SacrificeByAnyone => {
                 let all = g.in_graveyard_order(io, &there.collect::<Vec<_>>());
-                g.sacrifice(&all);
+                g.sacrifice(io, &all)?;
             }
             Self::Destroy => {
                 let all = g.in_graveyard_order(io, &there.collect::<Vec<_>>());
-                g.destroy(&all);
+                g.destroy(io, &all, true)?;
             }
             Self::Move(to) => {
                 let all: Vec<_> = there.collect();
-                g.move_cards(&all, *to);
+                g.move_cards(io, &all, *to)?;
             }
         }
         Ok(())
@@ -96,19 +113,19 @@ impl Game {
     /// Sets this up for these cards. `ctx` is that of the effect doing it.
     pub(crate) fn at_end(&mut self, what: &Option<AtEnd>, cards: &[Obj], ctx: &Ctx) {
         if let Some(what) = what {
-            let cause = Cause { remembered: cards.to_vec(), ..Cause::default() };
-            let ctx = Ctx { cause: Some(Arc::new(cause)), targets: Vec::new(), root: None, item: 0, ..ctx.clone() };
-            self.waiting.push(Waiting { what: what.clone(), ctx });
-        }
-    }
-
-    /// Triggers what was waiting for this phase of this player.
-    pub(crate) fn end_waiting(&mut self, phase: Phase, player: PlayerId) {
-        let now = |w: &Waiting| w.what.phase == phase && (!w.what.yours || w.ctx.you == player);
-        let (over, kept) = std::mem::take(&mut self.waiting).into_iter().partition(now);
-        self.waiting = kept;
-        for Waiting { what, ctx } in over {
-            self.pending.push(PendingTrigger { trigger: what.trigger, ctx, ask_first: false });
+            let recalled = cards.iter().copied().map(Target::Card).collect();
+            let from = Ctx {
+                recalled,
+                targets: Vec::new(),
+                root: None,
+                item: 0,
+                attempt: None,
+                before_event: false,
+                ..ctx.clone()
+            };
+            let trigger = Arc::clone(&what.trigger);
+            let number = self.tick();
+            self.delayed.push(Delayed { trigger, from, this_turn: false, starts: Starts::Now, number });
         }
     }
 }
