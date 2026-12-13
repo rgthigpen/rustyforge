@@ -347,8 +347,14 @@ impl Follower {
             }
             Question::Mode => {
                 let modes = self.next("modes", |r| Some(r.id(1)) == source)?.fields.get(2..)?.to_vec();
-                let picked = modes.iter().map(|m| d.choices.iter().position(|c| *c == Choice::Mode(m.clone())));
-                picked.collect()
+                // a mode chosen twice is offered twice
+                let mut picked: Vec<usize> = Vec::new();
+                for m in modes {
+                    let fits = |i: &usize| !picked.contains(i) && d.choices[*i] == Choice::Mode(m.clone());
+                    let i = (0..d.choices.len()).find(fits)?;
+                    picked.push(i);
+                }
+                Some(picked)
             }
             Question::Target { part, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
@@ -772,8 +778,7 @@ impl Agent for Seat {
 
     fn die(&mut self, _: &Game, sides: i32) -> Option<i32> {
         let mut f = self.0.borrow_mut();
-        let rolled = f.next("die", |r| r.get(1) == sides.to_string())?.get(2).parse().ok();
-        rolled
+        f.next("die", |r| r.get(1) == sides.to_string())?.get(2).parse().ok()
     }
 
     fn coin(&mut self, _: &Game, p: PlayerId) -> Option<bool> {

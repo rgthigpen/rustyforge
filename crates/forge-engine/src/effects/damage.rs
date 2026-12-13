@@ -251,7 +251,47 @@ enum TapWhat {
     Choose { filter: Filter, amount: Amount, any_number: bool },
 }
 
+/// Java: `UntapEffect.untapChoose`.
+#[derive(Debug)]
+struct UntapSome {
+    who: Defined,
+    filter: Filter,
+    amount: Amount,
+    exactly: bool,
+}
+
+impl Act for UntapSome {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let mut open = g.find(Zone::Battlefield, &self.filter, ctx);
+            open.retain(|id| g.card(*id).tapped);
+            let open: Vec<_> = open.into_iter().map(|id| Target::Card(g.obj(id))).collect();
+            let min = if self.exactly { n } else { 0 };
+            for t in g.choose_objects(io, p, ctx.source.obj.id, &open, (min, n))? {
+                if let Target::Card(o) = t {
+                    g.untap(o.id);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn lower_tap(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let exactly = r.peek("UntapExactly").is_some();
+    if api == ApiType::Untap && (exactly || r.peek("UntapUpTo").is_some()) {
+        r.get("UntapExactly").or(r.get("UntapUpTo"));
+        if aim.targets {
+            aim.mark();
+        }
+        return Ok(Some(Op::Act(Arc::new(UntapSome {
+            who: l.defined_with(r.get("Defined").unwrap_or("You"), aim.targets)?,
+            filter: l.filter(r.need("UntapType")?)?,
+            amount: l.amount(r.need("Amount")?)?,
+            exactly,
+        }))));
+    }
     let more = r.peek("CardChoices").is_some() || r.peek("RememberTapped").is_some();
     if api != ApiType::TapOrUntap && !(api == ApiType::Tap && more) {
         return Ok(None);

@@ -156,7 +156,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
-                remember_chooser: r.flag("TempRemember")? || r.get("TempRemember") == Some("Chooser"),
+                remember_chooser: r.get("TempRemember").is_some(),
                 together: together(r)?,
             })
         }

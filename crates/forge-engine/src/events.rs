@@ -6,7 +6,7 @@ use forge_cards::{CoreType, TriggerType};
 
 use crate::chars::ability_id;
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Trigger, Zone};
+use crate::rules::{CounterKind, Enters, Event, Kw, Op, Phase, Trigger, Zone};
 use crate::state::{
     AbilityRef, Batch, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
 };
@@ -21,6 +21,9 @@ pub(crate) struct Arrival {
     pub attach_to: Option<CardId>,
     pub bottom: bool,
 }
+
+/// Damage that was dealt: from what, to what, what that was like, and how much.
+type Dealt<'a> = (&'a Arc<Snap>, Target, Option<Arc<Snap>>, i32);
 
 pub(crate) enum Happened<'a> {
     Moved { from: Zone, to: Zone, card: &'a Snap },
@@ -171,6 +174,7 @@ impl Game {
         card.counters.clear();
         card.uses.clear();
         card.used_up.clear();
+        card.modes_chosen.clear();
         card.remembered.clear();
         card.chosen = Default::default();
         card.targeted_by.clear();
@@ -378,6 +382,17 @@ impl Game {
 
     /// Whatever is on top of the stack was just put there.
     pub(crate) fn targets_event(&mut self) {
+        let Some(item) = self.stack.last() else { return };
+        if let [charm, mode, ..] = &item.steps[..]
+            && let Op::Charm { modes, fresh: Some(_), .. } = &charm.effect.op
+            && let Some((_, text)) = modes.iter().find(|(e, _)| Arc::ptr_eq(e, &mode.effect))
+        {
+            let chosen = (ability_id(&charm.effect), text.clone(), self.turn);
+            let source = item.ctx.source.obj;
+            if self.is_current(source) {
+                self.card_mut(source.id).modes_chosen.push(chosen);
+            }
+        }
         let Some(item) = self.stack.last() else { return };
         let spell = Arc::new(Spell::of(item, self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source))));
         let mut seen = Vec::new();
@@ -635,7 +650,7 @@ impl Game {
                 self.remove_counters(o.id, &CounterKind::Loyalty, *n);
             }
             // lifelink is one gain for everything a source dealt
-            let same = |d: &(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)| d.0.obj == source.obj;
+            let same = |d: &Dealt<'_>| d.0.obj == source.obj;
             if source.now.kws.has(Kw::Lifelink) && !dealt[i + 1..].iter().any(same) {
                 let total = dealt.iter().filter(|d| same(d)).map(|d| d.3).sum();
                 self.gain_life(source.controller, total);
@@ -665,7 +680,7 @@ impl Game {
     }
 
     /// The same damage again, once for each source and once for everything that was damaged.
-    fn damaged_once_events(&mut self, dealt: &[(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)], combat: bool) {
+    fn damaged_once_events(&mut self, dealt: &[Dealt<'_>], combat: bool) {
         let once = |e: &Event| matches!(e, Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce));
         let about = dealt.iter().flat_map(|d| [Some(d.0.obj.id), d.2.as_ref().map(|s| s.obj.id)]).flatten();
         if dealt.is_empty() || !self.anything_triggers(&about.collect::<Vec<_>>(), once) {

@@ -660,7 +660,12 @@ impl Game {
             Defined::TriggerTarget => cause.and_then(|c| c.target_snap.as_ref()).map(then).into_iter().collect(),
             Defined::Event(key) => {
                 let things = cause.into_iter().flat_map(|c| c.under(*key));
-                things.filter_map(|t| if let Thing::Card(s) = t { Some(then(s)) } else { None }).collect()
+                let card = |t: &Thing| match t {
+                    Thing::Card(s) => Some(then(s)),
+                    Thing::Spell(s) => Some(then(&s.source)),
+                    Thing::Player(_) => None,
+                };
+                things.filter_map(card).collect()
             }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }

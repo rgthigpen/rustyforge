@@ -176,6 +176,9 @@ impl Lower<'_> {
                 if player || name == "TriggeredCardController" {
                     return self.player_stat(self.defined(name)?, body).ok_or_else(missing)?.map(Some);
                 }
+                if name == "TriggeredSpellAbility" {
+                    return cards(Group::Of(Defined::Event(crate::triggers::Key::SpellAbility)), body);
+                }
                 cards(of(&format!("{name}LKICopy"))?, body)
             }
             _ => Ok(None),

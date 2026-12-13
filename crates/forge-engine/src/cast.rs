@@ -6,7 +6,7 @@ use forge_cards::mana::ManaSymbol;
 use forge_cards::{CoreType, TriggerType};
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
+use crate::rules::{Activated, Base, Cost, Effect, Filter, Fresh, Kw, Op, Phase, TargetSpec, Zone};
 use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::triggers::{Key, Thing};
 use crate::turn::Stop;
@@ -86,6 +86,7 @@ impl Game {
         let used = self.uses(id, AbilityRef::Activated(index));
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
+            || a.phases.as_ref().is_some_and(|l| !l.contains(&self.phase))
             || a.per_turn.is_some_and(|n| used >= n)
             || a.loyalty && self.used_loyalty(id)
             || a.once && self.card(id).used_up.contains(&index)
@@ -241,7 +242,11 @@ impl Game {
     pub(crate) fn has_targets(&self, effect: &Effect, ctx: &Ctx) -> bool {
         effect.chain().all(|e| {
             let modes = match &e.op {
-                Op::Charm { modes, min, .. } => modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).count() >= *min,
+                Op::Charm { min, repeat, .. } => {
+                    let open = self.open_modes(e, ctx).len();
+                    let min = usize::try_from(self.amount(min, ctx, &[])).unwrap_or(0);
+                    open >= if *repeat { min.min(1) } else { min }
+                }
                 _ => true,
             };
             let targets = e.target.as_ref().is_none_or(|t| {
@@ -250,6 +255,21 @@ impl Game {
             });
             modes && targets
         })
+    }
+
+    /// Modes that can be chosen now.
+    fn open_modes<'a>(&self, charm: &'a Effect, ctx: &Ctx) -> Vec<&'a (Arc<Effect>, String)> {
+        let Op::Charm { modes, fresh, .. } = &charm.op else { return Vec::new() };
+        let card = self.card(ctx.source.obj.id);
+        let this = std::ptr::from_ref(charm) as usize;
+        let used = |text: &String| match fresh {
+            None => false,
+            Some(fresh) => card
+                .modes_chosen
+                .iter()
+                .any(|(of, t, turn)| *of == this && t == text && (*fresh == Fresh::EverSince || *turn == self.turn)),
+        };
+        modes.iter().filter(|(m, text)| !used(text) && self.has_targets(m, ctx)).collect()
     }
 
     pub(crate) fn legal_targets(&self, spec: &TargetSpec, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
@@ -313,14 +333,20 @@ impl Game {
                 None => Default::default(),
             };
             steps.push(Step { effect: Arc::clone(e), targets, shares });
-            if let Op::Charm { modes, min, max } = &e.op {
-                let open: Vec<_> = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).collect();
-                if open.len() < *min {
+            if let Op::Charm { min, max, repeat, .. } = &e.op {
+                let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
+                let (min, max) = (size(min), size(max));
+                let mut open = self.open_modes(e, ctx);
+                if *repeat {
+                    // each mode as often as it could be chosen, the same ones next to each other
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                }
+                if open.len() < min {
                     return Ok(false);
                 }
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
-                let mut picked = self.ask(io, p, Question::Mode, source, choices, *min, (*max).min(open.len()))?;
+                let mut picked = self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?;
                 // modes happen in printed order
                 picked.sort_unstable();
                 for i in picked {

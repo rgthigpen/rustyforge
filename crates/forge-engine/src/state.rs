@@ -78,6 +78,8 @@ pub struct Card {
     pub uses: Vec<(AbilityRef, u32)>,
     /// Abilities that work once for as long as it stays, and have been used.
     pub used_up: Vec<usize>,
+    /// Modes chosen for its abilities: of which, what, and in which turn.
+    pub modes_chosen: Vec<(usize, String, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
 }
@@ -415,6 +417,7 @@ impl Game {
             got_counters: Vec::new(),
             uses: Vec::new(),
             used_up: Vec::new(),
+            modes_chosen: Vec::new(),
             last: None,
         });
         id

@@ -67,7 +67,7 @@ pub(crate) fn richer(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '
     match api {
         ApiType::Counter => stack::lower(l, api, r, aim),
         ApiType::DealDamage | ApiType::DamageAll => damage::lower(l, api, r, aim),
-        ApiType::Tap => damage::lower_tap(l, api, r, aim),
+        ApiType::Tap | ApiType::Untap => damage::lower_tap(l, api, r, aim),
         _ => counters::lower(l, api, r, aim),
     }
 }

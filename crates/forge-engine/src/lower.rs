@@ -21,8 +21,8 @@ use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Super
 use crate::amounts::{Group, Measure, Measured};
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
-    Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Fresh, Kw, KwSet, MathOp, Modifiers,
+    Op, Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
 };
 use crate::triggers::{Key, Test, zones};
 
@@ -147,6 +147,10 @@ impl Aim<'_, '_> {
         self.mark();
         match (self.targets, self.r.get("Defined")) {
             (true, None) => Ok(Some(Defined::Targets)),
+            // some effects ask for `Defined$` first; the others would ignore it
+            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife") => {
+                self.lower.defined_with(d, true).map(Some)
+            }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
             (false, d) => d.map(|d| self.lower.defined(d)).transpose(),
         }
@@ -705,6 +709,10 @@ impl<'a> Lower<'a> {
             "TriggeredTargetController" => controller(Defined::TriggerTarget),
             "TriggeredPlayer" | "TriggeredActivator" => Defined::TriggerPlayer,
             "TriggeredDefendingPlayer" => Defined::DefendingPlayer,
+            "TriggeredAttackerController" if blocks => controller(Defined::TriggerTarget),
+            "TriggeredAttackerController" => controller(Defined::TriggerCard),
+            "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
+            "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
             _ => return Err(format!("defined {text}")),
         })
     }
@@ -896,7 +904,7 @@ impl<'a> Lower<'a> {
                 aim.mark();
                 Op::Nothing
             }
-            ApiType::DealDamage | ApiType::DamageAll | ApiType::Tap
+            ApiType::DealDamage | ApiType::DamageAll | ApiType::Tap | ApiType::Untap
                 if let Some(op) = crate::effects::richer(self, api, r, &aim)? =>
             {
                 op
@@ -1034,14 +1042,28 @@ impl<'a> Lower<'a> {
             ApiType::Charm => {
                 let max = r.get("CharmNum").unwrap_or("1");
                 let min = r.get("MinCharmNum").unwrap_or(max);
-                let count = |n: &str| n.parse().map_err(|_| r.bad("CharmNum", n));
+                // only for the text people see
+                r.get("AdditionalDescription");
+                let fresh = match r.get("ChoiceRestriction") {
+                    None => None,
+                    Some("ThisTurn") => Some(Fresh::ThisTurn),
+                    Some("ThisGame") => Some(Fresh::EverSince),
+                    Some(other) => return Err(r.bad("ChoiceRestriction", other)),
+                };
+                let repeat = r.flag("CanRepeatModes")?;
                 let modes = r.need("Choices")?.split(',').map(|name| match self.face.svars.get(name) {
                     Some(SVar::Ability(a)) => {
                         Ok((self.sub(name)?, a.params.get("SpellDescription").unwrap_or(name).to_owned()))
                     }
                     _ => Err(format!("sub-ability {name}")),
                 });
-                Op::Charm { modes: modes.collect::<Lowered<_>>()?, min: count(min)?, max: count(max)? }
+                Op::Charm {
+                    modes: modes.collect::<Lowered<_>>()?,
+                    min: self.amount(min)?,
+                    max: self.amount(max)?,
+                    repeat,
+                    fresh,
+                }
             }
             ApiType::Mana => {
                 let text = r.need("Produced")?;
@@ -1254,6 +1276,7 @@ impl<'a> Lower<'a> {
                 let ability = Activated {
                     loyalty,
                     once,
+                    phases: r.get("ActivationPhases").map(phases).transpose()?,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
                     sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
@@ -1664,6 +1687,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         per_turn: None,
         loyalty: false,
         once: false,
+        phases: None,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,
@@ -1683,6 +1707,42 @@ fn usual_zones(t: &forge_cards::ability::Trigger, r: &Reader<'_>) -> Option<Vec<
     } else {
         from.filter(|z| z.contains(&Zone::Battlefield)).map(|_| vec![Zone::Battlefield])
     }
+}
+
+/// `Upkeep->BeginCombat`, `Main1,Main2->Cleanup`. Java: `PhaseType.parseRange`.
+fn phases(text: &str) -> Lowered<Vec<Phase>> {
+    const ORDER: [(&str, Phase); 13] = [
+        ("Untap", Phase::Untap),
+        ("Upkeep", Phase::Upkeep),
+        ("Draw", Phase::Draw),
+        ("Main1", Phase::Main1),
+        ("BeginCombat", Phase::BeginCombat),
+        ("Declare Attackers", Phase::DeclareAttackers),
+        ("Declare Blockers", Phase::DeclareBlockers),
+        ("First Strike Damage", Phase::CombatDamage),
+        ("Combat Damage", Phase::CombatDamage),
+        ("EndCombat", Phase::EndCombat),
+        ("Main2", Phase::Main2),
+        ("End of Turn", Phase::End),
+        ("Cleanup", Phase::Cleanup),
+    ];
+    let at = |name: &str| {
+        let found = ORDER.iter().position(|(n, _)| n.eq_ignore_ascii_case(name.trim()));
+        found.ok_or_else(|| format!("phase {name}"))
+    };
+    let mut out = Vec::new();
+    for part in text.trim().split(',') {
+        let (from, to) = match part.split_once("->") {
+            Some((from, to)) => (at(from)?, if to.trim().is_empty() { ORDER.len() - 1 } else { at(to)? }),
+            None if part == "Main" => {
+                out.extend([Phase::Main1, Phase::Main2]);
+                continue;
+            }
+            None => (at(part)?, at(part)?),
+        };
+        out.extend(ORDER[from..=to].iter().map(|(_, p)| *p));
+    }
+    Ok(out)
 }
 
 pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {

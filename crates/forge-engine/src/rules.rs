@@ -427,6 +427,12 @@ pub struct Produced {
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fresh {
+    ThisTurn,
+    EverSince,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     /// Only there to choose targets or to group other effects.
@@ -554,8 +560,12 @@ pub enum Op {
     CounterSpell,
     Charm {
         modes: Vec<(Arc<Effect>, String)>,
-        min: usize,
-        max: usize,
+        min: Amount,
+        max: Amount,
+        /// The same mode may be chosen more than once.
+        repeat: bool,
+        /// Not a mode that was chosen before, this turn or ever.
+        fresh: Option<Fresh>,
     },
     /// Attach the source to the target.
     AttachSource,
@@ -598,6 +608,8 @@ pub struct Activated {
     pub loyalty: bool,
     /// It works once for as long as the card stays.
     pub once: bool,
+    /// Only then, if it says when.
+    pub phases: Option<Vec<Phase>>,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,
