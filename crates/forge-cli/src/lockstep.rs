@@ -85,6 +85,8 @@ struct Follower {
     take_x: bool,
     /// The X that Forge's AI wanted to pay when a triggered ability went on the stack.
     announced: Vec<(CardId, i32)>,
+    /// Whether the recording has what was paid for, which older ones have not.
+    has_payments: bool,
     /// The first ability for which it did.
     other_x: Option<String>,
     /// Something odd that Forge's AI did since the last state, in case the next one differs.
@@ -853,7 +855,8 @@ impl Follower {
                 let wants = r.get(3) == "yes";
                 // it can want to pay for a trigger, find nothing that it does not need, and leave it
                 let mine = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
-                let leaves = self.find("cost", mine).is_some() && self.find("paying", mine).is_none();
+                let leaves =
+                    self.has_payments && self.find("cost", mine).is_some() && self.find("paying", mine).is_none();
                 yes_no(wants && !leaves)
             }
             Question::PayUnless(_) => {
@@ -1800,7 +1803,7 @@ impl Follower {
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         // it can want to pay, find nothing to do that with that it does not need, and leave it
         let wanted = wanted && self.next("cost", mine)?.get(3) == "yes";
-        Some(wanted && self.find("paying", mine).is_some())
+        Some(wanted && (!self.has_payments || self.find("paying", mine).is_some()))
     }
 
     /// What was chosen to be sacrificed. Older recordings only have what moved.
@@ -2724,6 +2727,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     // what they did in the first upkeep can be on the stack already
     let start = records[..first].iter().position(|r| r.kind() == "pending" || r.kind() == "stack").unwrap_or(first);
     let follower = Follower {
+        has_payments: records.iter().any(|r| r.kind() == "paying"),
         records,
         at: if from_hands.is_empty() { first } else { start },
         until: first,
