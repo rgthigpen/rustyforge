@@ -121,6 +121,7 @@ pub enum Zone {
     /// Java keeps these apart from the command zone, which they belong to.
     AttractionDeck,
     ContraptionDeck,
+    StickerSheets,
     Junkyard,
     /// Where tokens and finished copies go.
     Nowhere,
@@ -530,6 +531,7 @@ pub enum Count {
     Combats,
     /// The highest of the dice that were just rolled.
     HighestRoll,
+    Stickers(crate::effects::stickers::Stickers),
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
@@ -679,6 +681,9 @@ pub enum Trait {
     Colors,
     Counters(CounterKind),
     AllCounters,
+    /// What its power and toughness stickers say.
+    StickerPower,
+    StickerToughness,
     /// The X paid for it.
     X,
     /// The mana spent to cast it.
@@ -2437,6 +2442,8 @@ pub struct CardRules {
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,
+    /// What is on this sheet of stickers.
+    pub stickers: Vec<Arc<crate::effects::stickers::Sticker>>,
     /// The results that visit this Attraction, and those that its other printings have.
     pub lights: Vec<u8>,
     pub other_lights: Vec<Vec<u8>>,
@@ -2452,6 +2459,9 @@ pub struct CardRules {
 impl CardRules {
     /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
     pub fn own_deck(&self) -> Option<Zone> {
+        if self.is(CoreType::Stickers) {
+            return Some(Zone::StickerSheets);
+        }
         let decks = [("Attraction", Zone::AttractionDeck), ("Contraption", Zone::ContraptionDeck)];
         decks.into_iter().find(|(t, _)| self.types.has_subtype(t)).map(|(_, deck)| deck)
     }

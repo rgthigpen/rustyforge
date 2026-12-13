@@ -626,6 +626,10 @@ impl Game {
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
         card.changes.clear();
         card.altered = false;
+        // CR 123.5
+        if matches!(to, Zone::Library | Zone::Hand | Zone::AttractionDeck | Zone::ContraptionDeck | Zone::Nowhere) {
+            card.stickers.clear();
+        }
         card.rules = Arc::clone(&card.printed);
         card.now = Chars::of(&card.rules);
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);

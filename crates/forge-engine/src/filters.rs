@@ -4,6 +4,7 @@
 
 use forge_cards::CoreType;
 
+use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::lower::{Lower, Lowered};
 use crate::rules::{Defined, Filter, Zone};
 use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
@@ -35,6 +36,8 @@ pub enum Fact {
     LostLife,
     Criminal,
     DealtDamageThisTurn,
+    /// Has a sticker, of this kind if that matters.
+    Stickered(Option<StickerKind>),
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
     AttackedThisTurn,
@@ -84,11 +87,14 @@ impl Lower<'_> {
             "blockedBySource" => Fact::BlockedBySource,
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
+            "stickered" => Fact::Stickered(None),
             "equalPT" => Fact::EqualSize,
             "Outlaw" => Fact::HasAny(OUTLAWS),
             "Party" => Fact::HasAny(PARTY),
             _ => {
-                if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
+                if let Some(kind) = name.strip_prefix("stickeredWith ") {
+                    Fact::Stickered(Some(sticker_kind(kind)?))
+                } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
@@ -200,6 +206,7 @@ impl Game {
                 !card.counters.is_empty() || on.iter().any(modifies)
             }
             Fact::EqualSize => card.now.power == card.now.toughness,
+            Fact::Stickered(kind) => card.stickers.iter().any(|s| kind.is_none_or(|k| k == s.sticker.kind)),
             Fact::HasAny(names) => {
                 let types = card.types();
                 (types.is(CoreType::Creature) || types.is(CoreType::Kindred))

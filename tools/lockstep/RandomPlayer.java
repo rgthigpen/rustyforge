@@ -24,6 +24,7 @@ import forge.game.GameActionUtil;
 import forge.game.GameEntity;
 import forge.game.GameObject;
 import forge.game.card.Card;
+import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CardLists;
@@ -250,6 +251,21 @@ class RandomPlayer extends PlayerControllerAi {
         // every copy adds to the same list, also those that were only tried out
         chosen.clearPipsToReduce();
         return picked;
+    }
+
+    @Override
+    public Sticker chooseSticker(List<Sticker> options, Card target, SpellAbility sa, boolean isOptional) {
+        if (!isRandom()) {
+            return super.chooseSticker(options, target, sa, isOptional);
+        }
+        int i = between(isOptional ? -1 : 0, options.size() - 1);
+        return i < 0 ? null : options.get(i);
+    }
+
+    @Override
+    public int chooseStickerNamePosition(Sticker sticker, Card target) {
+        return isRandom() && !target.stickerWouldFillBlank() ? between(0, target.getName().split(" ").length)
+                : super.chooseStickerNamePosition(sticker, target);
     }
 
     @Override

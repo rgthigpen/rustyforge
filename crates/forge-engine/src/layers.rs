@@ -11,6 +11,7 @@ use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
+use crate::effects::stickers::renamed;
 use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
@@ -582,15 +583,17 @@ impl Card {
 
     fn changed_rules(&self) -> Arc<CardRules> {
         let base = self.base();
+        let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
             What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
-        if !self.marks.ring_bearer && !self.changes.iter().any(|a| matters(&a.what)) {
+        if !self.marks.ring_bearer && named.is_none() && !self.changes.iter().any(|a| matters(&a.what)) {
             return Arc::clone(base);
         }
         let mut rules = CardRules::clone(base);
+        rules.name = named.unwrap_or(rules.name);
         let mut types: Option<(TypeLine, &TypeChange)> = None;
         let mut lost_land_types = false;
         for a in self.in_order() {
@@ -736,13 +739,19 @@ impl Game {
     fn start_over(&mut self) {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
-            if self.cards[i].zone != Zone::Battlefield && self.cards[i].changes.is_empty() {
+            let c = &self.cards[i];
+            if c.zone != Zone::Battlefield && c.changes.is_empty() && c.stickers.is_empty() {
                 continue;
             }
             let c = self.card_mut(id);
             c.changes.clear();
             if let Some((time, rules)) = c.mutated.clone() {
                 c.put(Applied { time, order: 0, cda: false, what: What::Copy(rules, Memory::default()) });
+            }
+            for s in std::mem::take(&mut c.stickers) {
+                let what = s.sticker.change().into_iter();
+                what.for_each(|what| c.put(Applied { time: s.time, order: 0, cda: false, what }));
+                c.stickers.push(s);
             }
             if c.zone == Zone::Battlefield && c.is_quick() {
                 let what = What::Abilities(Arc::clone(&HASTE));

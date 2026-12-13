@@ -1294,6 +1294,7 @@ impl Follower {
             Wanted::Colors => "colors",
             Wanted::Ability => "ability",
             Wanted::Vote => "vote",
+            Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
         player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
@@ -1332,6 +1333,10 @@ impl Follower {
             Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
             Wanted::Type | Wanted::Counter => {
                 Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
+            }
+            Wanted::Sticker => {
+                let fits = |c: &Choice| matches!(c, Choice::Text(t) if t == text);
+                if text == "-" { Some(Vec::new()) } else { Some(vec![find(&fits)?]) }
             }
             Wanted::Name => {
                 let named = find(&|c| *c == Choice::Text(text.to_owned()));
@@ -3069,8 +3074,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in records[first..].iter().take(3).filter(|r| r.kind() == "player") {
         let p = player(r.get(1)).ok_or("bad player")?;
-        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand), (10, Zone::AttractionDeck), (12, Zone::ContraptionDeck)]
-        {
+        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
                 game.card_mut(card).zone = zone;
@@ -3171,6 +3176,8 @@ fn used(text: &str) -> [BTreeSet<&str>; 2] {
             "permanent" => (get(1), ""),
             "stack" => (get(2), get(3)),
             "act" => (get(3), get(1)),
+            // the sheet that a sticker is from
+            "choose" if get(3) == "sticker" && get(4) != "-" => (get(5), get(1)),
             _ => continue,
         };
         seen.insert(card);

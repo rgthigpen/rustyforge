@@ -766,6 +766,7 @@ impl Game {
                 &mut player.attraction_deck,
                 &mut player.junkyard,
                 &mut player.contraption_deck,
+                &mut player.sheets,
             ] {
                 list.clear();
             }

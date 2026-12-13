@@ -81,7 +81,7 @@ impl Library {
                 section = name.trim_end_matches(']').to_lowercase();
                 continue;
             }
-            if !matches!(section.as_str(), "main" | "attractions" | "contraptions") {
+            if !matches!(section.as_str(), "main" | "attractions" | "contraptions" | "stickers") {
                 continue;
             }
             let Some((count, name)) = line.split_once(' ').and_then(|(n, name)| Some((n.parse::<usize>().ok()?, name)))

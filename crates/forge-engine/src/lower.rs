@@ -535,6 +535,7 @@ impl<'a> Lower<'a> {
         let writes = |a: &Ability| {
             keys.iter().any(|k| a.params.get(k) == Some(name))
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
+                || a.api == ApiType::PutSticker && ["StickerUniqueVowels", "StickersPlaced"].contains(&name)
         };
         let by_svar = |v: &SVar| matches!(v, SVar::Ability(a) if writes(a));
         self.face.abilities.iter().any(writes) || self.face.svars.iter().any(|(_, v)| by_svar(v))
@@ -859,6 +860,7 @@ impl<'a> Lower<'a> {
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
             "TimesMutated" if rest.is_empty() => count(Count::TimesMutated),
+            "CardStickers" => crate::effects::stickers::counted(rest).and_then(|s| count(Count::Stickers(s))),
             "PromisedGift" => {
                 let (yes, no) = rest.split_once('.')?;
                 self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
@@ -2781,6 +2783,9 @@ impl<'a> Lower<'a> {
                 let trigger = self.attraction_trigger(what, fields.next().unwrap_or_default())?;
                 rules.triggers.push(Arc::new(trigger));
             }
+            "StickerSheet" => {
+                rules.stickers = self.sticker_sheet(fields.next().unwrap_or_default())?;
+            }
             "etbCounter" => {
                 let kind = counter_kind(fields.next().unwrap_or_default())?;
                 let amount = self.amount(fields.next().unwrap_or_default())?;
@@ -2986,6 +2991,8 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
                 "CastTotalManaSpent" => Trait::ManaSpent,
                 "CardNumColors" => Trait::Colors,
                 "CardCounters.ALL" => Trait::AllCounters,
+                "StickerPower" => Trait::StickerPower,
+                "StickerToughness" => Trait::StickerToughness,
                 _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
                     Ok(kind) => Trait::Counters(kind),
                     Err(missing) => return Some(Err(missing)),
@@ -3175,8 +3182,11 @@ pub(crate) fn any_zones(text: &str) -> Lowered<Vec<Zone>> {
 }
 
 fn needs_decks(f: &Face) -> Vec<Zone> {
-    let effects =
-        [(ApiType::OpenAttraction, Zone::AttractionDeck), (ApiType::AssembleContraption, Zone::ContraptionDeck)];
+    let effects = [
+        (ApiType::OpenAttraction, Zone::AttractionDeck),
+        (ApiType::AssembleContraption, Zone::ContraptionDeck),
+        (ApiType::PutSticker, Zone::StickerSheets),
+    ];
     let has = |api: ApiType| {
         f.abilities.iter().any(|a| a.api == api)
             || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))

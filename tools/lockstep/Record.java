@@ -43,6 +43,7 @@ import forge.game.GameType;
 import forge.game.Match;
 import forge.game.ability.ApiType;
 import forge.game.card.Card;
+import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterType;
@@ -175,7 +176,8 @@ public final class Record {
                 if (line.startsWith("[")) {
                     section = line.equalsIgnoreCase("[Main]") ? DeckSection.Main
                             : line.equalsIgnoreCase("[Attractions]") ? DeckSection.Attractions
-                            : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions : null;
+                            : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions
+                            : line.equalsIgnoreCase("[Stickers]") ? DeckSection.Stickers : null;
                 } else if (section != null && !line.isBlank()) {
                     int space = line.indexOf(' ');
                     String name = line.substring(space + 1);
@@ -346,8 +348,10 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
                         line("card", c.getId(), who(p), c.getName(), "Battlefield");
                     }
-                    for (Card c : p.getCardsIn(ZoneType.ContraptionDeck)) {
-                        line("card", c.getId(), who(p), c.getName(), "ContraptionDeck");
+                    for (ZoneType z : List.of(ZoneType.ContraptionDeck, ZoneType.StickerSheets)) {
+                        for (Card c : p.getCardsIn(z)) {
+                            line("card", c.getId(), who(p), c.getName(), z);
+                        }
                     }
                     // the printing decides which results of a die visit it
                     for (Card c : p.getCardsIn(ZoneType.AttractionDeck)) {
@@ -381,7 +385,7 @@ public final class Record {
                         ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
                         p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")),
                         ids(p.getCardsIn(ZoneType.AttractionDeck)), ids(p.getCardsIn(ZoneType.Junkyard)),
-                        ids(p.getCardsIn(ZoneType.ContraptionDeck)));
+                        ids(p.getCardsIn(ZoneType.ContraptionDeck)), ids(p.getCardsIn(ZoneType.StickerSheets)));
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();
@@ -666,6 +670,23 @@ public final class Record {
         @Override
         public int chooseNumber(SpellAbility sa, String title, int min, int max, Map<String, Object> params) {
             return chose(sa, "number", () -> super.chooseNumber(sa, title, min, max, params), n -> n);
+        }
+
+        @Override
+        public Sticker chooseSticker(List<Sticker> options, Card target, SpellAbility sa, boolean isOptional) {
+            Sticker s = super.chooseSticker(options, target, sa, isOptional);
+            out.line("choose", Recorder.who(player), target.getId(), "sticker", s == null ? "-" : s.toString().replace('\t', ' '),
+                    s == null ? "-" : s.getSheet().getId());
+            return s;
+        }
+
+        @Override
+        public int chooseStickerNamePosition(Sticker sticker, Card target) {
+            int n = super.chooseStickerNamePosition(sticker, target);
+            if (!target.stickerWouldFillBlank()) {
+                out.line("choose", Recorder.who(player), target.getId(), "number", n);
+            }
+            return n;
         }
 
         @Override

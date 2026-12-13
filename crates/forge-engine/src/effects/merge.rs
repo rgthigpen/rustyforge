@@ -100,6 +100,9 @@ impl Act for Mutate {
         }
         let at = if top.first() == Some(&host) { 0 } else { g.card(below).merged.len() };
         g.card_mut(below).merged.insert(at, host);
+        // CR 123.5c
+        let stickers = std::mem::take(&mut g.card_mut(host).stickers);
+        g.card_mut(below).stickers.extend(stickers);
         // no longer a spell, and nowhere that anything looks
         let c = g.card_mut(host);
         (c.zone, c.stay) = (Zone::Nowhere, c.stay + 1);

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use forge_cards::TriggerType;
 
+use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Zone};
@@ -186,6 +187,7 @@ pub enum Test {
     Spell(Key, SpellFilter),
     Amount(Cmp, i32),
     Flag(Flag, bool),
+    Sticker(Vec<StickerKind>),
     /// One of these results, or anything if there are none.
     Rolled {
         natural: bool,
@@ -233,7 +235,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
-        T::VisitAttraction | T::ClaimPrize | T::CrankContraption => &[Key::Player, Key::Card],
+        T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
         _ => return None,
     })
@@ -410,7 +412,10 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Visiting, true));
                 }
             }
-            T::VisitAttraction | T::ClaimPrize | T::CrankContraption => {
+            T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => {
+                if let Some(kinds) = r.get("StickerKind") {
+                    tests.push(Test::Sticker(kinds.split(',').map(sticker_kind).collect::<Result<_, _>>()?));
+                }
                 any(&mut tests, "ValidPlayer", Key::Player)?;
                 any(&mut tests, "ValidCard", Key::Card)?;
             }
@@ -721,6 +726,7 @@ impl Game {
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
+                Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
                 Test::Rolled { natural, wishes, sides, number } => {
                     let die = cause.die.unwrap_or_default();
                     let result = if *natural { die.natural } else { cause.amount };

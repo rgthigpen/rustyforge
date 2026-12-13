@@ -1149,3 +1149,37 @@ fn dice_are_counted_and_added_up() {
     let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
     assert_eq!(charge, rolled.iter().sum::<i32>(), "{}", p.log());
 }
+
+#[test]
+fn a_name_sticker_fills_the_blank() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let goblin = p.hand(ME, &["_____ Goblin"])[0];
+    p.moves(ME, &["cast _____ Goblin", "then yes", "then Unsanctioned Ancient Juggler STK2: Ancient"]);
+    p.run(1);
+    assert_eq!(p.game.name(goblin), "Ancient Goblin", "{}", p.log());
+}
+
+#[test]
+fn stickers_cost_tickets_and_stay_on_the_card_in_the_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    p.hand(ME, &["Ticketomaton"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let tickets = forge_engine::rules::CounterKind::Named("TICKET".into());
+    p.game.player_mut(ME).counters.push((tickets.clone(), 1));
+    let size = "Unsanctioned Ancient Juggler STK9: 3/2";
+    p.moves(ME, &["cast Ticketomaton", "then Grizzly Bears", &format!("then {size}")]);
+    p.run(1);
+    assert_eq!((p.game.card(bears).now.power, p.game.card(bears).now.toughness), (3, 2), "{}", p.log());
+    assert!(p.game.player(ME).counters.iter().all(|(k, n)| *k != tickets || *n == 0), "{}", p.log());
+    p.hand(YOU, &["Shock"]);
+    p.field(YOU, &["Mountain"]);
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.card(bears).stickers.len(), 1);
+    assert_eq!(p.game.card(bears).now.power, 3, "{}", p.log());
+}

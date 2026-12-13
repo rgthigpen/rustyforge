@@ -487,6 +487,7 @@ impl Game {
             Count::SourcePower => source().now.power,
             Count::SourceToughness => source().now.toughness,
             Count::SourceCounters(kind) => source().counters(kind),
+            Count::Stickers(what) => what.count(&source().stickers, source().chosen.types.as_deref()),
             Count::AllSourceCounters => source().counters.iter().map(|(_, n)| n).sum(),
             Count::TriggerCardPower => ctx
                 .cause
@@ -757,6 +758,8 @@ impl Game {
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
+            Trait::StickerPower => c.stickers.iter().map(|s| s.sticker.size.0).sum(),
+            Trait::StickerToughness => c.stickers.iter().map(|s| s.sticker.size.1).sum(),
             Trait::X => c.x_paid,
             Trait::Symbols(colors) => symbols(c, *colors),
             Trait::ChosenSymbols => symbols(c, self.chosen_colors(ctx)),

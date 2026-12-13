@@ -120,6 +120,7 @@ pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64, known: Option<&
                 ("Main", None),
                 ("Attractions", Some(Zone::AttractionDeck)),
                 ("Contraptions", Some(Zone::ContraptionDeck)),
+                ("Stickers", Some(Zone::StickerSheets)),
             ];
             let mut text = String::new();
             for (name, own) in sections {
@@ -256,9 +257,15 @@ fn random_deck(
     let basic = 60 - deck.len() - lands.len();
     deck.extend(lands);
     deck.extend((0..basic).map(|i| Arc::clone(&basics[colors[i % colors.len()]])));
-    for own in [Zone::AttractionDeck, Zone::ContraptionDeck] {
+    for own in [Zone::AttractionDeck, Zone::ContraptionDeck, Zone::StickerSheets] {
         if deck.iter().any(|c| c.needs_decks.contains(&own)) {
             let from: Vec<_> = pool.iter().filter(|c| c.own_deck() == Some(own)).collect();
+            // three different sheets
+            if own == Zone::StickerSheets && !from.is_empty() {
+                let first = rng.below(from.len());
+                deck.extend((0..from.len().min(3)).map(|i| Arc::clone(from[(first + i) % from.len()])));
+                continue;
+            }
             let wanted = if from.is_empty() { 0 } else { 12 };
             deck.extend((0..wanted).map(|_| Arc::clone(from[rng.below(from.len())])));
         }

@@ -9,6 +9,7 @@ use forge_cards::types::TypeLine;
 
 use crate::damage::Hit;
 use crate::designations::Standing;
+use crate::effects::stickers::Stuck;
 use crate::events::{Batch, Table};
 use crate::lasting::Until;
 use crate::layers::Applied;
@@ -85,6 +86,7 @@ pub struct Card {
     pub changes: Vec<Applied>,
     /// Whether it is changed although it is not on the battlefield.
     pub altered: bool,
+    pub stickers: Vec<Stuck>,
     pub owner: PlayerId,
     /// Who controls it now.
     pub controller: PlayerId,
@@ -322,6 +324,7 @@ pub struct Snap {
     pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
     pub marks: Marks,
+    pub stickers: Vec<Stuck>,
 }
 
 /// What a creature does in combat.
@@ -372,6 +375,7 @@ impl Snap {
             prepared: false,
             foretold: false,
             marks: Marks::default(),
+            stickers: Vec::new(),
             remembered: Vec::new(),
             chosen: Chosen::default(),
             imprinted: Vec::new(),
@@ -423,6 +427,8 @@ pub struct Player {
     pub command: Vec<CardId>,
     pub attraction_deck: Vec<CardId>,
     pub contraption_deck: Vec<CardId>,
+    /// Of stickers.
+    pub sheets: Vec<CardId>,
     /// The sprocket the CRANK! counter is on.
     pub crank: i32,
     pub junkyard: Vec<CardId>,
@@ -494,6 +500,7 @@ pub struct Cause {
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
     pub die: Option<crate::watched::Die>,
+    pub sticker: Option<crate::effects::stickers::StickerKind>,
     /// X of the spell or ability the event is about.
     pub x: Option<i32>,
     pub combat: bool,
@@ -885,7 +892,7 @@ impl Game {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let (own, deck): (Vec<_>, Vec<_>) = deck.into_iter().partition(|rules| rules.own_deck().is_some());
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            let (mut attractions, mut contraptions) = (Vec::new(), Vec::new());
+            let (mut attractions, mut contraptions, mut sheets) = (Vec::new(), Vec::new(), Vec::new());
             for mut rules in own {
                 // which of its printings this is
                 if !rules.other_lights.is_empty() {
@@ -894,17 +901,27 @@ impl Game {
                     Arc::make_mut(&mut rules).lights = lights;
                 }
                 let deck = rules.own_deck().unwrap_or(Zone::AttractionDeck);
-                let list = if deck == Zone::ContraptionDeck { &mut contraptions } else { &mut attractions };
+                let list = match deck {
+                    Zone::ContraptionDeck => &mut contraptions,
+                    Zone::StickerSheets => &mut sheets,
+                    _ => &mut attractions,
+                };
                 list.push(game.create(rules, owner, deck, false));
             }
             game.rng.shuffle(&mut attractions);
             game.rng.shuffle(&mut contraptions);
+            // CR 123.2c: three of them, at random
+            if sheets.len() > 3 {
+                game.rng.shuffle(&mut sheets);
+                sheets.drain(3..).for_each(|id| game.card_mut(id).zone = Zone::Nowhere);
+            }
             let max_hand = Some(crate::layers::HAND_SIZE);
             let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
             game.players.push(Player {
                 land_plays: Some(1),
                 attraction_deck: attractions,
                 contraption_deck: contraptions,
+                sheets,
                 ..player
             });
         }
@@ -922,6 +939,7 @@ impl Game {
             rules,
             changes: Vec::new(),
             altered: false,
+            stickers: Vec::new(),
             owner,
             controller: owner,
             own_controller: owner,
@@ -1145,6 +1163,7 @@ impl Game {
             how: c.how,
             uses: c.uses.clone(),
             marks: c.marks.clone(),
+            stickers: c.stickers.clone(),
         })
     }
 
@@ -1168,6 +1187,7 @@ impl Game {
             Zone::Command => &mut self.player_mut(owner).command,
             Zone::AttractionDeck => &mut self.player_mut(owner).attraction_deck,
             Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
+            Zone::StickerSheets => &mut self.player_mut(owner).sheets,
             Zone::Junkyard => &mut self.player_mut(owner).junkyard,
             Zone::Battlefield => &mut self.battlefield,
             Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
@@ -1184,6 +1204,7 @@ impl Game {
             Zone::Command => from(|p| &p.command),
             Zone::AttractionDeck => from(|p| &p.attraction_deck),
             Zone::ContraptionDeck => from(|p| &p.contraption_deck),
+            Zone::StickerSheets => from(|p| &p.sheets),
             Zone::Junkyard => from(|p| &p.junkyard),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
@@ -1238,6 +1259,7 @@ impl Game {
             Zone::Command,
             Zone::AttractionDeck,
             Zone::ContraptionDeck,
+            Zone::StickerSheets,
             Zone::Junkyard,
             Zone::Battlefield,
             Zone::PhasedOut,

@@ -167,7 +167,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::PutCounter => {
             let several = r.peek("CounterType").is_some_and(|t| t.contains(','));
             let kind = r.peek("CounterType").unwrap_or_default().to_uppercase();
-            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "EXISTINGCOUNTER");
+            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "TICKET" | "EXISTINGCOUNTER");
             if !several && !player && !MORE.iter().any(|key| r.peek(key).is_some()) {
                 return Ok(None);
             }
@@ -310,7 +310,7 @@ fn which(name: &str) -> Lowered<Which> {
 /// Counters that only players get have no rules here beyond being counted.
 fn player_or_card(name: &str) -> Lowered<CounterKind> {
     match name.to_uppercase().as_str() {
-        known @ ("ENERGY" | "EXPERIENCE") => Ok(CounterKind::Named(known.into())),
+        known @ ("ENERGY" | "EXPERIENCE" | "TICKET") => Ok(CounterKind::Named(known.into())),
         _ => counter_kind(name),
     }
 }
