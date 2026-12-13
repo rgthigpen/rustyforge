@@ -937,6 +937,7 @@ impl Agent for Seat {
 
     fn shuffled(&mut self, g: &Game, p: PlayerId) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
+        f.match_made(g);
         let order = f.next("shuffle", |r| player(r.get(1)) == Some(p))?.get(2).to_owned();
         let mut order: Vec<_> = list(&order).map(|id| f.ids.get(&id).copied()).collect::<Option<_>>()?;
         // a token that was put there is about to be gone, and not in the recording any more

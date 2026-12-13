@@ -429,7 +429,9 @@ impl Game {
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
-            Count::Remembered => len(&self.memory(ctx)),
+            Count::Remembered => {
+                len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())
+            }
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
@@ -570,6 +572,7 @@ impl Game {
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
+            Trait::X => c.x_paid,
             Trait::Symbols(colors) => c
                 .rules
                 .mana_cost
@@ -578,6 +581,7 @@ impl Game {
         };
         match measure {
             Measure::Count => len(&cards) + len(&players),
+            Measure::Cards => len(&cards),
             Measure::Each(fold, t) => {
                 let values: Vec<_> = cards.iter().map(|c| value(t, c)).collect();
                 match fold {

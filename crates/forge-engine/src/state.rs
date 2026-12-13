@@ -208,7 +208,10 @@ impl PendingTrigger {
     pub(crate) fn as_choice(&self) -> crate::Choice {
         let cause = self.ctx.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
-        let about = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        if about.is_empty() {
+            about.extend(cause.and_then(|c| c.player).map(Target::Player));
+        }
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
 }
@@ -478,7 +481,9 @@ impl Game {
         if self.is_current(o) {
             return Some(self.snap(o.id));
         }
-        self.card(o.id).last.clone().filter(|s| s.obj == o)
+        let last = self.card(o.id).last.clone().filter(|s| s.obj == o);
+        // it can have moved more than once since
+        last.or_else(|| self.moves.iter().rev().find(|m| m.before.obj == o).map(|m| Arc::clone(&m.before)))
     }
 
     /// The zone list a card is kept in. The battlefield and stack are shared.

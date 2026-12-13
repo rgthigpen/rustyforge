@@ -517,6 +517,13 @@ impl Game {
         for p in self.alive() {
             let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
             pending = rest;
+            // those without a legal target never get there, so they are the first to be left out
+            let (able, hopeless): (Vec<_>, Vec<_>) =
+                mine.into_iter().partition(|t| self.has_targets(&t.trigger.effect, &t.ctx));
+            mine = able;
+            for t in hopeless {
+                io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
+            }
             mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());

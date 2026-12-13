@@ -365,6 +365,8 @@ pub enum Group {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measure {
     Count,
+    /// The same without players, who are no cards.
+    Cards,
     Each(Fold, Trait),
     /// How many different ones they have together.
     Colors,
@@ -393,6 +395,8 @@ pub enum Trait {
     Colors,
     Counters(CounterKind),
     AllCounters,
+    /// The X paid for it.
+    X,
     /// Symbols of any of these colors in its mana cost.
     Symbols(Colors),
 }

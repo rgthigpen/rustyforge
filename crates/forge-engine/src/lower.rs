@@ -349,6 +349,10 @@ impl<'a> Lower<'a> {
                     count(Count::SourceCounters(counter_kind(kind)?))
                 } else {
                     match e.body.as_str() {
+                        // the X of the spell that was cast, not of the card that noticed
+                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) => {
+                            count(Count::Of(Group::TriggerCard, Measure::Each(Fold::Sum, Trait::X)))
+                        }
                         "xPaid" => count(Count::XPaid),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
@@ -1755,7 +1759,7 @@ fn depends_on_step(d: &Defined) -> bool {
 /// `CardPower`, `GreatestCardManaCost`, ...: what is asked about several cards. `None` if unknown.
 fn measure(text: &str) -> Option<Lowered<Measure>> {
     Some(Ok(match text {
-        "Amount" => Measure::Count,
+        "Amount" => Measure::Cards,
         "Colors" => Measure::Colors,
         "DifferentCardNames" => Measure::Names,
         "CardTypes" => Measure::CardTypes { permanent: false },
