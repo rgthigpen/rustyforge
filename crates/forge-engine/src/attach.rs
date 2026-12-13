@@ -70,7 +70,8 @@ impl Game {
         let (mut fallen, mut changed) = (Vec::new(), false);
         for id in self.battlefield.clone() {
             if let Some(host) = self.card(id).attached_to
-                && !self.can_attach(id, host, true)
+                // whatever becomes a creature comes off, reconfigure or not
+                && (self.card(id).rules.is(CoreType::Creature) || !self.can_attach(id, host, true))
             {
                 self.detach(id);
                 changed = true;

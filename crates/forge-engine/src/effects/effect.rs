@@ -298,7 +298,7 @@ impl Act for Later {
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts
-                x: if ctx.cause.is_some() { 0 } else { ctx.x },
+                x: if ctx.cause.is_some() && !ctx.x_is_own { 0 } else { ctx.x },
                 recalled: recalled.clone(),
                 recalled_amount: amount,
                 targets: Vec::new(),

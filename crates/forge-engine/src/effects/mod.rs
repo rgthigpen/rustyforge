@@ -257,7 +257,7 @@ impl Game {
         }
         let Some(cost) = &t.cost else { return Ok(true) };
         if cost.asks_x() {
-            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
+            (ctx.x, ctx.x_is_own) = (self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?, true);
         }
         let own = ctx.clone();
         let bill = Bill { ctx: &own, payer: ctx.you, of: Of::Effect, steps: Some(steps) };

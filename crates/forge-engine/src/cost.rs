@@ -278,9 +278,10 @@ impl Game {
         }
         owed.less_generic(generic);
         for (extra, color) in LESS_COLOR {
-            if bill.is_spell() && bill.ctx.extras.get(extra) > 0 {
+            let times = bill.ctx.extras.get(extra);
+            if bill.is_spell() && times > 0 {
                 let symbol = ManaSymbol::parse(color);
-                symbol.iter().for_each(|s| owed.less_symbol(*s, 1));
+                symbol.iter().for_each(|s| owed.less_symbol(*s, times));
             }
         }
         if let (Some(offer), Some(id)) = (&cost.offer, bill.ctx.offered) {

@@ -738,7 +738,7 @@ impl Game {
             self.fits(&about.card, source, ctx)
                 && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
                 && match event {
-                    Happened::Moved { from, to, card } => {
+                    Happened::Moved { from, to, card, .. } => {
                         cause(card)
                             && about.from.as_ref().is_none_or(|z| z.contains(from))
                             && about.to.as_ref().is_none_or(|z| z.contains(to))
@@ -931,7 +931,8 @@ impl Game {
             if self.fits(card, spell, ctx)
                 && self.fits_player(who, p, ctx)
                 && (spells.is_empty() || spells.iter().any(|f| self.sa_matches(f, &bill, ctx)))
-                && !more.iter().any(|(e, _)| e == extra)
+                // several can offer the same, and then each can be paid
+                && !more.iter().any(|(e, c)| e == extra && *c != **cost)
             {
                 more.push((*extra, (**cost).clone()));
             }

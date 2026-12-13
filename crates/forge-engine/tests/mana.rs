@@ -401,3 +401,72 @@ fn lands_can_make_more_of_a_chosen_color() {
         p.log()
     );
 }
+
+#[test]
+fn a_new_card_is_still_known_after_it_returned() {
+    let mut p = with(&["Swamp", "Swamp", "Mountain"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Presumed Dead", "Shock"]);
+    p.moves(ME, &["cast Presumed Dead", "Grizzly Bears", "main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    assert!(p.game.card(bears).marks.suspected, "{}", p.log());
+}
+
+#[test]
+fn what_was_a_creature_for_a_while_is_none_in_the_graveyard() {
+    for (dies, life) in [("Mutavault", 20), ("Grizzly Bears", 21)] {
+        let mut p = with(&["Mutavault", "Grizzly Bears", "Mountain", "Mountain"]);
+        p.field(YOU, &["Profane Memento"]);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["use Mutavault", "main2", "cast Shock", dies]);
+        p.run(1);
+        assert!(!p.board(ME).contains(&dies), "{}", p.log());
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn equipment_that_becomes_a_creature_again_comes_off() {
+    let mut p = with(&["Lizard Blades", "Grizzly Bears", "Mountain", "Mountain", "Island", "Island"]);
+    let blades = p.game.battlefield[0];
+    p.hand(ME, &["Karn's Touch"]);
+    p.moves(ME, &["use Lizard Blades", "Grizzly Bears", "main2", "cast Karn's Touch", "Lizard Blades"]);
+    p.run(1);
+    assert!(p.log().contains("casts Karn's Touch targeting Lizard Blades"), "{}", p.log());
+    assert_eq!(p.game.card(blades).attached_to, None, "{}", p.log());
+}
+
+#[test]
+fn the_top_card_of_another_library_can_be_cast() {
+    // with mana of any color
+    let mut p = with(&["Forest", "Xanathar, Guild Kingpin"]);
+    let spell = p.put(YOU, Zone::Library, &["Shock"])[0];
+    let library = &mut p.game.player_mut(YOU).library;
+    library.retain(|id| *id != spell);
+    library.insert(0, spell);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(spell)), (18, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn two_cards_can_offer_the_same_extra_cost() {
+    // Silver Knight costs {W}{W}
+    let mut p = with(&["Defiler of Faith", "Defiler of Faith"]);
+    p.hand(ME, &["Silver Knight"]);
+    p.moves(ME, &["cast Silver Knight", "yes", "yes"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Silver Knight"), "{}", p.log());
+    assert_eq!(p.life(ME), 16);
+}
+
+#[test]
+fn the_x_of_a_triggered_ability_is_known_to_what_it_leads_to() {
+    let mut p = with(&["Forest", "Forest", "Forest", "Forest", "Wildborn Preserver"]);
+    let preserver = *p.game.battlefield.last().unwrap();
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears", "yes", "2"]);
+    p.run(1);
+    assert_eq!(p.game.snap(preserver).now.power, 4, "{}", p.log());
+}

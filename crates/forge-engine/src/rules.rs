@@ -64,7 +64,7 @@ evergreen! {
     StartYourEngines = "Start your engines",
     Infect = "Infect",
     Banding = "Banding",
-    Reconfigure = "Reconfigure",
+    Reconfigure = "can be taken off again",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
@@ -747,6 +747,8 @@ pub enum Defined {
     /// Who gets its gift.
     Promised,
     TriggerCard,
+    /// The same, even if it has entered the battlefield since then. In Java it is still the same object.
+    TriggerNewCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,

@@ -25,6 +25,7 @@ impl Game {
             kind: AbilityKind::None,
             you: source.controller,
             x: source.x_paid,
+            x_is_own: false,
             extras: source.extras,
             source,
             cause: None,
@@ -883,6 +884,17 @@ impl Game {
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
+            }
+            Defined::TriggerNewCard => {
+                let new = |t: Target| match t {
+                    Target::Card(o) => {
+                        let card = self.card(o.id);
+                        let entered = card.zone == Zone::Battlefield && card.stay == o.stay + 1;
+                        Target::Card(if entered { self.obj(o.id) } else { o })
+                    }
+                    Target::Player(_) => t,
+                };
+                self.defined(&Defined::TriggerCard, ctx, steps).into_iter().map(new).collect()
             }
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()

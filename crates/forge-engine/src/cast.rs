@@ -7,14 +7,14 @@ use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::chars::{mana_value, same_creature_type, shares};
-use crate::cost::{Bill, Of};
+use crate::cost::{Bill, LESS_COLOR, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::mana::ManaUse;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Duration, Effect, Extras, Face, Filter, Kw, Op, Pays, Permit,
-    Phase, Prop, Shared, TargetLimit, TargetSpec, Way, Whose, Zone,
+    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter, Kw, Op, Pays,
+    Permit, Phase, Prop, Shared, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
@@ -41,7 +41,9 @@ impl Game {
         let player = self.player(p);
         let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
         let split_second = self.stack.iter().any(split);
-        let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
+        // something can allow to play the cards of others
+        let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
+        let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
         for id in own.chain(others).copied() {
             for way in self.ways(p, id) {
@@ -226,7 +228,8 @@ impl Game {
         Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
         let promises = if rules.gift.is_some() { vec![ctx, promised] } else { vec![ctx] };
         let none = Extras::default();
-        let mut ways = std::iter::once(none).chain(rules.optional.iter().map(|(e, _)| none.with(*e, 1)));
+        let one = rules.optional.iter().map(|(e, _)| none.with(*e, 1));
+        let mut ways = [none, all_discounts(none, &rules.optional)].into_iter().chain(one);
         ways.any(|extras| {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
@@ -352,17 +355,22 @@ impl Game {
     ) -> Result<Option<Cost>, Stop> {
         let id = Some(ctx.source.obj.id);
         let costs = |extras| spell_costs(listed, rules, way, extras, terms);
-        for (extra, _) in &rules.optional {
+        for (i, (extra, _)) in rules.optional.iter().enumerate() {
+            let before = if rules.optional[..i].iter().any(|(e, _)| e == extra) { ctx.extras.get(*extra) } else { 0 };
             let can = |n: i32| {
-                let ctx = Ctx { extras: ctx.extras.with(*extra, n), ..ctx.clone() };
-                costs(ctx.extras).iter().any(|c| self.can_start(p, c, Of::Spell, None, &ctx))
+                // it can take what else makes it cost less as well
+                let with = ctx.extras.with(*extra, n);
+                [with, all_discounts(with, &rules.optional[i + 1..])].into_iter().any(|extras| {
+                    let ctx = Ctx { extras, ..ctx.clone() };
+                    costs(extras).iter().any(|c| self.can_start(p, c, Of::Spell, None, &ctx))
+                })
             };
             let n = if extra.repeats() {
                 let choices: Vec<_> =
                     std::iter::once(0).chain((1..=MOST_X).take_while(|n| can(*n))).map(Choice::Number).collect();
                 self.ask(io, p, Question::Times(*extra), id, choices, 1, 1)?.first().map_or(0, |i| *i as i32)
             } else {
-                i32::from(can(1) && self.ask_yes(io, p, Question::Extra(*extra), id)?)
+                before + i32::from(can(before + 1) && self.ask_yes(io, p, Question::Extra(*extra), id)?)
             };
             ctx.extras = ctx.extras.with(*extra, n);
         }
@@ -908,7 +916,11 @@ fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
 /// face it is cast as.
 fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, terms: Option<&Terms>) -> Vec<Cost> {
     let mut cost = plain_cost(listed, way, terms);
-    for (extra, more) in &rules.optional {
+    for (i, (extra, more)) in rules.optional.iter().enumerate() {
+        // it is on the list as often as it is offered
+        if rules.optional[..i].iter().any(|(e, _)| e == extra) {
+            continue;
+        }
         for _ in 0..extras.get(*extra) {
             cost.add(more, true);
         }
@@ -917,6 +929,12 @@ fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, 
         return vec![cost];
     }
     rules.one_of.iter().map(|(_, more)| cost.and(more)).collect()
+}
+
+/// With everything on the list that makes a spell cost less.
+fn all_discounts(extras: Extras, list: &[(Extra, Cost)]) -> Extras {
+    let less = list.iter().filter(|(e, _)| LESS_COLOR.iter().any(|(l, _)| l == e));
+    less.fold(extras, |all, (e, _)| all.with(*e, all.get(*e) + 1))
 }
 
 /// Whether what is legal depends on what earlier parts of the spell or ability target.

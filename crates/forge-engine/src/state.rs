@@ -420,6 +420,8 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
+    /// That X was chosen for this triggered ability itself, and is not the one of its source.
+    pub x_is_own: bool,
     pub extras: Extras,
     pub cause: Option<Arc<Cause>>,
     /// Life lost because of the last such effect of this spell or ability.

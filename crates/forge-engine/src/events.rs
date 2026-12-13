@@ -67,6 +67,8 @@ pub enum Happened {
         from: Zone,
         to: Zone,
         card: Arc<Snap>,
+        /// How the card is where it went.
+        after: Arc<Snap>,
     },
     Attacks {
         card: Arc<Snap>,
@@ -344,11 +346,12 @@ impl Game {
             };
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= left && to == Zone::Graveyard && creature;
+            let after = self.snap(new.id);
             if old.zone != to {
-                let after = self.snap(new.id);
+                let after = Arc::clone(&after);
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
-            self.happen_later(Happened::Moved { from: old.zone, to, card }, cause, Arc::clone(&batch.field));
+            self.happen_later(Happened::Moved { from: old.zone, to, card, after }, cause, Arc::clone(&batch.field));
             // it went to its owner's side
             if left && old.controller != old.owner {
                 let (card, from) = (Arc::clone(&old), old.controller);
@@ -614,13 +617,15 @@ impl Game {
         let card = |f: &Option<_>, c: &Snap| f.as_ref().is_none_or(|f| self.matches(f, c, ctx));
         let player = |f: &Option<_>, p: PlayerId| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
         match (event, happened) {
-            (Event::ZoneChange { from, to, card: f }, Happened::Moved { from: was, to: now, card }) => {
+            (Event::ZoneChange { from, to, card: f }, Happened::Moved { from: was, to: now, card, after }) => {
+                // only what has to come from the battlefield is about how it was there
+                let looks_back = from.as_deref() == Some(&[Zone::Battlefield]) || *now == Zone::Battlefield;
                 from.as_ref().is_none_or(|z| z.contains(was))
                     && to.as_ref().is_none_or(|z| z.contains(now))
                     && was != now
-                    && self.matches(f, card, ctx)
+                    && self.matches(f, if looks_back { card } else { after }, ctx)
             }
-            (Event::RememberedLeft { from, to_any }, Happened::Moved { from: was, to: now, card }) => {
+            (Event::RememberedLeft { from, to_any }, Happened::Moved { from: was, to: now, card, .. }) => {
                 let elsewhere = was != now && from.contains(was);
                 // an effect keeps what was exiled by the same thing that made it
                 let made_during = self.card(ctx.source.obj.id).made_during;

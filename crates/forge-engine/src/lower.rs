@@ -1254,7 +1254,8 @@ impl<'a> Lower<'a> {
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
-            "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
+            "TriggeredCardLKICopy" => Defined::TriggerCard,
+            "TriggeredNewCardLKICopy" => Defined::TriggerNewCard,
             "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
             "TriggeredCardController" => controller(Defined::TriggerCard),
             "TriggeredCardOwner" => owner(Defined::TriggerCard),

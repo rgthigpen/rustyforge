@@ -505,6 +505,7 @@ impl AltCast {
                     | Alt::Bestow
                     | Alt::Blitz
                     | Alt::Dash
+                    | Alt::Emerge
                     | Alt::Evoke
                     | Alt::FaceDown
                     | Alt::Fuse
