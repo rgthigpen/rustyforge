@@ -302,3 +302,17 @@ ManaCost:U
 Types:Instant
 A:SP$ Effect | StaticAbilities$ Quicken | ForgetOnCast$ Sorcery.YouCtrl | Duration$ Permanent | SpellDescription$ The next sorcery spell you cast can be cast as though it had flash.
 SVar:Quicken:Mode$ CastWithFlash | ValidCard$ Sorcery | ValidSA$ Spell | Caster$ You
+
+Name:Necrologia
+ManaCost:3 B B
+Types:Instant
+A:SP$ Draw | Cost$ 3 B B PayLife<X> | NumCards$ X | Defined$ You | ActivationPhases$ End of Turn | PlayerTurn$ True | SpellDescription$ Draw X cards.
+SVar:X:Count$xPaid
+
+Name:Borrow the Top
+ManaCost:R
+Types:Sorcery
+A:SP$ Dig | Defined$ You | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBEffect | SpellDescription$ Exile the top card of your library. You may play it this turn.
+SVar:DBEffect:DB$ Effect | StaticAbilities$ STPlay | ExileOnMoved$ Exile | RememberObjects$ Remembered | SubAbility$ DBCleanup
+SVar:STPlay:Mode$ Continuous | Affected$ Card.IsRemembered | MayPlay$ True | AffectedZone$ Exile | Description$ Until end of turn, you may play that card.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

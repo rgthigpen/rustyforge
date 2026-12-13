@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
-use forge_cards::ability::{Ability, SVar, StaticAbility};
+use forge_cards::ability::{Ability, SVar};
 use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
@@ -13,7 +13,7 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Extra, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter,
-    SaProp, Spent, Static, Tag, Times, Valid, What, Zone,
+    SaProp, Spent, Tag, Times, Valid, What, Zone,
 };
 
 impl Lower<'_> {
@@ -126,22 +126,6 @@ impl Lower<'_> {
             "OptionalCost" => paid(Extra::Generic),
             _ => return self.plain_condition(name),
         })
-    }
-
-    /// `Mode$ CantBeActivated` of permanents, with everything `ValidSA$` can say.
-    pub(crate) fn no_activation(self, s: &StaticAbility, conditions: &[Condition]) -> Lowered<Static> {
-        let r = Reader::new("CantBeActivated", &s.params);
-        r.get("Mode");
-        self.static_conditions(&r)?;
-        let out = Static::NoActivation {
-            card: r.get("ValidCard").map(|f| self.filter(f)).transpose()?,
-            sa: r.get("ValidSA").map_or(Ok(Vec::new()), |v| v.split(',').map(|f| self.sa_filter(f)).collect())?,
-            activator: r.get("Activator").map(|f| self.filter(f)).transpose()?,
-            zone: r.get("AffectedZone").map(zone).transpose()?,
-            conditions: conditions.to_vec(),
-        };
-        r.finish()?;
-        Ok(out)
     }
 
     /// Keywords that are no more than a yes or no.
@@ -472,6 +456,8 @@ impl Lower<'_> {
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
+                "Saddle" => SaProp::Tag(Tag::Saddle),
+                "Station" => SaProp::Tag(Tag::Station),
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Bargain" => SaProp::Paid(Extra::Bargain),

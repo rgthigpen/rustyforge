@@ -18,6 +18,7 @@ use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
 use crate::amounts::{self, Measured, Stat};
+use crate::crew::Ridden;
 use crate::filters::Fact;
 use crate::protection::prevention;
 use crate::replace::{Occasion, Replacement};
@@ -66,7 +67,6 @@ const COMPUTED: &[&str] = &[
     "EnergyToPay",
     "ModsThisTurn",
     "CascadeX",
-    "StationX",
     "TgtNum",
     "StormCount",
     "SquadAmount",
@@ -1063,6 +1063,13 @@ impl<'a> Lower<'a> {
                 return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
             }
             "IsRingbearer" => return yes(Prop::RingBearer),
+            "IsSaddled" => return yes(Prop::Saddled),
+            "IsSuspected" => return yes(Prop::Suspected),
+            "IsSolved" => return yes(Prop::Solved),
+            "harnessed" => return yes(Prop::Harnessed),
+            "CrewedThisTurn" => return yes(Prop::CrewedThisTurn),
+            "SaddledThisTurn" => return yes(Prop::SaddledThisTurn),
+            "CrewedBySourceThisTurn" => return yes(Prop::CrewedBySource),
             "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
             "DefenderCtrl" => return yes(Prop::DefenderControls),
@@ -1973,6 +1980,9 @@ impl<'a> Lower<'a> {
             "NotPlayerTurn" => (Count::YourTurn, Cmp::Eq, 0),
             "Ferocious" => (cards(Zone::Battlefield, "Creature.YouCtrl+powerGE4")?, Cmp::Ge, 1),
             "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
+            "Solved" => {
+                (Count::SourceIs(self.filter("Card.IsSolved")?, Amount::Fixed(1), Amount::Fixed(0)), Cmp::Ge, 1)
+            }
             _ => return Err(format!("condition {name}")),
         };
         Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(to) })
@@ -2168,6 +2178,30 @@ impl<'a> Lower<'a> {
             }
             T::Exploited => Event::Used { how: Use::Exploit, by: filter("ValidSource")?, card: filter("ValidCard")? },
             T::Enlisted => Event::Used { how: Use::Enlist, by: filter("ValidCard")?, card: filter("ValidEnlisted")? },
+            T::Crewed | T::Saddled | T::Stationed => Event::Used {
+                how: match mode {
+                    T::Crewed => Use::Crew,
+                    T::Saddled => Use::Saddle,
+                    _ => Use::Station,
+                },
+                by: filter("ValidCrew")?,
+                card: filter("ValidCard")?,
+            },
+            T::BecomesCrewed => Event::Ridden(Box::new(Ridden {
+                saddled: false,
+                card: filter("ValidCard")?,
+                by: filter("ValidCrew")?,
+                first: r.get("FirstTimeCrewed").is_some(),
+                number: r.get("ValidCrewAmount").map(|n| cx.amount(n)).transpose()?,
+            })),
+            T::BecomesSaddled => Event::Ridden(Box::new(Ridden {
+                saddled: true,
+                card: filter("ValidSaddled")?,
+                by: None,
+                first: r.get("FirstTimeSaddled").is_some(),
+                number: None,
+            })),
+            T::CaseSolved => Event::Solved { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
@@ -2305,6 +2339,11 @@ impl<'a> Lower<'a> {
             rules.exiled_instead = true;
             return true;
         }
+        let only = [&usual[..], &["ReplacementResult"]].concat();
+        if has("Destination", "Battlefield") && known(&only) && crate::effects::attributes::is_enters_prepared(a) {
+            rules.enters.push(Enters::Prepared);
+            return true;
+        }
         let day = has("Destination", "Battlefield") && has("DayTime", "Neither") && a.api == ApiType::DayTime;
         let rest = rep.params.get("ReplacementResult").is_none_or(|v| v == "Updated");
         let only = [&usual[..], &["DayTime", "ReplacementResult"]].concat();
@@ -2321,6 +2360,11 @@ impl<'a> Lower<'a> {
             None => {}
             Some(c) => conditions.push(self.named_condition(c)?),
         }
+        if let Some(n) = r.get("Station") {
+            let to = Amount::Fixed(n.parse().map_err(|_| r.bad("Station", n))?);
+            let value = Amount::Count(Box::new(Count::SourceCounters(counter_kind("CHARGE")?)));
+            conditions.push(Condition { value, cmp: Cmp::Ge, to });
+        }
         Ok(conditions)
     }
 
@@ -2330,11 +2374,6 @@ impl<'a> Lower<'a> {
         let r = Reader::new(names.join(","), &s.params);
         r.get("Mode");
         let mut conditions = self.static_conditions(&r)?;
-        if s.modes[..] == [StaticMode::CantBeActivated]
-            && let Ok(law) = self.no_activation(s, &conditions)
-        {
-            return Ok(vec![law]);
-        }
         if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
             r.finish()?;
             return Ok(laws);

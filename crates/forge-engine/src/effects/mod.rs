@@ -225,6 +225,9 @@ impl Game {
                 }
             }
             if let Some(cost) = &t.cost {
+                if cost.asks_x() {
+                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
+                }
                 let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
                 if self.pay(io, cost, &bill, None)?.is_none() {
                     return Ok(false);

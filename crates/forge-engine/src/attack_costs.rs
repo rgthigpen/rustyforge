@@ -90,7 +90,7 @@ impl Game {
 
     fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
         let mut total: Option<Cost> = None;
-        for source in self.battlefield.iter().copied() {
+        for source in self.static_sources() {
             for s in &self.card(source).rules.statics {
                 if !matches!(**s, Static::AttackCost { .. } | Static::BlockCost { .. }) {
                     continue;
@@ -128,7 +128,9 @@ impl Game {
         let choices: Vec<_> = self.battlefield.iter().copied().filter(|c| can(self, c)).map(Choice::Card).collect();
         let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
-        self.tap(helper);
+        if self.tap(helper) {
+            self.tapped_together(&[helper]);
+        }
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);
         let trigger = Trigger::new(

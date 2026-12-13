@@ -507,3 +507,26 @@ fn an_effect_for_the_next_spell_is_gone_after_that() {
         assert_eq!(p.game.cards_in(Zone::Command).len(), effects, "{}", p.log());
     }
 }
+
+#[test]
+fn an_effect_lets_a_card_be_played_from_exile() {
+    let mut p = with_lands();
+    p.hand(ME, &["Borrow the Top"]);
+    // the top card is a Forest
+    p.moves(ME, &["cast Borrow the Top", "play Forest"]);
+    p.run(1);
+    assert!(p.game.player(ME).exile.is_empty(), "{}", p.log());
+    assert_eq!(p.board(ME).len(), LANDS.len() + 1);
+    assert!(p.game.cards_in(Zone::Command).is_empty());
+}
+
+#[test]
+fn x_can_be_an_amount_of_life() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Library, &["Plains", "Plains", "Plains", "Plains"]);
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.hand(ME, &["Necrologia"]);
+    p.moves(ME, &["cast Necrologia", "3"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).drawn), (17, 3), "{}", p.log());
+}
