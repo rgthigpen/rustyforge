@@ -14,7 +14,7 @@ use std::{fs, io};
 
 use forge_cards::CoreType;
 use forge_engine::rules::{Alt, Amount, Cmp, Face, Kw, Op, Permit, Phase, Prop, Way, Zone};
-use forge_engine::state::{CardId, PlayerId, StackItem, Target};
+use forge_engine::state::{CardId, Obj, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question, Wanted};
 
 type JavaId = u32;
@@ -543,7 +543,13 @@ impl Follower {
                 let wanted: Option<Vec<_>> = wanted.collect();
                 // `CharmEffect` copies the chosen mode, but the mode itself keeps the targets the AI gave
                 // it. `CountersMultiplyAi` finds them the next time and does not look for others.
-                if wanted.is_none() && again && is_modal(g, d.source?) {
+                // It may also only have thought about it then, and the target has left since.
+                let left = targets.split(',').any(|t| {
+                    let away = |o: Obj| !matches!(g.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+                    matches!(self.target(t), Some(Target::Card(o)) if away(o))
+                });
+                let here = |c: &Choice| matches!(c, Choice::Card(id) if g.card(*id).zone == Zone::Battlefield);
+                if wanted.is_none() && (again || left && d.choices.iter().all(here)) && is_modal(g, d.source?) {
                     self.fail(format!("{AI_ODDITY}it kept the target a mode had the last time"));
                 }
                 wanted
@@ -916,20 +922,22 @@ impl Follower {
         while out.len() < d.max {
             // Java also asks for a player where there is only one
             let player_too = d.choices.iter().any(|c| matches!(c, Choice::Player(_)));
+            // a choice between other things is for another question
+            let offered = |r: &Record| {
+                let open = |t: &str| self.target(t).is_some_and(|t| d.choices.iter().any(|c| is_choice(c, t)));
+                r.get(4).split(',').all(|t| t.is_empty() || open(t))
+            };
             let same = |r: &Record| {
                 player(r.get(1)) == Some(d.player)
                     && (r.get(2) == "-" || Some(r.id(2)) == source)
                     && (player_too || !r.get(4).starts_with('p'))
+                    // a discarded card is not always picked, and then this is about something else
+                    && (d.question != Question::Discard || offered(r))
             };
             let alone = (self.at..self.until).find(|i| {
                 let r = &self.records[*i];
                 let twin = self.records.get(i + 1).is_some_and(|p| p.kind() == "picks" && p.get(4) == r.get(4));
-                // a choice between other things is for another question
-                let offered = r
-                    .get(4)
-                    .split(',')
-                    .all(|t| self.target(t).is_some_and(|t| d.choices.iter().any(|c| is_choice(c, t))));
-                !r.used && r.kind() == "choose" && r.get(3) == "entity" && same(r) && !twin && offered
+                !r.used && r.kind() == "choose" && r.get(3) == "entity" && same(r) && !twin && !r.get(4).is_empty() && offered(r)
             });
             let Some(i) = self.find("picks", same).into_iter().chain(alone).min() else { break };
             self.done(i);
@@ -1470,7 +1478,7 @@ impl Agent for Seat {
                     if let (Some(card), Some(kind)) = (f.ids.get(&f.records[tap].id(1)).copied(), kind) {
                         let gone = |r: &Record| r.kind() == "move" && r.id(1) == f.records[tap].id(1);
                         let sacrificed = f.records[tap..i].iter().any(gone);
-                        out.push(ManaSource { card, kind, sacrificed });
+                        out.push(ManaSource { card, kind, sacrificed, most: false });
                     }
                     f.records[tap].used = true;
                     f.records[i].used = true;

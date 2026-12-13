@@ -266,4 +266,6 @@ pub struct ManaSource {
     pub kind: usize,
     /// Whether the ability sacrifices the permanent.
     pub sacrificed: bool,
+    /// Only the ability that makes the most, where several make this.
+    pub most: bool,
 }

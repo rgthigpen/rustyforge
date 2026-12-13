@@ -81,7 +81,13 @@ impl Game {
         let base = match &a.base {
             Base::Card => true,
             Base::Permanent => card.rules.is_permanent(),
-            Base::Spell => card.zone == Zone::Stack,
+            // Java: `Card.isSpell`, and any spell for the same word in a filter for abilities
+            Base::Spell => {
+                card.zone == Zone::Stack
+                    || types.is(CoreType::Instant)
+                    || types.is(CoreType::Sorcery)
+                    || types.has_subtype("Aura") && card.zone != Zone::Battlefield
+            }
             Base::Any => {
                 let t = CoreType::Creature;
                 card.zone == Zone::Battlefield
@@ -102,7 +108,11 @@ impl Game {
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
             Prop::Chosen => self.chosen(ctx).cards.contains(&card.obj.id),
-            Prop::ChosenType => self.chosen(ctx).types.as_ref().is_some_and(|t| types.has(t)),
+            // Java: `CardStateProperty`, where "Nonland" can be chosen too
+            Prop::ChosenType => self.chosen(ctx).types.as_ref().is_some_and(|t| match t.strip_prefix("Non") {
+                Some(other) => !types.has(&(other[..1].to_uppercase() + &other[1..])),
+                None => types.has(t),
+            }),
             Prop::ChosenColor(any) => self.chosen(ctx).colors.is_some_and(|c| {
                 let first = Colors(c.0 & c.0.wrapping_neg());
                 card.rules.colors.intersects(if *any { c } else { first })

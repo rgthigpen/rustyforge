@@ -141,6 +141,8 @@ impl Game {
                     o.kinds & (1 << wanted.kind) != 0 && abilities[o.ability].cost.sacrifice_source == wanted.sacrificed
                 });
                 s.options.iter_mut().for_each(|o| o.kinds = 1 << wanted.kind);
+                let most = s.options.iter().map(|o| o.amount).max();
+                s.options.retain(|o| !wanted.most || Some(o.amount) == most);
                 !s.options.is_empty()
             });
         }
@@ -170,6 +172,30 @@ impl Game {
             made[*kind] += option.amount;
         }
         Some(Plan { uses, pool, made })
+    }
+
+    /// The plan that uses exactly these permanents and leaves `wanted`, if there is one. A permanent can
+    /// have several abilities that make the same mana, and then only what is left tells which was used.
+    fn plan_like(
+        &self,
+        mana: &ManaCost,
+        x: i32,
+        p: PlayerId,
+        exclude: &[CardId],
+        only: &[ManaSource],
+        wanted: Option<[i32; 6]>,
+    ) -> Option<Plan> {
+        let plan = |only: &[ManaSource]| self.plan_with(mana, x, p, exclude, true, Some(only));
+        let first = plan(only)?;
+        let Some(wanted) = wanted.filter(|w| !first.can_leave(*w, mana, x)) else { return Some(first) };
+        let mut only = only.to_vec();
+        for i in 0..only.len() {
+            only[i].most = true;
+            if let Some(found) = plan(&only).filter(|found| found.can_leave(wanted, mana, x)) {
+                return Some(found);
+            }
+        }
+        Some(first)
     }
 
     /// Permanents that cannot make mana for a cost because the cost uses them itself.
@@ -297,8 +323,9 @@ impl Game {
         let id = ctx.source.obj.id;
         let chosen = io[usize::from(p.0)].mana_sources(self, p);
         let excluded = Self::excluded(cost, id);
+        let wanted = io[usize::from(p.0)].mana_left(self, p);
         let plan = match &chosen {
-            Some(only) => self.plan_with(&cost.mana, x, p, &excluded, true, Some(only)),
+            Some(only) => self.plan_like(&cost.mana, x, p, &excluded, only, wanted),
             None => self.plan_cost(cost, x, p, ctx),
         };
         let Some(plan) = plan else { return Ok(false) };
@@ -316,15 +343,7 @@ impl Game {
                 self.moves_event();
             }
         }
-        let mut left = plan.pool;
-        if let Some(wanted) = io[usize::from(p.0)].mana_left(self, p) {
-            let made = plan.made;
-            let spent: [i32; 6] = std::array::from_fn(|k| made[k] - wanted[k]);
-            if spent.iter().all(|n| *n >= 0) && spend_exactly(&cost.mana, x, spent) {
-                left = wanted;
-            }
-        }
-        self.player_mut(p).pool = left;
+        self.player_mut(p).pool = wanted.filter(|w| plan.can_leave(*w, &cost.mana, x)).unwrap_or(plan.pool);
         for part in cost.parts() {
             if !self.pay_part(io, part, p, ctx)? {
                 return Ok(false);
@@ -462,6 +481,14 @@ fn spends_all(needs: &[Need], generic: i32, pool: [i32; 6]) -> bool {
 }
 
 /// Whether exactly this mana pays for the cost.
+impl Plan {
+    /// Whether this much mana can be left after paying with everything the plan makes.
+    fn can_leave(&self, wanted: [i32; 6], mana: &ManaCost, x: i32) -> bool {
+        let spent: [i32; 6] = std::array::from_fn(|k| self.made[k] - wanted[k]);
+        spent.iter().all(|n| *n >= 0) && spend_exactly(mana, x, spent)
+    }
+}
+
 fn spend_exactly(mana: &ManaCost, x: i32, pool: [i32; 6]) -> bool {
     let (generic, needs) = needs(mana, x);
     spends_all(&needs, generic, pool)
