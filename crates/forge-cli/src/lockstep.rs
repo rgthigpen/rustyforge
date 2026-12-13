@@ -1794,7 +1794,9 @@ impl Follower {
         }
         let Some(card) = self.ids.get(&java).copied() else { return false };
         let paying = self.records[act..self.until].iter().find(|r| r.kind() == "paying" && r.id(2) == java);
-        let free = paying.is_some_and(|r| r.get(3) == "{0}");
+        // something else than mana can be the other cost
+        let other = self.records[act..self.until].iter().find(|r| r.kind() == "costs" && r.id(1) == java);
+        let free = paying.is_some_and(|r| r.get(3) == "{0}") && other.is_none_or(|r| r.get(4).is_empty());
         let offers = |c: &forge_engine::state::Card| {
             c.controller == p
                 && c.rules

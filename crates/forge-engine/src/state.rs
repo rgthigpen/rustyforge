@@ -427,6 +427,8 @@ pub struct Player {
     pub crank: i32,
     pub junkyard: Vec<CardId>,
     pub attractions_visited: i32,
+    /// Dice rolled this turn.
+    pub rolls: i32,
     pub standing: Standing,
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
@@ -491,6 +493,7 @@ pub struct Cause {
     /// What the event is about, by the names Java has for it. See [`crate::watched`].
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
+    pub die: Option<crate::watched::Die>,
     /// X of the spell or ability the event is about.
     pub x: Option<i32>,
     pub combat: bool,

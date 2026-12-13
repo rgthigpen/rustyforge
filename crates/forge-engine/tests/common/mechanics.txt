@@ -889,3 +889,44 @@ Types:Creature Human Spy Rigger
 PT:3/4
 T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | Execute$ TrigReassemble | CombatDamage$ True | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, it reassembles target Contraption that player controls.
 SVar:TrigReassemble:DB$ AssembleContraption | Reassemble$ True | DefinedContraption$ Targeted | ValidTgts$ Contraption.ControlledBy TriggeredTarget | TgtPrompt$ Select target contraption damaged player controls
+
+Name:Steamflogger Boss
+ManaCost:3 R
+Types:Creature Goblin Rigger
+PT:3/3
+R:Event$ AssembleContraption | ActiveZones$ Battlefield | ValidCause$ Rigger.YouCtrl | ReplaceWith$ AssembleTwo | Description$ If a Rigger you control would assemble a Contraption, it assembles two Contraptions instead.
+SVar:AssembleTwo:DB$ AssembleContraption | DefinedAssembler$ ReplacedCause | Amount$ 2
+S:Mode$ Continuous | Affected$ Creature.Other+Rigger+YouCtrl | AddKeyword$ Haste | AddPower$ 1 | Description$ Other Riggers you control get +1/+0 and have haste.
+
+Name:Wrench-Rigger
+ManaCost:R
+Types:Creature Goblin Rigger
+PT:1/1
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigAssemble | TriggerDescription$ When CARDNAME enters, it assembles a Contraption.
+SVar:TrigAssemble:DB$ AssembleContraption
+
+Name:Resolute Veggiesaur
+ManaCost:2 G
+Types:Creature Dinosaur Employee
+PT:3/3
+K:Trample
+T:Mode$ RolledDie | ValidPlayer$ You | TriggerZones$ Battlefield | Number$ 3 | Execute$ TrigPutCounter | TriggerDescription$ Whenever you roll your third die each turn, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Chicken à la King
+ManaCost:1 U U
+Types:Creature Bird Noble
+PT:2/2
+T:Mode$ RolledDie | TriggerZones$ Battlefield | Execute$ TrigCounters | ValidResult$ 6 | ValidSides$ 6 | TriggerDescription$ Whenever a 6 is rolled on a six-sided die, put a +1/+1 counter on each Bird.
+SVar:TrigCounters:DB$ PutCounterAll | ValidCards$ Bird | CounterType$ P1P1 | CounterNum$ 1
+A:AB$ RollDice | Cost$ tapXType<1/Bird> | AILogic$ AtOppEOT | SpellDescription$ Roll a six-sided die.
+
+Name:Vexing Puzzlebox
+ManaCost:3
+Types:Artifact
+T:Mode$ RolledDieOnce | TriggerZones$ Battlefield | ValidPlayer$ You | Execute$ TrigPutCounter | TriggerDescription$ Whenever you roll one or more dice, put a number of charge counters on CARDNAME equal to the result.
+SVar:DiceResult:TriggerCount$Result
+SVar:TrigPutCounter:DB$ PutCounter | CounterType$ CHARGE | CounterNum$ DiceResult
+A:AB$ Mana | Cost$ T | Produced$ Any | SubAbility$ DBRollDice | SpellDescription$ Add one mana of any color. Roll a d20.
+SVar:DBRollDice:DB$ RollDice | Sides$ 20
+A:AB$ ChangeZone | Cost$ T SubCounter<100/CHARGE> | Origin$ Library | Destination$ Battlefield | ChangeType$ Artifact | ChangeNum$ 1 | SpellDescription$ Search your library for an artifact card, put that card onto the battlefield, then shuffle.

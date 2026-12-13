@@ -120,6 +120,11 @@ pub enum Occasion {
     ManaLost {
         player: Option<Filter>,
     },
+    /// A player assembles a Contraption, or a creature does it for them.
+    Assembles {
+        player: Option<Filter>,
+        by: Option<Filter>,
+    },
     /// As it is turned face up. It already has been, unless this says that it can't be.
     TurnsUp {
         card: Option<Filter>,
@@ -268,6 +273,8 @@ pub enum What {
     },
     LoseGame(Loss),
     WinGame,
+    /// By this creature, if not by the player.
+    Assemble(Option<Arc<Snap>>),
     TurnUp,
     /// The kinds of mana made for a player by the ability of another. `planned` is the color to pick
     /// if there is a choice.
@@ -586,6 +593,10 @@ impl Game {
                 player(f) && why.is_none_or(|w| w == *loss)
             }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
+            (Occasion::Assembles { player: f, by }, What::Assemble(who)) => {
+                let fits = |f: &Filter| who.as_ref().is_some_and(|s| self.matches(f, s, ctx));
+                player(f) && by.as_ref().is_none_or(fits)
+            }
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
             (Occasion::ManaMade { card: f, player: to, by: who, amount }, What::Mana { made, player: p, by, .. }) => {
                 let fits = |f: &Option<Filter>, p| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
@@ -662,6 +673,7 @@ impl Occasion {
                 | (Self::TurnBegins { .. }, What::Turn { .. })
                 | (Self::LosesGame { .. }, What::LoseGame(_))
                 | (Self::WinsGame { .. }, What::WinGame)
+                | (Self::Assembles { .. }, What::Assemble(_))
                 | (Self::TurnsUp { .. }, What::TurnUp)
                 | (Self::ManaMade { .. }, What::Mana { .. })
                 | (Self::ManaLost { .. }, What::LoseMana)
@@ -794,6 +806,7 @@ impl Lower<'_> {
             },
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
+            T::AssembleContraption => Occasion::Assembles { player: filter("ValidPlayer")?, by: filter("ValidCause")? },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
             T::GameLoss => Occasion::LosesGame {
                 player: filter("ValidPlayer")?,

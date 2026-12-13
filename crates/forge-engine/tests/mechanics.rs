@@ -1117,3 +1117,35 @@ fn reassembled_contraptions_change_sides_and_sprockets() {
     assert!(p.board(ME).contains(&"Division Table"), "{}", p.log());
     assert_eq!(p.board(YOU).iter().filter(|n| **n == "Division Table").count(), 1, "{}", p.log());
 }
+
+#[test]
+fn another_rigger_assembles_two_contraptions() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Steamflogger Boss"]);
+    p.put(ME, Zone::ContraptionDeck, &["Division Table"; 4]);
+    p.hand(ME, &["Wrench-Rigger"]);
+    p.moves(ME, &["cast Wrench-Rigger", "1", "3"]);
+    p.run(1);
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Division Table").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn dice_are_counted_and_added_up() {
+    let mut p = Position::new();
+    let king = p.field(ME, &["Chicken à la King"; 4])[0];
+    let (saur, puzzle) = (p.field(ME, &["Resolute Veggiesaur"])[0], p.field(ME, &["Vexing Puzzlebox"])[0]);
+    p.moves(ME, &["use Chicken à la King"; 4]);
+    p.run(1);
+    let rolled: Vec<i32> = p
+        .game
+        .log
+        .iter()
+        .flatten()
+        .filter_map(|l| l.split_once("rolls [")?.1.strip_suffix(']')?.parse().ok())
+        .collect();
+    assert_eq!(rolled.len(), 4, "{}", p.log());
+    assert_eq!(p1p1(&p, saur), 1, "only for the third one\n{}", p.log());
+    assert_eq!(p1p1(&p, king), rolled.iter().filter(|r| **r == 6).count() as i32, "{}", p.log());
+    let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
+    assert_eq!(charge, rolled.iter().sum::<i32>(), "{}", p.log());
+}

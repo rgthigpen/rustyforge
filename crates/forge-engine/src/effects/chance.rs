@@ -8,9 +8,9 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Effect, Op};
-use crate::state::{Ctx, Game, PlayerId, Step, Target};
+use crate::state::{Cause, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
-use crate::watched::Flag;
+use crate::watched::{Die, Flag, Key, Thing};
 
 /// Java: `RollDiceEffect`.
 #[derive(Debug)]
@@ -123,12 +123,20 @@ impl Game {
         let mut rolls: Vec<i32> = (0..n).map(|_| self.roll_die(io, p, sides)).collect();
         rolls.sort_unstable();
         self.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
-        let flag = || visits.then_some(Flag::Visiting);
-        for r in &rolls {
-            self.player_event(TriggerType::RolledDie, p, r + modifier, flag());
+        let before = self.player(p).rolls;
+        self.player_mut(p).rolls += n.max(0);
+        let mut happen = |mode, amount, die| {
+            let flags = visits.then_some(Flag::Visiting).into_iter().collect();
+            let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };
+            self.happen_watched(mode, cause.with(Key::Player, [Thing::Player(p)]));
+        };
+        for (natural, number) in rolls.iter().copied().zip(before + 1..) {
+            let die = Die { sides, natural, number, ..Die::default() };
+            happen(TriggerType::RolledDie, natural + modifier, die);
         }
-        if n > 0 {
-            self.player_event(TriggerType::RolledDieOnce, p, 0, flag());
+        if let Some(highest) = rolls.iter().max() {
+            let die = Die { sides, highest: highest + modifier, ..Die::default() };
+            happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
         rolls
     }

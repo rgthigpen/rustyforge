@@ -657,6 +657,9 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
             }
+            "TriggerCountMax" if self.trigger == Some(TriggerType::RolledDieOnce) && e.body == "Result" => {
+                count(Count::HighestRoll)
+            }
             "TriggerCount" if self.trigger == Some(TriggerType::SpellCast) && e.body == "CurrentStormCount" => {
                 count(Count::TriggerAmount)
             }
@@ -876,6 +879,9 @@ impl<'a> Lower<'a> {
             "TotalOppPoisonCounters" if rest.is_empty() => {
                 let poison = PlayerTrait::Counters(crate::poison::poison());
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::Opponents, poison))
+            }
+            "YouRollThisTurn" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Rolls))
             }
             "YouDescendedThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
@@ -1470,6 +1476,7 @@ impl<'a> Lower<'a> {
                 controller(Defined::Replaced)
             }
             "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
+            "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
                 controller(Defined::ReplacedSource)
             }

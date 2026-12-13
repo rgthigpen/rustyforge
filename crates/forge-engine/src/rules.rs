@@ -528,6 +528,8 @@ pub enum Count {
     CombatsOver,
     /// How many have begun.
     Combats,
+    /// The highest of the dice that were just rolled.
+    HighestRoll,
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
@@ -599,6 +601,7 @@ pub enum PlayerTrait {
     Discarded,
     LandsPlayed,
     AttractionsVisited,
+    Rolls,
     TopManaValue,
     Descended,
     Counters(CounterKind),

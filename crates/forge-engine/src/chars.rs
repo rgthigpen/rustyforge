@@ -493,6 +493,7 @@ impl Game {
                 .as_ref()
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
+            Count::HighestRoll => ctx.cause.as_ref().and_then(|c| c.die).map_or(0, |d| d.highest),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
             Count::Remembered => {
                 len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())
@@ -650,6 +651,7 @@ impl Game {
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
             PlayerTrait::AttractionsVisited => player.attractions_visited,
+            PlayerTrait::Rolls => player.rolls,
             PlayerTrait::Speed => self.player(p).standing.speed,
             PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
@@ -1117,6 +1119,7 @@ impl Game {
             }
             Defined::ReplacedSource => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
+                Some(What::Assemble(by)) => by.iter().map(|s| Target::Card(s.obj)).collect(),
                 _ => Vec::new(),
             },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),

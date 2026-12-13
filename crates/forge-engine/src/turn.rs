@@ -153,7 +153,8 @@ impl Game {
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
-            (p.drawn, p.drawn_in_step, p.crimes, p.attractions_visited) = (0, 0, 0, 0);
+            (p.drawn, p.drawn_in_step, p.crimes) = (0, 0, 0);
+            (p.attractions_visited, p.rolls) = (0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();

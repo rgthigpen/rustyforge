@@ -146,6 +146,25 @@ pub enum Flag {
     Visiting,
 }
 
+/// What a trigger can ask about a die.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Die {
+    pub sides: i32,
+    /// What it showed, before anything was added.
+    pub natural: i32,
+    /// How many its roller has rolled this turn, with this one.
+    pub number: i32,
+    /// The highest result, if this is about several dice.
+    pub highest: i32,
+}
+
+/// A result of a die that a trigger waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Number(Cmp, i32),
+    Highest,
+}
+
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
@@ -167,6 +186,13 @@ pub enum Test {
     Spell(Key, SpellFilter),
     Amount(Cmp, i32),
     Flag(Flag, bool),
+    /// One of these results, or anything if there are none.
+    Rolled {
+        natural: bool,
+        wishes: Vec<Wish>,
+        sides: Option<i32>,
+        number: Option<i32>,
+    },
     Counter(CounterKind),
     /// So many counters of that kind are left.
     Left(CounterKind, i32),
@@ -223,7 +249,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         }
         T::CounterPlayerAddedAll => "Amount",
         T::LifeLost => "LifeAmount",
-        T::RolledDie => "Result",
+        T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
     })
 }
@@ -359,11 +385,27 @@ impl Lower<'_> {
             }
             T::RolledDie => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some(n) = r.get("ValidResult").and_then(|text| text.parse().ok()) {
-                    tests.push(Test::Amount(Cmp::Eq, n));
-                } else if let Some((cmp, n)) = fixed("ValidResult")? {
-                    tests.push(Test::Amount(cmp, n));
-                }
+                let wish = |text: &str| match (text.parse(), self.compare(text)) {
+                    (Ok(n), _) => Ok(Wish::Number(Cmp::Eq, n)),
+                    _ if text == "Highest" => Ok(Wish::Highest),
+                    (_, Ok((cmp, Amount::Fixed(n)))) => Ok(Wish::Number(cmp, n)),
+                    _ => Err(r.bad("ValidResult", text)),
+                };
+                let number = |key: &str| match r.get(key) {
+                    Some(n) => n.parse().map(Some).map_err(|_| r.bad(key, n)),
+                    None => Ok(None),
+                };
+                tests.push(Test::Rolled {
+                    natural: r.get("Natural").is_some(),
+                    wishes: r
+                        .get("ValidResult")
+                        .into_iter()
+                        .flat_map(|t| t.split(','))
+                        .map(wish)
+                        .collect::<Result<_, _>>()?,
+                    sides: number("ValidSides")?,
+                    number: number("Number")?,
+                });
                 if r.get("RolledToVisitAttractions").is_some() {
                     tests.push(Test::Flag(Flag::Visiting, true));
                 }
@@ -679,6 +721,17 @@ impl Game {
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
+                Test::Rolled { natural, wishes, sides, number } => {
+                    let die = cause.die.unwrap_or_default();
+                    let result = if *natural { die.natural } else { cause.amount };
+                    let granted = |w: &Wish| match w {
+                        Wish::Number(cmp, n) => cmp.test(result, *n),
+                        Wish::Highest => result == die.sides,
+                    };
+                    (wishes.is_empty() || wishes.iter().any(granted))
+                        && sides.is_none_or(|n| n == die.sides)
+                        && number.is_none_or(|n| n == die.number)
+                }
                 Test::Counter(kind) => match &cause.counter {
                     Some(k) => k == kind,
                     None => self.narrow_counters(&mut cause, kind) > 0,

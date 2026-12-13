@@ -3,15 +3,16 @@
 
 use std::sync::Arc;
 
-use forge_cards::{ApiType, TriggerType};
+use forge_cards::{ApiType, CoreType, TriggerType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::{self, Attempt};
 use crate::rules::{Amount, Defined, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `AssembleContraptionEffect`.
@@ -54,11 +55,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 impl Assemble {
-    fn assemblers(&self, g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<PlayerId> {
-        let Some(who) = &self.who else { return vec![ctx.you] };
-        let controller = |o| g.known(o).map(|s| s.controller);
-        let cards: Vec<_> = g.defined_cards(who, ctx, steps).into_iter().filter_map(controller).collect();
-        if cards.is_empty() { g.defined_players(who, ctx, steps) } else { cards }
+    /// Who gets the Contraptions, and the creature that does it for them.
+    fn assemblers(&self, g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<(PlayerId, Option<Arc<Snap>>)> {
+        let itself = ctx.source.rules.is(CoreType::Creature).then_some(&Defined::Source);
+        let who = self.who.as_ref().or(itself).unwrap_or(&Defined::You);
+        let cards: Vec<_> = g.defined_cards(who, ctx, steps).into_iter().filter_map(|o| g.known(o)).collect();
+        if cards.is_empty() {
+            return g.defined_players(who, ctx, steps).into_iter().map(|p| (p, None)).collect();
+        }
+        cards.into_iter().map(|s| (s.controller, Some(s))).collect()
     }
 }
 
@@ -68,12 +73,12 @@ impl Act for Assemble {
         let opened = g.open_batch(&[]);
         if let Some((these, other)) = &self.these {
             for o in g.defined_cards(these, ctx, steps) {
-                let Some(p) = assemblers.first().copied() else { break };
+                let Some((p, _)) = assemblers.first() else { break };
                 if !g.on_battlefield(o) {
                     continue;
                 }
                 let time = g.tick();
-                g.alter_at(time, vec![o], vec![What::Control(p)], Vec::new());
+                g.alter_at(time, vec![o], vec![What::Control(*p)], Vec::new());
                 g.refresh();
                 // none if it has just changed sides, so that it can go to the same one again
                 let now = g.card(o.id).marks.sprocket;
@@ -85,8 +90,11 @@ impl Act for Assemble {
             }
         } else {
             let n = g.amount(&self.amount, ctx, steps);
-            for p in assemblers {
+            for (p, by) in assemblers {
                 for _ in 0..n {
+                    if g.replace(io, &mut Attempt::about_player(p, replace::What::Assemble(by.clone())))?.is_some() {
+                        continue;
+                    }
                     let Some(id) = g.player(p).contraption_deck.first().copied() else { break };
                     g.say(|g| format!("{} assembles {}", g.player(p).name, g.name(id)));
                     let there = g.arrive(io, &[id], Zone::Battlefield, Arrival::default())?;
