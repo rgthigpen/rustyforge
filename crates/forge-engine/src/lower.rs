@@ -1106,6 +1106,15 @@ impl<'a> Lower<'a> {
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
     }
 
+    /// Java asks the defending player for all of it as one property, so each of several cards is one they control.
+    pub(crate) fn defender_filter(self, text: &str) -> Lowered<Filter> {
+        let all: Vec<_> = match text.strip_prefix("controls") {
+            Some(cards) => cards.split(',').map(|card| format!("Player.controls{card}")).collect(),
+            None => vec![format!("Player.{text}")],
+        };
+        self.filter(&all.join(","))
+    }
+
     /// `wasCastFromYourHandByYou`. Java: `CardProperty`, `wasCast...`.
     fn cast_prop(self, name: &str) -> Option<Prop> {
         let rest = name.strip_prefix("wasCast")?;

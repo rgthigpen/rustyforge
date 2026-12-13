@@ -114,6 +114,8 @@ class RandomPlayer extends PlayerControllerAi {
 
     /** Not the generator of the game, which goes on as if somebody else had made the choices. */
     protected final Random dice;
+    /** Whether this one blocks nearly always, and rather with several creatures than alone. */
+    private final boolean gangs;
     private int turn = -1;
     private int actions;
     private PhaseType phase;
@@ -125,6 +127,7 @@ class RandomPlayer extends PlayerControllerAi {
     RandomPlayer(Game game, Player p, LobbyPlayer lp, Random dice) {
         super(game, p, lp);
         this.dice = dice;
+        this.gangs = dice != null && chance(0.33);
     }
 
     protected final boolean isRandom() {
@@ -350,7 +353,17 @@ class RandomPlayer extends PlayerControllerAi {
                 }
             }
         }
-        if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
+        if (sa.getApi() == forge.game.ability.ApiType.Charm && sa.isEntwine()) {
+            // it has every mode, and each of them needs its targets
+            for (SpellAbility mode : sa.getAdditionalAbilityList("Choices")) {
+                mode.setActivatingPlayer(player);
+                if (!aimable(mode)) {
+                    return null;
+                }
+            }
+            return surely(sa);
+        }
+        if (sa.getApi() == forge.game.ability.ApiType.Charm) {
             sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
             String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
@@ -1222,7 +1235,7 @@ class RandomPlayer extends PlayerControllerAi {
                 combat.undoBlockingAssignment(b);
             }
             // a block is not something anybody is made to do, so later tries block less, and then more
-            double willing = tries < 20 ? 0.7 * dice.nextDouble() : 1;
+            double willing = tries >= 20 ? 1 : gangs ? 0.6 + 0.4 * dice.nextDouble() : 0.7 * dice.nextDouble();
             for (Card b : some(defender.getCreaturesInPlay(), Integer.MAX_VALUE)) {
                 while (chance(willing)) {
                     List<Card> open = new ArrayList<>();
@@ -1235,7 +1248,9 @@ class RandomPlayer extends PlayerControllerAi {
                     if (open.isEmpty()) {
                         break;
                     }
-                    combat.addBlocker(any(open), b);
+                    // damage is divided and ordered only among several
+                    List<Card> blocked = open.stream().filter(a -> !combat.getBlockers(a).isEmpty()).toList();
+                    combat.addBlocker(any(gangs && !blocked.isEmpty() && chance(0.7) ? blocked : open), b);
                 }
             }
             if (CombatUtil.validateBlocks(combat, defender) == null) {
