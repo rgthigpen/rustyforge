@@ -40,7 +40,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Animate => (On::These(aim.who("Self")?), Vec::new()),
         ApiType::AnimateAll => {
             let zones = r.get("Zone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
-            (On::All(aim.whose()?, l.filter(r.need("ValidCards")?)?), zones)
+            (On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?), zones)
         }
         _ => return Ok(None),
     };

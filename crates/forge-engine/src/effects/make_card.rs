@@ -1,0 +1,164 @@
+//! Cards that were in no deck, made during the game.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question};
+use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Op, Zone};
+use crate::state::{Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `MakeCardEffect`.
+#[derive(Debug)]
+struct MakeCard {
+    who: Defined,
+    what: What,
+    amount: Amount,
+    to: Zone,
+    /// Where in a library. Without it, the library is shuffled.
+    position: Option<Amount>,
+    tapped: bool,
+    counters: Option<(CounterKind, Amount)>,
+    remember: bool,
+    imprint: bool,
+}
+
+#[derive(Debug)]
+enum What {
+    Cards(Vec<Arc<CardRules>>),
+    /// Cards with the names of these.
+    Same(Defined),
+    /// So many out of a list.
+    Pick {
+        from: Vec<Arc<CardRules>>,
+        amount: Amount,
+        random: bool,
+    },
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::MakeCard {
+        return Ok(None);
+    }
+    // only for an ability that triggers on it, and for what people see
+    for key in ["Conjure", "SpellbookName", "OptionPrompt"] {
+        r.get(key);
+    }
+    let list = |text: &str| text.split(',').map(|n| l.card(&n.replace(';', ","))).collect::<Lowered<Vec<_>>>();
+    let what = if r.get("Name").is_some_and(|n| l.is_called(n)) {
+        // it would never end to look that one up
+        What::Same(Defined::Source)
+    } else if let Some(name) = r.get("Name") {
+        What::Cards(vec![l.card(name)?])
+    } else if let Some(names) = r.get("Names") {
+        What::Cards(list(names)?)
+    } else if let Some(d) = r.get("DefinedName") {
+        aim.mark();
+        What::Same(l.defined(d)?)
+    } else if let Some(names) = r.get("Spellbook").or_else(|| r.get("Choices")) {
+        let amount = l.amount(r.get("SpellbookAmount").unwrap_or("1"))?;
+        What::Pick { from: list(names)?, amount, random: r.flag("AtRandom")? }
+    } else {
+        return Err("param MakeCard without a name".to_owned());
+    };
+    if aim.targets && r.get("Defined").is_some_and(|d| d.starts_with("Targeted")) {
+        aim.mark();
+    }
+    Ok(Some(Op::Act(Arc::new(MakeCard {
+        who: l.defined(r.get("Defined").unwrap_or("You"))?,
+        what,
+        amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+        to: zone(r.get("Zone").unwrap_or("Library"))?,
+        position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
+        tapped: r.flag("Tapped")?,
+        counters: match r.get("WithCounter") {
+            None => None,
+            Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCounterNum").unwrap_or("1"))?)),
+        },
+        remember: r.flag("RememberMade")?,
+        imprint: r.flag("ImprintMade")?,
+    }))))
+}
+
+impl MakeCard {
+    fn cards(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        steps: &[Step],
+        p: PlayerId,
+    ) -> Result<Vec<Arc<CardRules>>, Stop> {
+        Ok(match &self.what {
+            What::Cards(cards) => cards.clone(),
+            What::Same(d) => {
+                let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
+                    // a token has no card to make another one of
+                    Target::Card(o) => Some(g.card(o.id)).filter(|c| !c.token),
+                    Target::Player(_) => None,
+                });
+                cards.map(|c| Arc::clone(&c.printed)).collect()
+            }
+            What::Pick { from, amount, random } => {
+                let mut open = from.clone();
+                let mut picked = Vec::new();
+                for _ in 0..g.amount(amount, ctx, steps) {
+                    if open.is_empty() {
+                        break;
+                    }
+                    let i = if *random {
+                        let names: Vec<_> = open.iter().map(|c| c.name.as_str()).collect();
+                        let given = io[usize::from(p.0)].random_name(g, p, &names);
+                        given.unwrap_or_else(|| g.rng.below(open.len()))
+                    } else {
+                        let choices = open.iter().map(|c| Choice::Text(c.name.clone())).collect();
+                        let source = Some(ctx.source.obj.id);
+                        g.ask(io, p, Question::CardName, source, choices, 1, 1)?.first().copied().unwrap_or(0)
+                    };
+                    picked.push(open.remove(i));
+                }
+                picked
+            }
+        })
+    }
+}
+
+impl Act for MakeCard {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let cards = self.cards(g, io, ctx, steps, p)?;
+            let n = g.amount(&self.amount, ctx, steps);
+            let made: Vec<_> = cards
+                .iter()
+                .flat_map(|c| (0..n).map(move |_| c))
+                .map(|c| g.create(Arc::clone(c), p, Zone::Nowhere, false))
+                .collect();
+            let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
+            for id in &made {
+                g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));
+            }
+            let how = Arrival {
+                tapped: self.tapped,
+                position: self.position.as_ref().map_or(0, |n| g.amount(n, ctx, steps)),
+                counters: counters.into_iter().collect(),
+                exiled_with: None,
+                ..Arrival::default()
+            };
+            let made = g.arrive(io, &made, self.to, how)?;
+            if self.remember {
+                g.remember(ctx, made.iter().copied().map(Target::Card).collect::<Vec<_>>());
+            }
+            if self.imprint {
+                g.imprint(ctx, made);
+            }
+            if self.to == Zone::Library && self.position.is_none() {
+                g.shuffle(io, p);
+            }
+        }
+        Ok(())
+    }
+}

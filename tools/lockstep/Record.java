@@ -23,6 +23,7 @@ import com.google.common.collect.Multiset;
 import forge.GuiDesktop;
 import forge.LobbyPlayer;
 import forge.StaticData;
+import forge.card.ICardFace;
 import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
 import forge.deck.Deck;
@@ -49,6 +50,7 @@ import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
 import forge.game.phase.PhaseType;
+import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
@@ -337,7 +339,8 @@ public final class Record {
 
         @Subscribe
         public void moved(GameEventCardChangeZone e) {
-            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType());
+            // the name is for cards that were in no deck
+            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), e.card().getName());
         }
 
         @Subscribe
@@ -425,7 +428,128 @@ public final class Record {
 
         @Override
         public boolean confirmAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, List<String> options, Card card, Map<String, Object> params) {
-            return yes("action " + sa.getHostCard().getId(), super.confirmAction(sa, mode, message, options, card, params));
+            boolean answer = super.confirmAction(sa, mode, message, options, card, params);
+            // only asked because nothing was picked, which is recorded already
+            return message != null && message.startsWith("Cancel Search?") ? answer : yes("action " + sa.getHostCard().getId(), answer);
+        }
+
+        /**
+         * What was picked out of some cards or players: {@code one} at a time, or {@code all} at once.
+         * {@code refused} is nothing at all, although the effect did not allow that.
+         */
+        private void picks(SpellAbility sa, String how, Iterable<? extends GameObject> picked) {
+            out.line("picks", Recorder.who(player), sa == null ? "-" : sa.getHostCard().getId(), how,
+                    StreamSupport.stream(picked.spliterator(), false).map(Recorder::target).collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public Card chooseSingleCardForZoneChange(ZoneType destination, List<ZoneType> origin, SpellAbility sa, CardCollection fetchList,
+                DelayedReveal delayedReveal, String selectPrompt, boolean isOptional, Player decider) {
+            Card c = super.chooseSingleCardForZoneChange(destination, origin, sa, fetchList, delayedReveal, selectPrompt, isOptional, decider);
+            if (!fetchList.isEmpty()) {
+                picks(sa, c == null && !isOptional ? "refused" : "one", c == null ? List.of() : List.of(c));
+            }
+            return c;
+        }
+
+        @Override
+        public <T extends GameEntity> T chooseSingleEntityForEffect(FCollectionView<T> optionList, DelayedReveal delayedReveal, SpellAbility sa,
+                String title, boolean isOptional, Player targetedPlayer, Map<String, Object> params) {
+            T picked = super.chooseSingleEntityForEffect(optionList, delayedReveal, sa, title, isOptional, targetedPlayer, params);
+            if (!optionList.isEmpty()) {
+                picks(sa, picked == null && !isOptional ? "refused" : "one", picked == null ? List.of() : List.of(picked));
+            }
+            return picked;
+        }
+
+        @Override
+        public CardCollectionView chooseCardsForEffect(CardCollectionView sourceList, SpellAbility sa, String title, int min, int max,
+                boolean isOptional, Map<String, Object> params) {
+            CardCollectionView picked = super.chooseCardsForEffect(sourceList, sa, title, min, max, isOptional, params);
+            if (picked != null && !sourceList.isEmpty()) {
+                picks(sa, "all", picked);
+            }
+            return picked;
+        }
+
+        @Override
+        public CardCollection chooseCardsToDiscardFrom(Player p, SpellAbility sa, CardCollection validCards, int min, int max, DelayedReveal delayedReveal) {
+            CardCollection picked = super.chooseCardsToDiscardFrom(p, sa, validCards, min, max, delayedReveal);
+            if (picked != null) {
+                picks(sa, "all", picked);
+            }
+            return picked;
+        }
+
+        @Override
+        public CardCollectionView chooseCardsToDiscardUnlessType(int num, CardCollectionView hand, String[] types, SpellAbility sa) {
+            CardCollectionView picked = super.chooseCardsToDiscardUnlessType(num, hand, types, sa);
+            if (picked != null) {
+                picks(sa, "unless", picked);
+            }
+            return picked;
+        }
+
+        @Override
+        public CardCollectionView chooseCardsToRevealFromHand(int min, int max, CardCollectionView valid) {
+            CardCollectionView picked = super.chooseCardsToRevealFromHand(min, max, valid);
+            if (picked != null) {
+                picks(null, "all", picked);
+            }
+            return picked;
+        }
+
+        @Override
+        public CardCollection chooseCardsForEffectMultiple(Map<String, CardCollection> validMap, SpellAbility sa, String title, boolean isOptional) {
+            CardCollection picked = super.chooseCardsForEffectMultiple(validMap, sa, title, isOptional);
+            // one for each kind that still had any, in this order
+            Map<String, Card> kinds = new LinkedHashMap<>();
+            int i = 0;
+            for (Map.Entry<String, CardCollection> e : validMap.entrySet()) {
+                if (!e.getValue().isEmpty() && i < picked.size()) {
+                    kinds.put(e.getKey(), picked.get(i++));
+                }
+            }
+            for (String kind : sa.getParam("ChangeValid").split(",")) {
+                if (kinds.containsKey(kind)) {
+                    picks(sa, "one", List.of(kinds.get(kind)));
+                }
+            }
+            return picked;
+        }
+
+        @Override
+        public String chooseCardName(SpellAbility sa, List<ICardFace> faces, String message) {
+            String name = super.chooseCardName(sa, faces, message);
+            out.line("cardname", Recorder.who(player), name);
+            return name;
+        }
+
+        @Override
+        public CardCollectionView orderMoveToZoneList(CardCollectionView cards, ZoneType destinationZone, SpellAbility source) {
+            CardCollectionView order = super.orderMoveToZoneList(cards, destinationZone, source);
+            out.line("order", Recorder.who(player), destinationZone, Recorder.ids(order));
+            return order;
+        }
+
+        @Override
+        public void reveal(CardCollectionView cards, ZoneType zone, Player owner, String messagePrefix, boolean addSuffix) {
+            out.line("reveal", Recorder.who(player), Recorder.ids(cards));
+            super.reveal(cards, zone, owner, messagePrefix, addSuffix);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, int min, int max) {
+            int n = super.chooseNumber(sa, title, min, max);
+            out.line("number", Recorder.who(player), sa.getHostCard().getId(), n);
+            return n;
+        }
+
+        @Override
+        public ImmutablePair<CardCollection, CardCollection> arrangeForSurveil(CardCollection topN) {
+            ImmutablePair<CardCollection, CardCollection> r = super.arrangeForSurveil(topN);
+            out.line("scry", Recorder.who(player), r.left == null ? "" : Recorder.ids(r.left), r.right == null ? "" : Recorder.ids(r.right));
+            return r;
         }
 
         @Override

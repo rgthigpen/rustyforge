@@ -7,7 +7,7 @@ use forge_cards::keyword::KeywordLine;
 use forge_cards::mana::Colors;
 use forge_cards::types::{Cleared, TypeChange};
 
-use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, special_flags, zone};
+use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
     Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, Zone,
@@ -102,6 +102,11 @@ impl<'a> Lower<'a> {
                 (Some(n), Some(_)) => return Err(r.bad("SetMaxHandSize", n)),
             },
         };
+        // a card that works out its own size in every zone would ask for that of itself
+        let size = modifiers.set_power.iter().chain(&modifiers.set_toughness);
+        if cda && size.into_iter().any(measures_size) {
+            return Err("param Continuous size of cards in other zones".to_owned());
+        }
         check_players(&affected, &modifiers)?;
         // triggers are only looked for on the battlefield
         let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());

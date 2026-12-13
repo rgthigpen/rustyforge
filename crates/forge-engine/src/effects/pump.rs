@@ -62,7 +62,7 @@ enum Size {
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let on = match api {
         ApiType::Pump => On::These(aim.who("Self")?),
-        ApiType::PumpAll => On::All(aim.whose()?, l.filter(r.need("ValidCards")?)?),
+        ApiType::PumpAll => On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?),
         _ => return Ok(None),
     };
     let size = |key: &str| match r.get(key) {

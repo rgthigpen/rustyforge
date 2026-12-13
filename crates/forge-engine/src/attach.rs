@@ -3,20 +3,25 @@
 use forge_cards::CoreType;
 
 use crate::rules::Zone;
-use crate::state::{CardId, Game};
+use crate::state::{CardId, Ctx, Game, PlayerId};
 
 impl Game {
     /// Whether the rules let `what` be attached to `host`; `stays` if it is already.
     ///
     /// Java: `GameEntity.cantBeAttachedMsg`.
     pub(crate) fn can_attach(&self, what: CardId, host: CardId, stays: bool) -> bool {
+        self.can_attach_for(self.card(what).controller, what, host, stays)
+    }
+
+    /// The same for something that `you` are about to control.
+    pub(crate) fn can_attach_for(&self, you: PlayerId, what: CardId, host: CardId, stays: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
         if what == host || c.rules.is(CoreType::Creature) || h.zone != Zone::Battlefield {
             return false;
         }
         let enchants = || {
-            let allowed = |f| self.matches(f, &self.snap(host), &self.ctx(what));
+            let allowed = |f| self.matches(f, &self.snap(host), &Ctx { you, ..self.ctx(what) });
             c.rules.enchant.as_ref().is_some_and(allowed)
         };
         (is("Aura") || is("Equipment") || is("Fortification"))
