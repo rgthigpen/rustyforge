@@ -310,6 +310,8 @@ impl Follower {
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
             let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
+        } else if self.left_out_company(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
         } else if self.paid_twice(self.at, start) {
@@ -418,6 +420,36 @@ impl Follower {
             }
             n => Some((spent - mana_value(cost)) / n),
         }
+    }
+
+    /// The same as [`Self::check_lost_block`] if there is only this attacker, so that nobody is asked what to
+    /// block: `AiBlockController.makeRequiredBlocks` never tries a creature that does not have to block, so it
+    /// blocks an attacker with menace with one, which `removeIllegalBlocks` undoes. `CombatUtil.validateBlocks`
+    /// would not allow that if another creature that blocks nothing else can help. Seen in seed 6103000, game 188.
+    ///
+    /// Every attack that differs has to be like that, and nothing else may differ.
+    fn left_out_company(&self, g: &Game, until: usize, differences: &[String]) -> bool {
+        let ([only], Some(combat)) = (differences, &g.combat) else { return false };
+        let declared = self.records[self.at..until].iter().find(|r| r.kind() == "block");
+        let Some(declared) = declared.filter(|_| only.starts_with("combat: ")) else { return false };
+        let ids = |text: &str| -> BTreeSet<CardId> {
+            text.split('+').filter_map(|id| self.ids.get(&id.parse().ok()?).copied()).collect()
+        };
+        let java: Vec<_> =
+            declared.get(2).split(',').filter_map(|a| a.split_once('<')).map(|(a, by)| (ids(a), ids(by))).collect();
+        let mut differs = combat.attacks.iter().filter_map(|a| {
+            let here: BTreeSet<_> = a.blockers.iter().map(|b| b.id).collect();
+            let there = java.iter().find(|(id, _)| id.contains(&a.attacker.id)).map(|(_, by)| by.clone());
+            (there.as_ref() != Some(&here)).then_some((a.attacker.id, here, there))
+        });
+        let excused = |(attacker, here, there): (CardId, BTreeSet<CardId>, Option<BTreeSet<CardId>>)| {
+            there.is_some_and(|by| by.is_empty())
+                && g.has(attacker, Kw::Menace)
+                && here.len() == 2
+                && here.iter().any(|id| g.has_to_block(&g.snap(*id)))
+                && !java.iter().any(|(_, by)| by.iter().any(|id| here.contains(id)))
+        };
+        differs.clone().next().is_some() && differs.all(excused)
     }
 
     /// Whether a trampler dealt damage to the player since the last state although its only blocker

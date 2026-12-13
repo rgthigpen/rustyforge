@@ -123,7 +123,7 @@ bad choice has to be made.
 
 | What happens | Java | Status |
 |---|---|---|
-| Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker | `AiBlockController.makeRequiredBlocks`, `removeIllegalBlocks` | Read in Java |
+| Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker or together with a creature that could help: Razorgrass Screen and Shaile, Dean of Radiance against Satoru, the Infiltrator (seed 6103000, game 188) | `AiBlockController.makeRequiredBlocks`, which only tries creatures that have to block themselves, and `removeIllegalBlocks`. `CombatUtil.validateBlocks` would not allow it | Read in Java |
 | Assigns less than lethal damage to a blocker and the rest past it, when something makes its damage larger. Lethal damage does not depend on that | `ComputerUtilCombat.getEnoughDamageToKill` counts the increase | Read in Java |
 | Does the same with a blocker that any damage would destroy, because of Mortal Wound, Hot Soup or Death Pits of Rath | `ComputerUtilCombat.getDamageToKill` takes 1 for whatever has the SVar `DestroyWhenDamaged` | Read in Java |
 
