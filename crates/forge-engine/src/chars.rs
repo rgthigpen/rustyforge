@@ -564,7 +564,10 @@ impl Game {
     }
 
     fn measure(&self, group: &Group, measure: &Measure, ctx: &Ctx, steps: &[Step]) -> i32 {
-        let (cards, players) = self.group(group, ctx, steps);
+        let (mut cards, players) = self.group(group, ctx, steps);
+        if let Measure::Each(_, Trait::Power | Trait::Toughness) = measure {
+            cards = cards.into_iter().map(|c| self.sized(c)).collect();
+        }
         let value = |t: &Trait, c: &Snap| match t {
             Trait::Power => c.now.power,
             Trait::Toughness => c.now.toughness,

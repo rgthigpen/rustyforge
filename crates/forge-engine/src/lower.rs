@@ -1534,6 +1534,11 @@ impl<'a> Lower<'a> {
                     toughness: amount("AddToughness")?,
                     kws: keywords(r.get("AddKeyword").unwrap_or_default())?,
                 };
+                // a card that works out its own size in every zone would ask for that of itself
+                let size = modifiers.set_power.iter().chain(&modifiers.set_toughness);
+                if characteristic && size.into_iter().any(measures_size) {
+                    return Err("param Continuous size of cards in other zones".to_owned());
+                }
                 Static::Continuous { affected, modifiers, conditions }
             }
             StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
@@ -1786,6 +1791,21 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
             Measure::Each(fold, what)
         }
     }))
+}
+
+/// Whether this depends on the power or toughness of cards outside the battlefield.
+fn measures_size(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed(_) => false,
+        Amount::Math(value, _) => measures_size(value),
+        Amount::Count(c) => match &**c {
+            Count::Of(Group::Cards(zones, _), Measure::Each(_, Trait::Power | Trait::Toughness)) => {
+                *zones != [Zone::Battlefield]
+            }
+            Count::ForAffected(a) => measures_size(a),
+            _ => false,
+        },
+    }
 }
 
 pub(crate) fn reached(m: Milestone) -> Condition {

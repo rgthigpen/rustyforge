@@ -57,8 +57,10 @@ impl Game {
         let field: Vec<_> =
             if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
         self.departed.extend(before.iter().filter(|s| s.zone == Zone::Battlefield).cloned());
-        for (id, old) in ids.iter().zip(&before) {
-            self.move_one(*id, old, to, &how);
+        // decided before any of them is there, so they do not count each other
+        let entries: Vec<_> = before.iter().map(|old| self.entry(old, to, &how)).collect();
+        for ((id, old), entry) in ids.iter().zip(&before).zip(entries) {
+            self.move_one(*id, old, to, &how, entry);
         }
         self.refresh();
 
@@ -87,9 +89,9 @@ impl Game {
         moved
     }
 
-    fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: &Arrival) {
+    /// Whether a card arrives tapped, and with which counters.
+    fn entry(&self, old: &Arc<Snap>, to: Zone, how: &Arrival) -> (bool, Vec<(CounterKind, i32)>) {
         let owner = old.owner;
-        // decided before the card is there, so it does not count itself
         let (mut tapped, mut counters) = (how.tapped, how.counters.clone());
         if to == Zone::Battlefield {
             let mut ctx = self.ctx_of(Arc::clone(old));
@@ -105,7 +107,18 @@ impl Game {
                 }
             }
         }
+        (tapped, counters)
+    }
 
+    fn move_one(
+        &mut self,
+        id: CardId,
+        old: &Arc<Snap>,
+        to: Zone,
+        how: &Arrival,
+        (tapped, counters): (bool, Vec<(CounterKind, i32)>),
+    ) {
+        let owner = old.owner;
         if let Some(list) = self.zone_list(owner, old.zone) {
             list.retain(|c| *c != id);
         }
