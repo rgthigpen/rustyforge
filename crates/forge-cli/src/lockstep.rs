@@ -46,6 +46,10 @@ impl Record {
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
+const OTHER_X: &str = "it chose a target for another X than it paid";
+
+const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
+
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
@@ -169,7 +173,11 @@ impl Follower {
             self.until =
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
         } else if self.paid_twice(self.at, start) {
-            self.fail(format!("{AI_ODDITY}it paid two parts of a cost with the same cards"));
+            self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
+        } else if self.too_few_counters(self.at, start) {
+            self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
+        } else if self.left_equipment(g, start, end) {
+            self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
@@ -181,6 +189,38 @@ impl Follower {
         let records = &self.records[from..to];
         let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
         records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+    }
+
+    /// `AiCostDecision.visit(CostRemoveAnyCounter)` goes on with the counters it did not mind losing,
+    /// however few they are.
+    fn too_few_counters(&self, from: usize, to: usize) -> bool {
+        let Some(act) = (from..to).find(|i| self.records[*i].kind() == "act") else { return false };
+        let source = self.records[act].id(3);
+        let cost = self.records[act].get(6).split_once("RemoveAnyCounter<").and_then(|(_, rest)| rest.split_once('/'));
+        let Some(wanted) = cost.and_then(|(n, _)| n.parse::<i32>().ok()) else { return false };
+        let Some(end) = (act..to).find(|i| self.records[*i].kind() == "costs" && self.records[*i].id(1) == source)
+        else {
+            return false;
+        };
+        let number = |r: &Record, i| r.get(i).parse::<i32>().unwrap_or(0);
+        let lost =
+            self.records[act..end].iter().filter(|r| r.kind() == "counters").map(|r| number(r, 3) - number(r, 4));
+        // what it lost for mana would only make this larger
+        lost.filter(|n| *n > 0).sum::<i32>() < wanted
+    }
+
+    /// `AttachAi.isUsefulAttachAction` refuses a tapped creature that will not untap, also when
+    /// equip has resolved and one has to be chosen.
+    fn left_equipment(&self, g: &Game, start: usize, end: usize) -> bool {
+        self.records[start..end].iter().filter(|r| r.kind() == "permanent" && r.get(10) == "-").any(|r| {
+            let Some(host) = self.ids.get(&r.id(1)).and_then(|id| g.card(*id).attached_to) else { return false };
+            let host = g.card(host);
+            let equipped = |r: &Record| r.kind() == "onstack" && r.get(1) == "ability";
+            let before = self.records[..start].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
+            host.tapped
+                && !host.exerted_by.is_empty()
+                && self.records[before..start].iter().any(|s| equipped(s) && s.id(2) == r.id(1))
+        })
     }
 
     /// Pairs new tokens, which have no common id, by name and order.
@@ -387,7 +427,7 @@ impl Follower {
                 if let Some(Target::Card(o)) = self.target(self.records[i].get(6))
                     && wrong_x(g, d.source?, o.id, x)
                 {
-                    self.fail(format!("{AI_ODDITY}it chose a target for another X than it paid"));
+                    self.fail(format!("{AI_ODDITY}{OTHER_X}"));
                 }
                 number(x)
             }
@@ -522,6 +562,10 @@ impl Follower {
                 Paying::Tap if !self.acting_for_mana => self.paid_with(d, "Tapped").or_else(|| self.taps(d)),
                 Paying::Tap => self.taps(d),
                 Paying::Untap => self.paid_with(d, "Untapped"),
+                Paying::ToLibrary if self.paid_twice(self.at, self.until) => {
+                    self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
+                    None
+                }
                 Paying::Exile | Paying::Return | Paying::ToLibrary | Paying::ToGraveyard => self.moved(g, d),
                 // without a line about it nobody can tell, and it does not matter
                 Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
@@ -616,6 +660,10 @@ impl Follower {
         let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
         if answer.is_none() && self.dying_blocker(g, d.player, r) {
             self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
+            return None;
+        }
+        if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
+            self.fail(format!("{AI_ODDITY}{OTHER_X}"));
             return None;
         }
         if answer.is_none() && r.get(6).contains("Sac<") {
@@ -845,6 +893,17 @@ impl Follower {
                 (self.records[i].get(4).parse::<i32>().ok()? + left - left.signum()).to_string();
         }
         Some(i)
+    }
+
+    /// Whether what this card's ability targets does not fit the X that was paid.
+    fn chose_for_other_x(&self, g: &Game, card: CardId) -> bool {
+        let Some(java) = self.java(card) else { return false };
+        let Some(i) = self.find("stack", |r| r.get(1) == "ability" && r.id(2) == java) else { return false };
+        let (Ok(x), Some(Target::Card(o))) = (self.records[i].get(4).parse(), self.target(self.records[i].get(6)))
+        else {
+            return false;
+        };
+        wrong_x(g, card, o.id, x)
     }
 
     /// Some abilities can be paid for in two ways, which Forge describes alike. Then what was paid

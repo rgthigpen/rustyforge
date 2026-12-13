@@ -433,8 +433,16 @@ impl Game {
         let mut pool = self.player(p).pool.clone();
         let mut mana = Vec::new();
         if let Some(spent) = &given.spent {
+            let mut elsewhere = Vec::new();
             for (kind, card) in spent {
-                let at = pool.iter().position(|m| m.kind == *kind && m.source.obj.id == *card)?;
+                match pool.iter().position(|m| m.kind == *kind && m.source.obj.id == *card) {
+                    Some(at) => mana.push(pool.remove(at)),
+                    None => elsewhere.push(*kind),
+                }
+            }
+            // Forge can name one source too often, when a trigger made more of the same kind
+            for kind in elsewhere {
+                let at = pool.iter().position(|m| m.kind == kind)?;
                 mana.push(pool.remove(at));
             }
         } else {
