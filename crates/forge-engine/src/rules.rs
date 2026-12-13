@@ -212,6 +212,11 @@ impl Cmp {
 }
 
 impl Filter {
+    /// `Card.Self`
+    pub fn itself() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }])
+    }
+
     /// `Card.IsRemembered`
     pub fn remembered() -> Self {
         Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::Remembered)] }])
@@ -502,7 +507,7 @@ pub enum Count {
     /// Damage dealt to these players this turn.
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
-    Shield(i32),
+    Shield(Amount),
     /// How much damage the source prevented the last time it did.
     Prevented,
     /// How much of something is about to happen, for what replaces it.

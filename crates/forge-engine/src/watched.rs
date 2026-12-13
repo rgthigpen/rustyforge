@@ -706,6 +706,16 @@ impl Game {
     }
 
     /// Keeps only what matches under a key and says how many that are.
+    /// Whether what moved in this cause is what an ability about cards moving together looks for, however
+    /// many it wants.
+    pub(crate) fn caused_by(&self, tests: &[Test], mut cause: Cause, ctx: &Ctx) -> bool {
+        tests.iter().all(|test| match test {
+            Test::Moved(from, to) => moved(&mut cause, from, to),
+            Test::Only(Key::Cards, f) => self.narrow(&mut cause, Key::Cards, f, ctx) > 0,
+            _ => true,
+        })
+    }
+
     fn narrow(&self, cause: &mut Cause, key: Key, filter: &Filter, ctx: &Ctx) -> i32 {
         let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == key) else { return 0 };
         list.retain(|(t, _)| self.thing_matches(filter, t, ctx));

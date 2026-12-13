@@ -247,6 +247,8 @@ class RandomPlayer extends PlayerControllerAi {
         while (!picked.isEmpty() && !affordable(GameActionUtil.addOptionalCosts(chosen, picked))) {
             picked.remove(0);
         }
+        // every copy adds to the same list, also those that were only tried out
+        chosen.clearPipsToReduce();
         return picked;
     }
 
@@ -528,7 +530,16 @@ class RandomPlayer extends PlayerControllerAi {
         }
         // mana that is not enough would not all be given back
         sa.setActivatingPlayer(player);
-        return (sa.isLandAbility() || affordable(sa)) && PlaySpellAbility.playSpellAbility(this, player, sa);
+        if (sa.isLandAbility() || affordable(sa)) {
+            return PlaySpellAbility.playSpellAbility(this, player, sa);
+        }
+        // a person would put it on the stack and take it back, which ends what PlayEffect.addReplaceGraveyardEffect made
+        for (Card effect : new CardCollection(player.getCardsIn(ZoneType.Command))) {
+            if (effect.isImmutable() && effect.isRemembered(sa.getHostCard())) {
+                getGame().getAction().exileEffect(effect);
+            }
+        }
+        return false;
     }
 
     // --- paying ---

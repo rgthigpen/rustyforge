@@ -3,16 +3,17 @@
 
 use std::sync::Arc;
 
-use forge_cards::StaticMode;
+use forge_cards::{StaticMode, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs, Static,
-    Trigger, Way, Zone,
+    Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
+    Static, Trigger, Way, Zone,
 };
-use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
+use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Snap, Target};
+use crate::watched::{Key, Thing};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Law {
@@ -639,18 +640,25 @@ impl Game {
         })
     }
 
-    pub(crate) fn must_attack(&self, id: CardId) -> bool {
+    /// How many rules want this creature to attack each of these.
+    ///
+    /// Java: `AttackRequirement` and `StaticAbilityMustAttack.entitiesMustAttack`.
+    pub(crate) fn attack_requirements(&self, id: CardId, whom: &[Target]) -> Vec<usize> {
         let card = self.snap(id);
-        // CR 506.2: nobody attacks themselves
-        let other = |t: &Target| matches!(t, Target::Player(p) if *p != self.active);
-        let wanted = |rule: &Rule, ctx: &Ctx| match rule {
-            Rule::MustAttack { creature, whom } => {
-                self.fits(creature, &card, ctx)
-                    && whom.as_ref().is_none_or(|d| self.defined(d, ctx, &[]).iter().any(other))
-            }
-            _ => false,
-        };
-        card.now.kws.has(Kw::MustAttack) || self.any_law(None, wanted)
+        let mut anyone = card.now.goaded_by.count_ones() as usize + usize::from(card.now.kws.has(Kw::MustAttack));
+        let mut wanted: Vec<Target> = self.card(id).must_attack.map(Target::Player).into_iter().collect();
+        self.each_law(
+            |r| matches!(r, Rule::MustAttack { .. }),
+            |rule, ctx| {
+                let Rule::MustAttack { creature, whom } = rule else { return };
+                match whom {
+                    _ if !self.fits(creature, &card, ctx) => {}
+                    None => anyone += 1,
+                    Some(d) => wanted.extend(self.defined(d, ctx, &[])),
+                }
+            },
+        );
+        whom.iter().map(|d| anyone + wanted.iter().filter(|w| *w == d).count()).collect()
     }
 
     pub(crate) fn cant_block(&self, blocker: &Snap) -> bool {
@@ -774,18 +782,20 @@ impl Game {
     // --- triggers ---
 
     /// How many more times an ability triggers, or `None` if it does not at all. `before` is the
-    /// battlefield for abilities that look back in time.
+    /// battlefield for abilities that look back in time, and `moves` are the cards that moved together
+    /// without those that a rule told to ignore. Like in Java, abilities that are asked later go on with
+    /// what is left of them.
     ///
-    /// Java has special cases for some kinds of events that are not here yet, such as
-    /// `ChangesZoneAll`; they have to be added to `concerns` together with those events.
+    /// Java: `StaticAbilityDisableTriggers.disabled` and `StaticAbilityPanharmonicon.countPanharmonicon`.
     pub(crate) fn trigger_count(
         &self,
         trigger: &Trigger,
-        source: &Arc<Snap>,
-        event: &Happened,
+        ctx: &Ctx,
+        (event, cause): (&Happened, &Cause),
         before: &[Arc<Snap>],
+        moves: &mut Option<Vec<MovedTogether>>,
     ) -> Option<usize> {
-        let (silent, more) = self.trigger_counts(trigger, source, event, before);
+        let (silent, more) = self.trigger_counts(trigger, ctx, (event, cause), before, moves);
         (!silent).then_some(more)
     }
 
@@ -793,63 +803,117 @@ impl Game {
     pub(crate) fn trigger_counts(
         &self,
         trigger: &Trigger,
-        source: &Arc<Snap>,
-        event: &Happened,
+        ctx: &Ctx,
+        (event, cause): (&Happened, &Cause),
         before: &[Arc<Snap>],
+        moves: &mut Option<Vec<MovedTogether>>,
     ) -> (bool, usize) {
         if !self.knows(|r| matches!(r, Rule::TriggersAgain(_) | Rule::NoTriggers(_))) {
             return (false, 0);
         }
-        let concerns = |about: &AboutTriggers, ctx: &Ctx| {
-            let mode = trigger.event.mode();
-            let cause = |c: &Arc<Snap>| self.fits(&about.cause, c, ctx);
-            self.fits(&about.card, source, ctx)
-                && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
-                && match event {
-                    Happened::Moved { from, to, card, .. } => {
-                        cause(card)
-                            && about.from.as_ref().is_none_or(|z| z.contains(from))
-                            && about.to.as_ref().is_none_or(|z| z.contains(to))
-                    }
-                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => cause(card),
-                    _ => true,
-                }
+        let source = &ctx.source;
+        let mode = trigger.event.mode();
+        let about_it = |about: &AboutTriggers, own: &Ctx| {
+            self.fits(&about.card, source, own) && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
         };
-        let (mut silent, mut more) = (false, 0);
-        let mut look = |host: &Arc<Snap>| {
-            for s in &host.rules.statics {
-                let Static::Law(law) = &**s else { continue };
-                if !law.works_in(host.zone) {
-                    continue;
-                }
-                let ctx = self.ctx_of(Arc::clone(host));
-                let counts = match &law.rule {
-                    Rule::NoTriggers(about) => concerns(about, &ctx),
-                    // Java: ValidZone is the battlefield unless it says otherwise
-                    Rule::TriggersAgain(about) => source.zone == Zone::Battlefield && concerns(about, &ctx),
-                    _ => false,
-                };
-                if counts && self.all_hold(&law.conditions, &ctx) {
-                    crate::seen::worked(law);
-                    match &law.rule {
-                        Rule::NoTriggers(_) => silent = true,
-                        _ => more += 1,
-                    }
-                }
-            }
+        let zones = |about: &AboutTriggers, from: &Zone, to: &Zone| {
+            about.from.as_ref().is_none_or(|z| z.contains(from)) && about.to.as_ref().is_none_or(|z| z.contains(to))
         };
         let back = trigger.event.looks_back() && !before.is_empty();
-        if back {
-            before.iter().for_each(&mut look);
-        }
-        for (i, c) in self.cards.iter().enumerate() {
+        let others = self.cards.iter().enumerate().filter(|(_, c)| {
             let here =
                 matches!(c.zone, Zone::Battlefield | Zone::Command | Zone::Graveyard | Zone::Exile | Zone::Stack);
-            if here && !c.rules.statics.is_empty() && !(back && c.zone == Zone::Battlefield) {
-                look(&self.snap(CardId(i as u32)));
+            here && !c.rules.statics.is_empty() && !(back && c.zone == Zone::Battlefield)
+        });
+        let others = others.map(|(i, _)| self.snap(CardId(i as u32)));
+        let hosts: Vec<_> = before.iter().filter(|_| back).cloned().chain(others).collect();
+        let mut laws = Vec::new();
+        for host in &hosts {
+            for s in &host.rules.statics {
+                if let Static::Law(law) = &**s
+                    && matches!(law.rule, Rule::TriggersAgain(_) | Rule::NoTriggers(_))
+                    && law.works_in(host.zone)
+                {
+                    let own = self.ctx_of(Arc::clone(host));
+                    if self.all_hold(&law.conditions, &own) {
+                        laws.push((own, law));
+                    }
+                }
             }
         }
-        (silent, more)
+        let mut never = false;
+        for (own, law) in &laws {
+            let Rule::NoTriggers(about) = &law.rule else { continue };
+            let silent = about_it(about, own)
+                && match event {
+                    Happened::Moved { from, to, card, .. } => {
+                        // something put into a graveyard from anywhere still notices that
+                        let anywhere = (Zone::Battlefield, Zone::Graveyard) == (*from, *to)
+                            && matches!(&trigger.event, Event::ZoneChange { from: None, card, .. } if *card == Filter::itself());
+                        self.fits(&about.cause, card, own) && zones(about, from, to) && !anywhere
+                    }
+                    Happened::Moves => {
+                        let all = moves.as_ref().unwrap_or(&cause.moves);
+                        let ignored = |(from, to, _, new): &MovedTogether| {
+                            zones(about, from, to) && self.fits(&about.cause, new, own)
+                        };
+                        let left: Vec<_> = all.iter().filter(|m| !ignored(m)).cloned().collect();
+                        if left.len() == all.len() {
+                            false
+                        } else {
+                            let without = Cause { moves: left.clone(), ..cause.clone() };
+                            let still = self.passes(&trigger.tests, &without, ctx).is_some();
+                            if still {
+                                *moves = Some(left);
+                            }
+                            !still
+                        }
+                    }
+                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    _ => true,
+                };
+            if silent {
+                crate::seen::worked(*law);
+                never = true;
+                break;
+            }
+        }
+        let mut more = 0;
+        for (own, law) in &laws {
+            let Rule::TriggersAgain(about) = &law.rule else { continue };
+            // Java: ValidZone is the battlefield unless it says otherwise
+            let again = source.zone == Zone::Battlefield
+                && about_it(about, own)
+                && match event {
+                    Happened::Moved { from, to, card, .. } => {
+                        self.fits(&about.cause, card, own) && zones(about, from, to)
+                    }
+                    Happened::Moves => {
+                        let all = moves.as_ref().unwrap_or(&cause.moves);
+                        // the one that caused this has to be one that the rule is about
+                        let both = |m: &MovedTogether| {
+                            let only = Cause { moves: vec![m.clone()], ..cause.clone() };
+                            let (from, to, old, new) = m;
+                            let card = if about.from.is_some() && *from == Zone::Battlefield { old } else { new };
+                            zones(about, from, to)
+                                && self.fits(&about.cause, card, own)
+                                && self.caused_by(&trigger.tests, only, ctx)
+                        };
+                        all.iter().any(both)
+                    }
+                    Happened::Watched(TriggerType::AttackersDeclared | TriggerType::AttackersDeclaredOneTarget) => {
+                        let fits = |t: &Thing| matches!(t, Thing::Card(c) if self.fits(&about.cause, c, own));
+                        about.cause.is_none() || cause.under(Key::Attackers).any(fits)
+                    }
+                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    _ => true,
+                };
+            if again {
+                crate::seen::worked(*law);
+                more += 1;
+            }
+        }
+        (never, more)
     }
 
     // --- spells and abilities ---

@@ -764,19 +764,9 @@ impl Follower {
                 let cost = g.card(d.source?).rules.suspend.as_ref()?.1.mana.mana_value();
                 number(i32::try_from(made).ok()? - cost)
             }
+            Question::X if self.given_for_trigger(source).is_some() => number(self.given_for_trigger(source)?),
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
-                // a triggered ability that wants X of something as it resolves: counters, cards or life
-                let now = &self.records[self.at..self.until];
-                let taken = now.iter().filter(|r| r.kind() == "counters" && Some(r.id(1)) == source);
-                let taken = taken.filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?));
-                if let Some(n) = taken.into_iter().find(|n| *n > 0) {
-                    return number(n);
-                }
-                let exiled = |r: &&Record| r.kind() == "move" && (r.get(2), r.get(3)) == ("Battlefield", "Exile");
-                let exiled = now.iter().filter(exiled).count();
-                if exiled > 0 {
-                    return number(exiled as i32);
-                }
+                // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
                 let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
                 let Some(next) = next else {
@@ -786,6 +776,8 @@ impl Follower {
                 };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
+            // something turned face up for X. Only what was paid says how much
+            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
@@ -984,9 +976,12 @@ impl Follower {
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
-                // it can be wanted and then not be paid for
+                // it can be wanted and then not be paid for. A random player can want to pay with something
+                // that it then does not choose
+                let random = self.is_random(d.player);
                 let refused = |r: &Record| {
-                    trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "no"
+                    let mine = player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
+                    trigger && mine && (random || r.get(3) == "no")
                 };
                 yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.was_refused(i)))
             }
@@ -1184,7 +1179,9 @@ impl Follower {
                 let Some((host, text)) = r else { return Some(vec![0]) };
                 let of = |c: &Choice, same: bool| match c {
                     Choice::Replacement { source, text: t } => {
-                        self.is(host, *source) && (!same || same_text(g, *source, t, &text))
+                        // Java names the keyword
+                        let guarded = text.starts_with("Protection from") && t.ends_with("is protected from damage");
+                        self.is(host, *source) && (!same || guarded || same_text(g, *source, t, &text))
                     }
                     _ => false,
                 };
@@ -1405,6 +1402,8 @@ impl Follower {
                     // older recordings call it the same when something cloaked is turned up for its mana cost
                     let named = match r.get(8) {
                         "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                        // `StaticAbilityContinuous.buildIgnoreEffectAbility` makes one that belongs to no face
+                        "-" if r.get(7) == "null" => "Ignore",
                         named => named,
                     };
                     *id == card && named == format!("{kind:?}")
@@ -1975,6 +1974,8 @@ impl Follower {
                     && !nothing
                     && offered(r)
             };
+            // a random player can also want none of them
+            let none = d.min == 0 && d.source.is_some() && out.is_empty() && self.is_random(d.player);
             let alone = (self.at..self.until).find(|i| {
                 let r = &self.records[*i];
                 let twin = self.records.get(i + 1).is_some_and(|p| p.kind() == "picks" && p.get(4) == r.get(4));
@@ -1983,7 +1984,7 @@ impl Follower {
                     && r.get(3) == "entity"
                     && same(r)
                     && !twin
-                    && !r.get(4).is_empty()
+                    && (none || !r.get(4).is_empty())
                     && offered(r)
             });
             let Some(i) = self.find("picks", same).into_iter().chain(alone).min() else { break };
@@ -2074,6 +2075,36 @@ impl Follower {
             && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
+    /// How much mana was paid beyond what else a special action of this card costs, if it has X in its cost.
+    fn special_paid(&self, source: Option<JavaId>) -> Option<i32> {
+        let own = |r: &Record| Some(r.id(2)) == source;
+        let act = self.records[self.at..self.until].iter().rfind(|r| r.kind() == "act" && r.used)?;
+        if act.get(2) != "special" || Some(act.id(3)) != source {
+            return None;
+        }
+        let now = &self.records[self.at..self.until];
+        let cost = now.iter().find(|r| r.kind() == "paying" && own(r) && r.get(3).contains("{X}"))?.get(3).to_owned();
+        let paid = now.iter().find(|r| r.kind() == "paid" && own(r) && r.get(3) == "yes")?.get(4);
+        let symbols = cost.split(['{', '}']).filter(|s| !s.is_empty());
+        let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
+        let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
+        Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
+    /// How many counters or cards were given up for a triggered ability as it resolved, if any were.
+    fn given_for_trigger(&self, source: Option<JavaId>) -> Option<i32> {
+        let now = &self.records[self.at..self.until];
+        let cost = now.iter().position(|r| r.kind() == "cost" && Some(r.id(2)) == source)?;
+        // the mana comes last
+        let given: Vec<_> = now[cost + 1..].iter().take_while(|r| r.kind() != "paying").collect();
+        let taken = given.iter().filter(|r| r.kind() == "counters" && Some(r.id(1)) == source);
+        let mut taken = taken
+            .filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?))
+            .filter(|n| *n > 0);
+        let cards = given.iter().filter(|r| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard"));
+        taken.next().or(Some(cards.count() as i32).filter(|n| *n > 0))
+    }
+
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
@@ -2086,14 +2117,23 @@ impl Follower {
         };
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
-        Some(wanted && self.next("cost", mine)?.get(3) == "yes")
+        let refused = self.is_random(d.player) && self.find("cost", mine).is_some_and(|i| self.was_refused(i));
+        Some(wanted && self.next("cost", mine)?.get(3) == "yes" && !refused)
     }
 
     /// What was chosen to be sacrificed. Older recordings only have what moved.
     fn sacrificed(&mut self, d: &Decision) -> Option<Vec<usize>> {
         let source = d.source.and_then(|id| self.java(id));
         let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
-        let ids = self.next("sacrifice", same)?.get(3).to_owned();
+        // a random player tries it out before it decides to cast something
+        let act = (self.at..self.until).rfind(|i| self.records[*i].kind() == "act" && self.records[*i].used);
+        let i = (act.unwrap_or(self.at)..self.until).find(|i| {
+            let r = &self.records[*i];
+            r.kind() == "sacrifice" && !r.used && same(r)
+        });
+        let i = i.or_else(|| self.find("sacrifice", same))?;
+        self.records[i].used = true;
+        let ids = self.records[i].get(3).to_owned();
         list(&ids).map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
     }
 
@@ -2966,6 +3006,14 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         records.drain(state..end);
     }
     skip_inner_picks(&mut records);
+    // what was going on when Java was stopped is left out
+    if records.last().is_some_and(|r| r.kind() == "end" && r.get(1).starts_with("failed"))
+        && let Some(state) = records.iter().rposition(|r| r.kind() == "state")
+        && let Some(act) = records[state..].iter().position(|r| matches!(r.kind(), "act" | "pass" | "attack"))
+    {
+        let end = records.len() - 1;
+        records.drain(state + act..end);
+    }
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();

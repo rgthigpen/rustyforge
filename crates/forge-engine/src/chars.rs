@@ -184,12 +184,7 @@ impl Game {
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
-            Prop::DefenderControls => {
-                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                attacks
-                    .filter(|a| a.attacker.id == ctx.source.obj.id)
-                    .any(|a| self.defending_player(a.defender) == Some(card.controller))
-            }
+            Prop::DefenderControls => self.defender_of(&ctx.source) == Some(card.controller),
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
@@ -510,7 +505,9 @@ impl Game {
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
             Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
             Count::Prevented => self.card(ctx.source.obj.id).prevented,
-            Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
+            Count::Shield(start) => {
+                self.card(ctx.source.obj.id).shield.unwrap_or_else(|| self.amount(start, ctx, steps))
+            }
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,
@@ -981,7 +978,20 @@ impl Game {
                 list.extend(self.parts_of_targets(&list));
                 list
             }
-            Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
+            // Java: `getParentTargetingPlayer` and `getParentTargetingCard`, which pass over what was left
+            // without a target
+            Defined::ParentTargets => {
+                let before = steps.split_last().map_or(&[][..], |(_, before)| before);
+                let nearest = |players: bool| {
+                    let wanted = move |t: &&Target| matches!(t, Target::Player(_)) == players;
+                    let chosen = |s: &Step| s.targets.iter().filter(wanted).copied().collect::<Vec<_>>();
+                    before.iter().rev().map(chosen).find(|l| !l.is_empty()).unwrap_or_default()
+                };
+                let mut list = nearest(true);
+                list.extend(nearest(false).into_iter().map(|t| self.follow(t)));
+                list.extend(self.parts_of_targets(&list));
+                list
+            }
             Defined::Remembered => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.memory(ctx).into_iter().map(now).collect()
@@ -1025,7 +1035,9 @@ impl Game {
             Defined::All(list) => unique(list.iter().flat_map(|d| self.defined(d, ctx, steps)).collect()),
             Defined::HostOf(d) => {
                 // what has left is asked what it was attached to then
-                let hosts = self.as_they_were(d, ctx, steps).into_iter().filter_map(|s| s.attached_to);
+                let saw = cause.and_then(|c| c.card.as_ref()).filter(|_| **d == Defined::TriggerCard);
+                let then = |s: Arc<Snap>| s.attached_to.or(saw.filter(|c| c.obj == s.obj).and_then(|c| c.attached_to));
+                let hosts = self.as_they_were(d, ctx, steps).into_iter().filter_map(then);
                 hosts.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachmentsOf(d) => {
@@ -1147,6 +1159,17 @@ impl Game {
                     d => self.defined(d, ctx, steps).iter().filter_map(snap).collect(),
                 };
                 let controller = matches!(d_kind, Defined::ControllerOf(_));
+                // Java: `AbilityUtils.addPlayer`. A remembered player is taken as that
+                if matches!(**d, Defined::Remembered | Defined::RememberedLki)
+                    && let remembered = self.memory(ctx)
+                    && remembered.iter().any(|t| matches!(t, Target::Player(_)))
+                {
+                    let player = |t: &Target| match t {
+                        Target::Player(p) => Some(*p),
+                        t => snap(t).map(|c| if controller { c.controller } else { c.owner }),
+                    };
+                    return players(remembered.iter().filter_map(player).collect());
+                }
                 let players = cards.iter().map(|c| Target::Player(if controller { c.controller } else { c.owner }));
                 players.collect()
             }

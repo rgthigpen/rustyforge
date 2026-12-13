@@ -933,3 +933,131 @@ fn a_filter_can_be_about_what_an_earlier_part_targets() {
     p.run(1);
     assert_eq!((p.zone(land), p.zone(bear)), (Zone::Hand, Zone::Graveyard), "{}", p.log());
 }
+
+#[test]
+fn an_aura_can_enchant_a_card_in_a_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let bear = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let aura = p.hand(ME, &["Animate Dead"])[0];
+    p.moves(ME, &["cast Animate Dead", "Grizzly Bears"]);
+    p.run(1);
+    let c = p.game.card(bear);
+    assert_eq!((c.zone, c.controller, c.now.power), (Zone::Battlefield, ME, 1), "{}", p.log());
+    assert_eq!(p.game.card(aura).attached_to, Some(bear), "{}", p.log());
+}
+
+#[test]
+fn targets_are_remembered_whatever_the_conditions_say() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Sami, Wildcat Captain"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Sylvan Smite"]);
+    p.moves(ME, &["cast Sylvan Smite", "Sami, Wildcat Captain", "Grizzly Bears"]);
+    p.run(1);
+    // no counter for the starting player, but the creature still deals its damage
+    assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_part_without_a_target_is_passed_over() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Stunning Shot"]);
+    p.moves(ME, &["cast Stunning Shot", "Grizzly Bears"]);
+    p.run(1);
+    // Java: `getParentTargetingCard`. Nothing of an opponent is there, so the creature that got the +1/+1
+    // counters also gets the one that stuns
+    let counters = p.game.snap(bear);
+    assert_eq!((counters.counters(&CounterKind::P1P1), counters.counters(&CounterKind::Stun)), (2, 1), "{}", p.log());
+}
+
+#[test]
+fn an_aura_that_falls_off_still_knows_what_it_was_on() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let aura = p.field(ME, &["Parallax Dementia"])[0];
+    p.game.card_mut(aura).attached_to = Some(bear);
+    p.game.card_mut(aura).counters.push((CounterKind::Named("FADE".into()), 3));
+    p.hand(ME, &["Black Ward"]);
+    p.moves(ME, &["main1", "cast Black Ward", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn an_aura_can_move_from_one_card_in_a_graveyard_to_another() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Plains", "Plains", "Grizzly Bears"]);
+    let [shock, grace] = p.put(ME, Zone::Graveyard, &["Shock", "Healing Grace"])[..] else { panic!("two cards") };
+    let volute = p.hand(ME, &["Spellweaver Volute"])[0];
+    p.hand(ME, &["Stunning Shot"]);
+    p.moves(ME, &["cast Spellweaver Volute", "Shock", "cast Stunning Shot", "Grizzly Bears"]);
+    p.moves(ME, &["then cast Shock", "then you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(shock)), (18, Zone::Exile), "{}", p.log());
+    assert_eq!(p.game.card(volute).attached_to, Some(grace), "{}", p.log());
+}
+
+#[test]
+fn what_returns_as_an_aura_chooses_what_it_enchants() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Forest"]);
+    let treefolk = p.field(ME, &["Harold and Bob, First Numens"])[0];
+    p.game.card_mut(treefolk).damage = 1;
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Harold and Bob, First Numens"]);
+    p.run(1);
+    let c = p.game.card(treefolk);
+    assert_eq!(c.zone, Zone::Battlefield, "{}", p.log());
+    assert_eq!(c.attached_to.map(|h| p.game.name(h)), Some("Forest"), "{}", p.log());
+    let forest = c.attached_to.map(|h| p.game.card(h).rules.activated.len());
+    assert_eq!(forest, Some(2), "the Forest has its own ability and the one for three mana");
+}
+
+#[test]
+fn sunburst_from_something_else_goes_by_what_has_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Lux Artillery", "Forest", "Mountain", "Plains"]);
+    let golem = p.hand(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["cast Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!(p1p1(&p, golem), 3, "{}", p.log());
+}
+
+#[test]
+fn the_blessing_comes_between_the_parts_of_an_effect() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 8]);
+    p.field(ME, &["Ocelot Pride"]);
+    p.moves(ME, &["attack Ocelot Pride"]);
+    p.run(1);
+    // the first Cat is the tenth permanent, so that it is copied at once
+    assert_eq!(p.log().matches("Cat Token").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn equipment_that_was_a_creature_stays_none_when_it_is_moved() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Grizzly Bears"]);
+    let rhuk = p.field(ME, &["Rhuk, Hexgold Nabber"])[0];
+    let octopus = p.field(ME, &["Acquisition Octopus"])[0];
+    p.moves(ME, &["use Acquisition Octopus", "Grizzly Bears", "attack Grizzly Bears", "then yes"]);
+    p.run(1);
+    let c = p.game.card(octopus);
+    assert_eq!(c.attached_to, Some(rhuk), "{}", p.log());
+    assert!(!c.rules.is(forge_cards::CoreType::Creature), "{}", p.log());
+}
+
+#[test]
+fn what_changed_sides_was_still_blocked() {
+    let mut p = Position::new();
+    let cadets = p.field(ME, &["Goblin Cadets"])[0];
+    p.field(YOU, &["Wall of Nets"]);
+    p.moves(ME, &["attack Goblin Cadets"]);
+    p.moves(YOU, &["Wall of Nets blocks Goblin Cadets"]);
+    p.run(1);
+    assert_eq!(p.zone(cadets), Zone::Exile, "{}", p.log());
+}

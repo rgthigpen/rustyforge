@@ -56,7 +56,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let here = || Some(vec![Zone::Command]);
     let act: Arc<dyn Act> = match api {
         ApiType::PreventDamage => {
-            let shield = || Amount::Count(Box::new(Count::Shield(0)));
+            let shield = || Amount::Count(Box::new(Count::Shield(Amount::Fixed(0))));
             let on = Occasion::Damaged {
                 source: None,
                 target: Some(l.filter("Card.IsRemembered,Player.IsRemembered")?),

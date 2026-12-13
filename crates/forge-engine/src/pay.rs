@@ -854,7 +854,13 @@ impl Game {
 
     fn exile_to_pay(&mut self, io: Io<'_, '_>, id: CardId, source: CardId) -> Result<(), Stop> {
         let exiled_with = Some(self.obj(source));
-        self.move_cards_with(io, &[id], Zone::Exile, &Arrival { exiled_with, ..Arrival::default() }).map(drop)
+        self.move_cards_with(
+            io,
+            &[id],
+            Zone::Exile,
+            &Arrival { exiled_with, how: Some(Moved::Paid), ..Arrival::default() },
+        )
+        .map(drop)
     }
 
     /// Asks which cards to pay with: `n` of them, or any number that are worth `n` together.
@@ -914,7 +920,7 @@ impl Game {
         n: i32,
     ) -> Result<bool, Stop> {
         if let Some(kind) = kind {
-            self.remove_counters(from, kind, n);
+            self.remove_counters(from, kind, n, Some(bill.payer));
             return Ok(true);
         }
         for _ in 0..n {
@@ -923,7 +929,7 @@ impl Game {
             let picked = self.ask(io, bill.payer, Question::CounterKind, Some(from), choices, 1, 1)?;
             let Some(kind) = picked.first().map(|i| &kinds[*i]) else { return Ok(false) };
             let kind = kind.clone();
-            self.remove_counters(from, &kind, 1);
+            self.remove_counters(from, &kind, 1, Some(bill.payer));
         }
         Ok(true)
     }
