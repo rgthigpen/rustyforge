@@ -148,6 +148,11 @@ Read this before you try these again.
   ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
   often depends on how many of these calls happened in between. To play it as Java does means to copy each
   place that calls either of them.
+- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
+  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
+  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
+  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
+  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
 
 ## Done
 
