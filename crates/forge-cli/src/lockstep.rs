@@ -3069,7 +3069,14 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let unfinished = |p: &String| {
         let asked = ["question", "only passing is possible here, but Java did None"];
         let half_done = cut_short && p.starts_with("stack: ") && p.contains("went on it here but not in Java");
-        p.starts_with("Java's game was already over") || half_done || stopped && asked.iter().any(|s| p.starts_with(s))
+        // what it could not pay for changed nothing, which the state after it would have shown
+        let gave_up = cut_short
+            && p.starts_with("only passing is possible here")
+            && f.records.iter().rfind(|r| r.kind() == "paid").is_some_and(|r| r.get(3) == "no");
+        p.starts_with("Java's game was already over")
+            || half_done
+            || gave_up
+            || stopped && asked.iter().any(|s| p.starts_with(s))
     };
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {
