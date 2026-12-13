@@ -705,6 +705,7 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    Teamwork,
     /// The cost of another card, to pay one mana of this color less.
     Reduce(Pip),
 }
@@ -732,6 +733,7 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::Teamwork => "Teamwork",
             Self::Reduce(Pip::W) => "ReduceW",
             Self::Reduce(Pip::U) => "ReduceU",
             Self::Reduce(Pip::B) => "ReduceB",
@@ -752,7 +754,8 @@ impl Extra {
             Self::Offspring => 7,
             Self::Conspire => 8,
             Self::Casualty => 9,
-            Self::Reduce(pip) => 10 + pip as usize,
+            Self::Teamwork => 10,
+            Self::Reduce(pip) => 11 + pip as usize,
         }
     }
 
@@ -764,7 +767,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 15]);
+pub struct Extras([u8; 16]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {

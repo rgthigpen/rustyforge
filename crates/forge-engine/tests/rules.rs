@@ -2570,3 +2570,20 @@ fn cards_can_be_exiled_from_hand_instead_of_paying_mana() {
     assert_eq!([force, major].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
     assert_eq!(p.life(ME), 20);
 }
+
+#[test]
+fn teamwork_taps_creatures_with_enough_power() {
+    for (team, life) in [("Grizzly Bears", 18), ("no", 20)] {
+        let mut p = with_lands();
+        let bear = p.field(ME, &["Grizzly Bears"])[0];
+        let wurm = p.field(YOU, &["Craw Wurm"])[0];
+        p.hand(ME, &["Repulsor Blast"]);
+        let answers: &[&str] = if life == 18 { &["yes", "Craw Wurm", team] } else { &[team, "Craw Wurm"] };
+        p.moves(ME, &["cast Repulsor Blast"]);
+        p.moves(ME, answers);
+        p.run(1);
+        assert_eq!((p.life(YOU), p.game.card(bear).tapped), (life, life == 18), "{}", p.log());
+        assert_eq!(p.game.card(wurm).damage, 0, "it is over at the end of turn");
+        assert!(p.log().contains("deals 5 damage to Craw Wurm"), "{}", p.log());
+    }
+}

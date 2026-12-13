@@ -550,9 +550,15 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
-                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
+                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain" | "Teamwork"), rest)) =
+                    e.body.split_once('.')
+                {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
+                    let extra = match name {
+                        "Bargain" => Extra::Bargain,
+                        "Teamwork" => Extra::Teamwork,
+                        _ => Extra::Generic,
+                    };
                     let paid = Amount::Count(Box::new(Count::Extra(extra)));
                     count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((what, rest)) = e.body.split_once('.')
@@ -1096,6 +1102,7 @@ impl<'a> Lower<'a> {
             "kicked 1" => return yes(Prop::Paid(Extra::Kicker)),
             "kicked 2" => return yes(Prop::Paid(Extra::SecondKicker)),
             "bargained" => return yes(Prop::Paid(Extra::Bargain)),
+            "Teamwork" => return yes(Prop::Paid(Extra::Teamwork)),
             "cameUnderControlSinceLastUpkeep" => return yes(Prop::NewSinceUpkeep),
             "Paired" => return yes(Prop::Paired),
             "PairedWith" => return yes(Prop::PairedWithSource),

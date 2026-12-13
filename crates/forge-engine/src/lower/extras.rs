@@ -81,6 +81,11 @@ impl Lower<'_> {
             K::Bargain => {
                 rules.optional.push((Extra::Bargain, self.extra("Sac<1/Artifact;Enchantment;Card.token>")?));
             }
+            // Java: `CostTeamwork`
+            K::Teamwork => {
+                let cost = format!("tapXType<Any/Creature.YouCtrl+withTotalPowerGE{}>", field());
+                rules.optional.push((Extra::Teamwork, self.extra(&cost)?));
+            }
             // paying for these works; copying spells and permanents is up to the effects they use
             K::Replicate | K::Conspire | K::Casualty => {
                 let (extra, cost) = match keyword {

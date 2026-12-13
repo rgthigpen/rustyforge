@@ -483,6 +483,7 @@ impl Lower<'_> {
                     "singleTarget" => SpellProp::SingleTarget,
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
+                    "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
                     "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),

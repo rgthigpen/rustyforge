@@ -1630,3 +1630,11 @@ ManaCost:1 U U
 Types:Instant
 S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromHand<1/Card.Blue+Other> | Condition$ NotPlayerTurn | Description$ If it's not your turn, you may exile a blue card from your hand rather than pay this spell's mana cost.
 A:SP$ Counter | TargetType$ Spell | TgtPrompt$ Select target noncreature spell | ValidTgts$ Card.nonCreature | Destination$ Exile | SpellDescription$ Counter target noncreature spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. | StackDescription$ SpellDescription
+
+Name:Repulsor Blast
+ManaCost:3 R
+Types:Sorcery
+K:Teamwork:2
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 5 | SubAbility$ DBDamage | SpellDescription$ CARDNAME deals 5 damage to target creature. If this spell was cast using teamwork, it also deals 2 damage to that creature's controller.
+SVar:DBDamage:DB$ DealDamage | Defined$ TargetedController | NumDmg$ 2 | ConditionCheckSVar$ X
+SVar:X:Count$Teamwork.1.0
