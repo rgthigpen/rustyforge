@@ -175,7 +175,6 @@ impl Game {
         let (time, turn, made_during) = (self.tick(), self.turn, self.resolving);
         let card = self.card_mut(id);
         card.effect_of = Some(Arc::clone(from));
-        card.chosen = from.chosen.clone();
         (card.timestamp, card.entered_turn, card.made_during) = (time, turn, made_during);
         self.player_mut(you).command.push(id);
         id

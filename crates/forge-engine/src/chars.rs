@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
-use crate::replace::What;
+use crate::replace::{Attempt, What};
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Whose, Zone,
@@ -442,9 +442,14 @@ impl Game {
 
     // --- memory ---
 
-    /// What was chosen for the source.
-    fn chosen(&self, ctx: &Ctx) -> Chosen {
+    /// What was chosen for the source, also while it is still on its way to the battlefield.
+    pub(crate) fn chosen(&self, ctx: &Ctx) -> Chosen {
         let o = ctx.source.obj;
+        if let Some(Attempt { what: What::Move { how, .. }, affected, .. }) = ctx.attempt.as_deref()
+            && *affected == Target::Card(o)
+        {
+            return how.chosen.clone();
+        }
         if self.is_current(o) { self.card(o.id).chosen.clone() } else { ctx.source.chosen.clone() }
     }
 

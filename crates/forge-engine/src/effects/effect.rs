@@ -181,6 +181,7 @@ impl Act for MakeEffect {
             return Ok(());
         }
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
+        let chosen = g.chosen(ctx);
         let imprinted = self.imprint.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.owner, ctx, steps) {
@@ -191,6 +192,7 @@ impl Act for MakeEffect {
             let card = g.card_mut(id);
             card.remembered.clone_from(&memory);
             card.chosen_number = number;
+            card.chosen = chosen.clone();
             card.chosen.imprinted.clone_from(&imprinted);
             g.end_later(id, self.span, ctx, p);
         }

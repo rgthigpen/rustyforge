@@ -272,7 +272,13 @@ impl Game {
             }
             self.lasting.retain(|l| !l.until_end_of_turn);
             self.cleanup_effects(p);
-            let quiet = !self.settle(io)?;
+            let mut quiet = !self.state_actions(io)?;
+            self.phase_event(Phase::Cleanup);
+            self.run_waiting(io)?;
+            quiet &= self.pending.is_empty();
+            if !quiet {
+                self.settle(io)?;
+            }
             self.empty_pools();
             if quiet {
                 break;
@@ -353,34 +359,40 @@ impl Game {
         }
     }
 
-    /// Applies state-based actions and stacks triggers until nothing changes. True if anything did.
-    fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        let mut changed = false;
+    /// Applies state-based actions and stacks triggers until nothing changes.
+    fn settle(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         loop {
-            // an action that achieves nothing is not repeated forever
-            for _ in 0..9 {
-                self.reset_triggers();
-                self.check_control();
-                self.refresh();
-                if cfg!(debug_assertions) {
-                    self.check().map_err(Stop::Broken)?;
-                }
-                if self.winner.is_some() {
-                    return Ok(changed);
-                }
-                let mut again = self.state_based(io)?;
-                self.collect_triggers(false);
-                again |= self.run_waiting(io)?;
-                if !again {
-                    break;
-                }
-                changed = true;
-            }
+            self.state_actions(io)?;
             if self.winner.is_some() || !self.stack_triggers(io)? {
-                return Ok(changed);
+                return Ok(());
+            }
+        }
+    }
+
+    /// Applies state-based actions until nothing changes. True if anything did. Java:
+    /// `GameAction.checkStateEffects`.
+    fn state_actions(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        let mut changed = false;
+        // an action that achieves nothing is not repeated forever
+        for _ in 0..9 {
+            self.reset_triggers();
+            self.check_control();
+            self.refresh();
+            if cfg!(debug_assertions) {
+                self.check().map_err(Stop::Broken)?;
+            }
+            if self.winner.is_some() {
+                break;
+            }
+            let mut again = self.state_based(io)?;
+            self.collect_triggers(false);
+            again |= self.run_waiting(io)?;
+            if !again {
+                break;
             }
             changed = true;
         }
+        Ok(changed)
     }
 
     /// One round of state-based actions (CR 704).
