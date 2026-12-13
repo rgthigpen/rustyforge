@@ -1,0 +1,95 @@
+Name:Benevolent Blessing
+ManaCost:1 W
+Types:Enchantment Aura
+K:Flash
+K:Enchant:Creature
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | AILogic$ MostProminentInHumanDeck | SpellDescription$ As CARDNAME enters, choose a color.
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddKeyword$ Protection:Card.ChosenColor:chosenColor:Aura.ControlledBy Player.PlayerUID_HostCardControllerUID,Equipment.ControlledBy Player.PlayerUID_HostCardControllerUID:SBA | Description$ Enchanted creature has protection from the chosen color. This effect doesn't remove Auras and Equipment you control that are already attached to it.
+
+Name:Cliffside Rescuer
+ManaCost:1 W
+Types:Creature Kor Soldier
+PT:2/2
+K:Vigilance
+A:AB$ Pump | Cost$ T Sac<1/CARDNAME> | ValidTgts$ Permanent.YouCtrl | TgtPrompt$ Select target permanent you control | KW$ Protection:Player.OpponentOf PlayerUID_ChosenPlayerUID:all opponents of ChosenPlayerName | DefinedKW$ You | SpellDescription$ Target permanent you control gains protection from each of your opponents until end of turn. (It can't be blocked, targeted, dealt damage, enchanted, or equipped by anything controlled by those players.)
+
+Name:Haktos the Unscarred
+ManaCost:R R W W
+Types:Legendary Creature Human Warrior
+PT:6/1
+S:Mode$ MustAttack | ValidCreature$ Card.Self | Description$ CARDNAME attacks each combat if able.
+K:ETBReplacement:Other:ChooseNum
+SVar:ChooseNum:DB$ ChooseNumber | Min$ 2 | Max$ 4 | Defined$ You | Random$ True | SpellDescription$ As NICKNAME enters, choose 2, 3, or 4 at random.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Protection:Card.cmcNEChosenNumber,Emblem:each mana value other than ChosenNumber | Description$ NICKNAME has protection from each mana value other than the chosen number.
+
+Name:Pledge of Loyalty
+ManaCost:1 W
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | AddKeyword$ Protection:Card.ColorsYouCtrl:colorsYouCtrl:Card.CardUID_HostCardUID | Description$ Enchanted creature has protection from the colors of permanents you control. This effect doesn't remove CARDNAME.
+
+Name:Runed Halo
+ManaCost:W W
+Types:Enchantment
+K:ETBReplacement:Other:DBNameCard
+SVar:DBNameCard:DB$ NameCard | Defined$ You | SpellDescription$ As CARDNAME enters, choose a card name.
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Protection:ChosenName | Description$ You have protection from the chosen card name. (You can't be targeted, dealt damage, or enchanted by anything with that name.)
+
+Name:Seht's Tiger
+ManaCost:2 W W
+Types:Creature Cat
+PT:3/3
+K:Flash
+T:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ When CARDNAME enters, you gain protection from the color of your choice until end of turn.
+SVar:TrigChoose:DB$ ChooseColor | Defined$ You | AILogic$ MostProminentAttackers | SubAbility$ SehtsProtection
+SVar:SehtsProtection:DB$ ProtectionAll | ValidPlayers$ You | Gains$ ChosenColor
+
+Name:Gor Muldrak, Amphinologist
+ManaCost:1 G U
+Types:Legendary Creature Human Scout
+PT:3/2
+S:Mode$ Continuous | Affected$ You,Permanent.YouCtrl | AddKeyword$ Protection:Salamander | Description$ You and permanents you control have protection from Salamanders.
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ At the beginning of your end step, each player who controls the fewest creatures creates a 4/3 blue Salamander Warrior creature token.
+SVar:TrigToken:DB$ Token | TokenScript$ u_4_3_salamander_warrior | TokenOwner$ Player.controlsCreature_EQX
+SVar:X:PlayerCountPlayers$LowestValid Creature.YouCtrl
+
+Name:Opal Titan
+ManaCost:2 W W
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ Opponent | Execute$ TrigAnimate | IsPresent$ Card.Self+Enchantment | TriggerZones$ Battlefield | TriggerDescription$ When an opponent casts a creature spell, if CARDNAME is an enchantment, CARDNAME becomes a 4/4 Giant creature with protection from each of that spell's colors.
+SVar:TrigAnimate:DB$ Animate | Defined$ Self | Types$ Creature,Giant | Power$ 4 | Toughness$ 4 | RemoveCardTypes$ True | RemoveCreatureTypes$ True | Duration$ Permanent | SubAbility$ DBProtection
+SVar:DBProtection:DB$ Protection | Gains$ Defined TriggeredCard | Duration$ Permanent | ConditionDefined$ TriggeredCard | ConditionPresent$ Card.nonColorless
+
+Name:Commander's Plate
+ManaCost:1
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 3 | AddToughness$ 3 | AddKeyword$ Protection from NotCommanderColorID | Description$ Equipped creature gets +3/+3 and has protection from each color that's not in your commander's color identity.
+K:Equip:3:Creature.IsCommander+YouCtrl:commander
+K:Equip:5
+
+Name:Escaped Shapeshifter
+ManaCost:3 U U
+Types:Creature Shapeshifter
+PT:3/4
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying & First Strike & Trample & ProtectionColor | SharedKeywordsZone$ Battlefield | SharedRestrictions$ Creature.!namedEscaped Shapeshifter+OppCtrl | Description$ As long as an opponent controls a creature with flying not named Escaped Shapeshifter, CARDNAME has flying. The same is true for first strike, trample, and protection from any color.
+
+Name:Tam, Mindful First-Year
+ManaCost:1 GU
+Types:Legendary Creature Gorgon Wizard
+PT:2/2
+S:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddKeyword$ Hexproof:CardColors | Description$ Each other creature you control has hexproof from each of its colors.
+A:AB$ Animate | Cost$ T | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | Colors$ All | SpellDescription$ Target creature you control becomes all colors until end of turn.
+
+Name:Magnigoth Treefolk
+ManaCost:4 G
+Types:Creature Treefolk
+PT:2/6
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Landwalk:YourBasic | Description$ Domain — For each basic land type among lands you control, CARDNAME has landwalk of that type.
+
+Name:Amphin Cutthroat
+ManaCost:3 U
+Types:Creature Salamander Rogue
+PT:2/4

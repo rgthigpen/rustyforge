@@ -293,6 +293,8 @@ pub struct SharedKeywords {
     pub kws: KwSet,
     /// How the names of other keywords begin, whatever they go on with.
     pub named: Vec<String>,
+    /// Protection from each colour that one of them has it from, however that is written. Java: `ProtectionColor`.
+    pub colors: Vec<Named>,
     pub by: Filter,
     pub zones: Vec<Zone>,
 }
@@ -869,7 +871,7 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
-            p.safe_from = None;
+            p.guards.clear();
             p.untap_limits.clear();
             p.votes = Votes::default();
             (p.attacks_by, p.blocks_by) = (None, None);
@@ -878,8 +880,7 @@ impl Game {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
-                    let safe = crate::continuous::safe_from(change);
-                    self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
+                    self.player_mut(p).guards.extend(change.gain.protections().cloned());
                 }
             }
         }
@@ -1041,8 +1042,10 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
-                let safe = m.abilities.as_ref().and_then(|a| crate::continuous::safe_from(a));
-                self.player_mut(p).safe_from = self.player(p).safe_from.max(safe);
+                if let Some(change) = &m.abilities {
+                    let own = self.given_by(change, self.obj(l.host));
+                    self.player_mut(p).guards.extend(own.gain.protections().cloned());
+                }
                 continue;
             }
             let votes = &mut self.player_mut(p).votes;
@@ -1222,6 +1225,14 @@ impl Game {
             for n in card.rules.named.iter().filter(wanted) {
                 if !gain.named.iter().any(|have| have.name == n.name) {
                     gain.named.push(n.clone());
+                }
+            }
+            for (color, word) in shared.colors.iter().zip(crate::effects::protect::COLORS) {
+                let long = format!("{}{}:{word}", word[..1].to_uppercase(), &word[1..]);
+                let has =
+                    |n: &Named| n.name == color.name || n.name.starts_with("Protection") && n.name.contains(&long);
+                if card.rules.named.iter().any(has) && !gain.named.iter().any(|have| have.name == color.name) {
+                    gain.named.push(color.clone());
                 }
             }
         }

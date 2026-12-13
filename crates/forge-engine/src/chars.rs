@@ -12,8 +12,8 @@ use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
     ANY_COLOR, Activated, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face,
-    Filter, Fold, Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared,
-    Spent, Static, Trait, Trigger, Whose, Zone,
+    Filter, Fold, Group, Kw, MathOp, Measure, Milestone, OfCards, OfGiver, Op, Permit, PlayerFold, PlayerTrait, Prop,
+    Shared, Spent, Static, Trait, Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
@@ -119,6 +119,30 @@ impl Game {
                 let first = Colors(c.0 & c.0.wrapping_neg());
                 card.rules.colors.intersects(if *any { c } else { first })
             }),
+            Prop::Given(what) => {
+                let any = |colors: Colors| {
+                    card.rules.colors.intersects(colors) || colors == Colors::NONE && card.rules.colors == Colors::NONE
+                };
+                let own = || self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
+                match what {
+                    OfGiver::ColorsYouCtrl => any(own().map(|c| c.rules.colors).fold(Colors::NONE, Colors::union)),
+                    OfGiver::NotIdentity => {
+                        let others = |c: Colors| Colors(!c.0 & Colors::ALL.0);
+                        self.commander_identity(ctx.you).is_some_and(|c| any(others(c)))
+                    }
+                    OfGiver::YourBasic(land) => {
+                        own().any(|c| c.rules.is(CoreType::Land) && c.rules.types.has_subtype(land))
+                    }
+                    OfGiver::NotChosenNumber => {
+                        self.chosen(ctx).number.is_some_and(|n| mana_value(card) != n)
+                    }
+                    OfGiver::CardColors => {
+                        let colors = self.card(ctx.source.obj.id).rules.colors;
+                        colors != Colors::NONE && card.rules.colors.intersects(colors)
+                    }
+                    OfGiver::AgainstOpponentOf(p) => p.is_some_and(|p| self.opponents(p).contains(&card.controller)),
+                }
+            }
             Prop::ChosenLand => self.chosen(ctx).colors.is_some_and(|c| {
                 let lands = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
                 lands.get(c.0.trailing_zeros() as usize).is_some_and(|land| types.has_subtype(land))

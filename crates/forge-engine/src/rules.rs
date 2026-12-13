@@ -358,6 +358,8 @@ pub enum Prop {
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
+    /// What a keyword says about the card that gives it.
+    Given(OfGiver),
     /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
     ChosenLand,
     Fact(Fact),
@@ -481,6 +483,24 @@ pub enum Prop {
 pub enum Whose {
     Matching(Filter),
     Defined(Defined),
+}
+
+/// Parts of keywords that are put in when they are given. Java: `StaticAbilityContinuous`, where `AddKeyword$` is
+/// read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OfGiver {
+    /// Has one of the colors of the permanents you control, or none if they have none.
+    ColorsYouCtrl,
+    /// Has a color that your commanders do not have. Colorless if they have them all.
+    NotIdentity,
+    /// You control a land of this type.
+    YourBasic(String),
+    /// Its mana value is not the number that was chosen.
+    NotChosenNumber,
+    /// It has a color of the card that has the keyword.
+    CardColors,
+    /// An opponent of this player controls it, once it is known who that is.
+    AgainstOpponentOf(Option<crate::state::PlayerId>),
 }
 
 /// What two cards can have in common.

@@ -1250,7 +1250,7 @@ impl Game {
                     kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
-                    && !self.is_safe_from(p, ctx.source.controller)
+                    && !self.player_guarded_from(p, &ctx.source, ctx.source.controller)
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }

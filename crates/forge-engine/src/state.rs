@@ -460,14 +460,6 @@ impl PartialEq for Mana {
     }
 }
 
-/// What a player has protection from. The last one says most.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Safe {
-    /// What opponents control.
-    Opponents,
-    Everything,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     pub name: String,
@@ -533,8 +525,8 @@ pub struct Player {
     pub turns: i32,
     /// Crimes committed this turn.
     pub crimes: i32,
-    /// Protection from something.
-    pub safe_from: Option<Safe>,
+    /// What they have protection from.
+    pub guards: Vec<crate::protection::Guard>,
     /// Keywords that the player has.
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
@@ -1342,15 +1334,6 @@ impl Game {
     pub fn who_decides(&self, p: PlayerId) -> usize {
         let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
         usize::from(now.map_or(p, |r| r.by).0)
-    }
-
-    /// Whether a player has protection from what `by` controls.
-    pub(crate) fn is_safe_from(&self, p: PlayerId, by: PlayerId) -> bool {
-        match self.player(p).safe_from {
-            None => false,
-            Some(Safe::Opponents) => p != by,
-            Some(Safe::Everything) => true,
-        }
     }
 
     /// Whether somebody else decides for this player, who then cannot take anything from outside the game.

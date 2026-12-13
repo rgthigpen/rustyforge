@@ -11,9 +11,8 @@ use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, sp
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
     CopiedAbilities, CopiedKind, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
-    Modifiers, Named, Pays, Prop, SharedKeywords, Static, UntapLimit, Votes, Zone,
+    Modifiers, Named, Pays, SharedKeywords, Static, UntapLimit, Votes, Zone,
 };
-use crate::state::Safe;
 
 /// How scripts say "its mana cost" in a keyword for other cards.
 const OWN_MANA: &str = "CardManaCost";
@@ -156,11 +155,17 @@ impl<'a> Lower<'a> {
     pub(crate) fn shared_keywords(self, r: &Reader<'_>, key: &str) -> Lowered<Option<SharedKeywords>> {
         let Some(zones) = r.get("SharedKeywordsZone") else { return Ok(None) };
         let by = self.filter(r.get("SharedRestrictions").unwrap_or("Card"))?;
-        let mut out = SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), by, zones: zone_list(zones)? };
+        let mut out =
+            SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), colors: Vec::new(), by, zones: zone_list(zones)? };
         for name in r.need(key)?.split(" & ") {
             match evergreen(name) {
                 Some(k) => out.kws = out.kws.with(k),
                 None if matches!(name, "Protection" | "Landwalk") => {}
+                None if name == "ProtectionColor" => {
+                    for color in crate::effects::protect::COLORS {
+                        out.colors.extend(self.granted(&format!("Protection from {color}"))?.gain.named);
+                    }
+                }
                 None => return Err(format!("granted keyword {name} shared")),
             }
             // these come in many forms
@@ -461,27 +466,12 @@ pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
-        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && safe_from(a).is_some())
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && only_protects(a))
 }
 
-/// What a player is safe from with this, if it is protection from everything or from opponents, and nothing but
-/// that with a name.
-pub(crate) fn safe_from(a: &AbilityChange) -> Option<Safe> {
-    let guard = |s: &Arc<Static>| match &**s {
-        Static::Guard(crate::protection::Guard::Protection { from: None, .. }) => Some(Safe::Everything),
-        Static::Guard(crate::protection::Guard::Protection { from: Some(f), .. }) => match &f.0[..] {
-            [a] if !a.negated && a.base == Base::Card && a.props == [(false, Prop::YouDontControl)] => {
-                Some(Safe::Opponents)
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    let mut all = Vec::new();
-    for n in &a.gain.named {
-        all.push(n.gain.statics.iter().find_map(guard)?);
-    }
-    all.into_iter().max()
+/// Whether it gives protection from something, and nothing but that with a name.
+fn only_protects(a: &AbilityChange) -> bool {
+    !a.gain.named.is_empty() && a.gain.protections().count() == a.gain.named.len()
 }
 
 fn votes_of(r: &Reader<'_>, key: &str) -> Lowered<i32> {

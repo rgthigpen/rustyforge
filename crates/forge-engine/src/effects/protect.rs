@@ -9,22 +9,25 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Duration, Op, Zone};
+use crate::rules::{AbilityChange, Defined, Duration, Op, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
 
 /// In the order of [`forge_cards::mana::Colors`].
-pub(super) const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
+pub(crate) const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
 
 /// Java: `ProtectEffect` and `ProtectAllEffect`.
 #[derive(Debug)]
 struct Protect {
     on: On,
+    players: Option<Defined>,
     gain: Vec<(String, Arc<AbilityChange>)>,
     /// Only one of them.
     choice: bool,
     /// Those of the colours that were chosen before.
     chosen: bool,
+    /// Those of the colours of this card.
+    of: Option<Defined>,
     /// The controller of the first creature chooses.
     theirs: bool,
     duration: Duration,
@@ -33,14 +36,22 @@ struct Protect {
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let on = match api {
         ApiType::Protection => On::These(aim.targets_first("Self")?),
-        ApiType::ProtectionAll => On::All(None, l.filter(r.need("ValidCards")?)?),
+        // Java: `getParamOrDefault("ValidCards", "")`
+        ApiType::ProtectionAll => match r.get("ValidCards") {
+            Some(f) => On::All(None, l.filter(f)?),
+            None if r.peek("ValidPlayers").is_some() => On::These(Defined::All(Vec::new())),
+            None => return Err(format!("param {api} without cards or players")),
+        },
         _ => return Ok(None),
     };
     let gains = r.need("Gains")?;
     let choice = gains == "Choice";
     let list = if choice { r.need("Choices")? } else { gains };
+    let of = gains.strip_prefix("Defined ").filter(|_| api == ApiType::Protection).map(|d| l.defined(d)).transpose()?;
     let names = list.split(',').flat_map(|name| match name {
         "AnyColor" | "ChosenColor" => COLORS.to_vec(),
+        // Java: a card without a color says that it is colorless
+        _ if of.is_some() => [&COLORS[..], &["colorless"]].concat(),
         name => vec![name],
     });
     let each = |name: &str| {
@@ -52,9 +63,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     };
     Ok(Some(Op::Act(Arc::new(Protect {
         on,
+        players: r.get("ValidPlayers").filter(|_| api == ApiType::ProtectionAll).map(|d| l.defined(d)).transpose()?,
         gain: names.map(each).collect::<Lowered<_>>()?,
         choice,
         chosen: gains == "ChosenColor",
+        of,
         theirs: match r.get("Choser") {
             None => false,
             Some("Controller") if api == ApiType::Protection => true,
@@ -73,6 +86,14 @@ impl Act for Protect {
             let of = |i: &usize| colors.0 & 1 << i != 0;
             gain = (0..gain.len()).filter(of).map(|i| Arc::clone(&gain[i])).collect();
         }
+        if let Some(d) = &self.of {
+            let Some(card) = g.as_they_were(d, ctx, steps).first().cloned() else { return Ok(()) };
+            let has = |i: &usize| match *i {
+                5 => card.rules.colors.0 == 0,
+                i => card.rules.colors.0 & 1 << i != 0,
+            };
+            gain = (0..gain.len()).filter(has).map(|i| Arc::clone(&gain[i])).collect();
+        }
         if self.choice {
             let first = cards.first().filter(|_| self.theirs);
             let chooser = first.map_or(ctx.you, |o| g.card(o.id).controller);
@@ -82,6 +103,10 @@ impl Act for Protect {
         }
         cards.retain(|o| g.on_battlefield(*o));
         if let Some(until) = g.until(self.duration, ctx) {
+            if let Some(d) = &self.players {
+                let players = g.defined_players(d, ctx, steps);
+                gain.iter().for_each(|gain| g.alter_players(players.clone(), gain, until.clone()));
+            }
             g.alter(cards, gain.into_iter().map(What::Abilities).collect(), until);
         }
         Ok(())
