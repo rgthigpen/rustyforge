@@ -184,7 +184,7 @@ class RandomPlayer extends PlayerControllerAi {
             for (SpellAbility sa : c.getAllPossibleAbilities(player, true)) {
                 sa.setActivatingPlayer(player);
                 if (!sa.isManaAbility() && !failed.contains(name(sa)) && sa.canPlay()
-                        && (sa.isLandAbility() || affordable(sa) && ComputerUtilAbility.isFullyTargetable(sa))) {
+                        && (sa.isLandAbility() || affordable(sa) && (ComputerUtilAbility.isFullyTargetable(sa) || !possibleX(sa).isEmpty()))) {
                     out.add(sa);
                 }
             }
@@ -230,7 +230,35 @@ class RandomPlayer extends PlayerControllerAi {
                 max = Math.min(max, ComputerUtilCost.setMaxXValue(ability, player, false));
             }
         }
+        if ("X".equals(announce)) {
+            List<Integer> open = new ArrayList<>(possibleX(ability));
+            final int least = min;
+            final int most = max;
+            open.removeIf(x -> x < least || x > most);
+            if (!open.isEmpty()) {
+                return any(open);
+            }
+        }
         return min > max ? null : Integer.valueOf(between(min, Math.min(max, min + 12)));
+    }
+
+    /** Every X that can be paid and for which there are targets, if that depends on X. */
+    private List<Integer> possibleX(SpellAbility sa) {
+        List<Integer> open = new ArrayList<>();
+        Cost cost = sa.getPayCosts();
+        if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
+            return open;
+        }
+        Integer before = sa.getXManaCostPaid();
+        int most = Math.min(20, ComputerUtilCost.setMaxXValue(sa, player, false));
+        for (int x = 0; x <= most; x++) {
+            sa.setXManaCostPaid(x);
+            if (ComputerUtilAbility.isFullyTargetable(sa)) {
+                open.add(x);
+            }
+        }
+        sa.setXManaCostPaid(before);
+        return open;
     }
 
     @Override

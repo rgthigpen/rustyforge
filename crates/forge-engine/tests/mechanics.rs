@@ -699,3 +699,15 @@ fn what_can_be_sacrificed_can_depend_on_the_target() {
     let zones = [wurm, elf, bears].map(|id| p.zone(id));
     assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard, Zone::Battlefield], "{}", p.log());
 }
+
+#[test]
+fn a_card_without_a_mana_cost_can_be_spliced() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 3]);
+    let evermind = p.hand(ME, &["Reach Through Mists", "Evermind"])[1];
+    p.moves(ME, &["main2", "cast Reach Through Mists", "Evermind"]);
+    p.run(1);
+    assert_eq!(p.zone(evermind), Zone::Hand);
+    // one from each, as nothing is drawn on the first turn
+    assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
+}
