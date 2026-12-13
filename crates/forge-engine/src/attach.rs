@@ -41,7 +41,7 @@ impl Game {
             if let Some(host) = self.card(id).attached_to
                 && !self.can_attach(id, host, true)
             {
-                self.card_mut(id).attached_to = None;
+                self.detach(id);
                 changed = true;
             }
             let c = self.card(id);

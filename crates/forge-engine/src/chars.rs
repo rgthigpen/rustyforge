@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use forge_cards::mana::Colors;
+use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::poison::poison;
 use crate::rules::{
-    Alternative, Amount, Base, Condition, Count, Defined, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
+    Alternative, Amount, Base, Condition, Count, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
     PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
 };
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
@@ -96,8 +97,10 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
-            Prop::SelfCard => card.obj == ctx.source.obj,
-            Prop::Other => card.obj != ctx.source.obj,
+            // Java: `Card.equals` and `Card.equalsWithGameTimestamp`
+            Prop::SelfCard => card.obj.id == ctx.source.obj.id,
+            Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::StrictlyOther => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
@@ -133,6 +136,7 @@ impl Game {
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
+            Prop::Unblocked => card.unblocked,
             Prop::Kicked => card.kicked,
             Prop::Historic => {
                 types.is(CoreType::Artifact)
@@ -153,6 +157,31 @@ impl Game {
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
+            Prop::BackSide => card.rules.face == Face::Backside,
+            // Java asks the card itself here, not what it is a copy of
+            Prop::Transformed => {
+                let layout = self.card(card.obj.id).whole.layout;
+                card.rules.face == Face::Backside && matches!(layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::DoubleFaced => {
+                let layout = self.card(card.obj.id).whole.layout;
+                matches!(layout, Layout::Transform | Layout::Modal | Layout::Meld)
+            }
+            Prop::CanTransform => {
+                matches!(self.card(card.obj.id).whole.layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::AdventureCard => card.rules.layout == Layout::Adventure,
+            Prop::Prepared => card.prepared,
+            Prop::WasCast => card.cast.is_some(),
+            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+                let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
+                c.from == *zone && whose && (!by_you || c.by == ctx.you)
+            }),
+            Prop::Foretold => card.foretold,
+            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
+            Prop::FaceDown => card.rules.face == Face::FaceDown,
+            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
             Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
@@ -355,6 +384,9 @@ impl Game {
             Count::LevelsGained => ctx.source.marks.levels_gained,
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Began(yes, no) => self.amount(if self.first == ctx.you { yes } else { no }, ctx, steps),
+            Count::SourceIs(f, yes, no) => {
+                self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
+            }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
             Count::Of(group, measure) => self.measure(group, measure, ctx, steps),
             Count::Compare(c, yes, no) => {
@@ -585,6 +617,15 @@ impl Game {
                 }
             }
         }
+    }
+
+    pub(crate) fn forget(&mut self, ctx: &mut Ctx, t: Target) {
+        let same = |r: &Target| match (r, t) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => *a == b,
+        };
+        self.card_mut(ctx.source.obj.id).remembered.retain(|r| !same(r));
+        Arc::make_mut(&mut ctx.source).remembered.retain(|r| !same(r));
     }
 
     pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {
@@ -826,6 +867,9 @@ pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
 }
 
 pub(crate) fn mana_value(card: &Snap) -> i32 {
+    if let Some(n) = card.rules.mana_value {
+        return n;
+    }
     let x = if card.zone == Zone::Stack { card.x_paid } else { 0 };
     card.rules.mana_cost.as_ref().map_or(0, |m| {
         let xs = m.symbols.iter().filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();

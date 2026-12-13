@@ -142,7 +142,7 @@ impl Game {
             if matches!(to, Zone::Graveyard | Zone::Exile) {
                 let cause = Cause { card: self.known(old), moved: Some(new), ..Cause::default() };
                 let ctx = Ctx { cause: Some(Arc::new(cause)), targets: Vec::new(), ..ctx };
-                self.pending.push(crate::state::PendingTrigger { trigger, ctx });
+                self.pending.push(crate::state::PendingTrigger { trigger, ctx, ask_first: false });
             }
         }
     }

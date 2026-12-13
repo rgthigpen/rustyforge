@@ -12,7 +12,9 @@ use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::mechanics::Marks;
 use crate::rng::JavaRandom;
-use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, UntapLimit, Zone};
+use crate::rules::{
+    Activated, Alt, CardRules, CounterKind, Effect, Face, KwSet, Phase, Trigger, UntapLimit, Way, Zone,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -48,9 +50,22 @@ pub struct Chars {
     pub goaded_by: u32,
 }
 
+/// How a spell was cast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub way: Way,
+    pub alt: Option<Alt>,
+    pub from: Zone,
+    pub by: PlayerId,
+}
+
 #[derive(Clone, Debug)]
 pub struct Card {
-    /// What the card itself says, before anything changes it.
+    /// The card with all its faces.
+    pub whole: Arc<CardRules>,
+    /// The face that counts now.
+    pub face: Face,
+    /// What that face says, before anything changes it.
     pub printed: Arc<CardRules>,
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
@@ -91,6 +106,30 @@ pub struct Card {
     pub world_since: Option<u64>,
     pub x_paid: i32,
     pub kicked: bool,
+    /// What let it be cast wants it exiled instead of put into the graveyard.
+    pub exile_after: bool,
+    /// How it was cast, for a spell and the permanent it becomes.
+    pub cast: Option<Cast>,
+    /// Who may cast it after its adventure.
+    pub adventurer: Option<PlayerId>,
+    /// It was foretold or plotted, and can be cast from exile on a later turn.
+    pub foretold: bool,
+    pub plotted: bool,
+    /// Exiled after it was cast for its warp cost.
+    pub warped: bool,
+    /// Someone else has had control of it since it entered.
+    pub changed_sides: bool,
+    /// Back from the graveyard for one turn, and then exiled wherever it would go.
+    pub unearthed: bool,
+    /// Whom it has to attack this turn if it can.
+    pub must_attack: Option<PlayerId>,
+    /// Put onto the battlefield face down by an effect.
+    pub manifested: bool,
+    /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
+    pub prepared: Option<CardId>,
+    pub prepared_by: Option<CardId>,
+    /// When it last transformed.
+    pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// Cards its abilities have set aside to refer to later, apart from what it remembers.
@@ -132,6 +171,10 @@ impl AbilityRef {
         Self::of(&rules.triggers, index)
     }
 
+    pub(crate) fn fixed(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.statics, index)
+    }
+
     fn of<T>(list: &[Arc<T>], index: usize) -> Self {
         let nth = list[..index].iter().filter(|a| Arc::ptr_eq(a, &list[index])).count();
         Self { ability: Arc::as_ptr(&list[index]).addr(), nth }
@@ -143,8 +186,10 @@ impl AbilityRef {
 pub struct Snap {
     pub obj: Obj,
     pub rules: Arc<CardRules>,
-    /// What a copy of it would be.
+    /// What it says, before anything but copying changes that.
     pub base: Arc<CardRules>,
+    /// The same with all its faces.
+    pub original: Arc<CardRules>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -159,11 +204,16 @@ pub struct Snap {
     pub attached: Vec<CardId>,
     pub attacking: bool,
     pub blocking: bool,
+    pub unblocked: bool,
     pub entered_this_turn: bool,
     pub intensity: i32,
     pub commander: bool,
     pub x_paid: i32,
     pub kicked: bool,
+    pub cast: Option<Cast>,
+    pub transformed: u64,
+    pub prepared: bool,
+    pub foretold: bool,
     pub remembered: Vec<Target>,
     pub imprinted: Vec<Target>,
     pub exiled_with: Option<Obj>,
@@ -203,6 +253,8 @@ pub struct Player {
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
+    /// Life lost this turn, damage included.
+    pub life_lost: i32,
     /// Cards drawn this turn, those in the draw step, and those discarded.
     pub drawn: i32,
     pub drawn_in_step: i32,
@@ -277,6 +329,8 @@ pub struct Step {
 pub struct StackItem {
     /// The card, if this is a spell.
     pub spell: Option<CardId>,
+    /// A spell whose card an effect put somewhere else without stopping it.
+    pub lost_card: bool,
     pub ctx: Ctx,
     pub steps: Vec<Step>,
     /// Set for triggered abilities.
@@ -288,6 +342,8 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
+    /// Only goes on the stack if its controller wants that.
+    pub ask_first: bool,
 }
 
 impl PendingTrigger {
@@ -352,6 +408,8 @@ pub struct Attack {
 pub struct Combat {
     pub attacks: Vec<Attack>,
     pub dealt_first_strike: Vec<Obj>,
+    /// Whom the attacker attacked that was returned for this spell or ability.
+    pub stand_ins: Vec<(Obj, PlayerId)>,
 }
 
 /// How a game ended. `None` is a draw.
@@ -386,6 +444,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// What happens at the beginning of the next end step.
+    pub later: Vec<crate::effects::play::Later>,
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
@@ -428,6 +488,7 @@ impl Game {
             waiting: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
             returning: Vec::new(),
@@ -459,6 +520,8 @@ impl Game {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
         let now = Chars::of(&rules);
         self.cards.push(Card {
+            whole: Arc::clone(&rules),
+            face: Face::Original,
             printed: Arc::clone(&rules),
             rules,
             changes: Vec::new(),
@@ -487,6 +550,19 @@ impl Game {
             world_since: None,
             x_paid: 0,
             kicked: false,
+            cast: None,
+            adventurer: None,
+            exile_after: false,
+            foretold: false,
+            plotted: false,
+            warped: false,
+            unearthed: false,
+            changed_sides: false,
+            must_attack: None,
+            manifested: false,
+            prepared: None,
+            prepared_by: None,
+            transformed: 0,
             remembered: Vec::new(),
             imprinted: Vec::new(),
             exiled_with: None,
@@ -595,6 +671,7 @@ impl Game {
             obj,
             rules: Arc::clone(&c.rules),
             base: Arc::clone(c.base()),
+            original: Arc::clone(c.original()),
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,
@@ -606,12 +683,18 @@ impl Game {
             attachments: None,
             attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
+            unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
+                && attacks().any(|a| a.attacker == obj && !a.blocked),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
             intensity: c.intensity,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,
+            cast: c.cast,
+            transformed: c.transformed,
+            prepared: c.prepared.is_some(),
+            foretold: c.foretold || c.cast.is_some_and(|cast| cast.alt == Some(Alt::Foretold)),
             remembered: c.remembered.clone(),
             imprinted: c.imprinted.clone(),
             exiled_with: c.exiled_with,
@@ -684,7 +767,8 @@ impl Game {
     }
 
     pub fn name(&self, id: CardId) -> &str {
-        &self.card(id).rules.name
+        let name = &self.card(id).rules.name;
+        if name.is_empty() { "a face-down card" } else { name }
     }
 
     pub fn target_name(&self, t: Target) -> String {
@@ -716,11 +800,7 @@ impl Game {
             }
         }
         for (i, c) in self.cards.iter().enumerate() {
-            let expected = u32::from(match c.zone {
-                Zone::Nowhere => false,
-                Zone::Battlefield | Zone::PhasedOut => true,
-                _ => !c.token,
-            });
+            let expected = u32::from(c.zone != Zone::Nowhere && c.is_listed());
             if seen[i] != expected {
                 return Err(format!("{} is in {} zones, not {expected}", c.rules.name, seen[i]));
             }

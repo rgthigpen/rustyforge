@@ -1,0 +1,596 @@
+//! Playing cards while something resolves, and what leads there: madness and suspend.
+//! Java: `PlayEffect`, and the `Madness` and `Suspend` triggers in `CardFactoryUtil`.
+
+use std::sync::Arc;
+
+use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::script::Layout;
+use forge_cards::{ApiType, CoreType};
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question};
+use crate::events::Arrival;
+use crate::layers::{Until, What};
+use crate::lower::{Aim, Lower, Lowered, Reader, simple};
+use crate::rules::{
+    AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
+    Phase, Trigger, Way, Zone,
+};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
+use crate::turn::Stop;
+
+/// What a spell costs when an effect lets it be cast.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Price {
+    /// Its usual cost, or any other it offers.
+    Usual,
+    Free,
+    /// This instead of the mana cost.
+    Instead(Box<Cost>),
+}
+
+/// How an effect changes the casting of a spell.
+#[derive(Clone, Debug)]
+pub(crate) struct Terms {
+    pub price: Price,
+    pub alt: Option<Alt>,
+    /// Exiled instead of going to the graveyard from the stack.
+    pub exile: bool,
+    /// Paid in addition.
+    pub raise: Option<Cost>,
+}
+
+#[derive(Clone, Debug)]
+enum Cards {
+    These(Defined),
+    Valid(Zone, Filter),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Play {
+    cards: Cards,
+    who: Defined,
+    spell: Option<Filter>,
+    /// `None` is every card.
+    amount: Option<Amount>,
+    optional: bool,
+    terms: Terms,
+    /// Casts copies and leaves the cards where they are.
+    copy: bool,
+    remember: bool,
+    forget: bool,
+    forget_all: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::Play {
+        return Ok(None);
+    }
+    let cards = match r.get("Valid") {
+        Some(f) if !aim.targets => {
+            let zone = r.get("ValidZone").map_or(Ok(Zone::Hand), crate::lower::zone)?;
+            Cards::Valid(zone, l.filter(f)?)
+        }
+        Some(_) => return Err("param Play Valid with targets".to_owned()),
+        None => Cards::These(aim.who("Self")?),
+    };
+    let price = match (r.flag("WithoutManaCost")?, r.get("PlayCost")) {
+        (true, None) => Price::Free,
+        (false, None) => Price::Usual,
+        (false, Some(text)) => {
+            let cost = ScriptCost::parse(text).map_err(|_| r.bad("PlayCost", text))?;
+            Price::Instead(Box::new(l.cost(&cost)?))
+        }
+        (true, Some(_)) => return Err("param Play PlayCost".to_owned()),
+    };
+    let exile = match r.get("ReplaceGraveyard") {
+        None => false,
+        Some("Exile") => true,
+        Some(z) => return Err(r.bad("ReplaceGraveyard", z)),
+    };
+    let spell = match r.get("ValidSA") {
+        None | Some("Spell") => r.get("ValidSA").map(|_| l.filter("Spell")).transpose()?,
+        Some(f) => Some(l.filter(f)?),
+    };
+    Ok(Some(Op::Act(Arc::new(Play {
+        cards,
+        who: l.defined(r.get("Controller").unwrap_or("You"))?,
+        spell,
+        amount: match r.get("Amount") {
+            Some("All") => None,
+            n => Some(l.amount(n.unwrap_or("1"))?),
+        },
+        optional: r.flag("Optional")?,
+        terms: Terms { price, alt: None, exile, raise: None },
+        copy: r.flag("CopyCard")?,
+        remember: r.flag("RememberPlayed")?,
+        forget: r.flag("ForgetPlayed")?,
+        forget_all: r.flag("ForgetRemembered")?,
+    }))))
+}
+
+impl Act for Play {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let cards = match &self.cards {
+            Cards::These(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Cards::Valid(zone, f) => g.find(*zone, f, ctx),
+        };
+        let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
+        for played in self.play(g, io, ctx, p, cards, amount)? {
+            let now = Target::Card(g.obj(played));
+            if self.remember {
+                g.remember(ctx, [now]);
+            }
+            if self.forget_all {
+                g.forget_all(ctx);
+            }
+            if self.forget {
+                g.forget(ctx, now);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Play {
+    /// Lets `p` play some of these cards. Returns those that were played.
+    pub(super) fn play(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        p: PlayerId,
+        mut cards: Vec<CardId>,
+        amount: Option<i32>,
+    ) -> Result<Vec<CardId>, Stop> {
+        let source = Some(ctx.source.obj.id);
+        let mut played = Vec::new();
+        if self.spell.is_some() {
+            cards.retain(|id| !self.ways(g, ctx, p, *id).is_empty());
+        }
+        let mut left = amount.unwrap_or(cards.len() as i32);
+        // then it is enough to ask whether to play it
+        let single = cards.len() == 1 && left == 1 && self.optional;
+        while !cards.is_empty() && left > 0 {
+            let id = if single {
+                cards[0]
+            } else {
+                let choices = cards.iter().copied().map(Choice::Card).collect();
+                let question = Question::Find("a card to play".to_owned());
+                let min = usize::from(!self.optional);
+                let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
+                id
+            };
+            cards.retain(|c| *c != id);
+            let ways = self.ways(g, ctx, p, id);
+            if ways.is_empty() {
+                continue;
+            }
+            let before = g.clone();
+            let id = if self.copy {
+                let copy = g.create(Arc::clone(&g.card(id).whole), p, g.card(id).zone, true);
+                g.card_mut(copy).entered_turn = g.card(id).entered_turn;
+                copy
+            } else {
+                id
+            };
+            let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
+            let Some(&i) = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first() else {
+                *g = before;
+                continue;
+            };
+            left -= 1;
+            let way = ways[i];
+            if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
+                g.play_land(p, id, way);
+                played.push(id);
+                continue;
+            }
+            if g.cast(io, p, id, way, Some(&self.terms))? {
+                played.push(id);
+            } else {
+                *g = before;
+            }
+        }
+        Ok(played)
+    }
+
+    /// Java: `AbilityUtils.getSpellsFromPlayEffect`.
+    fn ways(&self, g: &Game, ctx: &Ctx, p: PlayerId, id: CardId) -> Vec<Way> {
+        let whole = &g.card(id).whole;
+        let faces: &[Face] = match whole.layout {
+            Layout::Split => &[Face::LeftSplit, Face::RightSplit, Face::Original],
+            Layout::Modal => &[Face::Original, Face::Backside],
+            Layout::Adventure | Layout::Omen => &[Face::Original, Face::Secondary],
+            _ => &[Face::Original],
+        };
+        let usual = self.terms.price == Price::Usual;
+        let mut out = Vec::new();
+        for &face in faces {
+            if whole.face(face).is_none() {
+                continue;
+            }
+            let now = g.as_face(id, face);
+            let rules = &now.rules;
+            let way = Way { face, alt: None, permit: Some(crate::rules::Permit::Effect) };
+            if rules.is(CoreType::Land) {
+                if g.active == p && g.has_land_play(p) && self.spell.is_none() {
+                    out.push(way);
+                }
+                continue;
+            }
+            if !(whole.layout == Layout::Split && face == Face::Original)
+                && (!rules.aftermath || g.card(id).zone == Zone::Graveyard)
+                && (rules.mana_cost.is_some() || self.terms.price != Price::Usual)
+            {
+                out.push(way);
+            }
+            for (i, alt) in rules.ways.iter().enumerate() {
+                let allowed = usual && alt.is_spell() || alt.can_be_free() && alt.from == Zone::Hand;
+                if allowed && (alt.alt != Alt::Fuse || g.card(id).zone == Zone::Hand) {
+                    out.push(Way { alt: Some(i), ..way });
+                }
+            }
+        }
+        out.retain(|way| {
+            let Some(f) = &self.spell else { return true };
+            let snap = Snap {
+                zone: Zone::Stack,
+                controller: p,
+                x_paid: 0,
+                ..Snap::clone(&g.as_face(id, g.face_cast(id, *way)))
+            };
+            g.matches(f, &snap, ctx)
+        });
+        out
+    }
+}
+
+// --- madness ---
+
+/// Cast it for its miracle cost, or keep it.
+#[derive(Debug)]
+struct Miracle(Cost);
+
+impl Act for Miracle {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) {
+            let price = Price::Instead(Box::new(self.0.clone()));
+            let play = Play::one(Terms { price, alt: None, exile: false, raise: None });
+            play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
+        }
+        Ok(())
+    }
+}
+
+/// Cast it for its madness cost, or put it into the graveyard.
+#[derive(Debug)]
+struct Madness(Cost);
+
+impl Act for Madness {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if !g.is_current(o) {
+            return Ok(());
+        }
+        let play = Play::one(Terms {
+            price: Price::Instead(Box::new(self.0.clone())),
+            alt: Some(Alt::Madness),
+            exile: false,
+            raise: None,
+        });
+        if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
+            g.move_cards(&[o.id], Zone::Graveyard);
+        }
+        Ok(())
+    }
+}
+
+// --- suspend ---
+
+#[derive(Debug)]
+struct Tick;
+
+impl Act for Tick {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) {
+            g.remove_time(o.id, 1);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct PlaySuspended;
+
+impl Act for PlaySuspended {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) {
+            let play = Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, raise: None });
+            play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
+        }
+        Ok(())
+    }
+}
+
+impl Play {
+    /// The player may cast one particular card for free, if it is one of these spells.
+    pub(super) fn free(spell: Filter) -> Self {
+        let terms = Terms { price: Price::Free, alt: None, exile: false, raise: None };
+        Self { spell: Some(spell), ..Self::one(terms) }
+    }
+
+    /// The player may cast one particular card.
+    fn one(terms: Terms) -> Self {
+        Self {
+            cards: Cards::These(Defined::Source),
+            who: Defined::You,
+            spell: None,
+            amount: Some(Amount::Fixed(1)),
+            optional: true,
+            terms,
+            copy: false,
+            remember: false,
+            forget: false,
+            forget_all: false,
+        }
+    }
+}
+
+fn time() -> CounterKind {
+    CounterKind::Named("TIME".into())
+}
+
+impl Game {
+    /// Puts an ability of a card in line that only exists in Java's code for a keyword.
+    pub(crate) fn line_up(&mut self, id: CardId, act: Arc<dyn Act>, text: &str, conditions: Vec<Condition>) {
+        let trigger = Trigger {
+            event: Event::Phase { phase: Phase::Upkeep, player: Filter(Vec::new()) },
+            effect: simple(Op::Act(act)),
+            optional: false,
+            conditions,
+            per_turn: None,
+            text: text.to_owned(),
+        };
+        let ctx = self.ctx(id);
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+    }
+
+    /// The first card a player draws in a turn can be revealed and cast.
+    pub(crate) fn offer_miracle(&mut self, id: CardId) {
+        if let Some(cost) = self.card(id).rules.miracle.clone() {
+            let text = format!("{} - Miracle", self.name(id));
+            self.line_up(id, Arc::new(Miracle(cost)), &text, Vec::new());
+            self.pending.iter_mut().next_back().into_iter().for_each(|t| t.ask_first = true);
+        }
+    }
+
+    /// A card with madness was discarded into exile.
+    pub(crate) fn offer_madness(&mut self, id: CardId) {
+        if let Some(cost) = self.card(id).rules.madness.clone() {
+            self.line_up(id, Arc::new(Madness(cost)), "Play Madness", Vec::new());
+        }
+    }
+
+    pub(crate) fn is_suspended(&self, id: CardId) -> bool {
+        let card = self.card(id);
+        card.zone == Zone::Exile && card.rules.suspend.is_some() && self.snap(id).counters(&time()) > 0
+    }
+
+    pub(crate) fn suspend(&mut self, id: CardId, counters: i32) {
+        self.move_cards(&[id], Zone::Exile);
+        self.add_counters(id, &time(), counters);
+    }
+
+    /// The triggers of suspended cards at the beginning of their owner's upkeep.
+    pub(crate) fn tick_suspended(&mut self) {
+        for id in self.player(self.active).exile.clone() {
+            if self.is_suspended(id) {
+                let text = "At the beginning of your upkeep, if this card is suspended, remove a time counter from it";
+                self.line_up(id, Arc::new(Tick), text, Vec::new());
+            }
+        }
+    }
+
+    fn remove_time(&mut self, id: CardId, n: i32) {
+        let had = self.snap(id).counters(&time());
+        self.add_counters(id, &time(), -n);
+        if had > 0 && had <= n && self.card(id).zone == Zone::Exile {
+            let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
+                        without paying its mana cost if able. If you can't, it remains exiled. If you cast a \
+                        creature spell this way, it gains haste until you lose control of the spell or the \
+                        permanent it becomes.";
+            self.line_up(id, Arc::new(PlaySuspended), text, Vec::new());
+        }
+    }
+}
+
+// --- permanents that only stay for a while ---
+
+/// Where a permanent goes at the beginning of the next end step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Departure {
+    Hand,
+    Sacrifice,
+    Exile,
+    /// Exiled, and its owner may cast it from there on a later turn.
+    Warp,
+}
+
+#[derive(Debug)]
+struct Depart(Vec<Obj>, Departure);
+
+impl Act for Depart {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let mut cards: Vec<_> = self.0.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id).collect();
+        match self.1 {
+            Departure::Hand => {
+                g.move_cards(&cards, Zone::Hand);
+            }
+            Departure::Sacrifice => {
+                cards.retain(|id| g.card(*id).controller == ctx.you);
+                g.sacrifice(&cards);
+            }
+            Departure::Exile | Departure::Warp => {
+                g.move_cards(&cards, Zone::Exile);
+                for id in cards {
+                    let card = g.card_mut(id);
+                    card.warped = self.1 == Departure::Warp && card.zone == Zone::Exile;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An ability that waits for the next end step, or for the next upkeep of its controller.
+#[derive(Clone, Debug)]
+pub struct Later {
+    act: Arc<dyn Act>,
+    ctx: Ctx,
+    text: String,
+    upkeep: bool,
+}
+
+/// Cast it for free once more. Java: the `Rebound` replacement in `CardFactoryUtil`.
+#[derive(Debug)]
+struct Rebound(Obj);
+
+impl Act for Rebound {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        if g.is_current(self.0) {
+            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, raise: None });
+            play.play(g, io, ctx, ctx.you, vec![self.0.id], Some(1))?;
+        }
+        Ok(())
+    }
+}
+
+/// Puts the source onto the battlefield from the graveyard for the rest of the turn.
+#[derive(Debug)]
+pub(crate) struct Unearth;
+
+impl Act for Unearth {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if !g.is_current(o) || g.card(o.id).zone != Zone::Graveyard {
+            return Ok(());
+        }
+        g.move_cards(&[o.id], Zone::Battlefield);
+        if g.card(o.id).zone == Zone::Battlefield {
+            g.card_mut(o.id).unearthed = true;
+            g.leave_later(o.id, &[o.id], Departure::Exile, ctx.you);
+        }
+        Ok(())
+    }
+}
+
+/// Makes a copy of the exiled source for each opponent, which has to attack them this turn.
+#[derive(Debug)]
+pub(crate) struct Encore(pub Arc<CardRules>);
+
+impl Act for Encore {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let opponents = g.opponents(ctx.you);
+        let new = opponents.iter().map(|_| g.create(Arc::clone(&self.0), ctx.you, Zone::Nowhere, true));
+        let tokens: Vec<_> = new.collect();
+        let made = g.move_cards(&tokens, Zone::Battlefield);
+        for (o, opponent) in made.iter().zip(opponents) {
+            g.card_mut(o.id).must_attack = Some(opponent);
+        }
+        let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
+        g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
+        g.leave_later(ctx.source.obj.id, &tokens, Departure::Sacrifice, ctx.you);
+        Ok(())
+    }
+}
+
+/// Puts the source from hand onto the battlefield tapped, attacking like the creature returned for it.
+#[derive(Debug)]
+pub(crate) struct Ninjutsu;
+
+impl Act for Ninjutsu {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) && g.card(o.id).zone == Zone::Hand {
+            g.move_cards_with(&[o.id], Zone::Battlefield, Arrival { tapped: true, ..Arrival::default() });
+            g.join_attack(o.id, o);
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Makes a creature attack whom the creature attacked that was returned as a cost.
+    pub(crate) fn join_attack(&mut self, id: CardId, paid_for: Obj) {
+        let attacker = self.obj(id);
+        let creature = self.card(id).zone == Zone::Battlefield && self.card(id).rules.is(CoreType::Creature);
+        let Some(combat) = self.combat.as_mut().filter(|_| creature) else { return };
+        if let Some((_, defender)) = combat.stand_ins.iter().find(|(o, _)| *o == paid_for) {
+            let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+            let defender = *defender;
+            combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
+        }
+    }
+
+    /// Java: `SpellAbilityEffect.registerDelayedTrigger`.
+    fn leave_later(&mut self, host: CardId, cards: &[CardId], how: Departure, you: PlayerId) {
+        let name = cards.iter().map(|id| self.name(*id)).collect::<Vec<_>>().join(" and ");
+        let text = match how {
+            Departure::Hand => format!("Return {name} to your hand at the beginning of the next end step."),
+            Departure::Sacrifice => format!("Sacrifice {name} at the beginning of the next end step."),
+            Departure::Exile | Departure::Warp => format!("Exile {name} at the beginning of the next end step."),
+        };
+        let ctx = Ctx { you, ..self.ctx(host) };
+        self.later.push(Later {
+            act: Arc::new(Depart(cards.iter().map(|id| self.obj(*id)).collect(), how)),
+            ctx,
+            text,
+            upkeep: false,
+        });
+    }
+
+    /// What happens after a permanent spell that was cast in a special way has resolved. Java:
+    /// `PermanentEffect.resolve`.
+    pub(crate) fn settle_in(&mut self, id: CardId, you: PlayerId) {
+        let how = match self.card(id).cast.and_then(|c| c.alt) {
+            Some(Alt::Dash) => Departure::Hand,
+            Some(Alt::Blitz) => Departure::Sacrifice,
+            Some(Alt::Warp) => Departure::Warp,
+            _ => return,
+        };
+        if self.card(id).zone == Zone::Battlefield {
+            self.leave_later(id, &[id], how, you);
+        }
+    }
+
+    /// Exiles a spell that resolved, to be cast again in the next upkeep.
+    pub(crate) fn rebound(&mut self, id: CardId, you: PlayerId) {
+        let name = self.name(id).to_owned();
+        self.move_cards(&[id], Zone::Exile);
+        let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
+        let ctx = Ctx { you, ..self.ctx(id) };
+        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, upkeep: true });
+    }
+
+    /// Puts what waited for this step in line.
+    pub(crate) fn no_longer_later(&mut self, phase: Phase) {
+        let active = self.active;
+        let due =
+            |l: &Later| if l.upkeep { phase == Phase::Upkeep && l.ctx.you == active } else { phase == Phase::End };
+        let (now, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later).into_iter().partition(due);
+        self.later = rest;
+        for Later { act, ctx, text, upkeep } in now {
+            let id = ctx.source.obj.id;
+            self.line_up(id, act, &text, Vec::new());
+            if let Some(t) = self.pending.last_mut() {
+                t.ctx = ctx;
+                Arc::make_mut(&mut t.trigger).optional = upkeep;
+            }
+        }
+    }
+}

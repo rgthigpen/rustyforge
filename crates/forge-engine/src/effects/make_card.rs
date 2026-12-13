@@ -32,6 +32,8 @@ struct MakeCard {
 #[derive(Debug)]
 enum What {
     Cards(Vec<Arc<CardRules>>),
+    /// The card that has this ability, by name.
+    Itself(String),
     /// Cards with the names of these.
     Same(Defined),
     /// So many out of a list.
@@ -53,7 +55,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let list = |text: &str| text.split(',').map(|n| l.card(&n.replace(';', ","))).collect::<Lowered<Vec<_>>>();
     let what = if r.get("Name").is_some_and(|n| l.is_called(n)) {
         // it would never end to look that one up
-        What::Same(Defined::Source)
+        What::Itself(l.script().name.clone())
     } else if let Some(name) = r.get("Name") {
         What::Cards(vec![l.card(name)?])
     } else if let Some(names) = r.get("Names") {
@@ -98,13 +100,18 @@ impl MakeCard {
     ) -> Result<Vec<Arc<CardRules>>, Stop> {
         Ok(match &self.what {
             What::Cards(cards) => cards.clone(),
+            // the ability can be that of a copy, and then there is a card that it is a copy of
+            What::Itself(name) => {
+                let card = g.cards.iter().find(|c| !c.token && c.whole.name == *name);
+                card.map(|c| Arc::clone(&c.whole)).into_iter().collect()
+            }
             What::Same(d) => {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                     // a token has no card to make another one of
                     Target::Card(o) => Some(g.card(o.id)).filter(|c| !c.token),
                     Target::Player(_) => None,
                 });
-                cards.map(|c| Arc::clone(&c.printed)).collect()
+                cards.map(|c| Arc::clone(&c.whole)).collect()
             }
             What::Pick { from, amount, random } => {
                 let mut open = from.clone();

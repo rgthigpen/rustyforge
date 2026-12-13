@@ -3,6 +3,7 @@
 //! Every choice in the game is a pick from a list, answered with indices into it. That keeps
 //! players, automatic players, recordings and replays all the same shape.
 
+use crate::rules::{Special, Way};
 use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,11 +50,19 @@ pub enum Question {
     OrderTriggers,
     /// Whether to use a "may" ability.
     May(String),
+    /// Whether to reveal a card that was just drawn, for its miracle cost.
+    Miracle,
     PayUnless(String),
     /// Whether to pay for what a triggered ability does, if that has a cost.
     PayTrigger(String),
     Discard,
     Sacrifice,
+    /// How to play a card that an effect lets a player play. Nothing to leave it.
+    PlayAs,
+    /// Cards to exile for a cost.
+    Exile,
+    /// Permanents to return to hand for a cost.
+    Return,
     Find(String),
     /// Cards to reveal from a hand.
     Reveal,
@@ -67,6 +76,8 @@ pub enum Question {
     DrawUpTo,
     /// Whether to discard one card of a certain kind instead of the usual number.
     DiscardInstead,
+    /// Whether the effect that let a spell be cast exiles it, instead of what its own text does with it.
+    ExileInstead,
     /// Who chooses, or is chosen.
     Who,
     /// Cards to put into the graveyard; the rest stay on top of the library in order.
@@ -91,6 +102,10 @@ pub enum Choice {
     Pass,
     PlayLand(CardId),
     Cast(CardId),
+    /// Like `PlayLand` and `Cast`, with another face or for another cost.
+    PlayLandAs(CardId, Way),
+    CastAs(CardId, Way),
+    Special(CardId, Special),
     Activate(CardId, usize),
     /// Use a mana ability now, for mana that stays in the pool.
     MakeMana(CardId, usize),

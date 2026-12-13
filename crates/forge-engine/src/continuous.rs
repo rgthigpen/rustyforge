@@ -10,7 +10,7 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
-    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, SharedKeywords, Static,
+    Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, SharedKeywords, Static,
     UntapLimit, Zone,
 };
 
@@ -285,18 +285,16 @@ impl<'a> Lower<'a> {
     fn gained(self, add: impl FnOnce(Self, &mut CardRules) -> Lowered<()>) -> Lowered<Gained> {
         let mut rules = self.blank();
         add(self.giving()?, &mut rules)?;
-        let CardRules { kws, named, spell, extra_cost, kicker, activated, triggers, statics, enters, enchant, .. } =
-            rules;
-        // an Aura also has that as a spell, which does not matter any more
-        if spell.is_some() && enchant.is_none()
-            || extra_cost != Cost::default()
-            || kicker.is_some()
-            || !enters.is_empty()
-            || rules.cant_be_countered
-            || rules.gift.is_some()
-            || rules.splice.is_some()
-            || !rules.opening.is_empty()
-        {
+        let (kws, named) = (std::mem::take(&mut rules.kws), std::mem::take(&mut rules.named));
+        let (activated, triggers) = (std::mem::take(&mut rules.activated), std::mem::take(&mut rules.triggers));
+        let statics = std::mem::take(&mut rules.statics);
+        let enchant = rules.enchant.take();
+        if enchant.is_some() {
+            // an Aura also has that as a spell, which does not matter any more
+            rules.spell = None;
+        }
+        // whatever else it would add has no place in `Gained`
+        if rules != self.blank() {
             return Err("ability that only matters before it is on the battlefield".to_owned());
         }
         Ok(match named.into_iter().next() {

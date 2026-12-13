@@ -163,7 +163,7 @@ impl Act for Doom {
             text: "At end of combat, the controller of the creature that blocked CARDNAME sacrifices that creature."
                 .replace("CARDNAME", &ctx.source.rules.name),
         };
-        g.at_end_of_combat.push(PendingTrigger { trigger: Arc::new(trigger), ctx: ctx.clone() });
+        g.at_end_of_combat.push(PendingTrigger { trigger: Arc::new(trigger), ctx: ctx.clone(), ask_first: false });
         Ok(())
     }
 }
@@ -413,7 +413,9 @@ impl Game {
     /// replacement effects, when they are still where they came from.
     pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
         for &id in ids {
-            let rules = Arc::clone(&self.card(id).printed);
+            let face = self.face_entering(id, how);
+            let card = self.card(id);
+            let rules = Arc::clone(card.whole.face(face).unwrap_or(&card.printed));
             // what was chosen while it was cast stays with it
             let gift = self.card(id).marks.gift.filter(|_| self.card(id).zone == Zone::Stack);
             let mut marks = Marks { gift, ..Marks::default() };
@@ -424,7 +426,7 @@ impl Game {
             let mut counters = |n: i32| how.own_counters.push((id, CounterKind::P1P1, n));
             for e in &rules.enters {
                 match e {
-                    Enters::Tapped(_) | Enters::Counters(..) => {}
+                    Enters::Tapped(_) | Enters::Counters(..) | Enters::Prepared => {}
                     Enters::Day => {
                         if self.night.is_none() {
                             self.set_night(false);

@@ -157,7 +157,7 @@ impl Game {
         let (over, kept) = std::mem::take(&mut self.waiting).into_iter().partition(now);
         self.waiting = kept;
         for Waiting { what, ctx } in over {
-            self.pending.push(PendingTrigger { trigger: what.trigger, ctx });
+            self.pending.push(PendingTrigger { trigger: what.trigger, ctx, ask_first: false });
         }
     }
 }
