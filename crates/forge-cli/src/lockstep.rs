@@ -1516,6 +1516,14 @@ fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
     here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
 
+fn counter_kind(name: &str) -> CounterKind {
+    match name {
+        "P1P1" => CounterKind::P1P1,
+        "M1M1" => CounterKind::M1M1,
+        name => CounterKind::Named(name.into()),
+    }
+}
+
 fn counter_name(k: &CounterKind) -> String {
     match k {
         CounterKind::P1P1 => "P1P1".to_owned(),
@@ -1746,15 +1754,16 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
+    let mut named = |name: &str| match names.get(name) {
+        Some(rules) => Ok(std::sync::Arc::clone(rules)),
+        None => {
+            let rules = library.find(name).map_err(|e| e.to_string())?;
+            names.insert(name.to_owned(), std::sync::Arc::clone(&rules));
+            Ok::<_, String>(rules)
+        }
+    };
     for r in records.iter().filter(|r| r.kind() == "card") {
-        let rules = match names.get(r.get(3)) {
-            Some(rules) => std::sync::Arc::clone(rules),
-            None => {
-                let rules = library.find(r.get(3)).map_err(|e| e.to_string())?;
-                names.insert(r.get(3).to_owned(), std::sync::Arc::clone(&rules));
-                rules
-            }
-        };
+        let rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;
         // some are there from the start, put there from an opening hand
         let card = if r.get(4) == "Battlefield" {
@@ -1763,6 +1772,28 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
             game.create(rules, p, Zone::Nowhere, false)
         };
         ids.insert(r.id(1), card);
+    }
+    // what opening hands did besides that is only in the lines before
+    for r in &records[..first] {
+        match (r.kind(), ids.get(&r.id(1)).copied()) {
+            ("counters", Some(card)) if game.card(card).zone == Zone::Battlefield => {
+                let n = r.get(4).parse().unwrap_or(0);
+                let counters = &mut game.card_mut(card).counters;
+                counters.retain(|(kind, _)| counter_name(kind) != r.get(2));
+                counters.push((counter_kind(r.get(2)), n));
+                counters.retain(|(_, n)| *n > 0);
+            }
+            ("move", None) if r.get(3) == "Exile" => {
+                let owned = |p: &&Record| p.kind() == "player" && list(p.get(8)).any(|id| id == r.id(1));
+                let Some(p) = records[first..].iter().take(3).find(owned).and_then(|p| player(p.get(1))) else {
+                    continue;
+                };
+                let card = game.create(named(r.get(4))?, p, Zone::Exile, false);
+                game.zone_list(p, Zone::Exile).into_iter().for_each(|l| l.push(card));
+                ids.insert(r.id(1), card);
+            }
+            _ => {}
+        }
     }
     for r in records[first..].iter().take(3).filter(|r| r.kind() == "player") {
         let p = player(r.get(1)).ok_or("bad player")?;
