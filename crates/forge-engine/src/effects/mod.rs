@@ -300,6 +300,8 @@ impl Game {
         let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
         // the effect can be about what was given up
         ctx.paid = receipt.cards;
+        // paying is an event of its own, so what it triggers is settled before the effect moves anything
+        self.collect_triggers(false);
         self.refresh();
         Ok(true)
     }
