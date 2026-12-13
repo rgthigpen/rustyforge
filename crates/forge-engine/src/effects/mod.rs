@@ -10,7 +10,7 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -229,9 +229,9 @@ impl Game {
                     item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
                 }
                 let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                if self.pay(io, cost, &bill, None)?.is_none() {
-                    return Ok(false);
-                }
+                let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+                // the effect can be about what was given up
+                item.ctx.paid = receipt.cards;
                 self.refresh();
             }
         }
@@ -279,6 +279,24 @@ impl Game {
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.resolving_item = None;
         Ok(false)
+    }
+
+    /// A triggered ability that does not use the stack. Java: `TriggerHandler.runSingleTriggerInternal`
+    /// with `isStatic`.
+    pub(crate) fn run_trigger_now(&mut self, io: Io<'_, '_>, t: &Trigger, mut ctx: Ctx) -> Result<(), Stop> {
+        if let Some(decider) = &t.optional {
+            let decider = self.defined_players(decider, &ctx, &[]).first().copied().unwrap_or(ctx.you);
+            let question = Question::PayTrigger(t.text.clone());
+            if !self.ask_yes(io, decider, question, Some(ctx.source.obj.id))? {
+                return Ok(());
+            }
+        }
+        if let Some(cost) = &t.cost {
+            let bill = Bill { ctx: &ctx, payer: ctx.you, of: Of::Effect, steps: None };
+            let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(()) };
+            ctx.paid = receipt.cards;
+        }
+        self.run_now(io, &t.effect, ctx).map(drop)
     }
 
     /// Carries out an effect right away, without the stack. Nothing is targeted. Returns its context

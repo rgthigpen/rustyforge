@@ -491,6 +491,8 @@ impl AltCast {
                     | Alt::Overload
                     | Alt::Prototype
                     | Alt::Sneak
+                    | Alt::Spectacle
+                    | Alt::Surge
                     | Alt::WebSlinging
             )
     }
@@ -596,11 +598,18 @@ impl Game {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
                 Alt::Mayhem => c.how == Some(Moved::Discarded) && !later,
-                Alt::Sneak => self.phase == Phase::DeclareBlockers,
-                Alt::Surge => self.casts.contains(&p),
-                Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
-                _ => true,
+                _ => self.is_time_for(p, alt.alt),
             }
+    }
+
+    /// Whether a spell can be cast in this way now, wherever it is cast from.
+    pub(crate) fn is_time_for(&self, p: PlayerId, alt: Alt) -> bool {
+        match alt {
+            Alt::Sneak => self.phase == Phase::DeclareBlockers,
+            Alt::Surge => self.casts.contains(&p),
+            Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
+            _ => true,
+        }
     }
 
     fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {

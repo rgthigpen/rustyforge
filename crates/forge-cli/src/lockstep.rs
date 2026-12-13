@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_cards::cost::Cost;
+use forge_cards::cost::{Cost, CostKind, CostPart};
 use forge_cards::mana::ManaSymbol;
 use forge_engine::decide::Paying;
 use forge_engine::mana::ManaUse;
@@ -1472,8 +1472,15 @@ impl Follower {
             let Some(a) = ability(&d.choices[**i]) else { return false };
             let Ok(cost) = Cost::parse(&a.cost_text) else { return false };
             let mut own = cost.parts.iter().filter(|p| !p.args.is_empty());
-            own.all(|p| parts.contains(&format!("{}/", p.args.join("/"))))
-                && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
+            let written = |p: &CostPart| match p.kind {
+                // Java only says how many and from what, not which kind
+                CostKind::SubCounter => {
+                    let from = p.arg(2).unwrap_or("CARDNAME");
+                    format!("{}/{from}/", p.arg(0).unwrap_or_default())
+                }
+                _ => format!("{}/", p.args.join("/")),
+            };
+            own.all(|p| parts.contains(&written(p))) && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
         };
         std::iter::once(&picked).chain(&all).find(fits).copied().unwrap_or(picked)
     }
@@ -1670,7 +1677,13 @@ impl Follower {
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
         let asked = format!("trigger {source}");
-        let wanted = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked)?.get(3) == "yes";
+        let Some(wanted) = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked) else {
+            // `PlayerControllerAi.playTrigger` asks nobody for one that does not use the stack. The only one with
+            // a cost puts cards from exile into a graveyard
+            let paid = |r: &Record| !r.used && r.kind() == "move" && (r.get(2), r.get(3)) == ("Exile", "Graveyard");
+            return Some(self.records[self.at..self.until].iter().any(paid));
+        };
+        let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         Some(wanted && self.next("cost", mine)?.get(3) == "yes")
     }
@@ -2106,7 +2119,10 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
         Face::FaceDown => Face::Original,
         face => java_face(face),
     };
-    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted
+    // a spell that always costs one of several things in addition is not a basic one in Java
+    let one_of = || !g.as_face(card, g.face_cast(card, way)).rules.one_of.is_empty();
+    let alt_fits = r.get(8) == alt || alt == "-" && r.get(8) == "OtherCost" && one_of();
+    r.get(7) == format!("{face:?}") && alt_fits && (r.get(9) != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.
