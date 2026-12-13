@@ -413,3 +413,39 @@ fn mana_for_abilities_pays_for_mana_abilities_too() {
     assert!(!p.board(ME).contains(&"Golden Egg"), "{}", p.log());
     assert_eq!(p.zone(paladin), Zone::Battlefield);
 }
+
+#[test]
+fn equipping_can_cost_less_for_the_target() {
+    // {4}, less {1} for each color of what is equipped, which is only known once that is chosen
+    let mut p = with(&["Forest", "Forest", "Forest", "Dragonfire Blade", "Grizzly Bears"]);
+    p.moves(ME, &["use Dragonfire Blade", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(tapped(&p, ME), 3, "{}", p.log());
+}
+
+#[test]
+fn echo_is_due_again_after_a_change_of_control() {
+    let mut p = with(&["Island", "Island", "Island", "Island"]);
+    let jaguar = p.field(YOU, &["Pouncing Jaguar"])[0];
+    p.game.card_mut(jaguar).new_since_upkeep = false;
+    p.hand(ME, &["Control Magic"]);
+    p.moves(ME, &["cast Control Magic", "Pouncing Jaguar"]);
+    p.run(1);
+    assert_eq!(p.game.card(jaguar).controller, ME, "{}", p.log());
+    // nothing makes {G} for it at the next upkeep
+    p.run(2);
+    assert_eq!(p.zone(jaguar), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn ward_does_not_counter_what_special_mana_protects() {
+    // nobody can pay for the ward, but Boseiju's mana keeps the spell from being countered
+    for (land, dies) in [("Swamp", false), ("Boseiju, Who Shelters All", true)] {
+        let mut p = with(&["Swamp", land]);
+        let giant = p.field(YOU, &["Warded Bear"])[0];
+        p.hand(ME, &["Bitter Word"]);
+        p.moves(ME, &["cast Bitter Word", "Warded Bear"]);
+        p.run(1);
+        assert_eq!(p.zone(giant) == Zone::Graveyard, dies, "{}", p.log());
+    }
+}

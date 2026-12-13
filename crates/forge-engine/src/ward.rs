@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::effects::{Act, Io};
 use crate::events::Happened;
 use crate::rules::{CardRules, Cost, Defined, Effect, Event, Op, Trigger, Unless, Zone};
-use crate::state::{Cause, Ctx, Game, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
 pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
@@ -34,7 +34,7 @@ impl Act for CounterCause {
         let item = ctx.cause.as_ref().and_then(|c| c.item);
         let Some(at) = g.stack.iter().position(|s| Some(s.ctx.item) == item) else { return Ok(()) };
         let spell = g.stack[at].spell;
-        if spell.is_some_and(|id| g.card(id).rules.cant_be_countered) {
+        if spell.is_some_and(|id| !g.can_be_countered(id)) {
             return Ok(());
         }
         let gone = g.stack.remove(at);
@@ -47,6 +47,12 @@ impl Act for CounterCause {
 }
 
 impl Game {
+    /// Its own text or the mana spent on it can keep a spell from being countered.
+    pub(crate) fn can_be_countered(&self, id: CardId) -> bool {
+        let card = self.card(id);
+        !card.rules.cant_be_countered && !card.cant_be_countered
+    }
+
     /// What is on top of the stack now has targets that may notice.
     pub(crate) fn targets_event(&mut self) {
         let Some(top) = self.stack.last() else { return };

@@ -18,7 +18,7 @@ use forge_cards::mana::ManaSymbol;
 use forge_engine::decide::Paying;
 use forge_engine::mana::ManaUse;
 use forge_engine::rules::{Activated, Amount, Cmp, Count, CounterKind, Kinds, Kw, Op, Pay, Phase, Prop, Zone};
-use forge_engine::state::{CardId, PlayerId, StackItem, Target};
+use forge_engine::state::{CardId, Mana, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question};
 
 type JavaId = u32;
@@ -176,6 +176,18 @@ impl Follower {
             let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
             let here = g.cards_in(Zone::Command).into_iter();
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
+            // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
+            for s in &g.stack {
+                let Some(card) = s.spell.map(|id| g.card(id)) else { continue };
+                let spec = |m: &&Mana| m.spec.clone();
+                let counters = card.spent.iter().filter(|m| spec(m).is_some_and(|s| s.counters.is_some()));
+                let safe = card.spent.iter().filter(|m| spec(m).is_some_and(|s| s.no_counter.is_some()));
+                let safe = safe.filter(|_| card.cant_be_countered);
+                for m in counters.take(card.enters_with.len()).chain(safe) {
+                    let (name, id) = (&m.source.rules.name, self.java(m.source.obj.id).unwrap_or_default());
+                    here.push(format!("{name} ({id})'s Effect of p{}", card.controller.0));
+                }
+            }
             java.sort_unstable();
             here.sort_unstable();
             if java != here {

@@ -926,7 +926,7 @@ impl Game {
             let o = self.obj(id);
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
-            (c.side, c.settled) = (c.controller, false);
+            (c.side, c.settled, c.new_since_upkeep) = (c.controller, false, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has

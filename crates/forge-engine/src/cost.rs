@@ -7,8 +7,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp, Static, Tag,
-    Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
+    Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 
@@ -407,8 +407,22 @@ fn chosen_modes(steps: &[Step]) -> Vec<&str> {
 fn about_targets(a: &Amount) -> bool {
     match a {
         Amount::Fixed(_) => false,
-        Amount::Count(c) => matches!(**c, Count::TargetPower | Count::TargetToughness | Count::TargetManaValue),
+        Amount::Count(c) => match &**c {
+            Count::TargetPower | Count::TargetToughness | Count::TargetManaValue => true,
+            Count::Of(group, _) => targets_in(group),
+            _ => false,
+        },
         Amount::Math(a, _) => about_targets(a),
+    }
+}
+
+fn targets_in(group: &Group) -> bool {
+    match group {
+        Group::Defined(d) => {
+            matches!(d, Defined::Targets | Defined::AllTargets | Defined::TargetedCards | Defined::ParentTargets)
+        }
+        Group::Where(of, _) => targets_in(of),
+        _ => false,
     }
 }
 

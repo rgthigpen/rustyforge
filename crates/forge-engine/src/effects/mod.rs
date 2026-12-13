@@ -343,8 +343,7 @@ impl Game {
             Op::Act(act) => act.run(self, io, ctx, steps)?,
             Op::CounterSpell => {
                 for o in self.defined_cards(&Defined::Targets, ctx, steps) {
-                    let c = self.card(o.id);
-                    if !c.rules.cant_be_countered && !c.cant_be_countered {
+                    if self.can_be_countered(o.id) {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
                         self.stack.retain(|s| s.spell != Some(o.id));
                         self.move_cards(&[o.id], Zone::Graveyard);
