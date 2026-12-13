@@ -10,6 +10,7 @@ use std::time::Instant;
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::agents::{Random, Simple};
+use forge_engine::commander;
 use forge_engine::rng::JavaRandom;
 use forge_engine::rules::{CardRules, Zone};
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
@@ -268,7 +269,7 @@ pub fn random_deck(
         }
     }
     let allowed = Colors(colors.iter().fold(0, |all, c| all | 1 << c));
-    let fits = |c: &Arc<CardRules>| c.is(CoreType::Land) || c.mana_cost.is_some() && identity(c).0 & !allowed.0 == 0;
+    let fits = |c: &Arc<CardRules>| c.is(CoreType::Land) || c.own_deck().is_none() && identity(c).0 & !allowed.0 == 0;
     let focus: Deck = focus.iter().filter(|c| fits(c)).cloned().collect();
     let (mut lands, mut spells) = (Deck::new(), Deck::new());
     // few cards fit some colours, so stop looking at some point
@@ -314,7 +315,8 @@ pub fn add_own_decks(deck: &mut Deck, pool: &[Arc<CardRules>], rng: &mut JavaRan
 }
 
 fn identity(card: &CardRules) -> Colors {
-    card.mana_cost.as_ref().map_or(Colors::NONE, |m| m.colors())
+    // without a mana cost there has to be another way to cast it, such as suspend
+    card.mana_cost.as_ref().map_or_else(|| commander::identity(card), |m| m.colors())
 }
 
 /// The other player, in a two-player game.
