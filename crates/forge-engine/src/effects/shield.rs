@@ -2,17 +2,17 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, ReplacementType};
 
 use super::effect::{End, Forget};
 use super::{Act, Io, effect_rules};
-use crate::lasting::Span;
+use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::replace::{Occasion, Outcome, Replacement, Split};
 use crate::rules::{
     Amount, CardRules, Condition, Count, Defined, Effect, Event, Filter, Group, Measure, Op, Trigger, Zone,
 };
-use crate::state::{Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `DamagePreventEffect`. Each target gets a shield of its own.
@@ -21,6 +21,9 @@ struct Prevent {
     rules: Arc<CardRules>,
     whom: Defined,
     amount: Amount,
+    divided: bool,
+    /// Something that the shield's own effect refers to.
+    about: Option<Defined>,
 }
 
 /// Java: `FogEffect`.
@@ -42,6 +45,12 @@ struct Regeneration {
     what: Defined,
 }
 
+/// Java: `HealDamageEffect`.
+#[derive(Debug)]
+struct Heal {
+    what: Defined,
+}
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let name = |what: &str| format!("CARDNAME's {what}");
     let here = || Some(vec![Zone::Command]);
@@ -55,10 +64,16 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: None,
                 to: None,
             };
+            let inside = Lower { in_effect: true, trigger: None, replacing: Some(ReplacementType::DamageDone), ..l };
+            let after = r.get("PreventionSubAbility").map(|name| inside.sub(name)).transpose()?;
+            if after.as_ref().is_some_and(|e| e.chain().any(|e| e.target.is_some())) {
+                return Err("value PreventDamage PreventionSubAbility with targets".to_owned());
+            }
             let mut rules = effect_rules(name("Effect"));
             rules.colors = l.face.colors;
             rules.replacements.push(Arc::new(Replacement {
                 prevents: true,
+                after,
                 shield: Some(shield()),
                 split: Split::Prevention,
                 zones: here(),
@@ -66,8 +81,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 ..Replacement::new(on, "Prevent the next damage.".to_owned())
             }));
             forget_on_moved(&mut rules);
-            let amount = l.amount(r.need("Amount")?)?;
-            Arc::new(Prevent { rules: Arc::new(rules), whom: aim.who("Self")?, amount })
+            Arc::new(Prevent {
+                rules: Arc::new(rules),
+                whom: aim.who("Self")?,
+                amount: l.amount(r.need("Amount")?)?,
+                divided: r.get("DividedAsYouChoose").is_some(),
+                about: r.get("ShieldEffectTarget").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+            })
         }
         ApiType::Fog => {
             let on = Occasion::Damaged { source: None, target: None, combat: Some(true), amount: None, to: None };
@@ -107,27 +127,36 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 /// The same effect where a script spells it out.
 pub(super) fn regeneration(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Option<Op>> {
-    if api != ApiType::Regeneration {
-        return Ok(None);
-    }
-    let what = l.defined(r.get("Defined").unwrap_or("Self"))?;
-    Ok(Some(Op::Act(Arc::new(Regeneration { what }))))
+    let what = || l.defined(r.get("Defined").unwrap_or("Self"));
+    Ok(Some(Op::Act(match api {
+        ApiType::Regeneration => Arc::new(Regeneration { what: what()? }),
+        ApiType::HealDamage => Arc::new(Heal { what: what()? }),
+        _ => return Ok(None),
+    })))
 }
 
 /// Java: `addForgetOnMovedTrigger(eff, "Battlefield")`.
-fn forget_on_moved(rules: &mut CardRules) {
+pub(super) fn forget_on_moved(rules: &mut CardRules) {
     let event = Event::RememberedLeft { from: vec![Zone::Battlefield], to_any: false };
     let trigger = Trigger::new(event, simple(Op::Act(Arc::new(Forget))), String::new());
     rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), immediate: true, ..trigger }));
 }
 
 impl Game {
-    fn shield_effect(&mut self, rules: &Arc<CardRules>, p: PlayerId, ctx: &Ctx, what: Vec<Target>, shield: i32) {
+    /// An effect for this turn that remembers something.
+    pub(super) fn shield_effect(
+        &mut self,
+        rules: &Arc<CardRules>,
+        p: PlayerId,
+        ctx: &Ctx,
+        what: Vec<Target>,
+        shield: i32,
+    ) -> CardId {
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
-        let id = self.add_effect(Arc::clone(rules), p, &source);
+        let id = self.add_effect(Arc::clone(rules), p, &source, vec![Until::EndOfTurn]);
         let card = self.card_mut(id);
         (card.remembered, card.shield) = (what, Some(shield));
-        self.end_later(id, Span::EndOfTurn, ctx, p);
+        id
     }
 
     /// Who controls the source, which these effects use instead of who used the ability.
@@ -139,9 +168,14 @@ impl Game {
 impl Act for Prevent {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let (n, p) = (g.amount(&self.amount, ctx, steps), g.source_controller(ctx));
-        for t in g.defined(&self.whom, ctx, steps) {
+        // Java only remembers the last of several
+        let about = self.about.as_ref().and_then(|d| g.defined(d, ctx, steps).last().copied());
+        let shares = steps.last().filter(|_| self.divided).map_or(&[][..], |s| &s.shares);
+        for (i, t) in g.defined(&self.whom, ctx, steps).into_iter().enumerate() {
+            let n = shares.get(i).copied().unwrap_or(n);
             if matches!(t, Target::Player(_)) || matches!(t, Target::Card(o) if g.on_battlefield(o)) {
-                g.shield_effect(&self.rules, p, ctx, vec![t], n);
+                let id = g.shield_effect(&self.rules, p, ctx, vec![t], n);
+                g.card_mut(id).imprinted.extend(about);
             }
         }
         Ok(())
@@ -162,6 +196,18 @@ impl Act for Regenerate {
         let cards: Vec<_> = cards.map(Target::Card).collect();
         if !cards.is_empty() {
             g.shield_effect(&self.rules, ctx.you, ctx, cards, 0);
+        }
+        Ok(())
+    }
+}
+
+impl Act for Heal {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut cards = g.defined_cards(&self.what, ctx, steps);
+        cards.retain(|o| g.is_current(*o));
+        for o in cards {
+            let card = g.card_mut(o.id);
+            (card.damage, card.deathtouched) = (0, false);
         }
         Ok(())
     }

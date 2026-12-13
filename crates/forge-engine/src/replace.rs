@@ -11,7 +11,7 @@ use forge_cards::{ApiType, CoreType, ReplacementType};
 use crate::damage::{Damage, can_take};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
-use crate::events::Arrival;
+use crate::events::{Arrival, By};
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
@@ -44,6 +44,8 @@ pub enum Occasion {
         not_to: Option<Vec<Zone>>,
         fizzled: Option<bool>,
         discarded: Option<bool>,
+        /// Who can be behind it in which way.
+        by: Option<Vec<(By, Filter)>>,
     },
     /// `shield` is for regeneration.
     Destroyed {
@@ -103,6 +105,10 @@ pub enum Occasion {
     },
     WinsGame {
         player: Option<Filter>,
+    },
+    /// As it is turned face up. It already has been, unless this says that it can't be.
+    TurnsUp {
+        card: Option<Filter>,
     },
 }
 
@@ -191,6 +197,7 @@ impl Replacement {
             not_to: None,
             fizzled: None,
             discarded: None,
+            by: None,
         };
         Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
     }
@@ -245,6 +252,7 @@ pub enum What {
     },
     LoseGame(Loss),
     WinGame,
+    TurnUp,
 }
 
 /// An event that has not happened yet.
@@ -454,7 +462,7 @@ impl Game {
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {
             (
-                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded },
+                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded, by },
                 What::Move { was, from: here, to: there, how },
             ) => {
                 // nothing that affects others applies while its own card enters
@@ -466,6 +474,9 @@ impl Game {
                     && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
+                    && by.as_ref().is_none_or(|l| {
+                        how.by.is_some_and(|(by, p)| l.iter().any(|(b, f)| *b == by && self.player_matches(f, p, ctx)))
+                    })
                     && (*there != Zone::Battlefield || r.only_for_itself() || !itself)
             }
             (Occasion::Destroyed { card: f, shield }, What::Destroy { regenerate }) => {
@@ -531,6 +542,7 @@ impl Game {
                 player(f) && why.is_none_or(|w| w == *loss)
             }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
+            (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
             _ => false,
         }
     }
@@ -596,6 +608,7 @@ impl Occasion {
                 | (Self::TurnBegins { .. }, What::Turn { .. })
                 | (Self::LosesGame { .. }, What::LoseGame(_))
                 | (Self::WinsGame { .. }, What::WinGame)
+                | (Self::TurnsUp { .. }, What::TurnUp)
         )
     }
 }
@@ -632,6 +645,21 @@ impl Lower<'_> {
         })
     }
 
+    /// `ValidCause` of a move, as far as [`Arrival::by`] knows it.
+    fn moved_by(self, text: &str, r: &Reader<'_>) -> Lowered<Vec<(By, Filter)>> {
+        let discarded = r.get("Discard").is_some() && r.get("EffectOnly").is_some();
+        let cause = |text: &str| {
+            Ok(match text {
+                "SpellAbility.OppCtrl" if discarded => (By::Effect, self.filter("Opponent")?),
+                "LandAbility.YouCtrl" => (By::Land, self.filter("You")?),
+                "LandAbility.OppCtrl" => (By::Land, self.filter("Opponent")?),
+                "Spell.wasCast+Permanent+CastSa Spell.OppCtrl" => (By::Cast, self.filter("Opponent")?),
+                _ => return Err(format!("value Moved ValidCause$ {text}")),
+            })
+        };
+        text.split(',').map(cause).collect()
+    }
+
     /// An `R:` line, or an SVar like it.
     pub(crate) fn replacement(self, script: &Script) -> Lowered<Replacement> {
         use ReplacementType as T;
@@ -654,6 +682,7 @@ impl Lower<'_> {
                 not_to: zones("ExcludeDestination")?,
                 fizzled: only("Fizzle"),
                 discarded: only("Discard"),
+                by: r.get("ValidCause").map(|f| cx.moved_by(f, &r)).transpose()?,
             },
             T::Destroy => Occasion::Destroyed { card: filter("ValidCard")?, shield: r.flag("Regeneration")? },
             T::Untap => {
@@ -692,6 +721,7 @@ impl Lower<'_> {
                 Occasion::PhaseBegins { player: filter("ValidPlayer")?, phases }
             }
             T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
+            T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
             T::GameLoss => Occasion::LosesGame {
                 player: filter("ValidPlayer")?,

@@ -9,7 +9,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
-use crate::events::Arrival;
+use crate::events::{Arrival, By};
 use crate::rules::{
     ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Prop, Shared,
     TargetLimit, TargetSpec, Way, Whose, Zone,
@@ -51,11 +51,12 @@ impl Game {
             match zone {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
+                Zone::Command => &player.command,
                 _ => &player.graveyard,
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
             for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
                     let mana = matches!(a.effect.op, Op::Mana(_));
@@ -262,7 +263,7 @@ impl Game {
         self.player_mut(p).lands_played += 1;
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
-        let how = Arrival { face: Some(way.face), controller: Some(p), ..Arrival::default() };
+        let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
         Ok(())
     }
@@ -361,7 +362,7 @@ impl Game {
             trigger: None,
             text: self.name(id).to_owned(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.use_permit(way.permit);
         self.refresh();
         self.reset_triggers();
@@ -370,6 +371,14 @@ impl Game {
         self.targets_event();
         self.unfreeze(io)?;
         Ok(true)
+    }
+
+    /// Tells the controller of what went on the stack last.
+    pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        let x = io[usize::from(p.0)].stacked(self, p);
+        if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
+            top.ctx.x = x;
+        }
     }
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
@@ -398,7 +407,7 @@ impl Game {
             trigger: None,
             text: ability.text.clone(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.targets_event();
         self.refresh();
         self.unfreeze(io)?;
@@ -540,7 +549,8 @@ impl Game {
         match t {
             Target::Player(p) => {
                 let kws = self.player(p).kws;
-                let protected = kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you;
+                let protected =
+                    kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
                     && self.player_matches(&spec.filter, p, ctx)
@@ -558,7 +568,10 @@ impl Game {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
-                    && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
+                    && (card.now.kws.has(Kw::Shroud)
+                        || card.now.kws.has(Kw::Hexproof)
+                            && card.controller != ctx.you
+                            && !self.ignores_hexproof(ctx.you, t));
                 !protected
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
                     && self.matches(&spec.filter, &card, ctx)

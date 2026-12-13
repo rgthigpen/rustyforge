@@ -3,174 +3,186 @@
 
 use std::sync::Arc;
 
-use crate::lower::Lowered;
-use crate::rules::{CardRules, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Snap};
+use crate::layers::Lasting;
+use crate::rules::{CardRules, CounterKind, Duration, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Snap, Target};
 
-/// A duration as a script has it.
+/// What ends something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Span {
-    Forever,
+pub enum Until {
     EndOfTurn,
+    /// The end of the turn after this one.
+    EndOfNextTurn,
     EndOfCombat,
-    ThisTurnAndNext,
-    YourNextTurn,
-    YourNextUpkeep,
-    YourNextEndStep,
-    EndOfYourNextUntap,
-    EndOfYourNextTurn,
-    HostLeaves,
-    HostLeavesOrEndOfTurn,
-    HostLeavesOrEndOfCombat,
-    /// While you control the card and it stays on the battlefield.
-    HostYours,
-    HostUntaps,
-}
-
-impl Span {
-    pub(crate) fn parse(text: Option<&str>) -> Lowered<Self> {
-        Ok(match text {
-            None | Some("EndOfTurn" | "UntilEndOfTurn" | "End of Turn") => Self::EndOfTurn,
-            Some("Permanent") => Self::Forever,
-            Some("UntilEndOfCombat") => Self::EndOfCombat,
-            Some("ThisTurnAndNextTurn") => Self::ThisTurnAndNext,
-            Some("UntilYourNextTurn") => Self::YourNextTurn,
-            Some("UntilYourNextUpkeep") => Self::YourNextUpkeep,
-            Some("UntilYourNextEndStep") => Self::YourNextEndStep,
-            Some("UntilTheEndOfYourNextUntap") => Self::EndOfYourNextUntap,
-            Some("UntilTheEndOfYourNextTurn") => Self::EndOfYourNextTurn,
-            Some("UntilHostLeavesPlay" | "AsLongAsInPlay") => Self::HostLeaves,
-            Some("UntilHostLeavesPlayOrEOT") => Self::HostLeavesOrEndOfTurn,
-            Some("UntilHostLeavesPlayOrEndOfCombat") => Self::HostLeavesOrEndOfCombat,
-            Some("AsLongAsControl" | "UntilLoseControlOfHost") => Self::HostYours,
-            Some("UntilUntaps") => Self::HostUntaps,
-            Some(d) => return Err(format!("duration {d}")),
-        })
-    }
-
-    fn needs_host(self) -> bool {
-        matches!(
-            self,
-            Self::HostLeaves
-                | Self::HostLeavesOrEndOfTurn
-                | Self::HostLeavesOrEndOfCombat
-                | Self::HostYours
-                | Self::HostUntaps
-        )
-    }
-}
-
-/// The moment something is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum When {
-    /// With the damage, in this turn's cleanup step.
-    Cleanup,
-    /// In the next cleanup step after this one.
-    NextCleanup,
-    /// In the cleanup step of this player's turn. `now` is false while the turn has to be a later one.
-    CleanupOf {
-        player: PlayerId,
-        now: bool,
-    },
-    CombatEnds,
-    TurnOf(PlayerId),
-    UpkeepOf(PlayerId),
+    /// The beginning of the next end step.
+    EndStep,
+    /// The beginning of this player's next turn, upkeep or end step.
+    Turn(PlayerId),
+    Upkeep(PlayerId),
     EndStepOf(PlayerId),
+    /// The end of this player's untap step.
     UntapOver(PlayerId),
+    /// The end of this player's next turn. Only counts once `armed`, which happens at the end of
+    /// the turn it began in if that is the player's own.
+    EndOfTurnOf {
+        player: PlayerId,
+        armed: bool,
+    },
     Leaves(Obj),
+    PhasesOut(Obj),
+    /// Someone else gets control of it.
+    ControlOf(Obj),
     Untaps(Obj),
-    NotControlledBy(Obj, PlayerId),
-}
-
-/// An effect in the command zone and when it goes away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Until {
-    pub when: When,
-    pub effect: CardId,
+    Unattached(Obj, CardId),
+    /// Nothing, not even a move to another zone.
+    Never,
 }
 
 impl Game {
-    /// Whether something with this duration can begin at all. Java: `checkValidDuration`.
-    pub(crate) fn can_begin(&self, span: Span, ctx: &Ctx) -> bool {
-        if !span.needs_host() {
-            return true;
-        }
-        let host = self.card(ctx.source.obj.id);
-        self.is_current(ctx.source.obj)
-            && matches!(host.zone, Zone::Battlefield | Zone::Stack)
-            && (span != Span::HostYours || host.controller == ctx.you)
-            && (span != Span::HostUntaps || host.tapped)
+    /// What ends something that starts now, or `None` if it cannot even start.
+    pub(crate) fn until(&self, duration: Duration, ctx: &Ctx) -> Option<Vec<Until>> {
+        self.until_of(duration, ctx, ctx.you)
     }
 
-    /// Ends an effect when the time has come. Java: `addUntilCommand`.
-    pub(crate) fn end_later(&mut self, effect: CardId, span: Span, ctx: &Ctx, you: PlayerId) {
-        let host = ctx.source.obj;
-        let when: &[When] = match span {
-            Span::Forever => &[],
-            Span::EndOfTurn => &[When::Cleanup],
-            Span::EndOfCombat => &[When::CombatEnds],
-            Span::ThisTurnAndNext => &[When::NextCleanup],
-            Span::YourNextTurn => &[When::TurnOf(you)],
-            Span::YourNextUpkeep => &[When::UpkeepOf(you)],
-            Span::YourNextEndStep => &[When::EndStepOf(you)],
-            Span::EndOfYourNextUntap => &[When::UntapOver(you)],
-            Span::EndOfYourNextTurn => &[When::CleanupOf { player: you, now: self.active != you }],
-            Span::HostLeaves => &[When::Leaves(host)],
-            Span::HostLeavesOrEndOfTurn => &[When::Leaves(host), When::Cleanup],
-            Span::HostLeavesOrEndOfCombat => &[When::Leaves(host), When::CombatEnds],
-            Span::HostYours => &[When::Leaves(host), When::NotControlledBy(host, you)],
-            Span::HostUntaps => &[When::Leaves(host), When::Untaps(host)],
+    /// The same where "your" is another player. Java: `SpellAbilityEffect.checkValidDuration` and
+    /// `addUntilCommand`.
+    pub(crate) fn until_of(&self, duration: Duration, ctx: &Ctx, you: PlayerId) -> Option<Vec<Until>> {
+        let o = ctx.source.obj;
+        let host = self.card(o.id);
+        // a spell that is about to become a permanent counts already
+        let exists = self.is_current(o) && matches!(host.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Stack);
+        let there = exists && host.zone != Zone::PhasedOut;
+        let yours = host.controller == ctx.you;
+        let until = match duration {
+            Duration::EndOfTurn => vec![Until::EndOfTurn],
+            Duration::EndOfNextTurn => vec![Until::EndOfNextTurn],
+            Duration::Permanent => Vec::new(),
+            Duration::Perpetual => vec![Until::Never],
+            Duration::EndOfCombat => vec![Until::EndOfCombat],
+            Duration::NextEndStep => vec![Until::EndStep],
+            Duration::YourNextTurn => vec![Until::Turn(you)],
+            Duration::YourNextUpkeep => vec![Until::Upkeep(you)],
+            Duration::YourNextEndStep => vec![Until::EndStepOf(you)],
+            Duration::EndOfYourNextUntap => vec![Until::UntapOver(you)],
+            Duration::EndOfYourNextTurn => vec![Until::EndOfTurnOf { player: you, armed: self.active != you }],
+            Duration::HostLeaves if exists => vec![Until::Leaves(o)],
+            Duration::HostLeavesOrEndOfTurn if exists => vec![Until::Leaves(o), Until::EndOfTurn],
+            Duration::HostLeavesOrEndOfCombat if exists => vec![Until::Leaves(o), Until::EndOfCombat],
+            Duration::ControlLost if exists && yours => vec![Until::Leaves(o), Until::ControlOf(o)],
+            Duration::WhileThere if there => vec![Until::Leaves(o), Until::PhasesOut(o)],
+            Duration::WhileControlled if there && yours => {
+                vec![Until::Leaves(o), Until::PhasesOut(o), Until::ControlOf(o)]
+            }
+            Duration::WhileTapped if there && host.tapped => {
+                vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
+            }
+            Duration::WhileAttached if there => {
+                vec![Until::Leaves(o), Until::PhasesOut(o), Until::Unattached(o, host.attached_to?)]
+            }
+            _ => return None,
         };
-        self.until.extend(when.iter().map(|when| Until { when: *when, effect }));
+        Some(until)
     }
 
-    /// This moment has come.
-    pub(crate) fn moment(&mut self, now: When) {
-        self.moments(|when| when == now);
-    }
-
-    fn moments(&mut self, come: impl Fn(When) -> bool) {
-        let (over, left) = std::mem::take(&mut self.until).into_iter().partition(|u| come(u.when));
-        self.until = left;
-        let over: Vec<Until> = over;
-        for u in over {
-            self.end_effect(u.effect);
+    /// Ends the changes and the effects in the command zone that last until this.
+    pub(crate) fn end(&mut self, now: impl Fn(&Until) -> bool) {
+        for id in self.cards_in(Zone::Command) {
+            if self.card(id).until.iter().any(&now) {
+                self.end_effect(id);
+            }
         }
+        let over: Vec<_> = self.lasting.extract_if(.., |l| l.until.iter().any(&now)).collect();
+        self.forget_copies(over);
     }
 
-    /// Everything that ends in the cleanup step of this player's turn.
-    pub(crate) fn cleanup_effects(&mut self, active: PlayerId) {
-        self.moments(|when| when == When::Cleanup || when == When::CleanupOf { player: active, now: true });
-        for u in &mut self.until {
-            match &mut u.when {
-                When::CleanupOf { player, now } if *player == active => *now = true,
-                when @ When::NextCleanup => *when = When::Cleanup,
+    /// At the end of a turn, "until the end of your next turn" starts to count.
+    pub(crate) fn end_of_turn(&mut self) {
+        let active = self.active;
+        self.end(|u| matches!(u, Until::EndOfTurn) || *u == Until::EndOfTurnOf { player: active, armed: true });
+        for u in self.everything_lasting() {
+            match u {
+                Until::EndOfTurnOf { player, armed } if *player == active => *armed = true,
+                Until::EndOfNextTurn => *u = Until::EndOfTurn,
                 _ => {}
             }
         }
     }
 
-    /// What lasts as long as someone controls a card.
-    pub(crate) fn check_control(&mut self) {
-        let lost = |u: &Until| matches!(u.when, When::NotControlledBy(o, p) if self.card(o.id).controller != p);
-        if self.until.iter().any(lost) {
-            let controllers: Vec<_> = self.cards.iter().map(|c| c.controller).collect();
-            self.moments(|w| matches!(w, When::NotControlledBy(o, p) if controllers[o.id.0 as usize] != p));
+    /// Whether a permanent has a counter of this kind.
+    pub(crate) fn still_has(&self, t: Target, kind: &CounterKind) -> bool {
+        matches!(t, Target::Card(o) if self.card(o.id).zone == Zone::Battlefield
+            && self.card(o.id).counters.iter().any(|(k, n)| k == kind && *n > 0))
+    }
+
+    fn everything_lasting(&mut self) -> impl Iterator<Item = &mut Until> {
+        let changes = self.lasting.iter_mut().flat_map(|l| &mut l.until);
+        changes.chain(self.cards.iter_mut().flat_map(|c| &mut c.until))
+    }
+
+    /// Ends what depends on a permanent that has left, untapped or come loose.
+    pub(crate) fn end_stale(&mut self) {
+        let effects = self.players.iter().flat_map(|p| &p.command).any(|id| {
+            let card = self.card(*id);
+            !card.until.is_empty() || card.needs_counter.is_some()
+        });
+        if self.lasting.is_empty() && !effects {
+            return;
         }
+        for id in self.cards_in(Zone::Command) {
+            if let Some(kind) = self.card(id).needs_counter.clone() {
+                // Java: `addForgetCounterTrigger`
+                let mut memory = self.card(id).remembered.clone();
+                memory.retain(|t| self.still_has(*t, &kind));
+                let over = memory.is_empty();
+                self.card_mut(id).remembered = memory;
+                if over {
+                    self.end_effect(id);
+                }
+            }
+        }
+        let stale = |g: &Self, u: &Until| match u {
+            Until::Leaves(o) => {
+                !g.is_current(*o) || !matches!(g.card(o.id).zone, Zone::Battlefield | Zone::PhasedOut | Zone::Stack)
+            }
+            Until::Untaps(o) => !g.card(o.id).tapped,
+            Until::Unattached(o, to) => g.card(o.id).attached_to != Some(*to),
+            _ => false,
+        };
+        for id in self.cards_in(Zone::Command) {
+            if self.card(id).until.iter().any(|u| stale(self, u)) {
+                self.end_effect(id);
+            }
+        }
+        let lasting = std::mem::take(&mut self.lasting);
+        let goes = |l: &Lasting| {
+            l.until.iter().any(|u| stale(self, u))
+                || l.players.is_empty() && !l.affected.iter().any(|o| l.is_about(self, *o))
+        };
+        let (over, kept) = lasting.into_iter().partition(goes);
+        self.lasting = kept;
+        self.forget_copies(over);
     }
 
     /// A spell that becomes a permanent is still the same card for what lasts as long as it does.
     pub(crate) fn follow_host(&mut self, old: Obj, new: Obj) {
-        for u in &mut self.until {
-            match &mut u.when {
-                When::Leaves(o) | When::Untaps(o) | When::NotControlledBy(o, _) if *o == old => *o = new,
+        for u in self.everything_lasting() {
+            match u {
+                Until::Leaves(o) | Until::PhasesOut(o) | Until::Untaps(o) | Until::ControlOf(o) if *o == old => {
+                    *o = new;
+                }
                 _ => {}
             }
         }
     }
 
     /// Puts an effect into the command zone. Java: `SpellAbilityEffect.createEffect`.
-    pub(crate) fn add_effect(&mut self, rules: Arc<CardRules>, you: PlayerId, from: &Arc<Snap>) -> CardId {
+    pub(crate) fn add_effect(
+        &mut self,
+        rules: Arc<CardRules>,
+        you: PlayerId,
+        from: &Arc<Snap>,
+        until: Vec<Until>,
+    ) -> CardId {
         // an ability that something else gave is still the card's own
         let name = rules.name.replace("CARDNAME", &from.rules.name);
         let rules = if name == rules.name { rules } else { Arc::new(CardRules { name, ..CardRules::clone(&rules) }) };
@@ -178,6 +190,7 @@ impl Game {
         let (time, turn, made_during) = (self.tick(), self.turn, self.resolving);
         let card = self.card_mut(id);
         card.effect_of = Some(Arc::clone(from));
+        card.until = until;
         (card.timestamp, card.entered_turn, card.made_during) = (time, turn, made_during);
         self.player_mut(you).command.push(id);
         id
@@ -188,7 +201,9 @@ impl Game {
         if self.card(id).zone == Zone::Command && self.card(id).effect_of.is_some() {
             let you = self.card(id).owner;
             self.player_mut(you).command.retain(|c| *c != id);
-            self.card_mut(id).zone = Zone::Nowhere;
+            let card = self.card_mut(id);
+            card.zone = Zone::Nowhere;
+            card.until.clear();
         }
     }
 }

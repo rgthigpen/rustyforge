@@ -171,6 +171,11 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                 "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | Defined$ Self | Training$ True",
             )
         ),
+        K::UmbraArmor => "R:Event$ Destroy | ActiveZones$ Battlefield | ValidCard$ Card.EnchantedBy | Secondary$ True \
+             | ReplaceWith$ KwHeal | Description$ Umbra armor\n\
+             SVar:KwHeal:DB$ HealDamage | Defined$ ReplacedCard | SubAbility$ KwDestroy\n\
+             SVar:KwDestroy:DB$ Destroy | Defined$ Self"
+            .to_owned(),
         K::Undying => returns("P1P1"),
         K::Vanishing => {
             let lose = trigger(
@@ -218,6 +223,9 @@ impl Lower<'_> {
             }
             rules.triggers.push(Arc::new(trigger));
         }
+        for r in &face.replacements {
+            rules.replacements.push(Arc::new(l.replacement(r).map_err(blamed)?));
+        }
         Ok(true)
     }
 }
@@ -237,7 +245,7 @@ mod tests {
             let (card, problems) = compile(&raw, &TypeLists::default(), |_| None);
             assert!(problems.is_empty(), "{k}: {problems:?}");
             let face = card.face(0).unwrap();
-            assert!(!face.triggers.is_empty() || !face.abilities.is_empty(), "{k}");
+            assert!(!face.triggers.is_empty() || !face.abilities.is_empty() || !face.replacements.is_empty(), "{k}");
         }
     }
 }

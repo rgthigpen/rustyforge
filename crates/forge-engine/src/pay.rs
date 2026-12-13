@@ -4,8 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
-use crate::lasting::When;
-use crate::layers::Until;
+use crate::lasting::Until;
 use crate::replace::{Attempt, What};
 use crate::rules::{Cost, CounterKind, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
@@ -439,7 +438,6 @@ impl Game {
             return false;
         }
         let o = self.obj(id);
-        self.moment(When::Untaps(o));
         self.end(|u| *u == Until::Untaps(o));
         self.card_mut(id).tapped = false;
         true

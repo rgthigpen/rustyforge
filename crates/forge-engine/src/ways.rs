@@ -644,7 +644,7 @@ impl Game {
                 let rules = &self.card(id).rules;
                 rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p)
             }
-            Special::TurnUp | Special::Unmanifest => true,
+            Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };

@@ -391,6 +391,9 @@ impl<'a> Lower<'a> {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
         // effects write their results to these, whatever the script says
+        if text == "PreventedDamage" && self.in_effect {
+            return Ok(Amount::Count(Box::new(Count::Prevented)));
+        }
         if COMPUTED.contains(&text) {
             return Err(format!("amount {text}"));
         }
@@ -1096,6 +1099,8 @@ impl<'a> Lower<'a> {
             "Remembered" | "RememberedCard" | "Player.IsRemembered" => Defined::Remembered,
             "RememberedLKI" => Defined::RememberedLki,
             "Imprinted" => Defined::Imprinted,
+            // an effect made by `DamagePreventEffect` keeps it there
+            "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
             "ImprintedController" => controller(Defined::Imprinted),
             "ImprintedOwner" => owner(Defined::Imprinted),
             "ExiledWith" => Defined::ExiledWith,
@@ -1309,10 +1314,7 @@ impl<'a> Lower<'a> {
         let mut conditions = self.conditions(r, "Condition")?;
         match r.get("Condition") {
             None => {}
-            Some("Kicked") => {
-                let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
-                conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
-            }
+            Some("Kicked") => conditions.push(Condition::kicked()),
             Some(name) => conditions.push(self.named_condition(name)?),
         }
         let unless = match r.get("UnlessCost") {
@@ -1522,7 +1524,7 @@ impl<'a> Lower<'a> {
         if targets && !aim.used.get() {
             return Err(format!("param {} ValidTgts", r.what));
         }
-        Ok(op)
+        crate::effects::then_dying(self, api, r, targets, op)
     }
 
     /// `IsPresent`/`CheckSVar` style requirements, or their `Condition...` forms.
@@ -1742,6 +1744,19 @@ impl<'a> Lower<'a> {
         Self { recalls: true, ..self }
     }
 
+    /// What triggers in an extra turn, and what that does.
+    pub(crate) fn turn_trigger(self, trigger: &str, effect: &str) -> Lowered<Trigger> {
+        let Some(SVar::Trigger(t)) = self.face.svars.get(trigger) else { return Err(format!("trigger {trigger}")) };
+        let mut params = t.params.clone();
+        params.set("Execute", effect);
+        let r = Reader::new(t.mode.name(), &params);
+        // it is gone after that turn anyway
+        r.get("ThisTurn");
+        let trigger = self.trigger_from(t.mode, &r)?;
+        r.finish()?;
+        Ok(Trigger { zones: None, ..trigger })
+    }
+
     /// The trigger in a `DelayedTrigger` effect.
     pub(crate) fn delayed_trigger(self, r: &Reader<'_>) -> Lowered<Trigger> {
         let mode = r.need("Mode")?;
@@ -1834,7 +1849,19 @@ impl<'a> Lower<'a> {
             T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
-            T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Discarded => Event::Discarded {
+                card: filter("ValidCard")?,
+                player: filter("ValidPlayer")?,
+                by: match r.get("ValidCause") {
+                    None => None,
+                    Some("SpellAbility.OppCtrl") => Some(cx.filter("Opponent")?),
+                    Some("SpellAbility.YouCtrl") => Some(cx.filter("You")?),
+                    Some(v) => return Err(r.bad("ValidCause", v)),
+                },
+            },
+            T::ChangesController => {
+                Event::ChangedSides { card: filter("ValidCard")?, from: filter("ValidOriginalController")? }
+            }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
@@ -1877,12 +1904,18 @@ impl<'a> Lower<'a> {
             }),
             Some(c) => return Err(format!("condition {c}")),
         }
+        let controller = r.get("TriggerController").map(|d| cx.defined(d)).transpose()?;
+        // they are about who controls the source, and are checked again as the ability resolves
+        if controller.is_some() && !conditions.is_empty() {
+            return Err(format!("param {} TriggerController with conditions", r.what));
+        }
         let decider = r.get("OptionalDecider").map(|d| cx.defined(d)).transpose()?;
         let (effect, cost) = cx.executed(r.need("Execute")?)?;
         let trigger = Trigger {
             event,
             effect,
             optional: decider.is_some() || cost.is_some(),
+            controller,
             decider: decider.unwrap_or(Defined::You),
             cost,
             conditions,
@@ -1943,6 +1976,14 @@ impl<'a> Lower<'a> {
         if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
             r.finish()?;
             return Ok(laws);
+        }
+        if s.modes.len() > 1 && s.modes.contains(&StaticMode::Continuous) {
+            let others: Vec<_> = s.modes.iter().copied().filter(|m| *m != StaticMode::Continuous).collect();
+            if let Some(mut out) = self.laws(&others, &r, &conditions)? {
+                out.push(self.continuous(&r, conditions)?);
+                r.finish()?;
+                return Ok(out);
+            }
         }
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let out = match mode {

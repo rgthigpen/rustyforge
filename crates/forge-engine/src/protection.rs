@@ -10,7 +10,7 @@ use forge_cards::mana::Colors;
 
 use crate::lower::{Lower, Lowered};
 use crate::rules::{CardRules, Filter, Gained, Static, Zone};
-use crate::state::{CardId, Ctx, Game, Snap};
+use crate::state::{CardId, Ctx, Game, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Guard {
@@ -156,7 +156,11 @@ impl Game {
         let source = || known().unwrap_or_else(|| Arc::clone(&by.source));
         self.guards(id).any(|g| match g {
             Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(id))),
-            Guard::HexproofFrom(f) => by.you != self.card(id).controller && self.matches(f, &source(), &self.ctx(id)),
+            Guard::HexproofFrom(f) => {
+                by.you != self.card(id).controller
+                    && self.matches(f, &source(), &self.ctx(id))
+                    && !self.ignores_hexproof(by.you, Target::Card(self.obj(id)))
+            }
             _ => false,
         })
     }

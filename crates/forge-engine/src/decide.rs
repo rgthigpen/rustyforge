@@ -212,8 +212,11 @@ pub trait Agent {
         None
     }
 
-    /// Something this player controls went on top of the stack.
-    fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
+    /// Something this player controls went on top of the stack. A number is the X it has from now on, which no rule
+    /// allows; it is there to follow a game in which Forge's AI did that.
+    fn stacked(&mut self, _game: &Game, _player: PlayerId) -> Option<i32> {
+        None
+    }
 
     /// What to tap for the mana this player is about to pay, or `None` to leave it to the engine.
     fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<ManaSource>> {

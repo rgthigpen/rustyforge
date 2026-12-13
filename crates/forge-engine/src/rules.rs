@@ -387,6 +387,8 @@ pub enum Count {
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
     Shield(i32),
+    /// How much damage the source prevented the last time it did.
+    Prevented,
     /// How much of something is about to happen, for what replaces it.
     Replaced,
     /// In a static: the amount with the affected card in place of the source.
@@ -634,6 +636,13 @@ pub struct Condition {
     pub to: Amount,
 }
 
+impl Condition {
+    pub(crate) fn kicked() -> Self {
+        let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
+        Self { value, cmp: Cmp::Ge, to: Amount::Fixed(1) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetSpec {
     pub filter: Filter,
@@ -692,6 +701,8 @@ pub struct Unless {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Duration {
     EndOfTurn,
+    /// The end of the turn after this one.
+    EndOfNextTurn,
     Permanent,
     /// Even after the card has moved to another zone.
     Perpetual,
@@ -701,10 +712,15 @@ pub enum Duration {
     YourNextTurn,
     YourNextUpkeep,
     YourNextEndStep,
+    EndOfYourNextUntap,
     EndOfYourNextTurn,
-    /// As long as the source is on the battlefield.
+    /// Phasing out does not end these.
     HostLeaves,
     HostLeavesOrEndOfTurn,
+    HostLeavesOrEndOfCombat,
+    ControlLost,
+    /// As long as the source is on the battlefield.
+    WhileThere,
     /// As long as you control the source.
     WhileControlled,
     /// As long as the source is tapped.
@@ -928,6 +944,13 @@ pub enum Event {
     Discarded {
         card: Option<Filter>,
         player: Option<Filter>,
+        /// Who controls the spell or ability that says so.
+        by: Option<Filter>,
+    },
+    /// Someone else got control of it.
+    ChangedSides {
+        card: Option<Filter>,
+        from: Option<Filter>,
     },
     /// As soon as the stack is free, for triggers that a spell or ability makes while it resolves.
     Reflexive,
@@ -1007,6 +1030,8 @@ pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
     pub optional: bool,
+    /// Who controls the triggered ability, if not who controls its source.
+    pub controller: Option<Defined>,
     /// Who decides whether an optional one does anything.
     pub decider: Defined,
     /// Paid as it resolves, or else nothing happens. Nobody has to.
@@ -1030,6 +1055,7 @@ impl Trigger {
             event,
             effect,
             optional: false,
+            controller: None,
             decider: Defined::You,
             cost: None,
             conditions: Vec::new(),
@@ -1384,6 +1410,7 @@ impl Event {
             Self::Sacrificed { .. } => "Sacrificed",
             Self::Tapped { .. } => "Taps",
             Self::Discarded { .. } => "Discarded",
+            Self::ChangedSides { .. } => "ChangesController",
             Self::TargetedByOpponent => "BecomesTarget",
             Self::Did { deed, .. } => match deed {
                 Deed::Scry => "Scry",

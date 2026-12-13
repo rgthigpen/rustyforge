@@ -17,7 +17,7 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
 use crate::rules::{Activated, Alt, CardRules, CounterKind, Effect, Face, KwSet, Phase, Trigger, Way, Zone};
-use crate::triggers::{Delayed, Waiting};
+use crate::triggers::{Delayed, ExtraTurn, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -152,11 +152,17 @@ pub struct Card {
     pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// What ends such an effect.
+    pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
     pub made_during: Option<u64>,
     pub chosen_number: Option<i32>,
     /// How much damage it can still take care of.
     pub shield: Option<i32>,
+    /// An effect is over for cards that no longer have one of these counters.
+    pub needs_counter: Option<CounterKind>,
+    /// How much it prevented the last time. Java keeps that in the SVar `PreventedDamage`.
+    pub prevented: i32,
 }
 
 impl Card {
@@ -528,11 +534,13 @@ pub struct Game {
     /// The cards that are moving at the same time right now.
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
-    pub extra_turns: Vec<PlayerId>,
+    pub extra_turns: Vec<ExtraTurn>,
     /// Which phase comes next after a phase, if not the usual one. The last ones count first.
     pub extra_phases: Vec<(Phase, Phase)>,
-    /// Effects in the command zone that end at some point.
-    pub until: Vec<Until>,
+    /// Only the cleanup step is left of this turn.
+    pub turn_over: bool,
+    /// The damage that is about to be dealt can't be prevented.
+    pub no_prevention: bool,
     /// A number for the spell or ability that is resolving, if any.
     pub resolving: Option<u64>,
     /// Replacement effects that are being applied. Each gets one chance at an event.
@@ -589,8 +597,9 @@ impl Game {
             gone_memory: Vec::new(),
             open_batch: None,
             extra_turns: Vec::new(),
+            turn_over: false,
+            no_prevention: false,
             extra_phases: Vec::new(),
-            until: Vec::new(),
             resolving: None,
             applying: Vec::new(),
             departed: Vec::new(),
@@ -669,9 +678,12 @@ impl Game {
             uses: Vec::new(),
             last: None,
             effect_of: None,
+            until: Vec::new(),
             made_during: None,
             chosen_number: None,
             shield: None,
+            needs_counter: None,
+            prevented: 0,
             marks: Marks::default(),
         });
         id

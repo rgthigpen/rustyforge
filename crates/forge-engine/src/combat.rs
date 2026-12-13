@@ -34,7 +34,7 @@ impl Game {
             && !b.tapped
             && !self.cant_block(&b)
             && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
-            && has(Kw::Shadow) == can(Kw::Shadow)
+            && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
             && (!has(Kw::Intimidate) || artifact || b.rules.colors.intersects(a.rules.colors))

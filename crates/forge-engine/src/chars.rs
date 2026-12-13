@@ -397,6 +397,7 @@ impl Game {
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
             Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
+            Count::Prevented => self.card(ctx.source.obj.id).prevented,
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),

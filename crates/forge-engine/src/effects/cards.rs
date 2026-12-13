@@ -216,8 +216,14 @@ impl Draw {
         let each = g.defined_players_each_time(&self.who, ctx, steps);
         for p in g.defined_players(&self.who, ctx, steps) {
             let mut n = n * each.iter().filter(|q| **q == p).count() as i32;
+            if optional && !self.up_to && g.can_draw(p, n) < n {
+                continue;
+            }
             if optional && !g.ask_yes(io, p, Question::May(format!("draw {n}")), source)? {
                 continue;
+            }
+            if self.up_to {
+                n = g.can_draw(p, n);
             }
             if n <= 0 {
                 continue;
@@ -250,7 +256,7 @@ impl Act for Discard {
         // Forge keeps them in a map, so not in turn order
         discards.sort_by_key(|(p, _)| *p);
         for (_, cards) in discards {
-            let gone = g.discard(io, &cards)?;
+            let gone = g.discard_by(io, &cards, Some(ctx.you))?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }

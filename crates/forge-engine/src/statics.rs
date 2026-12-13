@@ -60,6 +60,7 @@ pub enum Rule {
     CantBeCast {
         card: Option<Filter>,
         who: Option<Filter>,
+        from: Option<Vec<Zone>>,
         /// Only when they could not cast a sorcery.
         unless_sorcery_time: bool,
         /// Only once they have cast this many such spells this turn.
@@ -115,6 +116,23 @@ pub enum Rule {
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
+    /// They can't draw more than this many cards in a turn.
+    DrawLimit {
+        who: Option<Filter>,
+        most: i32,
+    },
+    BlocksShadow {
+        attacker: Option<Filter>,
+        blocker: Option<Filter>,
+    },
+    /// Hexproof of this does not stop them.
+    IgnoreHexproof {
+        what: Option<Filter>,
+        who: Option<Filter>,
+    },
+    /// Damage on these stays in the cleanup step.
+    KeepsDamage(Option<Filter>),
+    NoLegendRule(Option<Filter>),
     CantLoseLife(Option<Filter>),
     CantPayLife(Option<Filter>),
     CantRegenerate(Option<Filter>),
@@ -236,6 +254,7 @@ impl Lower<'_> {
                 M::CantBeCast => vec![Rule::CantBeCast {
                     card: filter("ValidCard")?,
                     who: filter("Caster")?,
+                    from: zones("Origin")?,
                     unless_sorcery_time: r.get("OnlySorcerySpeed").is_some(),
                     after: match r.get("NumLimitEachTurn") {
                         None => None,
@@ -294,6 +313,19 @@ impl Lower<'_> {
                     zones: zones("AffectedZone")?,
                     kind: kind()?,
                 }],
+                M::CantDraw => {
+                    let most = r.get("DrawLimit").unwrap_or("0");
+                    let most = most.parse().map_err(|_| r.bad("DrawLimit", most))?;
+                    vec![Rule::DrawLimit { who: filter("ValidPlayer")?, most }]
+                }
+                M::CanBlockIfShadow => {
+                    vec![Rule::BlocksShadow { attacker: filter("ValidAttacker")?, blocker: filter("ValidBlocker")? }]
+                }
+                M::IgnoreHexproof => {
+                    vec![Rule::IgnoreHexproof { what: filter("ValidEntity")?, who: filter("Activator")? }]
+                }
+                M::NoCleanupDamage => vec![Rule::KeepsDamage(filter("ValidCard")?)],
+                M::IgnoreLegendRule => vec![Rule::NoLegendRule(filter("ValidCard")?)],
                 M::CantGainLife => vec![Rule::CantGainLife(filter("ValidPlayer")?)],
                 M::CantLoseLife => {
                     vec![Rule::CantLoseLife(filter("ValidPlayer")?), Rule::CantPayLife(filter("ValidPlayer")?)]
@@ -605,10 +637,11 @@ impl Game {
         // Java has already put it on the stack when it asks
         let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(spell) };
         self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
-            Rule::CantBeCast { card: c, who, unless_sorcery_time, after } => {
+            Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
                 self.fits(c, &card, ctx)
                     && self.fits_player(who, p, ctx)
+                    && from.as_ref().is_none_or(|z| z.contains(&spell.zone))
                     && !(*unless_sorcery_time && sorcery_time)
                     && after.is_none_or(|n| cast() >= n)
             }
@@ -625,6 +658,57 @@ impl Game {
             Rule::CastWithFlash { card: c, who } => self.fits(c, card, ctx) && self.fits_player(who, p, ctx),
             _ => false,
         })
+    }
+
+    /// How many of `n` cards this player can draw. Java: `StaticAbilityCantDraw.canDrawAmount`.
+    pub(crate) fn can_draw(&self, p: PlayerId, n: i32) -> i32 {
+        if !self.knows(|r| matches!(r, Rule::DrawLimit { .. })) {
+            return n;
+        }
+        let left = std::cell::Cell::new(n);
+        self.any_law(None, |rule, ctx| {
+            if let Rule::DrawLimit { who, most } = rule
+                && self.fits_player(who, p, ctx)
+            {
+                left.set(left.get().min((most - self.player(p).drawn).max(0)));
+            }
+            false
+        });
+        left.get()
+    }
+
+    pub(crate) fn blocks_shadow(&self, attacker: &Snap, blocker: &Snap) -> bool {
+        self.knows(|r| matches!(r, Rule::BlocksShadow { .. }))
+            && self.any_law(None, |rule, ctx| match rule {
+                Rule::BlocksShadow { attacker: a, blocker: b } => {
+                    self.fits(a, attacker, ctx) && self.fits(b, blocker, ctx)
+                }
+                _ => false,
+            })
+    }
+
+    /// Java: `StaticAbilityIgnoreHexproofShroud`.
+    pub(crate) fn ignores_hexproof(&self, p: PlayerId, what: Target) -> bool {
+        self.knows(|r| matches!(r, Rule::IgnoreHexproof { .. }))
+            && self.any_law(None, |rule, ctx| {
+                let Rule::IgnoreHexproof { what: f, who } = rule else { return false };
+                self.fits_player(who, p, ctx)
+                    && match what {
+                        Target::Card(o) => self.fits(f, &self.snap(o.id), ctx),
+                        Target::Player(q) => self.fits_player(f, q, ctx),
+                    }
+            })
+    }
+
+    pub(crate) fn keeps_damage(&self, id: CardId) -> bool {
+        self.knows(|r| matches!(r, Rule::KeepsDamage(_)))
+            && self.any_law(None, |rule, ctx| matches!(rule, Rule::KeepsDamage(f) if self.fits(f, &self.snap(id), ctx)))
+    }
+
+    pub(crate) fn no_legend_rule(&self, id: CardId) -> bool {
+        self.knows(|r| matches!(r, Rule::NoLegendRule(_)))
+            && self
+                .any_law(None, |rule, ctx| matches!(rule, Rule::NoLegendRule(f) if self.fits(f, &self.snap(id), ctx)))
     }
 
     pub(crate) fn cant_play_land(&self, p: PlayerId, id: CardId) -> bool {
