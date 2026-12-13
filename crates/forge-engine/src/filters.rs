@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use forge_cards::CoreType;
 
+use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered};
 use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
 use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
@@ -31,6 +32,14 @@ pub enum Fact {
     DealtDamage,
     DealtDamageToYou,
     AttackingAlone,
+    /// Dealt more damage this turn than it took to destroy it.
+    DealtExcess,
+    /// It entered under the control of one of these.
+    EnteredUnder(Defined),
+    /// The spell it was is one of these.
+    CastAs(crate::watched::SpellFilter),
+    /// Its mana value is of the kind that was chosen for the source, or of the other one.
+    ChosenParity(bool),
     /// These two are about players.
     LostLife,
     Criminal,
@@ -158,6 +167,9 @@ impl Lower<'_> {
             "dealtDamageThisTurn" => Fact::DealtDamage,
             "dealtDamageToYouThisTurn" => Fact::DealtDamageToYou,
             "attackingAlone" => Fact::AttackingAlone,
+            "wasDealtExcessDamageThisTurn" => Fact::DealtExcess,
+            _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
+            _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
             "IsGoaded" => Fact::Goaded,
             "blockedThisTurn" => Fact::BlockedThisTurn,
@@ -264,6 +276,13 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
+            Fact::DealtExcess => self.excess_this_turn.iter().any(|(o, _)| *o == card.obj),
+            Fact::EnteredUnder(d) => self.defined_players(d, ctx, &[]).contains(&card.entered_under),
+            Fact::CastAs(f) => card.cast.is_some() && self.spell_matches(f, &self.spell_it_was(card), ctx),
+            Fact::ChosenParity(same) => {
+                let odd = mana_value(card) % 2 != 0;
+                self.chosen(ctx).odd.is_some_and(|chosen| (chosen == odd) == *same)
+            }
             Fact::LostLife
             | Fact::Criminal
             | Fact::MostLife

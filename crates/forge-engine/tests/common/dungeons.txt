@@ -494,3 +494,48 @@ Name:Free Spark
 ManaCost:1
 Types:Artifact
 A:AB$ Mana | Cost$ 0 | Produced$ R | ActivationLimit$ 1 | SpellDescription$ Add {R}. Activate only once each turn.
+
+Name:Odd Purge
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseEvenOdd | SubAbility$ DBDestroy | SpellDescription$ Choose odd or even. Destroy each creature with mana value of the chosen quality.
+SVar:DBDestroy:DB$ DestroyAll | ValidCards$ Creature.cmcChosenEvenOdd
+
+Name:Welcoming Dean
+ManaCost:1
+Types:Creature Bird
+PT:1/1
+A:AB$ PutCounterAll | Cost$ T | ValidCards$ Creature.ThisTurnEntered+EnteredUnder You | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on each creature that entered the battlefield under your control this turn.
+
+Name:Counter Mimic
+ManaCost:1
+Types:Creature Bird
+PT:1/1
+T:Mode$ CounterPlayerAddedAll | ValidObject$ Creature.inRealZoneBattlefield+Other | TriggerZones$ Battlefield | ValidSource$ You | Execute$ TrigPut | TriggerDescription$ Whenever you put one or more counters on another creature, put the same number and kind of counters on CARDNAME.
+SVar:TrigPut:DB$ PutCounter | Placer$ TriggeredSource | TriggeredCounterMap$ True | Defined$ Self
+
+Name:Two Gifts
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 2 | SpellDescription$ Put two +1/+1 counters on target creature.
+
+Name:Overkill Brute
+ManaCost:1
+Types:Creature Ogre
+PT:5/5
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature.wasDealtExcessDamageThisTurn | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME deals damage to a creature, if that creature was dealt excess damage this turn, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Cheap Cascade
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.YouCtrl+CastSa Spell.ManaSpent GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control enters, if at least three mana was spent to cast it, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Titan Seed
+ManaCost:1
+Types:Creature Plant
+PT:7/2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ DelTrig | TriggerDescription$ When CARDNAME dies, return it to the battlefield under its owner's control at the beginning of their next upkeep.
+SVar:DelTrig:DB$ DelayedTrigger | ValidPlayer$ Player.IsTriggerRemembered | Mode$ Phase | Phase$ Upkeep | Execute$ TrigChange | RememberObjects$ TriggeredNewCardLKICopy & TriggeredCardOwner | TriggerDescription$ Return CARDNAME to the battlefield under its owner's control at the beginning of their next upkeep.
+SVar:TrigChange:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Graveyard | Destination$ Battlefield

@@ -803,3 +803,76 @@ fn a_mana_ability_is_activated_like_any_other() {
     p.run(1);
     assert_eq!(p.life(ME), 21, "{}", p.log());
 }
+
+#[test]
+fn odd_or_even_is_chosen_for_mana_values() {
+    for (choice, gone) in [("odd", [true, false]), ("even", [false, true])] {
+        let mut p = with_lands();
+        // three and two
+        let creatures = p.field(YOU, &["Fitting Golem", "Grizzly Bears"]);
+        p.hand(ME, &["Odd Purge"]);
+        p.moves(ME, &["cast Odd Purge", choice]);
+        p.run(1);
+        assert_eq!([0, 1].map(|i| p.zone(creatures[i]) == Zone::Graveyard), gone, "{}", p.log());
+    }
+}
+
+#[test]
+fn who_controlled_something_as_it_entered_is_remembered() {
+    let mut p = with_lands();
+    p.field(ME, &["Welcoming Dean", "Grizzly Bears"]);
+    let golem = p.hand(ME, &["Fitting Golem"])[0];
+    p.moves(ME, &["cast Fitting Golem", "main2", "use Welcoming Dean"]);
+    p.run(1);
+    let with: Vec<_> = p.game.battlefield.iter().filter(|id| !p.game.card(**id).counters.is_empty()).collect();
+    assert_eq!(with, [&golem], "{}", p.log());
+}
+
+#[test]
+fn the_same_counters_go_on_something_else() {
+    let mut p = with_lands();
+    let mimic = p.field(ME, &["Counter Mimic", "Grizzly Bears"])[0];
+    p.hand(ME, &["Two Gifts"]);
+    p.moves(ME, &["cast Two Gifts", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.snap(mimic).counters(&CounterKind::P1P1), 2, "{}", p.log());
+}
+
+#[test]
+fn excess_damage_is_remembered_for_the_turn() {
+    for (blocker, gained) in [("Grizzly Bears", 1), ("Dragon Orator", 1), ("Overkill Brute", 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Overkill Brute"]);
+        p.field(YOU, &[blocker]);
+        p.moves(ME, &["attack Overkill Brute"]);
+        let block = format!("{blocker} blocks Overkill Brute");
+        p.moves(YOU, &[&block]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 + gained, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_permanent_knows_what_was_spent_on_the_spell_it_was() {
+    for (card, gained) in [("Fitting Golem", 1), ("Map Reader", 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Cheap Cascade"]);
+        p.hand(ME, &[card]);
+        let cast = format!("cast {card}");
+        p.moves(ME, &[&cast]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 + gained, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_delayed_trigger_can_wait_for_a_remembered_player() {
+    let mut p = with_lands();
+    let seed = p.field(ME, &["Titan Seed"])[0];
+    p.hand(ME, &["Great Fall"]);
+    p.moves(ME, &["cast Great Fall"]);
+    p.run(2);
+    assert_eq!(p.zone(seed), Zone::Graveyard, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.zone(seed), Zone::Battlefield, "{}", p.log());
+}

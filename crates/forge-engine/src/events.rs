@@ -653,6 +653,7 @@ impl Game {
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             (card.own_controller, card.side) = (card.controller, card.controller);
+            card.entered_under = card.controller;
             if how.controller.is_some_and(|p| p != owner) {
                 card.controlled_since = time;
             }

@@ -115,6 +115,8 @@ pub struct Card {
     pub counter_times: Vec<(CounterKind, u64)>,
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
+    /// Who controlled it as it entered.
+    pub entered_under: PlayerId,
     pub timestamp: u64,
     /// Since when it is a world permanent.
     pub world_since: Option<u64>,
@@ -242,6 +244,8 @@ pub struct Chosen {
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.
     pub numbers: Vec<i32>,
+    /// Whether odd was chosen, or even.
+    pub odd: Option<bool>,
 }
 
 /// A special way of reaching a graveyard, which some cards ask about.
@@ -313,6 +317,7 @@ pub struct Snap {
     pub attacks_this_turn: u32,
     pub unblocked: bool,
     pub entered_this_turn: bool,
+    pub entered_under: PlayerId,
     pub x_paid: i32,
     pub extras: Extras,
     pub new_since_upkeep: bool,
@@ -352,6 +357,7 @@ impl Snap {
             zone: Zone::Nowhere,
             token: true,
             effect: false,
+            entered_under: controller,
             now: Chars::of(rules),
             tapped: false,
             counters: Vec::new(),
@@ -795,6 +801,8 @@ pub struct Game {
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
+    /// The same for all damage in this turn.
+    pub excess_this_turn: Vec<(Obj, i32)>,
     pub blocked_this_turn: Vec<Obj>,
     /// Every block of this turn, the blocker first.
     pub blocks_this_turn: Vec<[Arc<Snap>; 2]>,
@@ -879,6 +887,7 @@ impl Game {
             combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
             last_excess: Vec::new(),
+            excess_this_turn: Vec::new(),
             blocked_this_turn: Vec::new(),
             blocks_this_turn: Vec::new(),
             activated_this_turn: Vec::new(),
@@ -938,6 +947,7 @@ impl Game {
             counter_times: Vec::new(),
             attached_to: None,
             entered_turn: 0,
+            entered_under: owner,
             timestamp: 0,
             world_since: None,
             x_paid: 0,
@@ -1134,6 +1144,7 @@ impl Game {
             },
             damaged_by: c.damaged_by.clone(),
             attacks_this_turn: c.attacks_this_turn,
+            entered_under: c.entered_under,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             extras: c.extras,

@@ -233,7 +233,8 @@ impl Game {
             let cause = Cause::default().with(Key::Object, self.as_thing(*t));
             self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
-            let cause = Cause { amount, ..Cause::default() }
+            let counters = together.iter().filter(|(u, ..)| u == t).cloned().collect();
+            let cause = Cause { amount, counters, ..Cause::default() }
                 .with(Key::Source, [Thing::Player(by)])
                 .with(Key::Object, self.as_thing(*t));
             self.happen_watched(TriggerType::CounterPlayerAddedAll, cause);

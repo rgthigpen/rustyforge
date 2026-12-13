@@ -212,6 +212,7 @@ impl Game {
             let total: i32 = dealt.iter().filter(|d| d.1 == Target::Card(o)).map(|d| d.3).sum();
             self.last_excess.push((o, total - n));
         }
+        self.excess_this_turn.extend(self.last_excess.iter().copied().filter(|(_, n)| *n > 0));
         for p in self.player_ids() {
             self.reduce_life(io, p, lost[usize::from(p.0)], true)?;
         }

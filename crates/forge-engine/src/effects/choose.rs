@@ -91,6 +91,12 @@ struct Secretly {
     highest: Option<Arc<Effect>>,
 }
 
+/// Java: `ChooseEvenOddEffect`.
+#[derive(Debug)]
+struct Parity {
+    who: Defined,
+}
+
 /// Java: `ChooseCardNameEffect`.
 #[derive(Debug)]
 struct Name {
@@ -170,6 +176,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 imprint: r.get("ImprintChosen").is_some(),
                 forget: r.get("ForgetChosen").is_some(),
             })
+        }
+        ApiType::ChooseEvenOdd => {
+            r.get("Notify");
+            Arc::new(Parity { who: aim.who("You")? })
         }
         ApiType::NameCard => {
             r.get("ValidDescription");
@@ -407,6 +417,18 @@ impl Act for ChooseCard {
         }
         if self.forget {
             chosen.iter().for_each(|t| g.forget(ctx, *t));
+        }
+        Ok(())
+    }
+}
+
+impl Act for Parity {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let choices = vec![Choice::Text("odd".to_owned()), Choice::Text("even".to_owned())];
+            let question = Question::Choose(Wanted::Either);
+            let odd = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)? == [0];
+            g.chosen_mut(ctx).odd = Some(odd);
         }
         Ok(())
     }

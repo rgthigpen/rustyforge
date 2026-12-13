@@ -170,6 +170,7 @@ impl Game {
         self.blocks_this_turn.clear();
         self.activated_this_turn.clear();
         self.damage_this_turn.clear();
+        self.excess_this_turn.clear();
         self.combat_damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;

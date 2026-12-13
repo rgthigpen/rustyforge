@@ -726,6 +726,26 @@ impl Game {
         }
     }
 
+    /// What a permanent was while it was cast. It has no targets any more.
+    pub(crate) fn spell_it_was(&self, card: &Snap) -> Spell {
+        let source = Arc::new(card.clone());
+        let ctx = self.ctx_of(Arc::clone(&source));
+        let item = StackItem {
+            spell: Some(card.obj.id),
+            lost_card: false,
+            ctx,
+            steps: Vec::new(),
+            trigger: None,
+            loyalty: false,
+            tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
+            text: String::new(),
+        };
+        let you = card.cast.map_or(card.controller, |c| c.by);
+        Spell { source, you, kind: SpellKind::Spell, targets: Vec::new(), item: Arc::new(item) }
+    }
+
     pub(crate) fn spell_matches(&self, f: &SpellFilter, s: &Spell, ctx: &Ctx) -> bool {
         f.0.iter().any(|(base, props)| {
             let types = s.source.types();

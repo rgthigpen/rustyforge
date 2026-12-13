@@ -1115,6 +1115,8 @@ impl<'a> Lower<'a> {
             "YouOwn" => return yes(Prop::YouOwn),
             "OppOwn" | "YouDontOwn" => return yes(Prop::YouDontOwn),
             "IsRemembered" => return yes(Prop::Remembered),
+            "cmcChosenEvenOdd" => return yes(Prop::Fact(Fact::ChosenParity(true))),
+            "cmcNotChosenEvenOdd" => return yes(Prop::Fact(Fact::ChosenParity(false))),
             "IsTriggerRemembered" if self.recalls => return yes(Prop::Recalled),
             "EffectSource" if self.in_effect => return yes(Prop::EffectSource),
             "ChosenCard" => return yes(Prop::ChosenCard(false)),
@@ -1352,6 +1354,7 @@ impl<'a> Lower<'a> {
             "You" => Prop::IsYou,
             "Opponent" | "Other" => Prop::IsOpponent,
             "IsRemembered" => Prop::Remembered,
+            "IsTriggerRemembered" if self.recalls => Prop::Is(Box::new(Defined::Recalled)),
             "Active" => Prop::ActivePlayer,
             "descended" => Prop::Descended,
             "EnchantedController" => Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo)))),
@@ -1493,6 +1496,7 @@ impl<'a> Lower<'a> {
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
             // where they are now
+            "SacrificedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Sacrificed))),
             "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "DirectRemembered" => Defined::RememberedLki,
@@ -1559,6 +1563,9 @@ impl<'a> Lower<'a> {
             "TriggeredCardLKICopy" => Defined::TriggerCard,
             "TriggeredCard" => now(Defined::TriggerCard),
             "TriggeredCardController" => controller(Defined::TriggerCard),
+            "TriggeredCardOpponent" => {
+                Defined::Except(Box::new(Defined::Players), Box::new(controller(Defined::TriggerCard)))
+            }
             "TriggeredCardOwner" => owner(Defined::TriggerCard),
             "TriggeredAttackerLKICopy" if blocks => Defined::TriggerTarget,
             "TriggeredAttacker" if blocks => now(Defined::TriggerTarget),

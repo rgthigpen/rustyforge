@@ -52,6 +52,8 @@ enum Kinds {
     OneExisting,
     /// As many as these have of each.
     LikeThese(Defined),
+    /// Those that were put on something in the event, as many or this many of each.
+    LikeEvent(Option<i32>),
 }
 
 /// Things a permanent only does if it has not yet.
@@ -149,6 +151,7 @@ struct Proliferate {
 
 /// Parameters of PutCounter that the plain effect does not know.
 const MORE: &[&str] = &[
+    "TriggeredCounterMap",
     "Choices",
     "CounterTypes",
     "EachExistingCounter",
@@ -365,6 +368,9 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
     };
     let kinds = if once.is_some() || bolster.is_some() || support.is_some() {
         Kinds::OneOf(one)
+    } else if r.get("TriggeredCounterMap").is_some() {
+        let each = r.get("CounterMapValues").map(|n| n.parse().map_err(|_| r.bad("CounterMapValues", n)));
+        Kinds::LikeEvent(each.transpose()?)
     } else if r.get("EachExistingCounter").is_some() {
         r.get("CounterType");
         Kinds::Existing
@@ -520,6 +526,10 @@ impl Act for Put {
                     if !has.is_empty() {
                         puts.extend(g.choose_counter(io, by, ctx, &has)?.map(|k| (*t, k, n)));
                     }
+                }
+                Kinds::LikeEvent(each) => {
+                    let put = ctx.cause.iter().flat_map(|c| &c.counters);
+                    puts.extend(put.map(|(_, k, n)| (*t, k.clone(), each.unwrap_or(*n))));
                 }
                 Kinds::LikeThese(d) => {
                     let like = g.as_they_were(d, ctx, steps).into_iter();
