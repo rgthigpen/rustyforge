@@ -40,6 +40,8 @@ pub enum PlayerIs {
     Asked,
     /// Two players are never allies.
     Ally,
+    /// Not one of these.
+    OpponentOf(Defined),
 }
 
 /// The name under which [`PlayerIs::Asked`] finds the player. Java puts a number into the script.
@@ -69,6 +71,9 @@ impl Lower<'_> {
         }
         if name.starts_with("Triggered") {
             return Ok(Some(Prop::Is(Box::new(self.defined(name)?))));
+        }
+        if let Some(who) = name.strip_prefix("OpponentOf ") {
+            return is(PlayerIs::OpponentOf(self.defined(who)?));
         }
         match name {
             "MaxSpeed" => is(PlayerIs::Speed(crate::designations::MAX)),
@@ -141,6 +146,7 @@ impl Game {
             }),
             PlayerIs::Asked => ctx.vars.iter().any(|(name, n)| name == ASKED && *n == i32::from(p.0)),
             PlayerIs::Ally => false,
+            PlayerIs::OpponentOf(d) => !self.defined_players(d, ctx, &[]).contains(&p),
         }
     }
 

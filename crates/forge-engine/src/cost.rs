@@ -222,8 +222,10 @@ impl Game {
         owed.spend_as = self.spend_as(cost, bill);
         if let Some((of, less)) = &cost.mana_of {
             let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
-            if let Some(mana) = card.and_then(|o| self.known(o)).and_then(|c| c.rules.mana_cost.clone()) {
-                let more = Owed::new(&mana, 0);
+            let card = card.and_then(|o| self.known(o));
+            let paid = card.as_ref().map_or(0, |c| c.x_paid);
+            if let Some(mana) = card.and_then(|c| c.rules.mana_cost.clone()) {
+                let more = Owed::new(&mana, if cost.with_x { paid } else { 0 });
                 owed.generic += (more.generic - less).max(0);
                 owed.symbols.extend(more.symbols);
             }
@@ -389,7 +391,13 @@ impl Game {
 
     /// The card that a bill is about. One that is being cast can show another face than where it is.
     pub(crate) fn card_of(&self, bill: &Bill<'_>) -> Arc<Snap> {
-        if bill.is_spell() { Arc::clone(&bill.ctx.source) } else { self.snap(bill.source()) }
+        // what has become something else since is as it was
+        let gone = self.card(bill.source()).zone == Zone::Nowhere;
+        if bill.is_spell() || gone || !self.is_current(bill.ctx.source.obj) {
+            Arc::clone(&bill.ctx.source)
+        } else {
+            self.snap(bill.source())
+        }
     }
 
     /// Where a spell is cast from, or where the card with an ability is.

@@ -14,7 +14,12 @@ use crate::turn::Stop;
 #[derive(Debug)]
 enum Enters {
     Tapped(bool),
-    Counters(CounterKind, Amount),
+    /// Counters of so many of these kinds, which the player chooses.
+    Counters {
+        of: Vec<CounterKind>,
+        kinds: usize,
+        n: Amount,
+    },
 }
 
 /// Java: `TapEffect`, `UntapEffect` and `CountersPutEffect` with `ETB$ True`.
@@ -29,26 +34,46 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
     }
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::PutCounter => {
-            Enters::Counters(counter_kind(r.need("CounterType")?)?, l.amount(r.get("CounterNum").unwrap_or("1"))?)
+            let kinds = match r.get("ChooseDifferent") {
+                None => 1,
+                Some(n) => n.parse().map_err(|_| r.bad("ChooseDifferent", n))?,
+            };
+            let of = r.need("CounterType")?.split(',').map(counter_kind).collect::<Lowered<_>>()?;
+            Enters::Counters { of, kinds, n: l.amount(r.get("CounterNum").unwrap_or("1"))? }
         }
         _ => Enters::Tapped(api == ApiType::Tap),
     }))))
 }
 
 impl Act for Enters {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut chosen = Vec::new();
         let n = match self {
-            Self::Counters(_, n) => g.amount(n, ctx, steps),
+            Self::Counters { of, kinds, n } => {
+                let mut open = of.clone();
+                for _ in 0..*kinds {
+                    let kind = match &open[..] {
+                        [only] => Some(only.clone()),
+                        _ => g.choose_counter(io, ctx.you, ctx, &open)?,
+                    };
+                    open.retain(|k| Some(k) != kind.as_ref());
+                    chosen.extend(kind);
+                }
+                g.amount(n, ctx, steps)
+            }
             Self::Tapped(_) => 0,
         };
         let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() else { return Ok(()) };
         match self {
             Self::Tapped(tapped) => how.tapped = *tapped,
-            Self::Counters(kind, _) if n > 0 => match how.counters.iter_mut().find(|(k, _)| k == kind) {
-                Some((_, have)) => *have += n,
-                None => how.counters.push((kind.clone(), n)),
-            },
-            Self::Counters(..) => {}
+            Self::Counters { .. } => {
+                for kind in chosen.into_iter().filter(|_| n > 0) {
+                    match how.counters.iter_mut().find(|(k, _)| *k == kind) {
+                        Some((_, have)) => *have += n,
+                        None => how.counters.push((kind, n)),
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -60,5 +85,5 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
 }
 
 pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Counters(kind, n))
+    Arc::new(Enters::Counters { of: vec![kind], kinds: 1, n })
 }

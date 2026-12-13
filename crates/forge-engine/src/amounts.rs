@@ -11,8 +11,9 @@ use forge_cards::mana::Colors;
 use crate::annals::{Past, PlayerPastStat};
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
-use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Filter, Prop, Zone};
 use crate::state::{Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::tallies::{Odd, Tally};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measured {
@@ -38,6 +39,7 @@ pub enum Measured {
     /// Different creatures you attacked with this turn.
     Attackers,
     Past(Past),
+    Tally(Tally),
     /// Whether all of the second are among the first, and there are any.
     Includes(Defined, Defined),
     /// Whether these cards all have the same colors, and there are any.
@@ -71,17 +73,31 @@ pub enum Measure {
     Amount,
     Colors,
     DifferentNames,
-    Types { permanent: bool },
+    Types {
+        permanent: bool,
+    },
     Subtypes(CoreType),
     Sum(Stat),
     Least(Stat),
     Greatest(Stat),
     Different(Stat),
     Valid(Filter, Box<Measure>),
+    Odd(Odd),
+    /// Something that is asked of each card as if it were the source, and then put together.
+    Asked(How, Box<Amount>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Sum,
+    Least,
+    Greatest,
+    Different,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stat {
+    BasePower,
     Power,
     Toughness,
     Both,
@@ -98,7 +114,7 @@ pub enum Over {
     Highest,
     Lowest,
     /// How many players have at least, or at most, ... this many.
-    Count(Cmp, Box<crate::rules::Amount>),
+    Count(Cmp, Box<Amount>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +143,9 @@ impl Lower<'_> {
         let missing = || format!("count {}", e.head());
         if let Some(past) = self.past(e)? {
             return Ok(Some(Measured::Past(past)));
+        }
+        if let Some(tally) = self.tally(e)? {
+            return Ok(Some(tally));
         }
         let body = e.body.trim();
         let cards =
@@ -208,6 +227,15 @@ impl Lower<'_> {
                     "Opponents" | "RegisteredOpponents" | "Other" => Defined::Opponents,
                     "PropertyYou" => Defined::You,
                     "Remembered" => Defined::Remembered,
+                    "RememberedPlayer" => Defined::Remembered,
+                    "RememberedController" | "RememberedOwner" => self.defined(&name[11..])?,
+                    // whoever has lost is not in the game anymore
+                    "HasLost" => Defined::All(Vec::new()),
+                    "DefinedRegistered" => Defined::Players,
+                    who if who.starts_with("Property") => {
+                        let like = format!("Player.{}", &who["Property".len()..]);
+                        Defined::Where(Box::new(Defined::Players), self.filter(&like)?)
+                    }
                     who => match who.strip_prefix("Defined") {
                         Some(d) => self.defined(d)?,
                         None => return Err(missing()),
@@ -242,7 +270,7 @@ impl Lower<'_> {
     }
 
     /// `None` if there is no such measure.
-    fn measure(self, text: &str) -> Option<Lowered<Measure>> {
+    pub(crate) fn measure(self, text: &str) -> Option<Lowered<Measure>> {
         let text = text.trim();
         if let Some(rest) = text.strip_prefix("Valid ") {
             let (filter, measure) = rest.split_once('$').unwrap_or((rest, "Amount"));
@@ -259,19 +287,19 @@ impl Lower<'_> {
             "CardTypes" => Some(Measure::Types { permanent: false }),
             "CardTypesPermanent" => Some(Measure::Types { permanent: true }),
             "CreatureType" => Some(Measure::Subtypes(CoreType::Creature)),
-            _ => None,
+            _ => Self::odd_measure(text).map(Measure::Odd),
         };
         if let Some(m) = plain {
             return Some(Ok(m));
         }
-        let (make, stat): (fn(Stat) -> Measure, _) = if let Some(s) = text.strip_prefix("Least") {
-            (Measure::Least, s)
+        let (make, how, stat): (fn(Stat) -> Measure, _, _) = if let Some(s) = text.strip_prefix("Least") {
+            (Measure::Least, How::Least, s)
         } else if let Some(s) = text.strip_prefix("Greatest") {
-            (Measure::Greatest, s)
+            (Measure::Greatest, How::Greatest, s)
         } else if let Some(s) = text.strip_prefix("Different") {
-            (Measure::Different, s)
+            (Measure::Different, How::Different, s)
         } else {
-            (Measure::Sum, text)
+            (Measure::Sum, How::Sum, text)
         };
         let stat = match stat {
             "CardPower" => Stat::Power,
@@ -280,15 +308,20 @@ impl Lower<'_> {
             "CardManaCost" => Stat::ManaValue,
             "CardNumColors" => Stat::Colors,
             "CardCounters.ALL" => Stat::AllCounters,
-            _ => match stat.strip_prefix("CardCounters.").map(counter_kind)? {
-                Ok(kind) => Stat::Counters(kind),
-                Err(e) => return Some(Err(e)),
+            "CardBasePower" => Stat::BasePower,
+            _ => match stat.strip_prefix("CardCounters.").map(counter_kind) {
+                Some(Ok(kind)) => Stat::Counters(kind),
+                Some(Err(e)) => return Some(Err(e)),
+                None => {
+                    let asked = self.asked_of_card(stat).ok()?;
+                    return Some(Ok(Measure::Asked(how, Box::new(asked))));
+                }
             },
         };
         Some(Ok(make(stat)))
     }
 
-    fn player_stat(self, who: Defined, text: &str) -> Option<Lowered<Measured>> {
+    pub(crate) fn player_stat(self, who: Defined, text: &str) -> Option<Lowered<Measured>> {
         let text = text.trim();
         if let Some(name) = text.strip_prefix("HasProperty") {
             let prop = self.player_prop(name);
@@ -360,6 +393,7 @@ impl Game {
         match m {
             Measured::Party => self.party(ctx.you),
             Measured::Past(past) => self.past_value(past, ctx, steps),
+            Measured::Tally(tally) => self.tally(tally, ctx, steps),
             Measured::MoreDevotion => self.odd_sum(crate::quirks::Quirk::MoreDevotion, ctx.you).0,
             Measured::BlocksDeclared => i32::from(self.combat.as_ref().is_some_and(|c| c.blocks_declared)),
             Measured::Includes(all, some) => {
@@ -530,6 +564,19 @@ impl Game {
             Measure::Least(s) => stats(s).into_iter().min().unwrap_or(0),
             Measure::Greatest(s) => stats(s).into_iter().max().unwrap_or(0),
             Measure::Different(s) => distinct(stats(s)),
+            Measure::Odd(odd) => self.odd_measured(odd, cards),
+            Measure::Asked(how, n) => {
+                let each = cards.iter().map(|c| {
+                    let of = Ctx { source: Arc::clone(c), x: c.x_paid, extras: c.extras, ..ctx.clone() };
+                    self.amount(n, &of, &[])
+                });
+                match how {
+                    How::Sum => each.sum(),
+                    How::Least => each.min().unwrap_or(0),
+                    How::Greatest => each.max().unwrap_or(0),
+                    How::Different => distinct(each.collect()),
+                }
+            }
             Measure::Valid(f, m) => {
                 let fitting: Vec<_> = cards.iter().filter(|c| self.matches(f, c, ctx)).cloned().collect();
                 self.measure_cards(&fitting, m, ctx)
@@ -580,6 +627,7 @@ impl Game {
 
 fn stat_of(c: &Snap, stat: &Stat) -> i32 {
     match stat {
+        Stat::BasePower => c.now.own_size.0,
         Stat::Power => c.now.power,
         Stat::Toughness => c.now.toughness,
         Stat::Both => c.now.power + c.now.toughness,

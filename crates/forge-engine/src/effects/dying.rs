@@ -18,6 +18,8 @@ pub(super) struct Dying {
     rules: Arc<CardRules>,
     what: Defined,
     condition: Option<Condition>,
+    /// One effect for each of them.
+    apart: bool,
 }
 
 /// An effect and then this.
@@ -79,7 +81,40 @@ impl Dying {
             ..Replacement::new(on, "If that permanent would die this turn, exile it instead.".to_owned())
         }));
         forget_on_moved(&mut rules);
-        Ok(Some(Self { rules: Arc::new(rules), what: l.defined_with(what, targets)?, condition }))
+        Ok(Some(Self { rules: Arc::new(rules), what: l.defined_with(what, targets)?, condition, apart: false }))
+    }
+
+    /// `LeaveBattlefield$ Exile`. Java: `SpellAbilityEffect.addLeaveBattlefieldReplacement`.
+    fn leaving(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Option<Self>> {
+        match r.get("LeaveBattlefield") {
+            None => return Ok(None),
+            Some("Exile") => {}
+            Some(zone) => return Err(r.bad("LeaveBattlefield", zone)),
+        }
+        let exile = "Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile";
+        let inside = Lower { replacing: Some(ReplacementType::Moved), trigger: None, in_effect: true, ..l };
+        let exile = inside.scripted_effect(ApiType::ChangeZone, exile)?;
+        let on = Occasion::Moved {
+            card: None,
+            was: Some(Filter::remembered()),
+            from: Some(vec![Zone::Battlefield]),
+            to: None,
+            not_to: Some(vec![Zone::Exile]),
+            fizzled: None,
+            discarded: None,
+            by: None,
+        };
+        let mut rules = effect_rules("CARDNAME's Effect".to_owned());
+        rules.colors = l.face.colors;
+        let text = "If that permanent would leave the battlefield, exile it instead of putting it anywhere else.";
+        rules.replacements.push(Arc::new(Replacement {
+            zones: Some(vec![Zone::Command]),
+            effect: Some(exile),
+            ..Replacement::new(on, text.to_owned())
+        }));
+        forget_on_moved(&mut rules);
+        let what = r.get("Defined").unwrap_or(if targets { "Targeted" } else { "Self" });
+        Ok(Some(Self { rules: Arc::new(rules), what: l.defined_with(what, targets)?, condition: None, apart: true }))
     }
 
     pub(super) fn begin(&self, g: &mut Game, ctx: &Ctx, steps: &[Step]) {
@@ -87,7 +122,11 @@ impl Dying {
             return;
         }
         let cards = g.defined_cards(&self.what, ctx, steps);
-        if !cards.is_empty() {
+        if self.apart {
+            for o in cards {
+                g.shield_effect(&self.rules, ctx.you, ctx, vec![Target::Card(o)], 0);
+            }
+        } else if !cards.is_empty() {
             g.shield_effect(&self.rules, ctx.you, ctx, cards.into_iter().map(Target::Card).collect(), 0);
         }
     }
@@ -100,6 +139,11 @@ pub(crate) fn then_dying(l: Lower<'_>, api: ApiType, r: &Reader<'_>, targets: bo
         A::DealDamage | A::DamageResolve if r.get("NoPrevention").is_some() => Op::Act(Arc::new(Unpreventable(first))),
         _ => first,
     };
+    if matches!(api, A::Animate | A::Pump)
+        && let Some(dying) = Dying::leaving(l, r, targets)?
+    {
+        return Ok(Op::Act(Arc::new(Then { first, dying })));
+    }
     if !matches!(api, A::DealDamage | A::DamageAll | A::DamageResolve | A::Pump | A::PumpAll) {
         return Ok(first);
     }

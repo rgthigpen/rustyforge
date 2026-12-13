@@ -40,6 +40,7 @@ pub mod rules;
 pub mod seen;
 pub mod state;
 pub mod statics;
+pub mod tallies;
 pub mod triggers;
 mod turn;
 mod ward;

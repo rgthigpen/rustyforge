@@ -654,6 +654,8 @@ pub struct PhasedOut {
     pub direct: bool,
     /// The permanents that entered after it.
     pub after: Vec<CardId>,
+    /// It does not come back by itself.
+    pub stays: bool,
 }
 
 /// A card that changed zones this turn.
@@ -869,6 +871,7 @@ impl Game {
             let max_hand = Some(crate::layers::HAND_SIZE);
             let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
             game.players.push(Player { land_plays: Some(1), ..player });
+            game.annals.players.push(crate::annals::PlayerPast::default());
         }
         game
     }

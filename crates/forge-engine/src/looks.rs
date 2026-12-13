@@ -53,6 +53,8 @@ pub enum Look {
     /// Has one of these subtypes.
     Subtype(Arc<[String]>),
     Nameless,
+    /// Has the name of another permanent that you control.
+    NamedLikeYours,
     Worthy,
     /// The front or back of a card that another card is cast as.
     Prepared,
@@ -347,6 +349,10 @@ impl Game {
             Look::CostHas(colors) => symbols().any(|s| s.colors().intersects(*colors)),
             Look::Subtype(all) => all.iter().any(|t| types.has_subtype(t)),
             Look::Nameless => card.rules.name.is_empty() || card.rules.face == crate::rules::Face::FaceDown,
+            Look::NamedLikeYours => self.battlefield.iter().any(|id| {
+                let other = self.card(*id);
+                other.controller == ctx.you && *id != card.obj.id && shares(Shared::Name, card, &self.snap(*id))
+            }),
             Look::Worthy => {
                 let colors = card.rules.colors;
                 types.is(CoreType::Creature)
@@ -428,10 +434,11 @@ impl Game {
                 self.annals.blocks.iter().any(|(b, a)| b.obj == card.obj && self.is_met(what, a, card, ctx))
             }
             Look::BlockingAlone => {
-                let mut blockers: Vec<Obj> = attacks().flat_map(|a| &a.blockers).copied().collect();
-                blockers.sort_unstable();
-                blockers.dedup();
-                blockers == [card.obj]
+                // as things were before whatever just left did
+                let blockers = attacks().flat_map(|a| &a.blockers).copied();
+                let gone = self.departed.iter().filter(|s| s.blocking).map(|s| s.obj);
+                let others = blockers.chain(gone.filter(|_| !self.is_current(card.obj)));
+                card.blocking && others.into_iter().all(|o| o == card.obj)
             }
             Look::SharesBlock => attacks().any(|a| a.blockers.contains(&card.obj) && a.blockers.contains(&source.obj)),
             Look::AttacksWithSource => attacked(card.obj).is_some_and(|d| attacked(source.obj) == Some(d)),

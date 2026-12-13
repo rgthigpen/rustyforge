@@ -710,7 +710,10 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
-        self.annals.used.push(Used { ability: Arc::clone(&ability), source: Arc::clone(&ctx.source), by: p });
+        // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
+        // in a graveyard
+        let source = self.snap(id);
+        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p });
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;

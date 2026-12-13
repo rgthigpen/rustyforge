@@ -151,7 +151,11 @@ impl Game {
             }
             Fact::AttackingAlone => {
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                card.attacking && attacks.filter(|a| self.is_current(a.attacker)).count() == 1
+                let left = attacks.filter(|a| self.is_current(a.attacker)).count();
+                // Java asks how things were before whatever just left did
+                let here = self.is_current(card.obj);
+                let gone = || self.departed.iter().filter(|s| s.attacking && s.obj != card.obj).count();
+                card.attacking && if here { left == 1 } else { left + gone() == 0 }
             }
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
             Fact::Goaded => card.now.goaded_by != 0,

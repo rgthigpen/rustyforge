@@ -1257,10 +1257,12 @@ impl Game {
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
         let rules = &self.card(id).rules;
-        // only worth trying if something could take abilities away, or make it something else
+        // only worth trying if something could take abilities away, make it something else, or give it what
+        // decides how it enters
         let takes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
                 m.types.is_some()
+                    || m.abilities.as_ref().is_some_and(|a| gives_replacements(&a.gain))
                     || !rules.replacements.is_empty() && m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
             }
             _ => false,
@@ -1299,6 +1301,10 @@ impl What {
             Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny | Self::Goad(_) => Layer::Rules,
         }
     }
+}
+
+fn gives_replacements(gain: &Gained) -> bool {
+    !gain.replacements.is_empty() || gain.named.iter().any(|n| gives_replacements(&n.gain))
 }
 
 fn gives_statics(gain: &Gained) -> bool {

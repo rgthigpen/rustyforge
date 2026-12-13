@@ -13,6 +13,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
+use crate::replace::What as Attempted;
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
@@ -288,9 +289,17 @@ impl Landing {
     ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
         let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let amount = g.amount(&self.counter_amount, ctx, steps);
+        // Java taps a card that "enters tapped" before it moves, and it stays tapped if another replacement
+        // effect moves it then. Java: `TapEffect` with `ETB`.
+        let tapped = ctx.attempt.as_ref().is_some_and(|event| match &event.what {
+            Attempted::Move { to: Zone::Battlefield, how, .. } => {
+                how.tapped && ids.iter().any(|id| Target::Card(g.obj(*id)) == event.affected)
+            }
+            _ => false,
+        });
         let how = Arrival {
             controller: control,
-            tapped: self.tapped,
+            tapped: self.tapped || tapped && to == Zone::Battlefield,
             position,
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
@@ -458,6 +467,8 @@ struct Search {
     total: Option<(Total, Amount)>,
     /// Remembers the player whose library was searched.
     remember_searcher: bool,
+    /// Whether moving cards out of a library is a search.
+    looks: bool,
 }
 
 /// What has to be different between the cards found.
@@ -614,6 +625,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         different,
         total,
         remember_searcher: r.flag("RememberSearcher")?,
+        looks: r.get("NoLooking").is_none(),
     })))
 }
 
@@ -853,8 +865,12 @@ impl Search {
             None if self.what.is_some() => open.len(),
             None => 1,
         };
-        if self.remember_searcher && self.what.is_none() && from.contains(&Zone::Library) {
-            g.remember(ctx, [Target::Player(p)]);
+        if self.what.is_none() && from.contains(&Zone::Library) {
+            // only searches of one's own library count
+            g.past_mut(p).searches += i32::from(self.looks && decider == p);
+            if self.remember_searcher {
+                g.remember(ctx, [Target::Player(p)]);
+            }
         }
         if !self.each {
             open = self.fitting(g, ctx, &open);

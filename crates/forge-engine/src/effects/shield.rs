@@ -220,6 +220,7 @@ impl Act for Heal {
         for o in cards {
             let card = g.card_mut(o.id);
             (card.damage, card.deathtouched) = (0, false);
+            g.annals.regenerated.push(o);
         }
         Ok(())
     }

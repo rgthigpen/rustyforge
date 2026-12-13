@@ -137,7 +137,9 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::SacrificeAll(_) | Pay::Exert(What::Source) => true,
+            Pay::SacrificeAll(_) | Pay::Exert(What::Source) | Pay::Flip | Pay::AddMana(_) => true,
+            Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
+            Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
             Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
             Pay::Counters(kind, what) => {
@@ -162,7 +164,7 @@ impl Game {
             }
             Pay::Sacrifice(What::Source)
             | Pay::Unattach(_)
-            | Pay::Discard(What::Source)
+            | Pay::Discard(What::Source | What::LastDrawn)
             | Pay::Return(What::Source)
             | Pay::Reveal(_, What::Source)
             | Pay::Exile { what: What::Source | What::This(_), .. }
@@ -238,7 +240,8 @@ impl Game {
                 match what {
                     What::Source | What::This(_) => here(Zone::Hand),
                     What::Hand => hand.collect(),
-                    What::Random => hand.filter(|id| *id != source).collect(),
+                    What::Random | What::All => hand.filter(|id| *id != source).collect(),
+                    What::LastDrawn => hand.filter(|id| self.past_of(p).last_drawn == Some(*id)).collect(),
                     What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
                 }
             }
@@ -589,7 +592,8 @@ impl Game {
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
-        self.annals.used.push(Used { ability: Arc::clone(ability), source: Arc::clone(&ctx.source), by: p });
+        let source = self.snap(u.card);
+        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
@@ -619,6 +623,21 @@ impl Game {
             Pay::Life => {
                 self.lose_life(io, p, n)?;
             }
+            Pay::HalfLife => {
+                let half = (self.player(p).life + 1).div_euclid(2).max(0);
+                self.lose_life(io, p, half)?;
+            }
+            Pay::Flip => {
+                for _ in 0..n {
+                    self.flips(io, p, id, false)?;
+                }
+            }
+            Pay::AddMana(kind) => {
+                let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
+                let mana = Mana { kind: *kind, snow: false, source, spec: None };
+                self.player_mut(p).pool.extend(std::iter::repeat_n(mana, count));
+            }
+            Pay::PlayerCounters(kind) => self.add_player_counters(io, p, kind, n, p)?,
             Pay::Energy => {
                 self.remove_player_counters(p, &crate::poison::energy(), n);
             }
@@ -722,8 +741,8 @@ impl Game {
             Pay::Discard(what) => {
                 let mut cards = self.payable_with(part, bill);
                 match what {
-                    What::Source | What::This(_) => {}
-                    What::Hand => cards = self.in_graveyard_order(io, &cards),
+                    What::Source | What::This(_) | What::LastDrawn => {}
+                    What::All | What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
                         cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {
                             Some(given) => given,
@@ -743,7 +762,7 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] {
                     cards.truncate(count);
-                } else if !matches!(what, What::Source | What::This(_)) {
+                } else if !matches!(what, What::Source | What::This(_) | What::All) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
                 }

@@ -399,7 +399,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
 }
 
 impl Game {
-    fn choose_counter(
+    pub(super) fn choose_counter(
         &self,
         io: Io<'_, '_>,
         p: PlayerId,

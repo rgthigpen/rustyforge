@@ -1285,6 +1285,12 @@ impl Game {
     /// Java: `Combat.getDefendingPlayerRelatedTo`.
     pub(crate) fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
         let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+        // Java only looks at what an Aura or Equipment is attached to, even if it attacks itself because it is
+        // a creature
+        let hangs = ["Aura", "Fortification", "Equipment"].iter().any(|t| card.types().has_subtype(t));
+        if hangs && card.attached_to.is_none() {
+            return None;
+        }
         let attacker = card.attached_to.unwrap_or(card.obj.id);
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
@@ -1360,6 +1366,7 @@ impl Game {
 
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<Arc<Snap>>) {
         let cause = Cause { card: Some(Arc::clone(explorer)), player: Some(explorer.controller), ..Cause::default() };
+        self.past_mut(explorer.controller).explored += 1;
         self.happen(Happened::Explored { explorer: Arc::clone(explorer), found }, cause);
     }
 
@@ -1436,6 +1443,7 @@ impl Game {
             (player.drawn, player.drawn_in_step) = (player.drawn + 1, player.drawn_in_step + step);
             let number = player.drawn;
             self.annals.drawn.push(self.obj(id));
+            self.past_mut(p).last_drawn = Some(id);
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };

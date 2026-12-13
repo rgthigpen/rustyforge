@@ -89,6 +89,55 @@ pub fn is_cosmetic(key: &str) -> bool {
         || matches!(key, "Secondary" | "IsCurse" | "SacMessage" | "Image" | "NonBasicSpell" | "NoReveal" | "Reveal")
 }
 
+/// Parameters that scripts have and that Java reads nowhere for such a line, so they do nothing there
+/// either. The first part is empty if that is so for every line.
+const UNREAD: &[(&str, &str)] = &[
+    // only Forge's AI looks at it
+    ("", "UnlessAI"),
+    // only achievements look at it
+    ("", "Ultimate"),
+    // keeps effects that change words away from this one, and none of those are known here
+    ("", "LockInText"),
+    ("AttackerBlockedByCreature", "ValidBlocked"),
+    ("Attacks", "Mandatory"),
+    ("Attacks", "TargetMin"),
+    ("Attacks", "TargetMax"),
+    ("Attacks", "ValidSource"),
+    ("CantSacrifice", "ActiveZones"),
+    ("CastWithFlash", "AffectedZone"),
+    ("ChangeZone", "AnyNumber"),
+    ("ChangeZone", "ChoiceZone"),
+    ("ChangeZone", "NumCards"),
+    ("ChangeZoneAll", "ChangeNum"),
+    ("ChangeZoneAll", "Random"),
+    ("DealDamage", "CombatDamage"),
+    ("DelayedTrigger", "Stackable"),
+    ("DestroyAll", "Hidden"),
+    ("DestroyAll", "Zone"),
+    ("Discard", "Mandatory"),
+    ("Effect", "Affected"),
+    ("Effect", "sVars"),
+    ("LandPlayed", "ValidActivatingPlayer"),
+    ("LoseLife", "NumCards"),
+    ("Mill", "Mode"),
+    ("Moved", "EffectZone"),
+    ("MustAttack", "AffectedZone"),
+    ("Play", "RememberObjects"),
+    ("PreventDamage", "CombatDamage"),
+    ("Pump", "CounterNum"),
+    ("Pump", "ValidCard"),
+    ("PutCounter", "DividedUpTo"),
+    ("PutCounter", "Mandatory"),
+    ("Repeat", "Mandatory"),
+    ("Sacrifice", "Mode"),
+    ("Sacrifice", "ValidCard"),
+    ("SpellCast", "EffectZone"),
+    ("SpellCast", "OrderDuplicates"),
+    ("Taps", "ValidActivatingPlayer"),
+    ("TargetOnly", "staticAbilities"),
+    ("Untap", "AddSVar"),
+];
+
 /// Parameters of one line, remembering which were read.
 pub(crate) struct Reader<'a> {
     what: String,
@@ -99,6 +148,10 @@ pub(crate) struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub(crate) fn new(what: impl Into<String>, params: &'a Params) -> Self {
         Self { what: what.into(), params, read: RefCell::default() }
+    }
+
+    pub(crate) fn what(&self) -> &str {
+        &self.what
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&'a str> {
@@ -132,7 +185,11 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn finish(&self) -> Lowered<()> {
         let read = self.read.borrow();
-        match self.params.iter().find(|(k, _)| !read.contains(k) && !is_cosmetic(k)) {
+        let unread = |key: &str| {
+            let here = |(what, k): &&(&str, &str)| what.is_empty() || *what == self.what && k.eq_ignore_ascii_case(key);
+            UNREAD.iter().filter(here).any(|(_, k)| k.eq_ignore_ascii_case(key))
+        };
+        match self.params.iter().find(|(k, _)| !read.contains(k) && !is_cosmetic(k) && !unread(k)) {
             Some((key, _)) => Err(format!("param {} {key}", self.what)),
             None => Ok(()),
         }
@@ -599,6 +656,8 @@ impl<'a> Lower<'a> {
                     } else {
                         count(Count::SourceIs(self.filter("Card.wasCast")?, Amount::Count(Box::new(now)), no))
                     }
+                } else if let Some(choice) = self.choosing(&e.body)? {
+                    count(choice)
                 } else if let Some((word, rest)) = e.body.split_once('.')
                     && let Ok(c) = self.named_condition(word)
                 {
@@ -631,6 +690,10 @@ impl<'a> Lower<'a> {
                         "ImprintedSize" => count(Count::ImprintedSize),
                         "TimesKicked" => count(Count::TimesKicked),
                         "ManaPool:All" => count(Count::Unspent(63)),
+                        body if body.starts_with("ManaPool:") => {
+                            let kind = Colors::from_name(&body["ManaPool:".len()..]).ok_or_else(missing)?;
+                            count(Count::Unspent(kind.0))
+                        }
                         body if paid_times(body).is_some() => {
                             count(Count::Extra(paid_times(body).ok_or_else(missing)?))
                         }
@@ -1250,6 +1313,12 @@ impl<'a> Lower<'a> {
                 Some("YourGraveyard") => Prop::SharesWithAny(what, Zone::Graveyard, self.filter("Card.YouOwn")?),
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
+                Some("NonToken") => Prop::SharesWithAny(what, Zone::Battlefield, self.filter("Card.!token")?),
+                Some("OtherYourBattlefield") => Prop::Look(Box::new(Look::NamedLikeYours)),
+                // Java takes anything else here for a filter
+                Some(text) if negated && !text.starts_with("Remembered") && !text.starts_with("Imprinted") => {
+                    Prop::SharesWithAny(what, Zone::Battlefield, self.filter(text)?)
+                }
                 Some(text) => Prop::Shares(what, Some(self.defined_in_filter(text)?)),
             };
             return Ok((negated, prop));
@@ -1518,6 +1587,17 @@ impl<'a> Lower<'a> {
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
             }
+            "Registered" => Defined::Players,
+            "SourceController" => controller(Defined::Source),
+            "CardOwner" => owner(Defined::Source),
+            // there is only one other player
+            "NextPlayerToYourRight" | "NextOpponentToYourLeft" | "NextPlayerToYourLeft" => Defined::Opponents,
+            _ if ["Player.", "Opponent.", "You."].iter().any(|b| text.starts_with(b)) && text.contains(' ') => {
+                Defined::Where(Box::new(Defined::Players), self.filter(text)?)
+            }
+            _ if let Some((all, some)) = all_but(text) => {
+                Defined::Except(Box::new(all), Box::new(self.defined_with(some, targets)?))
+            }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
@@ -1542,18 +1622,7 @@ impl<'a> Lower<'a> {
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
             "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
-            _ => {
-                // everyone but some, or all opponents but some
-                let others = if let Some(some) = text.strip_prefix("OppNon") {
-                    Some((Defined::Opponents, some))
-                } else {
-                    text.strip_prefix("Non").map(|some| (Defined::Players, some))
-                };
-                match others {
-                    Some((all, some)) => Defined::Except(Box::new(all), Box::new(self.defined_with(some, targets)?)),
-                    None => return Err(format!("defined {text}")),
-                }
-            }
+            _ => return Err(format!("defined {text}")),
         })
     }
 
@@ -3076,7 +3145,9 @@ fn your_turn(yes: bool) -> Condition {
 
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
 pub(crate) fn list(text: &str) -> String {
-    text.replace(';', ",")
+    // a comma is part of a name there, and filters have those written the other way round
+    let parts: Vec<_> = text.split(';').map(|part| part.replace(", ", "; ")).collect();
+    parts.join(",")
 }
 
 /// `PaidREPLICATE` and so on, which the keywords about costs use here.
@@ -3103,6 +3174,27 @@ fn paid(name: &str) -> Option<Paid> {
 
 pub(crate) fn evergreen(name: &str) -> Option<Kw> {
     Kw::ALL.iter().copied().find(|k| k.name().eq_ignore_ascii_case(name))
+}
+
+/// `R` for `red`, as costs have it.
+pub(crate) fn color_name(letter: &str) -> String {
+    let name = match letter {
+        "W" => "white",
+        "U" => "blue",
+        "B" => "black",
+        "R" => "red",
+        "G" => "green",
+        other => other,
+    };
+    name.to_owned()
+}
+
+/// `NonTargeted` is everyone but some, and `OppNonRemembered` all opponents but some.
+fn all_but(text: &str) -> Option<(Defined, &str)> {
+    match text.strip_prefix("OppNon") {
+        Some(some) => Some((Defined::Opponents, some)),
+        None => text.strip_prefix("Non").map(|some| (Defined::Players, some)),
+    }
 }
 
 /// Rules written as text that the engine keeps as flags.
@@ -3134,6 +3226,8 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
             return Err(format!("counter {name}"));
         }
         _ if name.contains(',') => return Err(format!("counter {name}")),
+        // Java does not care how they are written
+        "Verse" | "Quest" | "Time" | "Dread" | "Contract" => CounterKind::Named(name.to_uppercase().into()),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
         }

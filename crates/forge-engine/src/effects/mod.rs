@@ -194,9 +194,14 @@ impl Game {
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
-                // nothing looks at that as cards moving together
+                // Nothing looks at that as cards moving together, unless the spell goes somewhere else: that is a
+                // replacement effect that moves it. Java: `MagicStack.removeCardFromStack`, and
+                // `CardFactoryUtil.setupAdventureAbility` for one of them.
                 let before = std::mem::take(&mut self.table);
                 self.leave_stack(io, id, Zone::Graveyard, fizzled, &how)?;
+                if self.card(id).zone != Zone::Graveyard {
+                    self.moves_event();
+                }
                 self.table = before;
             }
         }

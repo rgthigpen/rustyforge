@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
+use forge_cards::CoreType;
 use forge_cards::expr::Expr;
 
 use crate::cost::{Bill, Of};
 use crate::lower::{Lower, Lowered, counter_kind, zone};
 use crate::rules::{Activated, Amount, Cmp, CounterKind, Defined, Filter, SaFilter, Zone};
-use crate::state::{Ctx, Game, MoveNote, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, MoveNote, Obj, PlayerId, Snap, Step, Target};
 
 /// Damage that one source dealt to one thing.
 #[derive(Clone, Debug)]
@@ -49,6 +50,9 @@ pub struct PlayerPast {
     pub flips: i32,
     pub searches: i32,
     pub dilemmas: i32,
+    pub explored: i32,
+    /// The card drawn last, however long ago.
+    pub last_drawn: Option<CardId>,
     /// The last turn of the player that is over.
     pub last_turn: u32,
     /// Cards in the library as the game began.
@@ -83,6 +87,9 @@ pub struct Annals {
     pub exerted: Vec<Obj>,
     pub fought: Vec<Obj>,
     pub drawn: Vec<Obj>,
+    /// How often each creature has attacked in this game.
+    pub attacks: Vec<(Obj, i32)>,
+    pub regenerated: Vec<Obj>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +162,11 @@ pub enum PlayerPastStat {
     Library,
     SurgeLands,
     StartingLife,
+    /// Basic land types among the player's lands.
+    Domain,
+    /// Types of permanents that the player has sacrificed this turn.
+    SacrificedTypes,
+    Explored,
     Lands(Filter),
 }
 
@@ -281,6 +293,9 @@ impl Lower<'_> {
             "StartingLibrarySize" => PlayerPastStat::Library,
             "NumPowerSurgeLands" => PlayerPastStat::SurgeLands,
             "StartingLife" => PlayerPastStat::StartingLife,
+            "DomainPlayer" => PlayerPastStat::Domain,
+            "SacrificedPermanentTypesThisTurn" => PlayerPastStat::SacrificedTypes,
+            "ExploredThisTurn" => PlayerPastStat::Explored,
             _ => match text.strip_prefix("LandsPlayed ") {
                 Some(which) => PlayerPastStat::Lands(self.filter(which)?),
                 None => return Ok(None),
@@ -347,7 +362,6 @@ impl Game {
     pub(crate) fn close_annals(&mut self, next: PlayerId) {
         let ended = self.last_active;
         let turn = self.turn.saturating_sub(1);
-        self.annals.players.resize_with(self.players.len(), PlayerPast::default);
         let hits = std::mem::take(&mut self.annals.damage);
         let cast = self.cast_this_turn.clone();
         for p in self.alive() {
@@ -375,7 +389,7 @@ impl Game {
             past.tapped_land = false;
             past.rolls.clear();
             past.lands.clear();
-            (past.dice, past.flips, past.searches, past.dilemmas) = (0, 0, 0, 0);
+            (past.dice, past.flips, past.searches, past.dilemmas, past.explored) = (0, 0, 0, 0, 0);
             if ended == Some(p) {
                 past.combat_damage_since = false;
                 past.attacked = attacked;
@@ -388,12 +402,13 @@ impl Game {
         self.annals.blocks.clear();
         self.annals.exerted.clear();
         self.annals.fought.clear();
+        self.annals.regenerated.clear();
         self.annals.drawn.clear();
         self.annals.used.clear();
         (self.annals.upkeeps, self.annals.ends, self.annals.most_sources) = (0, 0, 0);
         self.annals.moves.clone_from(&self.moves);
         let lands = self.battlefield.iter().map(|id| self.card(*id));
-        let lands = lands.filter(|c| c.controller == next && !c.tapped && c.rules.is(forge_cards::CoreType::Land));
+        let lands = lands.filter(|c| c.controller == next && !c.tapped && c.rules.is(CoreType::Land));
         let lands = lands.count() as i32;
         let extra = i32::from(self.annals.extra_turn);
         let past = self.past_mut(next);
@@ -419,9 +434,11 @@ impl Game {
 
     /// Java: `MagicStack.push`, where every spell counts, and abilities once for each card they are from.
     pub(crate) fn note_stack(&mut self) {
-        let (spells, abilities): (Vec<_>, Vec<_>) = self.stack.iter().partition(|item| item.spell.is_some());
-        let mut sources: Vec<Obj> = abilities.iter().map(|item| item.ctx.source.obj).collect();
-        sources.sort_unstable_by_key(|o| (o.id, o.stay));
+        // what resolves is still there
+        let all = self.stack.iter().chain(self.resolving_item.as_deref());
+        let (spells, abilities): (Vec<_>, Vec<_>) = all.partition(|item| item.spell.is_some());
+        let mut sources: Vec<CardId> = abilities.iter().map(|item| item.ctx.source.obj.id).collect();
+        sources.sort_unstable();
         sources.dedup();
         self.annals.most_sources = self.annals.most_sources.max((spells.len() + sources.len()) as i32);
     }
@@ -527,6 +544,19 @@ impl Game {
             PlayerPastStat::Library => past.library,
             PlayerPastStat::SurgeLands => past.surge_lands,
             PlayerPastStat::StartingLife => self.player(p).starting_life,
+            PlayerPastStat::Domain => {
+                let own = || self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == p);
+                let lands = || own().filter(|c| c.rules.is(CoreType::Land));
+                let basic = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+                basic.iter().filter(|t| lands().any(|c| c.rules.types.has_subtype(t))).count() as i32
+            }
+            PlayerPastStat::SacrificedTypes => {
+                use CoreType as T;
+                let kinds = [T::Artifact, T::Battle, T::Creature, T::Enchantment, T::Land, T::Planeswalker];
+                let gone = &self.player(p).sacrificed_this_turn;
+                kinds.iter().filter(|t| gone.iter().any(|s| s.types().is(**t))).count() as i32
+            }
+            PlayerPastStat::Explored => past.explored,
             PlayerPastStat::Lands(f) => {
                 // asked as the player sees it
                 let ctx = Ctx { you: p, ..ctx.clone() };

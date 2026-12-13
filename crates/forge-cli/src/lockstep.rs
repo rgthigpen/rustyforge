@@ -1023,6 +1023,7 @@ impl Follower {
             Question::Sacrifice if let Some(answer) = self.sacrificed(d) => Some(answer),
             Question::Discard | Question::Find(_) => match self.picked(d) {
                 Some(answer) => answer,
+                None if d.min == 0 && self.chose_nothing(d) => Some(Vec::new()),
                 // recordings from before picks were written down; `DigEffect` moves what was picked
                 // in reverse
                 None if matches!(&d.question, Question::Find(what) if what.starts_with("looked-at")) => {
@@ -2050,6 +2051,16 @@ impl Follower {
         let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
         let ids = self.next("sacrifice", same)?.get(3).to_owned();
         list(&ids).map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
+    }
+
+    /// Whether the next thing this player chose for the same card was nothing. What goes to the bottom of
+    /// a library then was not picked.
+    fn chose_nothing(&mut self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        let same = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "entity";
+        let Some(i) = self.find("choose", same).filter(|i| self.records[*i].get(4).is_empty()) else { return false };
+        self.records[i].used = true;
+        true
     }
 
     /// What an Aura or Equipment was attached to.

@@ -38,6 +38,13 @@ impl Lower<'_> {
         match c.mana_restriction.as_deref() {
             None => {}
             Some(name) if self.x_names.contains(&name) => out.times_x = Some(std::mem::take(&mut out.mana)),
+            // so often as the script says
+            Some("NumTimes") => {
+                out.x = Some(self.amount("NumTimes")?);
+                out.times_x = Some(std::mem::take(&mut out.mana));
+            }
+            // and the mana cost of what this is attached to
+            Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),
             Some(_) => return Err("cost special mana".to_owned()),
         }
         if let Some(water) = &c.waterbend {
@@ -65,6 +72,13 @@ impl Lower<'_> {
 
     /// `ReduceCost$` and `RaiseCost$` of a spell or ability itself.
     pub(crate) fn own_changes(self, r: &Reader<'_>, cost: &mut Cost) -> Lowered<()> {
+        // the player names a number before anything else, whether or not the mana cost asks for it
+        match r.get("Announce") {
+            None => {}
+            Some("X") => cost.announces = true,
+            Some(name) if self.x_names.contains(&name) => {}
+            Some(_) => return Err(format!("param {} Announce", r.what())),
+        }
         if let Some(n) = r.get("XMin") {
             cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
         }
@@ -169,6 +183,13 @@ impl Lower<'_> {
             let less = less.ok_or_else(|| r.bad("UnlessCost", text))?;
             return Ok(Cost { mana_of: Some((self.defined(card)?, less)), ..Cost::default() });
         }
+        if let Some(of) = text.strip_prefix("DefinedSACost_") {
+            // X is what it was for that spell
+            return Ok(Cost { mana_of: Some((self.defined(of)?, 0)), with_x: true, ..Cost::default() });
+        }
+        if text == "LifeTotalHalfUp" {
+            return Ok(Cost::of(vec![Part { pay: Pay::HalfLife, amount: Amount::Fixed(1) }]));
+        }
         if text != "X" && self.face.svars.get(text).is_some() {
             let x = self.amount(text).map_err(|e| format!("cost unless {e}"))?;
             let symbol = match r.get("UnlessColor") {
@@ -219,6 +240,8 @@ impl Lower<'_> {
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
                 "OriginalHost" if part.kind == CostKind::Exile => What::This(crate::rules::GIVER.id),
+                "LastDrawn" if part.kind == CostKind::Discard => What::LastDrawn,
+                "All" if matches!(part.kind, CostKind::ExileFromHand | CostKind::ExileFromGrave) => What::All,
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
@@ -323,6 +346,12 @@ impl Lower<'_> {
                 _ => return Err(missing()),
             }),
             CostKind::CollectEvidence => Pay::Evidence,
+            CostKind::FlipCoin => Pay::Flip,
+            CostKind::AddMana => {
+                let kind = Colors::from_name(&crate::lower::color_name(part.arg(1).unwrap_or_default()));
+                Pay::AddMana(kind.filter(|c| c.count() == 1).ok_or_else(missing)?.0.trailing_zeros() as usize)
+            }
+            CostKind::AddCounterYou if part.arg(1) == Some("POISON") => Pay::PlayerCounters(crate::poison::poison()),
             CostKind::BeholdExile => exile(vec![Zone::Hand, Zone::Battlefield], Owners::Payer)?,
             CostKind::Unattach => Pay::Unattach(match part.arg(0) {
                 Some("CARDNAME" | "NICKNAME") => What::Source,
@@ -560,6 +589,8 @@ impl Lower<'_> {
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Flashback" => SaProp::CastFor(Alt::Flashback),
+                "Dash" => SaProp::CastFor(Alt::Dash),
+                "Disturb" => SaProp::CastFor(Alt::Disturb),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
                 "YouCtrl" => SaProp::YouControl,

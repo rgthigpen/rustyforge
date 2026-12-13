@@ -1358,6 +1358,8 @@ pub struct Cost {
     pub x_kind: Option<ManaSymbol>,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
+    /// An X in that mana cost is what was paid for it.
+    pub with_x: bool,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1385,6 +1387,10 @@ pub enum What {
     /// The whole hand.
     Hand,
     Random,
+    /// The card that the payer drew last.
+    LastDrawn,
+    /// Every card there.
+    All,
     Cards(Filter),
 }
 
@@ -1455,6 +1461,14 @@ pub enum Pay {
     Exert(What),
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
+    /// Flip this many coins.
+    Flip,
+    /// Add mana of this kind.
+    AddMana(usize),
+    /// Half of the payer's life, rounded up.
+    HalfLife,
+    /// The payer gets counters.
+    PlayerCounters(CounterKind),
 }
 
 impl Pay {
@@ -1478,8 +1492,10 @@ impl Pay {
             | Self::Reveal(..)
             | Self::Forage
             | Self::Exert(_) => 5,
-            Self::PutCounters(..) => 6,
-            Self::Life | Self::Energy => 7,
+            Self::AddMana(_) => 5,
+            Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
+            Self::Flip => 22,
+            Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
@@ -1581,6 +1597,7 @@ impl Cost {
         self.mandatory |= other.mandatory;
         self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
         self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
+        self.with_x |= other.with_x;
         self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
         self.x_kind = self.x_kind.or(other.x_kind);
         for part in &other.parts {

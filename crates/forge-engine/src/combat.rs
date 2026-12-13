@@ -179,6 +179,11 @@ impl Game {
             let first = card.attacks_this_turn == 1;
             self.attack_event(*id, *defender, &others, first);
             self.attacked_this_turn.push((self.snap(*id), *defender));
+            let o = self.obj(*id);
+            match self.annals.attacks.iter_mut().find(|(a, _)| *a == o) {
+                Some((_, n)) => *n += 1,
+                None => self.annals.attacks.push((o, 1)),
+            }
         }
         Ok(())
     }
