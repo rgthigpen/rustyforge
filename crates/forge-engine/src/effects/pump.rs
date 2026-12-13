@@ -186,7 +186,9 @@ impl Act for Pump {
             }
             g.alter_at(time, vec![*o], what, until.clone());
         }
-        g.at_end(&self.at_end, &affected, ctx);
+        if !affected.is_empty() {
+            g.at_end(&self.at_end, &affected, ctx);
+        }
         if self.remember {
             g.remember(ctx, affected.into_iter().map(Target::Card));
         }

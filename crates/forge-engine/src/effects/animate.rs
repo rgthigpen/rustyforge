@@ -128,7 +128,9 @@ impl Act for Animate {
         if self.remember {
             g.remember(ctx, cards.iter().copied().map(Target::Card));
         }
-        g.at_end(&self.at_end, &cards, ctx);
+        if !cards.is_empty() {
+            g.at_end(&self.at_end, &cards, ctx);
+        }
         g.alter_at(time, cards, what, until);
         Ok(())
     }

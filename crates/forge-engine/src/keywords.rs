@@ -212,7 +212,11 @@ impl Lower<'_> {
             l.ability(a, rules).map_err(blamed)?;
         }
         for t in &face.triggers {
-            rules.triggers.push(Arc::new(l.trigger(t).map_err(blamed)?));
+            let mut trigger = l.trigger(t).map_err(blamed)?;
+            if trigger.text.is_empty() {
+                trigger.text = format!("{keyword} {}", k.details).trim_end().to_owned();
+            }
+            rules.triggers.push(Arc::new(trigger));
         }
         Ok(true)
     }

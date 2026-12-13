@@ -364,27 +364,31 @@ impl Follower {
                 number(share)
             }
             Question::OrderTriggers => {
-                let mut order = Vec::new();
                 let window: Vec<_> = (self.at..self.until)
                     .filter(|i| {
                         let r = &self.records[*i];
                         !r.used && r.kind() == "stack" && r.get(1) == "trigger" && player(r.get(3)) == Some(d.player)
                     })
                     .collect();
-                for i in window {
-                    let r = &self.records[i];
-                    let causes: Vec<_> = r.get(8).split(',').filter_map(|t| self.target(t)).collect();
-                    let same = |c: &Choice, text: bool, cause: bool| {
-                        let Choice::Trigger { source, about, text: t } = c else { return false };
-                        self.is(r.id(2), *source)
-                            && (!text || same_text(g, *source, t, r.get(7)))
-                            && (!cause || about.iter().all(|t| causes.contains(&plain(*t))))
-                    };
-                    let open = |text, cause| {
-                        (0..d.choices.len()).find(|i| !order.contains(i) && same(&d.choices[*i], text, cause))
-                    };
-                    order.extend(open(true, true).or_else(|| open(true, false)).or_else(|| open(false, false)));
+                // the surest matches first, so that the others are left for what is not so clear
+                let mut places = vec![None; window.len()];
+                for (text, cause) in [(true, true), (true, false), (false, false)] {
+                    for (place, i) in
+                        window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
+                    {
+                        let r = &self.records[*i];
+                        let causes: Vec<_> = r.get(8).split(',').filter_map(|t| self.target(t)).collect();
+                        let same = |c: &Choice| {
+                            let Choice::Trigger { source, about, text: t } = c else { return false };
+                            self.is(r.id(2), *source)
+                                && (!text || same_text(g, *source, t, r.get(7)))
+                                && (!cause || about.iter().all(|t| causes.contains(&plain(*t))))
+                        };
+                        let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
+                        places[place] = (0..d.choices.len()).find(open);
+                    }
                 }
+                let mut order: Vec<_> = places.into_iter().flatten().collect();
                 // triggers Java never put on the stack have no targets; they go wherever
                 order.extend((0..d.choices.len()).filter(|i| !order.contains(i)).collect::<Vec<_>>());
                 Some(order)
@@ -641,9 +645,11 @@ fn plain(t: Target) -> Target {
     }
 }
 
-/// Forge writes `CARDNAME` where the engine has the name, except in what other cards give.
+/// Forge writes `CARDNAME` where the engine has the name, except in what other cards give. It also
+/// explains keywords, as in `Evolve (Whenever ...`.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
-    here == java || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
+    let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
+    here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
 
 fn counter_name(k: &CounterKind) -> String {

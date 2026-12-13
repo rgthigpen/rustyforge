@@ -318,3 +318,23 @@ fn a_player_with_shroud_is_no_target() {
     p.run(1);
     assert_eq!((p.life(ME), p.life(YOU)), (20, 18), "{}", p.log());
 }
+
+#[test]
+fn only_the_newest_world_stays() {
+    let mut p = with_lands();
+    let old = p.field(YOU, &["Mystic Decree"])[0];
+    let new = p.hand(ME, &["Mystic Decree"])[0];
+    p.moves(ME, &["cast Mystic Decree"]);
+    p.run(1);
+    assert_eq!((p.zone(old), p.zone(new)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+
+    // two that are equally new both go
+    let mut p = with_lands();
+    p.field(ME, LANDS);
+    p.field(YOU, &["Mystic Decree"]);
+    let dragon = p.hand(ME, &["Astral Dragon"])[0];
+    p.moves(ME, &["cast Astral Dragon", "Mystic Decree"]);
+    p.run(1);
+    assert!(p.game.battlefield.iter().all(|id| p.game.name(*id) != "Mystic Decree"), "{}", p.log());
+    assert!(p.game.has(dragon, Kw::Flying));
+}

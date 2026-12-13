@@ -78,6 +78,8 @@ pub struct Card {
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
     pub timestamp: u64,
+    /// Since when it is a world permanent.
+    pub world_since: Option<u64>,
     pub x_paid: i32,
     pub kicked: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
@@ -352,6 +354,7 @@ impl Game {
             attached_to: None,
             entered_turn: 0,
             timestamp: 0,
+            world_since: None,
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),

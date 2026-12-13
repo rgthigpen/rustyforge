@@ -95,7 +95,7 @@ impl Act for Fate {
 impl Game {
     /// Sets this up for these cards. `ctx` is that of the effect doing it.
     pub(crate) fn at_end(&mut self, what: &Option<AtEnd>, cards: &[Obj], ctx: &Ctx) {
-        if let Some(what) = what.as_ref().filter(|_| !cards.is_empty()) {
+        if let Some(what) = what {
             let cause = Cause { remembered: cards.to_vec(), ..Cause::default() };
             let ctx = Ctx { cause: Some(Arc::new(cause)), targets: Vec::new(), root: None, item: 0, ..ctx.clone() };
             self.waiting.push(Waiting { what: what.clone(), ctx });

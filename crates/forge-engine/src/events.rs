@@ -54,6 +54,9 @@ impl Game {
             self.move_one(*id, old, to, how);
         }
         self.refresh();
+        if to == Zone::Battlefield {
+            self.note_worlds(ids);
+        }
 
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for (old, new) in before.iter().zip(&moved) {
@@ -111,6 +114,7 @@ impl Game {
         card.stay += 1;
         card.zone = to;
         card.timestamp = time;
+        card.world_since = None;
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
         card.changes.clear();
         card.altered = false;

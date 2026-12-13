@@ -206,3 +206,21 @@ A:SP$ Pump | Defined$ You | KW$ Shroud | SpellDescription$ You gain shroud until
 K:Cycling:2
 AI:RemoveDeck:All
 Oracle:You gain shroud until end of turn. (You can't be the target of spells or abilities.)\nCycling {2} ({2}, Discard this card: Draw a card.)
+
+Name:Mystic Decree
+ManaCost:2 U U
+Types:World Enchantment
+S:Mode$ Continuous | Affected$ Creature | RemoveKeyword$ Flying & Landwalk:Island | Description$ All creatures lose flying and islandwalk.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+Oracle:All creatures lose flying and islandwalk.
+
+Name:Astral Dragon
+ManaCost:6 U U
+Types:Creature Dragon
+PT:4/4
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerDescription$ Project Image — When CARDNAME enters, create two tokens that are copies of target noncreature permanent, except they're 3/3 Dragon creatures in addition to their other types, and they have flying.
+SVar:TrigCopy:DB$ CopyPermanent | ValidTgts$ Permanent.nonCreature | NumCopies$ 2 | SetPower$ 3 | SetToughness$ 3 | AddTypes$ Dragon & Creature | AddKeywords$ Flying | TgtPrompt$ Select target noncreature permanent
+DeckHas:Ability$Token
+Oracle:Flying\nProject Image — When Astral Dragon enters, create two tokens that are copies of target noncreature permanent, except they're 3/3 Dragon creatures in addition to their other types, and they have flying.

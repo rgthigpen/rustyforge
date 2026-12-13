@@ -325,6 +325,7 @@ impl Game {
                 }
             }
         }
+        dying.extend(self.old_worlds());
         let (fallen, loose) = self.loose_attachments();
         changed |= loose;
         for id in &destroyed {
@@ -360,6 +361,32 @@ impl Game {
             }
         }
         Ok(changed)
+    }
+
+    /// Remembers since when these are world permanents. What becomes one together counts as
+    /// equally old.
+    pub(crate) fn note_worlds(&mut self, ids: &[CardId]) {
+        let now = self.timestamp;
+        for &id in ids {
+            let c = self.card_mut(id);
+            let world = c.rules.types.supertypes.contains(&Supertype::World);
+            c.world_since = if world { c.world_since.or(Some(now)) } else { None };
+        }
+    }
+
+    /// CR 704.5k: all world permanents but the newest go, and that goes too if there are several.
+    ///
+    /// Java: `GameAction.handleWorldRule`.
+    fn old_worlds(&self) -> Vec<CardId> {
+        let world = |id: &CardId| self.card(*id).rules.types.supertypes.contains(&Supertype::World);
+        let worlds: Vec<_> = self.cards_in(Zone::Battlefield).into_iter().filter(world).collect();
+        if worlds.len() < 2 {
+            return Vec::new();
+        }
+        let since = |id: &CardId| self.card(*id).world_since;
+        let newest = worlds.iter().filter_map(since).max();
+        let tied = worlds.iter().filter(|id| since(id) == newest).count() > 1;
+        worlds.into_iter().filter(|id| tied || since(id) != newest).collect()
     }
 
     fn legend_rule(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {

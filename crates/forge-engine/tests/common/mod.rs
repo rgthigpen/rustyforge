@@ -15,7 +15,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\n[ArtifactTypes]\nEquipment\nBook\n\
-    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\n";
+    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 2] = [include_str!("cards.txt"), include_str!("layers.txt")];

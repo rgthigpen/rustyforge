@@ -91,6 +91,15 @@ impl Except {
     fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
         let mut rules = original.clone();
         if let Some(name) = &self.name {
+            let renamed = |text: &str| text.replace(&original.name, name);
+            for a in &mut rules.activated {
+                let text = renamed(&a.text);
+                Arc::make_mut(a).text = text;
+            }
+            for t in &mut rules.triggers {
+                let text = renamed(&t.text);
+                Arc::make_mut(t).text = text;
+            }
             rules.name.clone_from(name);
         }
         match self.colors {
@@ -284,6 +293,7 @@ impl Act for CopyTokens {
                 g.remember(ctx, moved.into_iter().map(Target::Card));
             }
         }
+        // Java sets this up even if there was nothing to copy
         g.at_end(&self.at_end, &tokens, ctx);
         Ok(())
     }
@@ -323,6 +333,8 @@ impl Act for Become {
             if self.remember {
                 g.card_mut(o.id).remembered.push(Target::Card(of.obj));
             }
+            g.refresh();
+            g.note_worlds(&[o.id]);
         }
         Ok(())
     }
