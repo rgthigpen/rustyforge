@@ -65,6 +65,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             | "u_3_3_illusion_villain"
             | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
+            "w_1_1_cat" => "Cat Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
         }))
@@ -80,7 +81,8 @@ struct Scripted(Rc<RefCell<VecDeque<String>>>);
 const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
-    let verbs = ["cast ", "use ", "play ", "attack ", "special "];
+    // `then ...` waits for a question that is not asked right after a move
+    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
     WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -138,7 +140,7 @@ impl Agent for Scripted {
             let Some(next) = moves.front() else { break };
             let wanted = match d.question {
                 Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
-                _ => next,
+                _ => next.strip_prefix("then ").unwrap_or(next),
             };
             let found = (0..d.choices.len()).find(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == wanted);
             let Some(i) = found else { break };

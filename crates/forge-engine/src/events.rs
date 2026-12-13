@@ -568,7 +568,20 @@ impl Game {
             let What::Move { how: changed, .. } = event.what else { return Ok(()) };
             how = *changed;
         }
+        if old.zone == Zone::Battlefield && to == Zone::Graveyard && self.card(id).merged.len() > 1 {
+            let order = io[usize::from(old.owner.0)].graveyard_order(self, old.owner, &self.card(id).merged);
+            if let Some(order) = order {
+                self.card_mut(id).merged = order;
+            }
+        }
+        let fell = old.zone == Zone::Battlefield
+            && old.types().has_subtype("Aura")
+            && old.attached_to.is_some_and(|h| self.card(h).zone == Zone::Battlefield && !self.can_attach(id, h, true));
         self.put(id, &old, to, how);
+        if fell {
+            // Java takes it off first, and only what saw it leave still knows what it was attached to
+            self.card_mut(id).last = Some(Arc::new(Snap { attached_to: None, ..Snap::clone(&old) }));
+        }
         // what it got while it was entering is meant for what it is now
         let new = self.obj(id);
         for l in self.lasting.iter_mut().filter(|l| l.time > start) {
@@ -786,6 +799,25 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// The same for effects in the command zone, which do not use the stack and go on while it is true.
+    /// Java looks at them each time that it checks the state.
+    pub(crate) fn effect_state_triggers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for id in self.cards_in(Zone::Command) {
+            let rules = Arc::clone(&self.card(id).rules);
+            for trigger in rules.triggers.iter().filter(|t| t.immediate && t.event == Event::State) {
+                for _ in 0..2 {
+                    let ctx = self.ctx(id);
+                    if self.card(id).zone != Zone::Command || !self.all_hold(&trigger.conditions, &ctx) {
+                        break;
+                    }
+                    self.abilities_resolved.push((ctx.source.obj, ability_id(&trigger.effect), ctx.you));
+                    self.trigger_now(io, trigger, ctx)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn event_matches(&self, event: &Event, happened: &Happened, ctx: &Ctx) -> bool {

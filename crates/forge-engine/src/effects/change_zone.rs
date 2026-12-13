@@ -13,7 +13,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
-use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
@@ -341,6 +341,17 @@ impl Landing {
                 let choices = hosts.into_iter().map(Choice::Card).collect();
                 let host = g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
                 how.hosts.extend(host.first().map(|h| (*id, *h)));
+            } else if to == Zone::Battlefield
+                && let Some(enchant) = self.effect.as_ref().and_then(|rules| made_to_enchant(rules))
+            {
+                // it becomes an Aura as it enters. Java: `GameAction.attachAuraOnIndirectETB`
+                let you = Ctx { you: control.unwrap_or(there.owner), ..g.ctx(*id) };
+                let hosts = g.find(Zone::Battlefield, enchant, &you);
+                if !hosts.is_empty() {
+                    let choices = hosts.into_iter().map(Choice::Card).collect();
+                    let host = g.ask_cards(io, you.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
+                    how.hosts.extend(host.first().map(|h| (*id, *h)));
+                }
             }
             entering.push(*id);
         }
@@ -646,6 +657,18 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         random_order: r.flag("RandomOrder")?,
         orderer: l.defined(r.get("DefinedPlayer").unwrap_or("You"))?,
     })))
+}
+
+/// What the cards that an effect with these rules is about enchant because of it.
+fn made_to_enchant(rules: &CardRules) -> Option<&Filter> {
+    rules.statics.iter().find_map(|s| match &**s {
+        Static::Continuous { modifiers, .. } => {
+            let gain = &modifiers.abilities.as_ref()?.gain;
+            let gains = std::iter::once(gain).chain(gain.named.iter().map(|n| &n.gain));
+            gains.filter_map(|g| g.casting.enchant.as_ref()).next()
+        }
+        _ => None,
+    })
 }
 
 /// Whether a card that moved to pay for its own ability would be moved. It is another card then, so

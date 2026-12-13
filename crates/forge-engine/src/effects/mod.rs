@@ -415,6 +415,14 @@ impl Game {
                 // for filters, which do not know about steps
                 ctx.parent = self.defined(&Defined::ParentTargets, ctx, steps);
             }
+            // Java: `AbilityUtils.handleRemembering`, which comes before anything else
+            if effect.remember_targets {
+                if effect.forget_others {
+                    self.change_memory(ctx, |remembered, _| remembered.clear());
+                }
+                let targets = steps[i].targets.clone();
+                self.remember(ctx, targets);
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
@@ -450,13 +458,6 @@ impl Game {
                     continue;
                 }
             }
-            if effect.remember_targets {
-                if effect.forget_others {
-                    self.change_memory(ctx, |remembered, _| remembered.clear());
-                }
-                let targets = steps[i].targets.clone();
-                self.remember(ctx, targets);
-            }
             crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
@@ -466,6 +467,8 @@ impl Game {
             }
             self.refresh();
             self.state_triggers();
+            // Java: ascend is an ability of that kind, which does not use the stack
+            self.bless();
         }
         Ok(())
     }
@@ -631,7 +634,7 @@ impl Game {
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);
-                    self.reconfigured(ctx);
+                    self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
             Op::Mana(made) => {
