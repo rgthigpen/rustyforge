@@ -1006,7 +1006,10 @@ impl<'a> Lower<'a> {
                 let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
                 conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
             }
-            Some(word) => conditions.push(self.ability_word(word, true)?),
+            Some(word) => match self.word_condition(word)? {
+                Some(c) => conditions.push(c),
+                None => return Err(format!("condition {word}")),
+            },
         }
         let unless = match r.get("UnlessCost") {
             None => None,

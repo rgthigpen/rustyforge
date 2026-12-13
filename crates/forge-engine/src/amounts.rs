@@ -221,6 +221,8 @@ impl Lower<'_> {
                     return self.player_stat(self.defined(name)?, body).ok_or_else(missing)?.map(Some);
                 }
                 if name == "TriggeredSpellAbility" {
+                    // what is known of the spell is how it was on the stack, so X counts anyway
+                    let body = body.strip_suffix("LKI").unwrap_or(body);
                     return cards(Group::Of(Defined::Event(crate::triggers::Key::SpellAbility)), body);
                 }
                 cards(of(&format!("{name}LKICopy"))?, body)
