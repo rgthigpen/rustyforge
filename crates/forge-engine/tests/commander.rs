@@ -305,10 +305,15 @@ fn what_a_loser_had_exiled_comes_back_at_once() {
     p.moves(YOU, &["cast Banisher Priest", "Grizzly Bears"]);
     p.run(2);
     assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    p.game.monarch = Some(YOU);
     p.game.player_mut(YOU).life = 0;
     p.run(1);
     assert!(p.game.player(YOU).lost, "{}", p.log());
     assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    // even before there is another monarch
+    let log = p.log();
+    let (back, monarch) = (log.find("Grizzly Bears returns"), log.find("becomes the monarch"));
+    assert!(back.is_some() && back < monarch, "{log}");
 }
 
 /// I cast a spell that has everybody vote, with Grudge Keeper watching.
@@ -386,4 +391,42 @@ fn another_creature_can_take_command() {
     p.run(1);
     assert!(p.game.card(bears).commander && !p.game.card(wurm).commander, "{}", p.log());
     assert_eq!(p.game.player(ME).commanders, [bears], "{}", p.log());
+}
+
+/// I goad their bears while the third player asks for mana to be attacked, or not.
+fn goaded(thirds: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Disrupt Decorum"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.field(THIRD, thirds);
+    p.moves(ME, &["cast Disrupt Decorum"]);
+    p.run(2);
+    p
+}
+
+#[test]
+fn the_goaded_attack_whoever_goaded_them_if_the_others_cost_mana() {
+    let p = goaded(&[]);
+    assert_eq!((p.life(ME), p.life(THIRD)), (20, 18), "{}", p.log());
+    let p = goaded(&["Propaganda"]);
+    assert_eq!((p.life(ME), p.life(THIRD)), (18, 20), "{}", p.log());
+}
+
+#[test]
+fn an_effect_goes_on_after_its_owner_but_only_once() {
+    let mut p = Position::with_players(4);
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains", "Plains", "Grizzly Bears"]);
+    p.hand(ME, &["Promise of Loyalty"]);
+    p.moves(ME, &["cast Promise of Loyalty"]);
+    p.run(1);
+    let effects = |p: &Position, who| p.game.player(who).command.len();
+    assert_eq!(effects(&p, ME), 1, "{}", p.log());
+    // it remembers nothing any more, and stays
+    p.game.player_mut(ME).life = 0;
+    p.run(1);
+    assert_eq!((effects(&p, ME), effects(&p, YOU)), (0, 1), "{}", p.log());
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    assert_eq!((effects(&p, YOU), effects(&p, THIRD)), (0, 0), "{}", p.log());
 }

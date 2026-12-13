@@ -188,7 +188,7 @@ impl Position {
     }
 
     pub fn with_players(n: usize) -> Self {
-        let names = ["me", "you", "third"].into_iter().take(n);
+        let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
         Self { game: Game::new(decks, 1, true), moves: (0..n).map(|_| Rc::default()).collect() }
     }
