@@ -4,10 +4,14 @@ use std::sync::Arc;
 
 use forge_cards::CoreType;
 use forge_cards::mana::ManaSymbol;
+use forge_cards::script::Layout;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::events::Arrival;
+use crate::rules::{
+    Activated, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way, Zone,
+};
+use crate::state::{AbilityRef, CardId, Cast, Chars, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -24,14 +28,17 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
-        for &id in &player.hand {
-            let rules = &self.card(id).rules;
-            if rules.is(CoreType::Land) {
-                if self.sorcery_time(p) && player.lands_played == 0 {
-                    out.push(Choice::PlayLand(id));
+        let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
+        for id in player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(others).copied() {
+            for way in self.ways(p, id) {
+                let usual = way == Way::default();
+                if self.as_face(id, way.face).rules.is(CoreType::Land) {
+                    if self.sorcery_time(p) && player.lands_played == 0 {
+                        out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
+                    }
+                } else if self.can_cast(p, id, way) {
+                    out.push(if usual { Choice::Cast(id) } else { Choice::CastAs(id, way) });
                 }
-            } else if self.can_cast(p, id) {
-                out.push(Choice::Cast(id));
             }
         }
         let own = |zone: Zone| -> &[CardId] {
@@ -55,17 +62,72 @@ impl Game {
         out
     }
 
-    fn can_cast(&self, p: PlayerId, id: CardId) -> bool {
-        let rules = &self.card(id).rules;
+    /// Every way to play a card that its zone allows `p`, whether or not it could be paid for now.
+    /// Java: `Card.getAllPossibleAbilities`.
+    fn ways(&self, p: PlayerId, id: CardId) -> Vec<Way> {
+        let c = self.card(id);
+        let mut faces = vec![Face::Original];
+        match c.whole.layout {
+            Layout::Split => faces.extend([Face::LeftSplit, Face::RightSplit]),
+            Layout::Modal => faces.push(Face::Backside),
+            Layout::Adventure | Layout::Omen => faces.push(Face::Secondary),
+            _ => {}
+        }
+        let mut out = Vec::new();
+        if let Some(permanent) = c.prepared_by {
+            if c.zone == Zone::Exile && self.card(permanent).controller == p {
+                out.push(Way { face: Face::PreparedSpell, alt: None, permit: Some(Permit::Prepared) });
+            }
+            return out;
+        }
+        for face in faces {
+            let Some(rules) = c.whole.face(face) else { continue };
+            let halves = face == Face::Original && c.whole.layout == Layout::Split;
+            let way = Way { face, alt: None, permit: None };
+            let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
+            if c.zone == home && !halves {
+                out.push(way);
+            }
+            for (i, alt) in rules.ways.iter().enumerate() {
+                if c.zone == alt.from {
+                    out.push(Way { alt: Some(i), ..way });
+                }
+            }
+            if c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original {
+                out.push(Way { permit: Some(Permit::Adventure), ..way });
+            }
+        }
+        out
+    }
+
+    /// A card as it would be if it showed another face.
+    pub fn as_face(&self, id: CardId, face: Face) -> Arc<Snap> {
+        let snap = self.snap(id);
+        let c = self.card(id);
+        match c.whole.face(face) {
+            Some(rules) if c.face != face => {
+                let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
+                Arc::new(Snap { rules: Arc::clone(rules), now, ..Snap::clone(&snap) })
+            }
+            _ => snap,
+        }
+    }
+
+    fn can_cast(&self, p: PlayerId, id: CardId, way: Way) -> bool {
+        let listed = self.as_face(id, way.face);
+        let source = self.as_face(id, self.face_cast(id, way));
+        let rules = &source.rules;
         let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash);
-        if rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
+        if way.alt.is_none() && rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
             return false;
         }
-        let ctx = self.ctx(id);
+        let spell = spell_of(&listed.rules, rules, way);
+        let ctx = Ctx { you: p, ..self.ctx_of(source) };
+        let rules = &ctx.source.rules;
         // paying the kicker can change how many targets are needed, and X which
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
-            let cost = self.spell_cost(id, kicked);
-            self.can_start(p, &cost, rules.spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
+            let cost = spell_cost(&listed.rules, way, kicked);
+            self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
         })
     }
 
@@ -105,44 +167,34 @@ impl Game {
         }
     }
 
-    fn spell_cost(&self, id: CardId, kicked: bool) -> Cost {
-        let rules = &self.card(id).rules;
-        let mut cost = rules.extra_cost.clone();
-        let kicker = rules.kicker.as_ref().filter(|_| kicked);
-        for mana in rules.mana_cost.iter().chain(kicker.map(|k| &k.mana)) {
-            cost.mana.generic += mana.generic;
-            cost.mana.symbols.extend(&mana.symbols);
-        }
-        if let Some(k) = kicker {
-            cost.life = cost.life.or_else(|| k.life.clone());
-            cost.sacrifice = cost.sacrifice.or_else(|| k.sacrifice.clone());
-            cost.discard = cost.discard.or_else(|| k.discard.clone());
-        }
-        cost
-    }
-
-    pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId) {
+    pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId, way: Way) {
         self.player_mut(p).lands_played += 1;
-        self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
-        self.move_cards(&[id], Zone::Battlefield);
+        self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
+        let how = Arrival { face: Some(way.face), controller: Some(p), ..Arrival::default() };
+        self.move_cards_with(&[id], Zone::Battlefield, how);
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
-    pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<bool, Stop> {
-        let rules = Arc::clone(&self.card(id).rules);
-        let mut ctx = self.ctx(id);
-        if rules.kicker.is_some() && self.can_pay(&self.spell_cost(id, true), 0, p, &ctx) {
+    pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, way: Way) -> Result<bool, Stop> {
+        let listed = Arc::clone(&self.as_face(id, way.face).rules);
+        let face = self.face_cast(id, way);
+        let source = self.as_face(id, face);
+        let rules = Arc::clone(&source.rules);
+        let mut ctx = Ctx { you: p, ..self.ctx_of(source) };
+        if rules.kicker.is_some() && self.can_pay(&spell_cost(&listed, way, true), 0, p, &ctx) {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
-        let cost = self.spell_cost(id, ctx.kicked);
+        let cost = spell_cost(&listed, way, ctx.kicked);
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
-        self.move_cards(&[id], Zone::Stack);
+        let from = self.card(id).zone;
+        self.move_cards_with(&[id], Zone::Stack, Arrival { face: Some(face), ..Arrival::default() });
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
+        card.cast = Some(Cast { way, alt: way.alt.map(|i| listed.ways[i].alt), from });
         ctx.source = self.snap(id);
 
-        let steps = match &rules.spell {
-            Some(effect) => match self.choose_steps(io, p, effect, &ctx)? {
+        let steps = match spell_of(&listed, &rules, way) {
+            Some(effect) => match self.choose_steps(io, p, &effect, &ctx)? {
                 Some(steps) => steps,
                 None => return Ok(false),
             },
@@ -357,6 +409,30 @@ impl Game {
         }
         Ok(Some((targets, shares)))
     }
+}
+
+/// What a card does when it is cast this way. `rules` are those of the face it is cast as.
+fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effect>> {
+    way.alt.and_then(|i| listed.ways[i].instead.clone()).or_else(|| rules.spell.clone())
+}
+
+fn spell_cost(rules: &CardRules, way: Way, kicked: bool) -> Cost {
+    let kicker = rules.kicker.as_ref().filter(|_| kicked);
+    let (mut cost, printed) = match way.alt {
+        Some(i) if rules.ways[i].extras => (rules.ways[i].cost.and(&rules.extra_cost), None),
+        Some(i) => (rules.ways[i].cost.clone(), None),
+        None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),
+    };
+    for mana in printed.into_iter().chain(kicker.map(|k| &k.mana)) {
+        cost.mana.generic += mana.generic;
+        cost.mana.symbols.extend(&mana.symbols);
+    }
+    if let Some(k) = kicker {
+        cost.life = cost.life.or_else(|| k.life.clone());
+        cost.sacrifice = cost.sacrifice.or_else(|| k.sacrifice.clone());
+        cost.discard = cost.discard.or_else(|| k.discard.clone());
+    }
+    cost
 }
 
 /// A rough name for what a filter wants.

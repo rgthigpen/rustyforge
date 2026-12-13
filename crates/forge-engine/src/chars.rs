@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use forge_cards::mana::Colors;
+use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
+    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Face, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
 };
 use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
@@ -113,6 +114,7 @@ impl Game {
                 }
             }
         }
+        self.follow_the_sun();
     }
 
     fn pair(
@@ -247,6 +249,17 @@ impl Game {
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
+            Prop::BackSide => card.rules.face == Face::Backside,
+            Prop::Transformed => {
+                card.rules.face == Face::Backside && matches!(card.rules.layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::DoubleFaced => matches!(card.rules.layout, Layout::Transform | Layout::Modal | Layout::Meld),
+            Prop::CanTransform => matches!(card.rules.layout, Layout::Transform | Layout::Modal),
+            Prop::AdventureCard => card.rules.layout == Layout::Adventure,
+            Prop::Prepared => card.prepared,
+            Prop::WasCast => card.cast.is_some(),
+            Prop::CastFrom(zone) => card.cast.is_some_and(|c| c.from == *zone),
+            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
         }
     }
 
@@ -470,6 +483,7 @@ impl Game {
                 let public = matches!(self.card(o.id).zone, Zone::Graveyard | Zone::Exile);
                 vec![Target::Card(if public && self.is_current(moved) { moved } else { o })]
             }
+            Defined::Valid(zone, f) => self.find(*zone, f, ctx).iter().map(|id| Target::Card(self.obj(*id))).collect(),
             Defined::You => vec![Target::Player(ctx.you)],
             Defined::Opponents => players(self.opponents(ctx.you)),
             Defined::Players => players(self.alive()),
@@ -535,6 +549,9 @@ impl Game {
 }
 
 pub(crate) fn mana_value(card: &Snap) -> i32 {
+    if let Some(n) = card.rules.mana_value {
+        return n;
+    }
     let x = if card.zone == Zone::Stack { card.x_paid } else { 0 };
     card.rules.mana_cost.as_ref().map_or(0, |m| {
         let xs = m.symbols.iter().filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();

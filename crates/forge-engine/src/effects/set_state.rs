@@ -1,0 +1,70 @@
+//! Turning a permanent to another face. Java: `SetStateEffect` and `Card.changeCardState`.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::decide::Question;
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Defined, Face, Op};
+use crate::state::{Ctx, Game, Step, Target};
+use crate::turn::Stop;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Transform,
+    Flip,
+}
+
+#[derive(Debug)]
+struct SetState {
+    what: Defined,
+    mode: Mode,
+    optional: bool,
+    remember: bool,
+}
+
+pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::SetState {
+        return Ok(None);
+    }
+    let mode = match r.need("Mode")? {
+        "Transform" => Mode::Transform,
+        "Flip" => Mode::Flip,
+        m => return Err(r.bad("Mode", m)),
+    };
+    let what = aim.who("Self")?;
+    let (optional, remember) = (r.flag("Optional")?, r.flag("RememberChanged")?);
+    Ok(Some(Op::Act(Arc::new(SetState { what, mode, optional, remember }))))
+}
+
+impl Act for SetState {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            if self.mode == Mode::Transform {
+                let stale = o == ctx.source.obj && g.card(o.id).transformed != ctx.source.transformed;
+                if !g.can_transform(o.id, false) || stale {
+                    continue;
+                }
+            }
+            if self.optional {
+                let question = Question::May(format!("Transform {}", g.name(o.id)));
+                if !g.ask_yes(io, ctx.you, question, Some(ctx.source.obj.id))? {
+                    return Ok(());
+                }
+            }
+            let changed = match self.mode {
+                Mode::Transform => g.transform(o.id, false),
+                Mode::Flip => g.show_face(o.id, Face::Flipped),
+            };
+            if changed && self.remember {
+                g.remember(ctx, [Target::Card(o)]);
+            }
+        }
+        Ok(())
+    }
+}

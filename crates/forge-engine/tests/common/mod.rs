@@ -60,6 +60,14 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Pass => "pass".to_owned(),
         Choice::PlayLand(id) => format!("play {}", g.name(*id)),
         Choice::Cast(id) => format!("cast {}", g.name(*id)),
+        Choice::PlayLandAs(id, way) => format!("play {}", g.as_face(*id, way.face).rules.name),
+        Choice::CastAs(id, way) => {
+            let rules = &g.as_face(*id, way.face).rules;
+            match way.alt {
+                Some(i) => format!("cast {} with {:?}", rules.name, rules.ways[i].alt),
+                None => format!("cast {}", rules.name),
+            }
+        }
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),

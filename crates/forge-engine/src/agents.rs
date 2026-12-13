@@ -50,8 +50,9 @@ impl Simple {
         let me = d.player;
         let best = d.choices.iter().enumerate().filter_map(|(i, c)| {
             let worth = match c {
-                Choice::PlayLand(_) => Some(1000),
+                Choice::PlayLand(_) | Choice::PlayLandAs(..) => Some(1000),
                 Choice::Cast(id) => cast_worth(g, me, &g.card(*id).rules),
+                Choice::CastAs(id, way) => cast_worth(g, me, &g.as_face(*id, way.face).rules),
                 Choice::Activate(id, n) if !self.used.contains(&(*id, *n)) => ability_worth(g, me, *id, *n),
                 _ => None,
             };

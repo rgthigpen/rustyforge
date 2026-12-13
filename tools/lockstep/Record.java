@@ -262,7 +262,8 @@ public final class Record {
 
         void state() {
             var ph = game.getPhaseHandler();
-            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()));
+            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()),
+                    game.isDay() ? "day" : game.isNight() ? "night" : "-");
             for (Player p : game.getRegisteredPlayers()) {
                 int[] pool = new int[6];
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
@@ -281,7 +282,15 @@ public final class Record {
                         c.isCreature() ? c.getNetPower() + "/" + c.getNetToughness() : "-",
                         counters.isEmpty() ? "-" : counters.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).collect(Collectors.joining(",")),
                         host instanceof Card h ? h.getId() : "-",
-                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
+                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")),
+                        c.getCurrentStateName());
+            }
+            for (Player p : game.getRegisteredPlayers()) {
+                for (Card c : p.getCardsIn(ZoneType.Exile)) {
+                    if (c.isToken()) {
+                        line("waiting", c.getId(), c.getName(), who(p));
+                    }
+                }
             }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
@@ -300,7 +309,12 @@ public final class Record {
             SpellAbility sa = si.getSpellAbility();
             Integer x = sa.getXManaCostPaid();
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
-                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa));
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa));
+        }
+
+        /** The alternative cost a spell is cast for. */
+        static String way(SpellAbility sa) {
+            return sa.isCastFaceDown() ? "FaceDown" : sa.getAlternativeCost() == null ? "-" : sa.getAlternativeCost().toString();
         }
 
         /** Every card and player in the event that triggered this. */
@@ -375,7 +389,7 @@ public final class Record {
         public boolean playChosenSpellAbility(SpellAbility sa) {
             String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""));
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard());
             return super.playChosenSpellAbility(sa);
         }
 

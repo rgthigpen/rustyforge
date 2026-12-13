@@ -1,0 +1,205 @@
+//! Cards with more than one face.
+
+use std::sync::Arc;
+
+use forge_cards::compile::{Card, Face as ScriptFace};
+use forge_cards::mana::ManaCost;
+use forge_cards::script::Layout;
+use forge_cards::types::{TypeLine, TypeLists};
+use forge_cards::{CoreType, Keyword};
+
+use crate::decide::Agent;
+use crate::lower::{Lower, Lowered, Missing, Tokens};
+use crate::rules::{Alt, CardRules, Cost, Face, Way, Zone};
+use crate::state::{CardId, Chars, Game};
+
+/// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
+pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardRules, Vec<Missing>> {
+    let Some(front) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
+    let one = |face: &ScriptFace| Lower::new(face, types, tokens).face();
+    let other = match card.layout {
+        Layout::Single => return one(front),
+        Layout::Transform | Layout::Modal => Face::Backside,
+        Layout::Split => Face::RightSplit,
+        Layout::Flip => Face::Flipped,
+        Layout::Adventure | Layout::Omen => Face::Secondary,
+        Layout::Prepare => Face::PreparedSpell,
+        layout => return Err(vec![format!("layout {layout:?}")]),
+    };
+    let Some(back) = card.face(1) else { return Err(vec!["layout with a missing face".to_owned()]) };
+    let (mut front, mut back) = match (one(front), one(back)) {
+        (Ok(front), Ok(back)) => (front, back),
+        (front, back) => return Err([front.err(), back.err()].into_iter().flatten().flatten().collect()),
+    };
+    back.face = other;
+    back.layout = card.layout;
+    front.layout = card.layout;
+    if card.layout == Layout::Split {
+        let fused = [0, 1]
+            .iter()
+            .filter_map(|i| card.face(*i))
+            .any(|f| f.keywords.iter().any(|k| k.keyword == Some(Keyword::Fuse)));
+        if front.is_permanent() || back.is_permanent() {
+            return Err(vec!["layout Split of permanents".to_owned()]);
+        }
+        let fuse = if fused {
+            Some(crate::ways::fuse(&front, &back).ok_or_else(|| vec!["keyword Fuse".to_owned()])?)
+        } else {
+            None
+        };
+        let mut both = join(front, back);
+        both.ways.extend(fuse.map(Arc::new));
+        return Ok(both);
+    }
+    if card.layout == Layout::Transform {
+        back.mana_value = Some(front.mana_cost.as_ref().map_or(0, ManaCost::mana_value));
+    }
+    front.faces = vec![Arc::new(back)];
+    Ok(front)
+}
+
+/// A split card everywhere but on the stack is both halves at once.
+fn join(mut left: CardRules, right: CardRules) -> CardRules {
+    left.face = Face::LeftSplit;
+    let cost = |a: &Option<ManaCost>, b: &Option<ManaCost>| {
+        let (a, b) = (a.clone()?, b.as_ref()?);
+        Some(ManaCost { generic: a.generic + b.generic, symbols: [a.symbols, b.symbols.clone()].concat() })
+    };
+    let mut core = left.types.core.clone();
+    core.extend(right.types.core.iter().filter(|t| !left.types.core.contains(t)));
+    let types = TypeLine { core, ..(*left.types).clone() };
+    CardRules {
+        name: format!("{} // {}", left.name, right.name),
+        mana_cost: cost(&left.mana_cost, &right.mana_cost),
+        colors: left.colors.union(right.colors),
+        types: Arc::new(types),
+        kws: left.kws.union(right.kws),
+        spell: None,
+        extra_cost: Cost::default(),
+        ways: Vec::new(),
+        face: Face::Original,
+        faces: vec![Arc::new(left.clone()), Arc::new(right)],
+        ..left
+    }
+}
+
+/// The versions of a card that differ only in what they are called are all the same card.
+pub(crate) fn same_variants(face: &ScriptFace) -> Lowered<()> {
+    let plain = |f: &ScriptFace| ScriptFace {
+        flavor_name: None,
+        text: String::new(),
+        oracle: String::new(),
+        variants: Vec::new(),
+        ..f.clone()
+    };
+    let base = plain(face);
+    if face.variants.iter().all(|(_, v)| plain(v) == base) { Ok(()) } else { Err("layout variants".to_owned()) }
+}
+
+impl Game {
+    /// The alternative cost a way to play a card uses.
+    pub fn way_alt(&self, id: CardId, way: Way) -> Option<Alt> {
+        Some(self.as_face(id, way.face).rules.ways[way.alt?].alt)
+    }
+
+    /// The face a card has on the stack when it is cast this way.
+    pub fn face_cast(&self, id: CardId, way: Way) -> Face {
+        way.alt.and_then(|i| self.as_face(id, way.face).rules.ways[i].face).unwrap_or(way.face)
+    }
+
+    /// What a player gets to read about one way to play a card.
+    pub fn way_text(&self, id: CardId, way: Way) -> String {
+        let rules = &self.as_face(id, way.face).rules;
+        match (way.alt, &rules.mana_cost) {
+            (Some(i), _) => format!("{} with {:?}", rules.name, rules.ways[i].alt),
+            (None, Some(cost)) => format!("{} {cost}", rules.name),
+            (None, None) => rules.name.clone(),
+        }
+    }
+
+    /// Makes a card show one of its faces. False if it already did, or has no such face.
+    pub(crate) fn show_face(&mut self, id: CardId, face: Face) -> bool {
+        let card = self.card_mut(id);
+        let Some(rules) = card.whole.face(face).filter(|_| card.face != face).cloned() else { return false };
+        card.now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
+        (card.face, card.printed, card.rules) = (face, Arc::clone(&rules), rules);
+        true
+    }
+
+    /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
+    pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
+        let card = self.card(id);
+        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) {
+            return false;
+        }
+        let other = if card.face == Face::Backside { Face::Original } else { Face::Backside };
+        let bound = (card.rules.daybound || card.rules.nightbound) && card.rules.is(CoreType::Creature);
+        card.whole.face(other).is_some_and(|f| f.is_permanent()) && (by_day || !bound)
+    }
+
+    /// Turns a permanent over. False if that is not possible.
+    pub(crate) fn transform(&mut self, id: CardId, by_day: bool) -> bool {
+        if !self.can_transform(id, by_day) {
+            return false;
+        }
+        let face = if self.card(id).face == Face::Backside { Face::Original } else { Face::Backside };
+        self.say(|g| format!("{} transforms", g.name(id)));
+        self.show_face(id, face);
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.timestamp, card.transformed) = (time, time);
+        self.refresh();
+        self.transformed_event(id);
+        true
+    }
+
+    /// What daybound and nightbound do all the time. Java: their `Mode$ Always | Static$ True` triggers.
+    pub(crate) fn follow_the_sun(&mut self) {
+        let bound: Vec<CardId> = self.battlefield.iter().copied().filter(|id| self.is_bound(*id)).collect();
+        if bound.is_empty() {
+            return;
+        }
+        let day = *self.day.get_or_insert_with(|| bound.iter().any(|id| self.cards[id.0 as usize].rules.daybound));
+        for id in bound {
+            let back = self.card(id).face == Face::Backside;
+            let rules = &self.card(id).rules;
+            if if day { back && rules.nightbound } else { !back && rules.daybound } {
+                self.transform(id, true);
+            }
+        }
+    }
+
+    fn is_bound(&self, id: CardId) -> bool {
+        let rules = &self.card(id).rules;
+        rules.daybound || rules.nightbound
+    }
+
+    /// Java: `Untap.doDayTime`.
+    pub(crate) fn day_or_night(&mut self) {
+        let Some(previous) = self.previous else { return };
+        let cast = self.cast_last_turn.iter().filter(|p| **p == previous).count();
+        match self.day {
+            Some(true) if cast == 0 => self.day = Some(false),
+            Some(false) if cast > 1 => self.day = Some(true),
+            _ => {}
+        }
+        self.refresh();
+    }
+
+    /// Puts a spell somewhere else than on the battlefield when it is done or countered. Java: the
+    /// replacement effects with `ValidStackSa$`, such as `CardFactoryUtil.setupAdventureAbility`.
+    pub(crate) fn leave_stack(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, to: Zone, failed: bool) {
+        let card = self.card(id);
+        let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
+        let spent = rules.aftermath || card.cast.is_some_and(|c| c.alt == Some(Alt::Flashback));
+        if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
+            self.move_cards(&[id], Zone::Exile);
+            self.card_mut(id).adventurer = Some(controller);
+        } else if !failed && rules.types.has_subtype("Omen") {
+            self.move_cards(&[id], Zone::Library);
+            self.shuffle(io, owner);
+        } else {
+            self.move_cards(&[id], if spent { Zone::Exile } else { to });
+        }
+    }
+}

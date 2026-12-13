@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_engine::rules::{Amount, Cmp, CounterKind, Kw, Phase, Prop, Zone};
+use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Kw, Phase, Prop, Way, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
@@ -43,7 +43,7 @@ impl Record {
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
 /// Lines that make up one state.
-const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
+const STATE: [&str; 6] = ["state", "player", "permanent", "waiting", "onstack", "fight"];
 
 struct Follower {
     records: Vec<Record>,
@@ -165,10 +165,22 @@ impl Follower {
     fn match_tokens(&mut self, g: &Game, start: usize, end: usize) {
         for i in start..end {
             let r = &self.records[i];
+            let taken: BTreeSet<_> = self.ids.values().copied().collect();
+            if r.kind() == "waiting" && !self.ids.contains_key(&r.id(1)) {
+                let exile = player(r.get(3)).map_or(&[][..], |p| &g.player(p).exile);
+                let new = exile
+                    .iter()
+                    .copied()
+                    .find(|id| g.card(*id).token && !taken.contains(id) && g.name(*id) == r.get(2));
+                if let Some(id) = new {
+                    let java = r.id(1);
+                    self.ids.insert(java, id);
+                }
+                continue;
+            }
             if r.kind() != "permanent" || r.get(4) != "token" || self.ids.contains_key(&r.id(1)) {
                 continue;
             }
-            let taken: BTreeSet<_> = self.ids.values().copied().collect();
             let new = g.battlefield.iter().copied().find(|id| {
                 g.card(*id).token
                     && !taken.contains(id)
@@ -187,6 +199,10 @@ impl Follower {
         let java = (r.id(1), phase(r.get(2)), player(r.get(3)), player(r.get(4)));
         if here != java {
             out.push(format!("turn: Java {java:?}, here {here:?}"));
+        }
+        let day = g.day.map_or("-", |day| if day { "day" } else { "night" });
+        if r.fields.len() > 5 && r.get(5) != day {
+            out.push(format!("day or night: Java {}, here {day}", r.get(5)));
         }
     }
 
@@ -265,6 +281,9 @@ impl Follower {
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
+        if r.fields.len() > 12 {
+            field("face", r.get(12), &format!("{:?}", c.face));
+        }
     }
 
     fn compare_stack(&self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
@@ -424,7 +443,9 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::Discard | Question::Sacrifice | Question::Find(_) | Question::KeepLegend => self.moved(g, d),
+            Question::Discard | Question::Sacrifice | Question::Exile | Question::Find(_) | Question::KeepLegend => {
+                self.moved(g, d)
+            }
             Question::ScryBottom | Question::ScryTop => {
                 let bottom = d.question == Question::ScryBottom;
                 let i = self.find("scry", |r| player(r.get(1)) == Some(d.player))?;
@@ -476,7 +497,12 @@ impl Follower {
         }
         let card = *self.ids.get(&r.id(3))?;
         let picked = d.choices.iter().position(|c| match (r.get(2), c) {
-            ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => *id == card,
+            ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
+                *id == card && way_fits(g, r, card, Way::default())
+            }
+            ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
+                *id == card && way_fits(g, r, card, *way)
+            }
             ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
             ("use", Choice::Activate(id, n)) if *id == card => {
                 let a = &g.card(card).rules.activated[*n];
@@ -599,6 +625,20 @@ fn needs_power_x(g: &Game, card: CardId) -> bool {
     })
 }
 
+/// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
+/// in one way.
+fn way_fits(g: &Game, r: &Record, card: CardId, way: Way) -> bool {
+    if r.fields.len() <= 7 {
+        return way == Way::default();
+    }
+    let alt = match g.way_alt(card, way) {
+        // Java knows this from the face alone
+        None | Some(Alt::Fuse) => "-".to_owned(),
+        Some(alt) => format!("{alt:?}"),
+    };
+    r.get(7) == format!("{:?}", g.face_cast(card, way)) && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some()
+}
+
 /// Only who and what, not which stay in a zone.
 fn plain(t: Target) -> Target {
     match t {
@@ -609,7 +649,8 @@ fn plain(t: Target) -> Target {
 
 /// Forge writes `CARDNAME` where the engine already has the name.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
-    here == java.replace("CARDNAME", g.name(card))
+    // keywords come with an explanation that the engine leaves out
+    here == java.replace("CARDNAME", g.name(card)) || java.strip_prefix(here).is_some_and(|r| r.starts_with(" ("))
 }
 
 fn counter_name(k: &CounterKind) -> String {
@@ -666,19 +707,19 @@ impl Agent for Seat {
     }
 
     /// Forge's AI drops triggers it sees no use for.
-    fn leaves_out(&mut self, _: &Game, source: CardId, _: &str) -> bool {
+    fn leaves_out(&mut self, g: &Game, source: CardId, text: &str) -> bool {
         let mut f = self.0.borrow_mut();
-        let Some(source) = f.java(source) else { return false };
-        let count = |f: &Follower, kind: &str, field: usize| {
-            let window = f.records[f.at..f.until].iter();
-            window
-                .filter(|r| {
-                    !r.used && r.kind() == kind && r.id(field) == source && (kind != "stack" || r.get(1) == "trigger")
-                })
-                .count()
+        let Some(java) = f.java(source) else { return false };
+        let count = |f: &Follower, kind: &str, of: usize, fits: &dyn Fn(&str) -> bool| {
+            let window = f.records[f.at..f.until].iter().filter(|r| !r.used && r.kind() == kind && r.id(2) == java);
+            window.filter(|r| (kind != "stack" || r.get(1) == "trigger") && fits(r.get(of))).count()
         };
-        if count(&f, "pending", 2) > count(&f, "stack", 2) {
-            f.next("pending", |r| r.id(2) == source);
+        let same = |t: &str| same_text(g, source, text, t);
+        // abilities that Java words differently are only counted
+        let known = count(&f, "pending", 3, &same) > 0;
+        let fits: &dyn Fn(&str) -> bool = if known { &same } else { &|_| true };
+        if count(&f, "pending", 3, fits) > count(&f, "stack", 7, fits) {
+            f.next("pending", |r| r.id(2) == java && fits(r.get(3)));
             return true;
         }
         false
@@ -770,6 +811,8 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Card(id)
         | Choice::PlayLand(id)
         | Choice::Cast(id)
+        | Choice::PlayLandAs(id, _)
+        | Choice::CastAs(id, _)
         | Choice::Activate(id, _)
         | Choice::MakeMana(id, _)
         | Choice::Attack(id, _) => g.name(*id).to_owned(),

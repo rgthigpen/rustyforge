@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost};
+use forge_cards::script::Layout;
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
@@ -197,6 +198,18 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+    /// It shows its back.
+    BackSide,
+    Transformed,
+    /// It has two faces that count one at a time.
+    DoubleFaced,
+    CanTransform,
+    AdventureCard,
+    Prepared,
+    WasCast,
+    /// Cast from this zone.
+    CastFrom(Zone),
+    CastFor(Alt),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -274,6 +287,8 @@ pub enum Defined {
     DefendingPlayer,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
+    /// Every card that matches.
+    Valid(Zone, Filter),
     /// Controllers of these cards.
     ControllerOf(Box<Defined>),
     OwnerOf(Box<Defined>),
@@ -442,7 +457,11 @@ pub enum Op {
         bottom: bool,
         tapped: bool,
         yours: Option<Defined>,
+        /// Only cards that can, with the other face up.
+        transformed: bool,
         remember: bool,
+        /// Forget everything else first.
+        forget: bool,
     },
     /// Look through one of your own zones and move some matching cards.
     Search {
@@ -500,6 +519,8 @@ pub struct Cost {
     pub discard: Option<(usize, Filter)>,
     pub remove_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
+    /// Exile so many matching cards from your graveyard.
+    pub exile_graves: Option<(usize, Filter)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -531,6 +552,7 @@ pub enum Event {
     Sacrificed { card: Option<Filter>, player: Option<Filter> },
     Tapped { card: Filter },
     Discarded { card: Option<Filter>, player: Option<Filter> },
+    Transformed { card: Filter },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -583,11 +605,73 @@ pub enum Static {
     },
 }
 
+/// Which face of a card counts. Java: `CardStateName`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Face {
+    /// The front, or both halves of a split card together.
+    #[default]
+    Original,
+    /// The back of a double-faced card.
+    Backside,
+    Flipped,
+    LeftSplit,
+    RightSplit,
+    /// The other spell on the card: an Adventure or Omen.
+    Secondary,
+    PreparedSpell,
+}
+
+/// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Alt {
+    /// Not an alternative cost in Java, but a second spell that does what both halves do.
+    Fuse,
+    Disturb,
+    Escape,
+    Evoke,
+    Flashback,
+    Overload,
+}
+
+/// A way to cast a card that its rules list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AltCast {
+    pub alt: Alt,
+    pub cost: Cost,
+    /// Whether whatever the card costs besides mana has to be paid too.
+    pub extras: bool,
+    pub from: Zone,
+    /// The face it is cast as, if it is another one.
+    pub face: Option<Face>,
+    /// What it does instead when cast like this.
+    pub instead: Option<Arc<Effect>>,
+}
+
+/// What allows playing a card that its owner could not play otherwise. Java: `CardPlayOption`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Permit {
+    /// It went on an adventure.
+    Adventure,
+    /// It is the spell of a prepared permanent.
+    Prepared,
+}
+
+/// One way to play a card. The default is to cast its front for its mana cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Way {
+    /// The face whose rules count.
+    pub face: Face,
+    /// Which of the [`CardRules::ways`] of that face.
+    pub alt: Option<usize>,
+    pub permit: Option<Permit>,
+}
+
 /// Something that happens to a permanent as it enters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Enters {
     Tapped(Vec<Condition>),
     Counters(CounterKind, Amount, Vec<Condition>),
+    Prepared,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -604,6 +688,13 @@ pub struct CardRules {
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
+    pub ways: Vec<Arc<AltCast>>,
+    /// Cast from the graveyard instead of the hand, and then exiled.
+    pub aftermath: bool,
+    /// Exiled instead of going to a graveyard.
+    pub exiled_instead: bool,
+    pub daybound: bool,
+    pub nightbound: bool,
     pub kicker: Option<Cost>,
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
@@ -612,9 +703,22 @@ pub struct CardRules {
     pub enchant: Option<Filter>,
     pub cant_be_countered: bool,
     pub oracle: String,
+    pub layout: Layout,
+    /// The face this describes.
+    pub face: Face,
+    /// The other faces. Only the front has them.
+    pub faces: Vec<Arc<CardRules>>,
+    /// Set where the mana value does not come from the mana cost: the back of a transforming card has
+    /// that of its front.
+    pub mana_value: Option<i32>,
 }
 
 impl CardRules {
+    /// The rules of a face. A card without that face only has its front.
+    pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
+        if self.face == face { Some(self) } else { self.faces.iter().find(|f| f.face == face) }
+    }
+
     pub fn is(&self, t: CoreType) -> bool {
         self.types.is(t)
     }
@@ -643,6 +747,12 @@ impl Event {
 }
 
 impl Effect {
+    /// This effect with another one after everything that is chained to it.
+    pub(crate) fn then(&self, last: &Arc<Self>) -> Arc<Self> {
+        let next = self.next.as_ref().map_or_else(|| Arc::clone(last), |next| next.then(last));
+        Arc::new(Self { next: Some(next), ..self.clone() })
+    }
+
     /// This effect and everything chained after it.
     pub fn chain(&self) -> impl Iterator<Item = &Self> {
         std::iter::successors(Some(self), |e| e.next.as_deref())

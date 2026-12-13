@@ -7,11 +7,13 @@ use forge_cards::ApiType;
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Filter, KwSet, Op, Zone};
+use crate::rules::{Amount, Defined, DiscardMode, Duration, Face, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
+pub(crate) mod attributes;
 mod fight;
+mod set_state;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -29,7 +31,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower];
+const FAMILIES: &[Family] = &[fight::lower, set_state::lower, attributes::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -61,7 +63,7 @@ impl Game {
         if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.move_cards(&[id], Zone::Graveyard);
+                self.leave_stack(io, id, Zone::Graveyard, true);
             }
             return Ok(());
         }
@@ -91,7 +93,7 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.move_cards(&[id], Zone::Graveyard);
+            self.leave_stack(io, id, Zone::Graveyard, false);
         }
         Ok(())
     }
@@ -299,14 +301,22 @@ impl Game {
                     self.move_cards_with(&made, Zone::Battlefield, Arrival { tapped: *tapped, ..Arrival::default() });
                 }
             }
-            Op::Move { what, from, to, bottom, tapped, yours, remember } => {
+            Op::Move { what, from, to, bottom, tapped, yours, transformed, remember, forget } => {
                 let cards = self.defined_cards(what, ctx, steps);
-                let ids: Vec<_> = cards.iter().map(|o| o.id).filter(|id| from.contains(&self.card(*id).zone)).collect();
+                let mut ids: Vec<_> =
+                    cards.iter().map(|o| o.id).filter(|id| from.contains(&self.card(*id).zone)).collect();
+                if *forget {
+                    self.forget_all(ctx);
+                }
+                if *transformed {
+                    ids.retain(|id| self.can_transform(*id, false));
+                }
                 let how = Arrival {
+                    face: transformed.then_some(Face::Backside),
                     controller: yours.as_ref().and_then(|d| self.defined_players(d, ctx, steps).first().copied()),
                     tapped: *tapped,
                     bottom: *bottom,
-                    attach_to: None,
+                    ..Arrival::default()
                 };
                 for id in &ids {
                     self.say(|g| format!("{} goes to {to:?}", g.name(*id)));
@@ -379,7 +389,7 @@ impl Game {
                     if !self.card(o.id).rules.cant_be_countered {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
                         self.stack.retain(|s| s.spell != Some(o.id));
-                        self.move_cards(&[o.id], Zone::Graveyard);
+                        self.leave_stack(io, o.id, Zone::Graveyard, true);
                     }
                 }
             }
@@ -411,13 +421,17 @@ impl Game {
     /// Moves cards. An Aura that enters without being cast is attached to something its controller
     /// chooses. Without anything to choose it still enters, and then does not stay.
     fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
-        if to != Zone::Battlefield || ids.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
+        let enchants = |g: &Self, id: CardId| match how.face {
+            Some(face) => g.as_face(id, face).rules.enchant.clone(),
+            None => g.card(id).rules.enchant.clone(),
+        };
+        if to != Zone::Battlefield || ids.iter().all(|id| enchants(self, *id).is_none()) {
             return Ok(self.move_cards_with(ids, to, how));
         }
         let mut moved = Vec::new();
         let before = self.battlefield.clone();
         for &id in ids {
-            let Some(enchant) = self.card(id).rules.enchant.clone() else {
+            let Some(enchant) = enchants(self, id) else {
                 moved.extend(self.move_cards_with(&[id], to, how));
                 continue;
             };

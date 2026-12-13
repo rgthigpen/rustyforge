@@ -7,6 +7,7 @@ mod combat;
 pub mod decide;
 pub mod effects;
 mod events;
+mod faces;
 pub mod library;
 pub mod lower;
 mod pay;
@@ -14,6 +15,7 @@ pub mod rng;
 pub mod rules;
 pub mod state;
 mod turn;
+mod ways;
 
 pub use decide::{Agent, Choice, Decision, ManaSource, Question};
 pub use library::Library;

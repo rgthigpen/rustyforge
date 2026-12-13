@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Enters, Event, Face, Kw, Phase, Zone};
 use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
@@ -14,6 +14,8 @@ pub(crate) struct Arrival {
     pub tapped: bool,
     pub attach_to: Option<CardId>,
     pub bottom: bool,
+    /// The face it shows there, if not the usual one.
+    pub face: Option<Face>,
 }
 
 enum Happened<'a> {
@@ -29,6 +31,7 @@ enum Happened<'a> {
     Sacrificed { card: &'a Snap, player: PlayerId },
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
+    Transformed { card: &'a Snap },
 }
 
 impl Game {
@@ -42,13 +45,14 @@ impl Game {
             return Vec::new();
         }
         let before: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
+        let to = |old: &Snap| if to == Zone::Graveyard && old.rules.exiled_instead { Zone::Exile } else { to };
 
         let leaving = before.iter().any(|s| s.zone == Zone::Battlefield);
         let field: Vec<_> =
             if leaving { self.battlefield.iter().map(|id| self.snap(*id)).collect() } else { Vec::new() };
         self.departed.extend(before.iter().filter(|s| s.zone == Zone::Battlefield).cloned());
         for (id, old) in ids.iter().zip(&before) {
-            self.move_one(*id, old, to, how);
+            self.move_one(*id, old, to(old), how);
         }
         self.refresh();
 
@@ -62,6 +66,7 @@ impl Game {
                 player: Some(card.controller),
                 ..Cause::default()
             };
+            let to = to(old);
             let event = Happened::Moved { from: old.zone, to, card: &card };
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
@@ -72,12 +77,22 @@ impl Game {
 
     fn move_one(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
         let owner = old.owner;
+        let from_stack = old.zone == Zone::Stack;
+        // a card only keeps showing another face from the stack to the battlefield
+        let dark = to == Zone::Battlefield && self.day == Some(false) && self.card(id).whole.daybound;
+        let usual = if from_stack && to == Zone::Battlefield { self.card(id).face } else { Face::Original };
+        let face = how.face.unwrap_or(if dark { Face::Backside } else { usual });
+        self.show_face(id, face);
+        let arriving = Arc::clone(&self.card(id).printed);
         // decided before the card is there, so it does not count itself
-        let (mut tapped, mut counters) = (how.tapped, Vec::new());
+        let (mut tapped, mut counters, mut prepared) = (how.tapped, Vec::new(), false);
         if to == Zone::Battlefield {
             let mut ctx = self.ctx_of(Arc::clone(old));
+            if !Arc::ptr_eq(&arriving, &old.rules) {
+                Arc::make_mut(&mut ctx.source).rules = Arc::clone(&arriving);
+            }
             ctx.you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { owner });
-            for e in &old.rules.enters {
+            for e in &arriving.enters {
                 match e {
                     Enters::Tapped(conditions) => tapped |= self.all_hold(conditions, &ctx),
                     Enters::Counters(kind, n, conditions) => {
@@ -85,6 +100,7 @@ impl Game {
                             counters.push((kind.clone(), self.amount(n, &ctx, &[])));
                         }
                     }
+                    Enters::Prepared => prepared = true,
                 }
             }
         }
@@ -93,6 +109,7 @@ impl Game {
             list.retain(|c| *c != id);
         }
         if old.zone == Zone::Battlefield {
+            self.unprepare(id);
             for other in self.battlefield.clone() {
                 if self.card(other).attached_to == Some(id) {
                     self.card_mut(other).attached_to = None;
@@ -101,7 +118,6 @@ impl Game {
         }
 
         let (time, turn) = (self.tick(), self.turn);
-        let from_stack = old.zone == Zone::Stack;
         let card = self.card_mut(id);
         card.last = Some(Arc::clone(old));
         card.stay += 1;
@@ -118,8 +134,9 @@ impl Game {
         card.uses.clear();
         card.remembered.clear();
         if !(from_stack && to == Zone::Battlefield) {
-            (card.x_paid, card.kicked) = (0, false);
+            (card.x_paid, card.kicked, card.cast) = (0, false, None);
         }
+        (card.adventurer, card.transformed) = (None, 0);
         card.entered_turn = turn;
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
@@ -135,6 +152,9 @@ impl Game {
         }
         for (kind, n) in counters {
             self.add_counters(id, &kind, n);
+        }
+        if prepared {
+            self.prepare(id, self.card(id).controller);
         }
     }
 
@@ -239,7 +259,8 @@ impl Game {
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
-            (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
+            (Event::Tapped { card: f }, Happened::Tapped { card })
+            | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             _ => false,
         }
     }
@@ -252,6 +273,10 @@ impl Game {
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
+        self.cast_this_turn.push(player);
+        if let Some(permanent) = self.card_mut(id).prepared_by.take() {
+            self.unprepare(permanent);
+        }
         let card = self.sized_snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(&Happened::Cast { card: &card, player }, &cause);
@@ -261,6 +286,12 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::Tapped { card: &card }, &cause);
+    }
+
+    pub(crate) fn transformed_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(&Happened::Transformed { card: &card }, &cause);
     }
 
     pub(crate) fn attack_event(&mut self, id: CardId, defender: PlayerId, alone: bool) {

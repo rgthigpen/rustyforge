@@ -113,6 +113,8 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Pass => "Pass".to_owned(),
         Choice::PlayLand(id) => format!("Play {}", game.name(*id)),
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
+        Choice::PlayLandAs(id, way) => format!("Play {}", game.way_text(*id, *way)),
+        Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
@@ -155,6 +157,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
+        Question::Exile => "Exile:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
         Question::ScryTop => "Order on top of your library, the first on top:".to_owned(),
@@ -235,6 +238,8 @@ impl Agent for Human {
                         Some(
                             Choice::PlayLand(id)
                             | Choice::Cast(id)
+                            | Choice::PlayLandAs(id, _)
+                            | Choice::CastAs(id, _)
                             | Choice::Activate(id, _)
                             | Choice::Card(id)
                             | Choice::Attack(id, _),

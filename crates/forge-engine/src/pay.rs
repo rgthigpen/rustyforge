@@ -170,6 +170,7 @@ impl Game {
         }
         if cost.sacrifice.as_ref().is_some_and(|(n, _)| self.sacrificable(cost, p, ctx).len() < *n)
             || cost.discard.as_ref().is_some_and(|(n, _)| self.discardable(cost, p, ctx).len() < *n)
+            || cost.exile_graves.as_ref().is_some_and(|(n, _)| self.exilable(cost, p, ctx).len() < *n)
         {
             return false;
         }
@@ -204,6 +205,12 @@ impl Game {
         let Some((_, filter)) = &cost.discard else { return Vec::new() };
         let hand = self.player(p).hand.iter().copied();
         hand.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
+    }
+
+    fn exilable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
+        let Some((_, filter)) = &cost.exile_graves else { return Vec::new() };
+        let cards = self.player(p).graveyard.iter().copied();
+        cards.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
     }
 
     /// Pays a cost that [`Game::can_pay`] allowed. False if it turns out to be impossible.
@@ -268,6 +275,14 @@ impl Game {
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
             self.sacrifice(&cards);
+        }
+        if let Some((n, _)) = &cost.exile_graves {
+            let choices = choose(self.exilable(cost, p, ctx));
+            if choices.len() < *n {
+                return Ok(false);
+            }
+            let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
+            self.move_cards(&cards, Zone::Exile);
         }
         if cost.exile_from_grave {
             self.move_cards(&[id], Zone::Exile);

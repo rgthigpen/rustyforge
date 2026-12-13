@@ -35,6 +35,16 @@ impl Params {
         self.get(key).is_some()
     }
 
+    /// Replaces or adds a value.
+    pub fn set(&mut self, key: &str, value: &str) {
+        self.remove(key);
+        self.0.push((key.to_owned(), value.to_owned()));
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.0.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }

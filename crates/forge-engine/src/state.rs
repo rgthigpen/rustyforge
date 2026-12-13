@@ -7,7 +7,7 @@ use std::sync::Arc;
 use forge_cards::types::TypeLine;
 
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{Alt, CardRules, CounterKind, Effect, Face, KwSet, Phase, Trigger, Way, Zone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -36,9 +36,21 @@ pub struct Chars {
     pub kws: KwSet,
 }
 
+/// How a spell was cast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub way: Way,
+    pub alt: Option<Alt>,
+    pub from: Zone,
+}
+
 #[derive(Clone, Debug)]
 pub struct Card {
-    /// What the card itself says, before anything changes it.
+    /// The card with all its faces.
+    pub whole: Arc<CardRules>,
+    /// The face that counts now.
+    pub face: Face,
+    /// What that face says, before anything changes it.
     pub printed: Arc<CardRules>,
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
@@ -60,6 +72,15 @@ pub struct Card {
     pub timestamp: u64,
     pub x_paid: i32,
     pub kicked: bool,
+    /// How it was cast, for a spell and the permanent it becomes.
+    pub cast: Option<Cast>,
+    /// Who may cast it after its adventure.
+    pub adventurer: Option<PlayerId>,
+    /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
+    pub prepared: Option<CardId>,
+    pub prepared_by: Option<CardId>,
+    /// When it last transformed.
+    pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// Uses this turn of abilities that have a limit.
@@ -95,6 +116,9 @@ pub struct Snap {
     pub entered_this_turn: bool,
     pub x_paid: i32,
     pub kicked: bool,
+    pub cast: Option<Cast>,
+    pub transformed: u64,
+    pub prepared: bool,
     pub remembered: Vec<Target>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
@@ -231,6 +255,13 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// Whether it is day. Neither day nor night at first.
+    pub day: Option<bool>,
+    /// Whose turn it was before this one.
+    pub previous: Option<PlayerId>,
+    /// Who cast the spells of this turn and of the one before.
+    pub cast_this_turn: Vec<PlayerId>,
+    pub cast_last_turn: Vec<PlayerId>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -256,6 +287,10 @@ impl Game {
             pending: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            day: None,
+            previous: None,
+            cast_this_turn: Vec::new(),
+            cast_last_turn: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
@@ -275,6 +310,8 @@ impl Game {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
         let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
         self.cards.push(Card {
+            whole: Arc::clone(&rules),
+            face: Face::Original,
             printed: Arc::clone(&rules),
             rules,
             owner,
@@ -293,6 +330,11 @@ impl Game {
             timestamp: 0,
             x_paid: 0,
             kicked: false,
+            cast: None,
+            adventurer: None,
+            prepared: None,
+            prepared_by: None,
+            transformed: 0,
             remembered: Vec::new(),
             uses: Vec::new(),
             last: None,
@@ -396,6 +438,9 @@ impl Game {
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,
+            cast: c.cast,
+            transformed: c.transformed,
+            prepared: c.prepared.is_some(),
             remembered: c.remembered.clone(),
             uses: c.uses.clone(),
         })

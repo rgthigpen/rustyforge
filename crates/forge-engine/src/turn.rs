@@ -3,7 +3,7 @@
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
-use crate::rules::{CounterKind, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -97,6 +97,9 @@ impl Game {
         }
 
         self.phase = Phase::Untap;
+        self.cast_last_turn = std::mem::take(&mut self.cast_this_turn);
+        self.day_or_night();
+        self.previous = Some(p);
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
                 let card = self.card_mut(id);
@@ -232,15 +235,21 @@ impl Game {
                 continue;
             }
             passes = 0;
-            if let Choice::PlayLand(id) = choice {
-                self.play_land(player, id);
+            let land = match choice {
+                Choice::PlayLand(id) => Some((id, Way::default())),
+                Choice::PlayLandAs(id, way) => Some((id, way)),
+                _ => None,
+            };
+            if let Some((id, way)) = land {
+                self.play_land(player, id, way);
                 failed.clear();
                 continue;
             }
             // CR 728: an action that cannot be completed is taken back
             let before = self.clone();
             let done = match choice {
-                Choice::Cast(id) => self.cast(io, player, id)?,
+                Choice::Cast(id) => self.cast(io, player, id, Way::default())?,
+                Choice::CastAs(id, way) => self.cast(io, player, id, way)?,
                 Choice::Activate(id, i) => self.activate(io, player, id, i)?,
                 Choice::MakeMana(id, i) => self.make_mana(io, player, id, i)?,
                 _ => false,
@@ -329,7 +338,9 @@ impl Game {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
             let c = self.card(id);
-            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere) {
+            // copies of cards may be on the stack, and wait in exile to be cast
+            let waiting = c.zone == Zone::Stack || c.zone == Zone::Exile && c.prepared_by.is_some();
+            if c.token && !waiting && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere) {
                 let (owner, zone) = (c.owner, c.zone);
                 self.zone_list(owner, zone).into_iter().for_each(|l| l.retain(|c| *c != id));
                 self.card_mut(id).zone = Zone::Nowhere;

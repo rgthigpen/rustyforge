@@ -32,11 +32,7 @@ pub(crate) type Lowered<T> = Result<T, Missing>;
 pub type Tokens<'a> = &'a dyn Fn(&str) -> Lowered<Arc<CardRules>>;
 
 pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardRules, Vec<Missing>> {
-    if card.layout != Layout::Single {
-        return Err(vec![format!("layout {:?}", card.layout)]);
-    }
-    let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None }.face()
+    crate::faces::lower(card, types, tokens)
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -63,6 +59,9 @@ const COMPUTED: &[&str] = &[
     "PhySpent",
     "RampageCount",
 ];
+
+/// What replaces going to a graveyard, always written the same way.
+const EXILE_INSTEAD: &str = "DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard";
 
 /// Parameters that only matter to people or to Forge's own AI.
 fn is_cosmetic(key: &str) -> bool {
@@ -159,6 +158,21 @@ pub(crate) struct Lower<'a> {
 }
 
 impl<'a> Lower<'a> {
+    pub(crate) fn new(face: &'a Face, types: &'a TypeLists, tokens: Tokens<'a>) -> Self {
+        Self { face, types, tokens, trigger: None }
+    }
+
+    pub(crate) fn script(self) -> &'a Face {
+        self.face
+    }
+
+    /// A filter with one more property in every alternative.
+    pub(crate) fn filter_with(self, text: &str, prop: Prop) -> Lowered<Filter> {
+        let mut filter = self.filter(text)?;
+        filter.0.iter_mut().for_each(|a| a.props.push((false, prop.clone())));
+        Ok(filter)
+    }
+
     pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
         let f = self.face;
         let mut missing = Vec::new();
@@ -172,6 +186,11 @@ impl<'a> Lower<'a> {
             kws: KwSet::EMPTY,
             spell: None,
             extra_cost: Cost::default(),
+            ways: Vec::new(),
+            aftermath: false,
+            exiled_instead: false,
+            daybound: false,
+            nightbound: false,
             kicker: None,
             activated: Vec::new(),
             triggers: Vec::new(),
@@ -180,6 +199,10 @@ impl<'a> Lower<'a> {
             enchant: None,
             cant_be_countered: false,
             oracle: f.oracle.replace("\\n", "\n"),
+            layout: Layout::Single,
+            face: crate::rules::Face::Original,
+            faces: Vec::new(),
+            mana_value: None,
         };
         for t in &f.types.core {
             use CoreType as T;
@@ -198,9 +221,7 @@ impl<'a> Lower<'a> {
         if f.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)) {
             missing.extend(self.check_x().err());
         }
-        if !f.variants.is_empty() {
-            missing.push("layout variants".to_owned());
-        }
+        missing.extend(crate::faces::same_variants(f).err());
         let mut note = |r: Lowered<()>| missing.extend(r.err());
         for k in &f.keywords {
             note(self.keyword(k, &mut rules));
@@ -218,6 +239,9 @@ impl<'a> Lower<'a> {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
+        if rules.ways.iter().any(|w| w.extras && w.cost.clashes(&rules.extra_cost)) {
+            missing.push("cost twice".to_owned());
+        }
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
     }
 
@@ -439,6 +463,17 @@ impl<'a> Lower<'a> {
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
             "HasCounters" => return yes(Prop::HasCounters),
+            "BackSide" => return yes(Prop::BackSide),
+            "FrontSide" => return no(Prop::BackSide),
+            "Transformed" => return yes(Prop::Transformed),
+            "DoubleFaced" => return yes(Prop::DoubleFaced),
+            "CanTransform" => return yes(Prop::CanTransform),
+            "AdventureCard" => return yes(Prop::AdventureCard),
+            "IsPrepared" => return yes(Prop::Prepared),
+            "wasCast" => return yes(Prop::WasCast),
+            "wasCastFromHand" => return yes(Prop::CastFrom(Zone::Hand)),
+            "wasCastFromGraveyard" => return yes(Prop::CastFrom(Zone::Graveyard)),
+            "wasCastFromExile" => return yes(Prop::CastFrom(Zone::Exile)),
             _ => {}
         }
         for (prefix, make) in [
@@ -510,6 +545,10 @@ impl<'a> Lower<'a> {
             "ParentTarget" => Defined::ParentTargets,
             "ParentTargetedController" => controller(Defined::ParentTargets),
             "Remembered" | "RememberedLKI" | "Player.IsRemembered" => Defined::Remembered,
+            _ if text.starts_with("Valid") => {
+                let (zone, filter) = valid_zone(text).ok_or_else(|| format!("defined {text}"))?;
+                Defined::Valid(zone, self.filter(filter)?)
+            }
             "RememberedController" => controller(Defined::Remembered),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
@@ -582,6 +621,10 @@ impl<'a> Lower<'a> {
                     out.remove_counters = Some((counter_kind(&part.args[1])?, n));
                 }
                 CostKind::ExileFromGrave if of_source => out.exile_from_grave = true,
+                CostKind::ExileFromGrave if out.exile_graves.is_none() => {
+                    let filter = part.arg(1).filter(|f| !matches!(*f, "All" | "Random")).ok_or_else(missing)?;
+                    out.exile_graves = Some((fixed()?, self.filter(&list(filter))?));
+                }
                 _ => return Err(missing()),
             }
         }
@@ -836,8 +879,10 @@ impl<'a> Lower<'a> {
             zones => zones.split(',').map(zone).collect::<Lowered<_>>()?,
         };
         let tapped = r.flag("Tapped")?;
-        if targets || r.get("Defined").is_some() {
+        let known = r.get("Hidden").is_none() && !from.iter().any(|z| matches!(z, Zone::Library | Zone::Hand));
+        if targets || known || r.get("Defined").is_some() {
             let what = match r.get("Defined") {
+                None if !targets => Defined::Source,
                 None => Defined::Targets,
                 Some(_) if targets => return Err("param ChangeZone Defined with targets".to_owned()),
                 Some(d) => self.defined(d)?,
@@ -855,7 +900,12 @@ impl<'a> Lower<'a> {
                 Some("True") => Some(Defined::You),
                 Some(who) => Some(self.defined(who)?),
             };
-            return Ok(Op::Move { what, from, to, bottom, tapped, yours, remember: r.flag("RememberChanged")? });
+            let transformed = r.flag("Transformed")?;
+            if transformed && to != Zone::Battlefield {
+                return Err("value ChangeZone Transformed".to_owned());
+            }
+            let (remember, forget) = (r.flag("RememberChanged")?, r.flag("ForgetOtherRemembered")?);
+            return Ok(Op::Move { what, from, to, bottom, tapped, yours, transformed, remember, forget });
         }
         let [from] = from[..] else { return Err("value ChangeZone Origin with choice".to_owned()) };
         if to == Zone::Library || from == Zone::Battlefield {
@@ -1000,6 +1050,7 @@ impl<'a> Lower<'a> {
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Transformed => Event::Transformed { card: need("ValidCard")? },
             m => return Err(format!("trigger {m}")),
         };
         if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
@@ -1104,6 +1155,16 @@ impl<'a> Lower<'a> {
         if r.get("ReplacementResult").is_some_and(|v| v != "Updated") {
             return Err("param Moved ReplacementResult".to_owned());
         }
+        // a card that never reaches a graveyard
+        if rep.event == ReplacementType::Moved
+            && r.get("ValidCard") == Some("Card.Self")
+            && r.get("Destination") == Some("Graveyard")
+            && let Some(SVar::Ability(a)) = self.face.svars.get(r.need("ReplaceWith")?)
+            && a.params == Params::parse(EXILE_INSTEAD).0
+        {
+            rules.exiled_instead = true;
+            return r.finish();
+        }
         if rep.event != ReplacementType::Moved
             || r.get("ValidCard") != Some("Card.Self")
             || r.get("Destination") != Some("Battlefield")
@@ -1138,6 +1199,9 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
         let Some(keyword) = k.keyword else { return self.special_keyword(&k.raw, rules) };
+        if crate::ways::keyword(self, k, rules)? {
+            return Ok(());
+        }
         if k.details.is_empty()
             && let Some(flag) = evergreen(keyword.name())
         {
@@ -1166,6 +1230,11 @@ impl<'a> Lower<'a> {
                 let cycle = activated(self.cost(c)?, draw, format!("Cycling {}", k.details));
                 rules.activated.push(Arc::new(Activated { zone: Zone::Hand, discard_source: true, ..cycle }));
             }
+            // the two halves are put together where the card is
+            (Keyword::Fuse, KeywordArgs::None) => {}
+            (Keyword::Aftermath, KeywordArgs::None) => rules.aftermath = true,
+            (Keyword::Daybound, KeywordArgs::None) => rules.daybound = true,
+            (Keyword::Nightbound, KeywordArgs::None) => rules.nightbound = true,
             (Keyword::Prowess, KeywordArgs::None) => {
                 let one = Amount::Fixed(1);
                 rules.triggers.push(Arc::new(Trigger {
@@ -1210,6 +1279,16 @@ impl<'a> Lower<'a> {
                 };
                 rules.enters.push(Enters::Counters(kind, amount, conditions));
             }
+            "ETBReplacement" => {
+                match (fields.next(), fields.next().and_then(|name| self.face.svars.get(name)), fields.next()) {
+                    (Some("Other"), Some(SVar::Ability(a)), None)
+                        if crate::effects::attributes::is_enters_prepared(a) =>
+                    {
+                        rules.enters.push(Enters::Prepared);
+                    }
+                    _ => return Err("keyword line ETBReplacement".to_owned()),
+                }
+            }
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
@@ -1222,6 +1301,35 @@ impl<'a> Lower<'a> {
             name => return Err(format!("keyword line {name}")),
         }
         Ok(())
+    }
+}
+
+impl Cost {
+    /// Both costs. Java: `Cost.add`.
+    pub(crate) fn and(&self, other: &Self) -> Self {
+        let mut mana = self.mana.clone();
+        mana.generic += other.mana.generic;
+        mana.symbols.extend(&other.mana.symbols);
+        Self {
+            mana,
+            tap: self.tap || other.tap,
+            life: self.life.clone().or_else(|| other.life.clone()),
+            sacrifice_source: self.sacrifice_source || other.sacrifice_source,
+            sacrifice: self.sacrifice.clone().or_else(|| other.sacrifice.clone()),
+            discard: self.discard.clone().or_else(|| other.discard.clone()),
+            remove_counters: self.remove_counters.clone().or_else(|| other.remove_counters.clone()),
+            exile_from_grave: self.exile_from_grave || other.exile_from_grave,
+            exile_graves: self.exile_graves.clone().or_else(|| other.exile_graves.clone()),
+        }
+    }
+
+    /// Whether one kind of payment appears in both, which [`Cost::and`] cannot add up.
+    pub(crate) fn clashes(&self, other: &Self) -> bool {
+        self.life.is_some() && other.life.is_some()
+            || self.sacrifice.is_some() && other.sacrifice.is_some()
+            || self.discard.is_some() && other.discard.is_some()
+            || self.remove_counters.is_some() && other.remove_counters.is_some()
+            || self.exile_graves.is_some() && other.exile_graves.is_some()
     }
 }
 
@@ -1324,6 +1432,13 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         }
         _ => CounterKind::Named(name.into()),
     })
+}
+
+/// `Valid Creature`, `ValidGraveyard Creature.YouOwn`, ...
+fn valid_zone(text: &str) -> Option<(Zone, &str)> {
+    let (first, filter) = text.split_once(' ')?;
+    let name = first.strip_prefix("Valid")?;
+    Some((if name.is_empty() { Zone::Battlefield } else { zone(name).ok()? }, filter))
 }
 
 pub(crate) fn zone(name: &str) -> Lowered<Zone> {
