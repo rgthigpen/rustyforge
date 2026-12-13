@@ -136,8 +136,11 @@ impl Game {
             cards.push(source);
         }
         let mut out = Vec::new();
+        // before it is cast, this is about what it would have as a spell
+        let ahead = if bill.is_spell() { self.rules_on_stack(source, &bill.ctx.source) } else { None };
         for id in cards {
-            for s in &self.card(id).rules.statics {
+            let rules = ahead.as_ref().filter(|_| id == source).unwrap_or(&self.card(id).rules);
+            for s in &rules.statics {
                 if matches!(&**s, Static::Price(_)) {
                     out.push((id, std::sync::Arc::clone(s)));
                 }

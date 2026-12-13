@@ -127,7 +127,7 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits {
+                    if fits && alt.is_none_or(|i| self.is_time_for(p, rules.ways[i].alt)) {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
@@ -145,7 +145,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() {
+                if adventurer && alt.is_spell() && self.is_time_for(p, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -414,6 +414,8 @@ impl Game {
         card.cast = Some(cast);
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
+        // what something gives to spells can change the cost
+        self.refresh();
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
