@@ -2390,3 +2390,39 @@ fn a_copy_of_a_spell_knows_for_which_cost_the_original_was_cast() {
     assert!(both.len() == 2 && both.contains(&overlord), "{}", p.log());
     assert!(both.iter().all(|id| !p.game.card(*id).rules.is(CoreType::Creature)), "{}", p.log());
 }
+
+#[test]
+fn what_a_permanent_lets_you_play_is_told_from_the_rest() {
+    let mut p = with_lands();
+    p.field(ME, &["Serra Paragon"]);
+    let land = p.put(ME, Zone::Graveyard, &["Forest"])[0];
+    p.hand(ME, &["Plains"]);
+    let abilities = |p: &Position, id| p.game.card(id).rules.triggers.len();
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!((p.zone(land), abilities(&p, land)), (Zone::Battlefield, 1), "{}", p.log());
+
+    let mut p = with_lands();
+    p.field(ME, &["Serra Paragon"]);
+    let ids = [p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0], p.hand(ME, &["Ornithopter"])[0]];
+    p.moves(ME, &["cast Grizzly Bears", "cast Ornithopter"]);
+    p.run(1);
+    assert_eq!(ids.map(|id| (p.zone(id), abilities(&p, id))), [(Zone::Battlefield, 1), (Zone::Battlefield, 0)]);
+}
+
+#[test]
+fn a_card_that_was_not_cast_for_free_can_be_cast_later() {
+    for free in [true, false] {
+        let mut p = with_lands();
+        p.field(ME, &["Rashmi and Ragavan", "Ornithopter", "Sol Ring", "Forest", "Forest"]);
+        let top = p.put(YOU, Zone::Library, &["Grizzly Bears"])[0];
+        p.game.player_mut(YOU).library.rotate_right(1);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", "you", if free { "cast Grizzly Bears" } else { "nothing" }]);
+        if !free {
+            p.moves(ME, &["main2", "cast Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!((p.zone(top), p.game.card(top).controller), (Zone::Battlefield, ME), "{}", p.log());
+    }
+}

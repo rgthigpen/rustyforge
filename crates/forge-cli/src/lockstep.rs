@@ -1304,8 +1304,12 @@ impl Follower {
                 text.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect()
             };
             let java = words(r.get(4));
+            // how much of its text is in that, because a long text shares some words with any other
             let alike = |c: &Choice| match c {
-                Choice::Activate(_, n) => words(&activated[*n].text).intersection(&java).count(),
+                Choice::Activate(_, n) => {
+                    let own = words(&activated[*n].text);
+                    own.intersection(&java).count() * 100 / own.len().max(1)
+                }
                 _ => 0,
             };
             let fitting = d.choices.iter().enumerate().filter(|(_, c)| fits(c));

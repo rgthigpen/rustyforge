@@ -436,8 +436,11 @@ impl Game {
         };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
         // Java: after `playChosenSpellAbility` in `PhaseHandler`
-        let card = self.snap(id);
-        self.card_event(TriggerType::LandPlayed, card, Some(p));
+        let cause = Cause { player: Some(p), ..Cause::default() }
+            .with(Key::Card, [Thing::Card(self.snap(id))])
+            .with(Key::Player, [Thing::Player(p)])
+            .with(Key::Allowing, way.allowed_by().map(|id| Thing::Card(self.snap(id))));
+        self.happen_watched(TriggerType::LandPlayed, cause);
         self.moves_event();
         Ok(())
     }

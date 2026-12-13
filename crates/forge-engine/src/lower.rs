@@ -2767,6 +2767,9 @@ impl<'a> Lower<'a> {
                 let on = Occasion::Countered { card: itself };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
+            // about building a deck, which is over when a game starts. Java: `DeckFormat`
+            "A deck can have any number of cards named CARDNAME." | "DeckLimit" | "CARDNAME can be your commander." => {
+            }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),
             "MayEffectFromOpeningHand" => {
