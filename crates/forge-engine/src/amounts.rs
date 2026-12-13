@@ -8,6 +8,7 @@ use forge_cards::CoreType;
 use forge_cards::expr::Expr;
 use forge_cards::mana::Colors;
 
+use crate::annals::{Past, PlayerPastStat};
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
 use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
@@ -36,6 +37,17 @@ pub enum Measured {
     First,
     /// Different creatures you attacked with this turn.
     Attackers,
+    Past(Past),
+    /// Whether all of the second are among the first, and there are any.
+    Includes(Defined, Defined),
+    /// Whether these cards all have the same colors, and there are any.
+    SameColors(Defined),
+    /// Whether the source has chosen this color.
+    Chose(Colors),
+    /// What static abilities add to devotion.
+    MoreDevotion,
+    /// Whether blocks were declared in this combat.
+    BlocksDeclared,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,12 +118,16 @@ pub enum PlayerStat {
     Attackers,
     OpponentsAttacked,
     Is(Prop),
+    Past(PlayerPastStat),
 }
 
 impl Lower<'_> {
     /// `None` if this is not one of these amounts.
     pub(crate) fn measured(self, e: &Expr) -> Lowered<Option<Measured>> {
         let missing = || format!("count {}", e.head());
+        if let Some(past) = self.past(e)? {
+            return Ok(Some(Measured::Past(past)));
+        }
         let body = e.body.trim();
         let cards =
             |group, measure: &str| Ok(Some(Measured::Cards(group, self.measure(measure).ok_or_else(missing)??)));
@@ -291,6 +307,13 @@ impl Lower<'_> {
         } else {
             (Over::Sum, text)
         };
+        match self.player_past(text, over != Over::Sum) {
+            Ok(None) => {}
+            found => {
+                let stat = found.transpose()?.map(PlayerStat::Past);
+                return Some(stat.map(|s| Measured::Players(who, over, s)));
+            }
+        }
         let stat = if let Some(rest) = text.strip_prefix("Valid") {
             let (zones, filter) = rest.split_once(' ')?;
             let zones = if zones.is_empty() { "Battlefield" } else { zones };
@@ -336,6 +359,20 @@ impl Game {
     pub(crate) fn measured_value(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
         match m {
             Measured::Party => self.party(ctx.you),
+            Measured::Past(past) => self.past_value(past, ctx, steps),
+            Measured::MoreDevotion => self.odd_sum(crate::quirks::Quirk::MoreDevotion, ctx.you).0,
+            Measured::BlocksDeclared => i32::from(self.combat.as_ref().is_some_and(|c| c.blocks_declared)),
+            Measured::Includes(all, some) => {
+                let all = self.defined_players(all, ctx, steps);
+                let some = self.defined_players(some, ctx, steps);
+                i32::from(!some.is_empty() && some.iter().all(|p| all.contains(p)))
+            }
+            Measured::SameColors(d) => {
+                let cards = self.as_they_were(d, ctx, steps);
+                let first = cards.first().map(|c| c.rules.colors);
+                i32::from(first.is_some() && cards.iter().all(|c| Some(c.rules.colors) == first))
+            }
+            Measured::Chose(color) => i32::from(self.chosen_colors(ctx).0 & color.0 != 0),
             Measured::MostOfAType(f) => {
                 let cards: Vec<_> = self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
                 let types: Vec<_> = cards.iter().map(|c| crate::chars::creature_types(c)).collect();
@@ -375,7 +412,11 @@ impl Game {
                     Over::Highest => each.max().unwrap_or(0).max(0),
                     Over::Lowest => each.min().unwrap_or(0),
                     Over::Count(cmp, n) => {
-                        let n = self.amount(n, ctx, steps);
+                        let first = self.defined_players(who, ctx, steps).first().map_or(0, |p| i32::from(p.0));
+                        let mut asked = ctx.clone();
+                        // Java works the number out for the first player and keeps it for the others
+                        asked.set(crate::players::ASKED, first);
+                        let n = self.amount(n, &asked, steps);
                         each.filter(|v| cmp.test(*v, n)).count() as i32
                     }
                 }
@@ -525,6 +566,7 @@ impl Game {
                 players.dedup();
                 size(players.len())
             }
+            PlayerStat::Past(stat) => self.player_past_value(p, stat, ctx),
             PlayerStat::Is(prop) => {
                 let alternative = crate::rules::Alternative {
                     props: vec![(false, prop.clone())],

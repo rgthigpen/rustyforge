@@ -462,6 +462,16 @@ impl Player {
     }
 }
 
+/// A die that was rolled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Die {
+    /// What it showed, whatever the result is.
+    pub natural: i32,
+    pub sides: i32,
+    /// Which roll of the turn it was.
+    pub number: i32,
+}
+
 /// What an ability remembers about the event that triggered it.
 #[derive(Clone, Debug, Default)]
 pub struct Cause {
@@ -481,6 +491,7 @@ pub struct Cause {
     /// X of the spell or ability the event is about.
     pub x: Option<i32>,
     pub combat: bool,
+    pub die: Option<Die>,
     /// Java kept copies of the cards as they were, so later changes do not count.
     pub copies: bool,
     pub counter: Option<CounterKind>,
@@ -781,6 +792,7 @@ pub struct Game {
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
+    pub annals: crate::annals::Annals,
     pub rng: JavaRandom,
     pub timestamp: u64,
     pub winner: Option<Winner>,
@@ -845,6 +857,7 @@ impl Game {
             ignoring: Vec::new(),
             returning: Vec::new(),
             resolved: 0,
+            annals: Default::default(),
             rng: JavaRandom::new(seed),
             timestamp: 0,
             winner: None,

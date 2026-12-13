@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::counters::Puts;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
+use crate::quirks::Quirk;
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -454,6 +455,11 @@ impl Game {
     }
 }
 
+/// Whether it adapts although it has counters.
+fn adapts(g: &Game, t: Target) -> bool {
+    matches!(t, Target::Card(o) if g.is_odd(Quirk::Adapts, Some(&g.snap(o.id)), None))
+}
+
 impl Act for Put {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
@@ -482,7 +488,7 @@ impl Act for Put {
                 n = g.choose_number(io, ctx.you, source, (least..=n).collect())?;
             }
             match (self.once, t) {
-                (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 => continue,
+                (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 && !adapts(g, *t) => continue,
                 (Some(Once::Monstrosity), Target::Card(o)) => {
                     if g.card(o.id).monstrous {
                         continue;

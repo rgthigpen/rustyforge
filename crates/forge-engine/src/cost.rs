@@ -415,6 +415,9 @@ impl Game {
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
             SaProp::Taps => matches!(bill.of, Of::Ability(a) if a.cost.has(&crate::rules::Pay::Tap)),
+            SaProp::Boasts => matches!(bill.of, Of::Ability(a) if a.boast),
+            SaProp::Exhausts => matches!(bill.of, Of::Ability(a) if a.exhaust),
+            SaProp::PowersUp => matches!(bill.of, Of::Ability(a) if a.power_up),
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
             SaProp::Tag(t) => tag(*t),
             SaProp::Kicked => bill.ctx.extras.times_kicked() > 0,

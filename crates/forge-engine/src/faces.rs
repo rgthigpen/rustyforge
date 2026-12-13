@@ -11,6 +11,7 @@ use forge_cards::{CoreType, Keyword};
 use crate::decide::{Agent, Question};
 use crate::events::Arrival;
 use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
 use crate::state::{CardId, Chars, Game, Snap, Target};
@@ -263,7 +264,9 @@ impl Game {
         }
         let other = if card.face == Face::Backside { Face::Original } else { Face::Backside };
         let bound = (card.rules.daybound || card.rules.nightbound) && card.rules.is(CoreType::Creature);
-        card.whole.face(other).is_some_and(|f| f.is_permanent()) && (by_day || !bound)
+        card.whole.face(other).is_some_and(|f| f.is_permanent())
+            && (by_day || !bound)
+            && !self.is_odd(Quirk::CantTransform, Some(&self.snap(id)), None)
     }
 
     /// Turns a permanent over. False if that is not possible.

@@ -195,6 +195,8 @@ pub enum Cmp {
     Le,
     Gt,
     Ge,
+    /// Both even or both odd.
+    SameParity,
 }
 
 impl Cmp {
@@ -206,6 +208,7 @@ impl Cmp {
             Self::Le => a <= b,
             Self::Gt => a > b,
             Self::Ge => a >= b,
+            Self::SameParity => a % 2 == b % 2,
         }
     }
 }
@@ -396,6 +399,10 @@ pub enum Prop {
     ActivePlayer,
     /// Has at least one card there.
     HasCardsIn(Zone),
+    /// A card like that.
+    Look(Box<crate::looks::Look>),
+    /// A player like that.
+    Player(Box<crate::players::PlayerIs>),
     /// Has this name. Cards in a deck have one name, so nothing else is needed yet.
     Named(String),
     /// Shares something with the source, or with any of the cards this refers to.
@@ -1118,6 +1125,9 @@ pub enum SaProp {
     ManaAbility,
     /// Its cost has {T}.
     Taps,
+    Boasts,
+    Exhausts,
+    PowersUp,
     Tag(Tag),
     Kicked,
     Paid(Extra),
@@ -1652,6 +1662,10 @@ pub struct Activated {
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.
     pub power_up: bool,
+    /// Only once, unless something lets it be activated more often.
+    pub exhaust: bool,
+    /// Only once each turn, and only if it has attacked.
+    pub boast: bool,
     pub per_game: Option<u32>,
     /// Who may activate it, if not just its controller.
     pub activator: Option<Filter>,

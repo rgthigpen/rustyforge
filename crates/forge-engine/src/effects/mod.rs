@@ -21,7 +21,7 @@ mod attach;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
-mod chance;
+pub(crate) mod chance;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;

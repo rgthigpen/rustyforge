@@ -278,6 +278,8 @@ impl Game {
         }
         let suspended = self.is_suspended(id);
         self.raise_counters(id, kind, -n);
+        let after = self.snap(id);
+        self.annals.removed.push((kind.clone(), t, Some(after), n));
         let cause = |g: &Self, amount: i32| {
             Cause { amount, counter: Some(kind.clone()), ..Cause::default() }.with(Key::Card, g.as_thing(t))
         };
@@ -298,6 +300,9 @@ impl Game {
         let n = n.min(self.count_on(Target::Player(p), kind)).max(0);
         change(&mut self.player_mut(p).counters, kind, -n);
         self.update_radiation(p);
+        if n > 0 {
+            self.annals.removed.push((kind.clone(), Target::Player(p), None, n));
+        }
         n
     }
 

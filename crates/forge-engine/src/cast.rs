@@ -6,6 +6,7 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
+use crate::annals::Used;
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Paying, Question};
@@ -13,6 +14,7 @@ use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::layers::Casting;
 use crate::mana::ManaUse;
+use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
     Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, Whose,
@@ -432,6 +434,8 @@ impl Game {
 
     pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, way: Way) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
+        let land = self.snap(id);
+        self.past_mut(p).lands.push(land);
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
         let by = Some((By::Land, p));
@@ -678,6 +682,7 @@ impl Game {
 
     /// Tells the controller of what went on the stack last.
     pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        self.note_stack();
         let x = io[usize::from(p.0)].stacked(self, p);
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
@@ -705,6 +710,7 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
+        self.annals.used.push(Used { ability: Arc::clone(&ability), source: Arc::clone(&ctx.source), by: p });
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
@@ -965,7 +971,7 @@ impl Game {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
-                    && (card.now.kws.has(Kw::Shroud)
+                    && (card.now.kws.has(Kw::Shroud) && !self.is_odd(Quirk::IgnoresShroud, Some(&card), Some(ctx.you))
                         || card.now.kws.has(Kw::Hexproof)
                             && card.controller != ctx.you
                             && !self.ignores_hexproof(ctx.you, t));

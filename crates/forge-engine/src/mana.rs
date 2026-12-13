@@ -444,12 +444,15 @@ impl Game {
         let this = AbilityRef::activated(&self.card(id).rules, index);
         let used = self.uses(id, this);
         let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == this);
+        let used_ever = ever.map_or(0, |(_, n)| *n);
+        let limit = |n| self.activation_limit(p, &self.snap(id), a, n);
         if a.sorcery_speed && !self.sorcery_time(p) && !self.used_as_instant(p, id, a)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
-            || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)
+            || a.boast && used >= self.activation_limit(p, &self.snap(id), a, 1)
+            || a.per_game.is_some_and(|n| used_ever >= if a.exhaust || a.power_up { limit(n) } else { n })
             || a.loyalty && self.used_loyalty(id)
             || !self.card(id).detained.is_empty()
         {

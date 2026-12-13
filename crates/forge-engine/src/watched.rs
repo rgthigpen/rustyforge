@@ -174,6 +174,15 @@ pub enum Test {
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
     SingleTarget,
+    /// The result of a die, or what it showed if `natural`, is one of these.
+    Die {
+        /// `None` is the highest one it has.
+        results: Vec<Option<(Cmp, i32)>>,
+        natural: bool,
+        sides: Option<i32>,
+        /// Which die of the turn it is.
+        number: Option<i32>,
+    },
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
 }
@@ -218,7 +227,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         }
         T::CounterPlayerAddedAll => "Amount",
         T::LifeLost => "LifeAmount",
-        T::RolledDie => "Result",
+        T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
     })
 }
@@ -346,9 +355,24 @@ impl Lower<'_> {
             }
             T::RolledDie => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some((cmp, n)) = fixed("ValidResult")? {
-                    tests.push(Test::Amount(cmp, n));
-                }
+                let number = |key: &str| r.get(key).map(|n| n.parse().map_err(|_| r.bad(key, n))).transpose();
+                let result = |one: &str| match one {
+                    "Highest" => Ok(None),
+                    _ => match one.parse() {
+                        Ok(n) => Ok(Some((Cmp::Eq, n))),
+                        _ => match self.compare(one)? {
+                            (cmp, Amount::Fixed(n)) => Ok(Some((cmp, n))),
+                            _ => Err(r.bad("ValidResult", one)),
+                        },
+                    },
+                };
+                let results = r.get("ValidResult").into_iter().flat_map(|all| all.split(','));
+                tests.push(Test::Die {
+                    results: results.map(result).collect::<Lowered<_>>()?,
+                    natural: r.get("Natural").is_some(),
+                    sides: number("ValidSides")?,
+                    number: number("Number")?,
+                });
             }
             T::FlippedCoin => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
@@ -653,6 +677,16 @@ impl Game {
                     _ => false,
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
+                Test::Die { results, natural, sides, number } => cause.die.is_some_and(|die| {
+                    let result = if *natural { die.natural } else { cause.amount };
+                    let fits = |r: &Option<(Cmp, i32)>| match r {
+                        Some((cmp, n)) => cmp.test(result, *n),
+                        None => result == die.sides,
+                    };
+                    (results.is_empty() || results.iter().any(fits))
+                        && sides.is_none_or(|n| n == die.sides)
+                        && number.is_none_or(|n| n == die.number)
+                }),
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
                 Test::Counter(kind) => match &cause.counter {
                     Some(k) => k == kind,

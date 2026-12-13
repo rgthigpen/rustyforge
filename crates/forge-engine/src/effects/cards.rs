@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::quirks::Quirk;
 use crate::rules::{Amount, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -404,6 +405,13 @@ impl Act for LookAtTop {
             }
         }
         for p in players {
+            let (more, sources) = if self.surveil { g.odd_sum(Quirk::SurveilsMore, p) } else { (0, 0) };
+            let mut n = n;
+            for _ in 0..sources {
+                if g.ask_yes(io, p, Question::May("look at more cards".to_owned()), source)? {
+                    n += usize::try_from(more / sources).unwrap_or(0);
+                }
+            }
             let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
             let question = if self.surveil { Question::Surveil } else { Question::ScryBottom };
             let away = g.ask_cards(io, p, question, source, choices(&top), 0, top.len())?;

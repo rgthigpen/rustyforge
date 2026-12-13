@@ -7,6 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
+use crate::quirks::Quirk;
 use crate::rules::{Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -48,10 +49,13 @@ impl Game {
         let artifact = b.types().is(CoreType::Artifact);
         b.types().is(CoreType::Creature)
             && !b.types().is(CoreType::Battle)
-            && !b.tapped
+            && (!b.tapped || self.is_odd(Quirk::BlocksTapped, Some(&b), None))
             && !self.cant_block(&b)
             && self.card(blocker).detained.is_empty()
-            && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
+            && (!has(Kw::Flying)
+                || can(Kw::Flying)
+                || can(Kw::Reach)
+                || self.is_odd_towards(Quirk::ReachesFlyers, Some(&b), Some(&a), None))
             && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
@@ -163,6 +167,7 @@ impl Game {
         });
         self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
+        tapped.retain(|id| !self.is_odd(Quirk::AttacksUntapped, Some(&self.snap(*id)), None));
         tapped.retain(|id| self.tap(*id));
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
@@ -330,6 +335,8 @@ impl Game {
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
                 self.blocked_this_turn.push(*b);
+                let met = (self.snap(b.id), self.snap(a.attacker.id));
+                self.annals.blocks.push(met);
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
                 match blocked.iter_mut().find(|(o, _)| o == b) {
                     Some((_, attackers)) => attackers.push(a.attacker.id),

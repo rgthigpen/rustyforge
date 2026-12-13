@@ -10,6 +10,7 @@ use crate::chars::mana_value;
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::quirks::Quirk;
 use crate::rules::{Amount, CardRules, Defined, Op, Zone};
 use crate::state::{CardId, Cast, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -205,6 +206,7 @@ impl Game {
         }
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
         self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
+        self.note_stack();
         io[usize::from(you.0)].stacked(self, you);
         self.copied_event();
         self.targets_event();
@@ -230,7 +232,8 @@ fn spell_item(t: &Thing) -> Option<StackItem> {
 impl Act for Copy {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
-        let spells = g.spells(&self.what, ctx, steps);
+        let mut spells = g.spells(&self.what, ctx, steps);
+        spells.retain(|item| !g.is_odd(Quirk::CantBeCopied, Some(&item.ctx.source), None));
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             for item in &spells {
                 if self.optional

@@ -19,7 +19,9 @@ use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Super
 
 use crate::amounts::{self, Measured, Stat};
 use crate::crew::Ridden;
+use crate::effects::chance;
 use crate::filters::Fact;
+use crate::looks::Look;
 use crate::protection::prevention;
 use crate::replace::{Occasion, Replacement};
 use crate::rules::{
@@ -475,7 +477,8 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        if matches!(text, "Wins" | "Losses" | "VoteNum") {
+        let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles"];
+        if matches!(text, "Wins" | "Losses" | "VoteNum") || counted.contains(&text) {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
@@ -531,6 +534,7 @@ impl<'a> Lower<'a> {
         let writes = |a: &Ability| {
             keys.iter().any(|k| a.params.get(k) == Some(name))
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
+                || name == "X" && chance::counts_flips(a)
         };
         let by_svar = |v: &SVar| matches!(v, SVar::Ability(a) if writes(a));
         self.face.abilities.iter().any(writes) || self.face.svars.iter().any(|(_, v)| by_svar(v))
@@ -884,7 +888,9 @@ impl<'a> Lower<'a> {
                     colors => Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?),
                 };
                 let cards = Group::Cards(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?);
-                count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))
+                let symbols = count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))?;
+                let more = Amount::Count(Box::new(Count::Measured(Measured::MoreDevotion)));
+                Ok(Amount::Math(Box::new(symbols), vec![MathOp::Plus(more)]))
             })(),
             _ if body.starts_with("LeftGraveyardThisTurn ") => self
                 .filter(&body["LeftGraveyardThisTurn ".len()..])
@@ -988,6 +994,7 @@ impl<'a> Lower<'a> {
             "LE" => Cmp::Le,
             "GT" => Cmp::Gt,
             "GE" => Cmp::Ge,
+            "M2" => Cmp::SameParity,
             _ => return Err(bad()),
         };
         Ok((cmp, self.amount(&text[2..])?))
@@ -1212,6 +1219,12 @@ impl<'a> Lower<'a> {
             "sameName" => return yes(Prop::Shares(Shared::Name, None)),
             _ => {}
         }
+        if name == "notExertedThisTurn" {
+            return no(Prop::Look(Box::new(Look::Exerted)));
+        }
+        if let Some(look) = self.look(name)? {
+            return yes(Prop::Look(Box::new(look)));
+        }
         for (prefix, negated) in [("without", true), ("with", false)] {
             let keyword = name.strip_prefix(prefix).and_then(|k| crate::ways::KEYWORDS.iter().find(|w| **w == k));
             if let Some(keyword) = keyword {
@@ -1270,7 +1283,12 @@ impl<'a> Lower<'a> {
             ("cmc", Prop::ManaValue),
         ] {
             if let Some(rest) = name.strip_prefix(prefix) {
-                let (cmp, to) = self.compare(rest)?;
+                let (cmp, to) = match rest {
+                    // Java takes the remainder, which is negative for odd numbers below zero
+                    "Even" => (Cmp::SameParity, Amount::Fixed(0)),
+                    "Odd" => (Cmp::SameParity, Amount::Fixed(1)),
+                    _ => self.compare(rest)?,
+                };
                 return yes(make(cmp, to));
             }
         }
@@ -1320,8 +1338,12 @@ impl<'a> Lower<'a> {
             let (cmp, n) = self.compare(compare)?;
             return Ok(Prop::Controls(self.filter(filter)?, cmp, n));
         }
-        if let Some((cmp, n)) = name.strip_prefix("life").and_then(|c| self.compare(c).ok()) {
+        if let Some(compare) = name.strip_prefix("life") {
+            let (cmp, n) = self.compare(compare)?;
             return Ok(Prop::LifeTotal(cmp, n));
+        }
+        if let Some(prop) = self.player_is(name)? {
+            return Ok(prop);
         }
         Ok(match name {
             "You" => Prop::IsYou,
@@ -2011,6 +2033,10 @@ impl<'a> Lower<'a> {
             if let Some(name) = r.get("Activation") {
                 out.push(self.named_condition(name)?);
             }
+            if r.flag("ActivationAfterBlockers")? {
+                let value = Amount::Count(Box::new(Count::Measured(Measured::BlocksDeclared)));
+                out.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+            }
             if let Some(text) = r.get("IsPresent2") {
                 let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
                 let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
@@ -2047,6 +2073,7 @@ impl<'a> Lower<'a> {
             out.extend(r.get("ConditionPlayerTurn").map(|v| your_turn(v != "False")));
             // with two players, whose turn it is if it is not yours
             out.extend(r.get("ConditionOpponentTurn").map(|_| your_turn(false)));
+            self.seldom_conditions(r, &mut out)?;
         }
         if let Some(value) = r.get(names[3]) {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
@@ -2082,6 +2109,40 @@ impl<'a> Lower<'a> {
         Ok(out)
     }
 
+    /// What few cards ask before an effect. Java: `SpellAbilityCondition`.
+    fn seldom_conditions(self, r: &Reader<'_>, out: &mut Vec<Condition>) -> Lowered<()> {
+        let targets = r.get("ValidTgts").is_some();
+        let holds =
+            |m| Condition { value: Amount::Count(Box::new(Count::Measured(m))), cmp: Cmp::Ge, to: Amount::Fixed(1) };
+        // Java only looks for a second kind of card if there is a first
+        if let (Some(_), Some(second)) = (r.get("ConditionPresent"), r.get("ConditionPresent2")) {
+            let filter = self.filter(second)?;
+            let (cmp, to) = self.compare(r.get("ConditionCompare2").unwrap_or("GE1"))?;
+            let group = match r.get("ConditionDefined2") {
+                Some(d) => Group::Where(Box::new(Group::Defined(self.defined_with(d, targets)?)), filter),
+                None => Group::Cards(r.get("ConditionZone").map_or(Ok(vec![Zone::Battlefield]), zones)?, filter),
+            };
+            out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
+        }
+        if let Some(some) = r.get("ConditionPlayerContains") {
+            let all = self.defined_with(r.need("ConditionPlayerDefined")?, targets)?;
+            out.push(holds(Measured::Includes(all, self.defined_with(some, targets)?)));
+        }
+        if let Some(who) = r.get("ConditionLifeTotal") {
+            let (cmp, to) = self.compare(r.get("ConditionLifeAmount").unwrap_or("GE1"))?;
+            let value = Amount::Count(Box::new(Count::Life(self.defined_with(who, targets)?)));
+            out.push(Condition { value, cmp, to });
+        }
+        if let Some(cards) = r.get("ConditionNoDifferentColors") {
+            out.push(holds(Measured::SameColors(self.defined_with(cards, targets)?)));
+        }
+        if let Some(name) = r.get("ConditionChosenColor") {
+            let color = Colors::from_name(name).ok_or_else(|| r.bad("ConditionChosenColor", name))?;
+            out.push(holds(Measured::Chose(color)));
+        }
+        Ok(())
+    }
+
     /// What an ability word stands for.
     pub(crate) fn plain_condition(self, name: &str) -> Lowered<Condition> {
         let cards = |zone, filter: &str| -> Lowered<Count> { Ok(Count::Cards(zone, self.filter(filter)?)) };
@@ -2096,6 +2157,7 @@ impl<'a> Lower<'a> {
                 let left = amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
                 (Count::Measured(Measured::Cards(left, amounts::Measure::Amount)), Cmp::Ge, 1)
             }
+            "ExtraTurn" => (Count::Measured(Measured::Past(crate::annals::Past::ExtraTurn)), Cmp::Ge, 1),
             "PlayerTurn" => (Count::YourTurn, Cmp::Eq, 1),
             "NotPlayerTurn" => (Count::YourTurn, Cmp::Eq, 0),
             "Ferocious" => (cards(Zone::Battlefield, "Creature.YouCtrl+powerGE4")?, Cmp::Ge, 1),
@@ -2897,6 +2959,8 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         per_turn: None,
         loyalty: false,
         power_up: false,
+        exhaust: false,
+        boast: false,
         per_game: None,
         activator: None,
         not_while_paying: false,

@@ -137,6 +137,11 @@ impl Lower<'_> {
             "Kicked 2" => paid(Extra::SecondKicker),
             "Bargain" => paid(Extra::Bargain),
             "OptionalCost" => paid(Extra::Generic),
+            "Surge" | "Foretold" => {
+                let how = if name == "Surge" { Alt::Surge } else { Alt::Foretold };
+                let cast = self.filter_with("Card", Prop::CastFor(how))?;
+                at_least(Count::SourceIs(cast, Amount::Fixed(1), Amount::Fixed(0)), 1)
+            }
             _ => return self.plain_condition(name),
         })
     }
@@ -362,7 +367,7 @@ impl Lower<'_> {
             _ => None,
         });
         // Java: `SpellAbilityEffect.buildSpellAbility`
-        let forecast = r.flag("Forecast")?;
+        let (forecast, boast) = (r.flag("Forecast")?, r.flag("Boast")?);
         let zone = match r.get("ActivationZone") {
             Some(z) => zone(z)?,
             None if forecast => Zone::Hand,
@@ -393,6 +398,8 @@ impl Lower<'_> {
             your_turn: r.flag("PlayerTurn")? || forecast,
             opponents_turn: r.flag("OpponentTurn")?,
             first_combat: r.flag("ActivationFirstCombat")?,
+            exhaust: r.flag("Exhaust")?,
+            boast,
             per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
                 (None, exhaust) => (exhaust || power_up).then_some(1),
                 (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -406,6 +413,11 @@ impl Lower<'_> {
             conditions: {
                 let mut all = self.conditions(r, "")?;
                 all.extend(forecast.then(|| during("Upkeep")).transpose()?);
+                if boast {
+                    let attacked = self.filter("Card.attackedThisTurn")?;
+                    let value = Amount::Count(Box::new(Count::SourceIs(attacked, Amount::Fixed(1), Amount::Fixed(0))));
+                    all.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+                }
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
                 all
             },
@@ -538,6 +550,9 @@ impl Lower<'_> {
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),
                 "Cycling" => SaProp::Tag(Tag::Cycling),
+                "Boast" => SaProp::Boasts,
+                "Exhaust" => SaProp::Exhausts,
+                "PowerUp" => SaProp::PowersUp,
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
                 "Saddle" => SaProp::Tag(Tag::Saddle),

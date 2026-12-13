@@ -5,10 +5,12 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
+use crate::annals::Used;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, What as About};
 use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
@@ -587,6 +589,8 @@ impl Game {
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
+        self.annals.used.push(Used { ability: Arc::clone(ability), source: Arc::clone(&ctx.source), by: p });
+        self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }
@@ -1004,8 +1008,9 @@ impl Game {
     }
 
     /// Mana that nothing keeps is lost at the end of each step (Java: `ManaPool.clearPool`).
-    pub(crate) fn empty_pools(&mut self) {
+    pub(crate) fn empty_pools(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let phase = self.phase;
+        let had: Vec<_> = self.players.iter().map(|p| p.pool.len()).collect();
         let becomes = |p| if self.player(p).pool.is_empty() { None } else { self.lost_mana_becomes(p) };
         let kept: Vec<_> = self.player_ids().map(|p| (self.kinds_kept(p), becomes(p))).collect();
         for (p, (kept, becomes)) in self.players.iter_mut().zip(kept) {
@@ -1020,6 +1025,13 @@ impl Game {
                     })
             });
         }
+        for (p, had) in self.player_ids().zip(had).collect::<Vec<_>>() {
+            let lost = had - self.player(p).pool.len();
+            if lost > 0 && self.is_odd(Quirk::ManaBurns, None, Some(p)) {
+                self.lose_life(io, p, lost as i32)?;
+            }
+        }
+        Ok(())
     }
 }
 

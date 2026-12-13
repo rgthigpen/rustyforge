@@ -8,6 +8,7 @@ use forge_cards::StaticMode;
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs, Static,
     Trigger, Way, Zone,
@@ -206,6 +207,8 @@ pub enum Rule {
         to: Option<Filter>,
         combat: Option<bool>,
     },
+    /// What hardly any card says.
+    Odd(Box<crate::quirks::Oddity>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -496,7 +499,10 @@ impl Lower<'_> {
                     to: filter("Affected")?,
                     combat: r.get("IsCombat").map(|v| v == "True"),
                 }],
-                _ => return Ok(None),
+                _ => match self.quirk(*mode, r)? {
+                    Some(rule) => vec![rule],
+                    None => return Ok(None),
+                },
             };
             out.extend(rules);
         }
@@ -524,7 +530,7 @@ impl Game {
 
     /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
     /// count wherever it is.
-    fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
+    pub(crate) fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
         self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
     }
 
@@ -586,11 +592,11 @@ impl Game {
         None
     }
 
-    fn fits(&self, f: &Option<Filter>, card: &Snap, ctx: &Ctx) -> bool {
+    pub(crate) fn fits(&self, f: &Option<Filter>, card: &Snap, ctx: &Ctx) -> bool {
         f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
     }
 
-    fn fits_player(&self, f: &Option<Filter>, p: PlayerId, ctx: &Ctx) -> bool {
+    pub(crate) fn fits_player(&self, f: &Option<Filter>, p: PlayerId, ctx: &Ctx) -> bool {
         f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }
 
@@ -697,6 +703,8 @@ impl Game {
             0
         } else if self.any_law(None, |r, ctx| matches!(r, Rule::DamageByToughness(c) if self.fits(c, card, ctx))) {
             card.now.toughness
+        } else if self.is_odd(Quirk::NegatesPower, Some(card), None) {
+            -card.now.power
         } else {
             card.now.power
         }

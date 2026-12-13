@@ -139,6 +139,7 @@ impl Game {
             | Prop::Is(_)
             | Prop::ActivePlayer
             | Prop::HasCardsIn(_)
+            | Prop::Player(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
             Prop::Monarch | Prop::Blessed => false,
@@ -305,6 +306,7 @@ impl Game {
                 card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&x))
             }
             Prop::PermanentCard => card.rules.is_permanent(),
+            Prop::Look(look) => self.looks(look, card, ctx),
         }
     }
 
@@ -348,6 +350,7 @@ impl Game {
                     Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
+                    Prop::Player(what) => self.player_is(p, what, ctx),
                     _ => false,
                 };
                 if holds {

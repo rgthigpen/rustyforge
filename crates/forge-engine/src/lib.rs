@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod amounts;
+pub mod annals;
 pub mod at_end;
 mod attach;
 mod attack_costs;
@@ -24,12 +25,15 @@ mod keywords;
 pub mod lasting;
 pub mod layers;
 pub mod library;
+pub mod looks;
 pub mod lower;
 pub mod mana;
 pub mod mechanics;
 mod pay;
+pub mod players;
 mod poison;
 pub mod protection;
+pub mod quirks;
 pub mod replace;
 pub mod rng;
 pub mod rules;

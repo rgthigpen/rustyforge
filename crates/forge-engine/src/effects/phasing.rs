@@ -7,6 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::quirks::Quirk;
 use crate::rules::{Defined, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -44,7 +45,7 @@ impl Act for Phases {
             }
         };
         for o in cards {
-            if !g.on_battlefield(o) {
+            if !g.on_battlefield(o) || g.is_odd(Quirk::CantPhaseOut, Some(&g.snap(o.id)), None) {
                 continue;
             }
             g.phase_out(o.id, true);
@@ -79,6 +80,9 @@ impl Game {
         self.phased.push(PhasedOut { card: id, by, direct, after });
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
         for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {
+            if self.is_odd(Quirk::CantPhaseOut, Some(&self.snap(c)), None) {
+                continue;
+            }
             self.phase_out(c, false);
         }
     }
@@ -103,9 +107,11 @@ impl Game {
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.
     pub(crate) fn do_phasing(&mut self, p: PlayerId) {
-        let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
+        let mut back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
+        back.retain(|id| !self.is_odd(Quirk::CantPhaseIn, Some(&self.snap(*id)), None));
         let phasing = |id: &CardId| self.card(*id).controller == p && self.has(*id, Kw::Phasing);
-        let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
+        let mut away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
+        away.retain(|id| !self.is_odd(Quirk::CantPhaseOut, Some(&self.snap(*id)), None));
         for id in back {
             self.phase_in(id);
         }

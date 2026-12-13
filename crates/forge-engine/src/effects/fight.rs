@@ -58,6 +58,7 @@ impl Act for Fight {
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),
                 (Arc::clone(&b), Target::Card(a.obj), b.now.power),
             ];
+            g.annals.fought.extend([a.obj, b.obj]);
             g.deal(io, ctx, hits)?;
             if let Some(dying) = &self.dying {
                 dying.begin(g, ctx, steps);
