@@ -388,7 +388,8 @@ impl Game {
     /// Lets replacement effects change what is about to happen. `None` if none did.
     pub(crate) fn replace(&mut self, io: Io<'_, '_>, event: &mut Attempt) -> Result<Option<Outcome>, Stop> {
         // most events have nothing to do with any
-        if !self.could_be_replaced(&event.what) {
+        let own = |c: &Arc<Snap>| c.rules.replacements.iter().any(|r| r.on.is_about(&event.what));
+        if !event.card.as_ref().is_some_and(own) && !self.could_be_replaced(&event.what) {
             return Ok(None);
         }
         for layer in Layer::ALL {
@@ -503,11 +504,14 @@ impl Game {
         };
         // a move is judged by the battlefield before everything that moves together with it did
         let batch = self.open_batch.as_ref().filter(|_| matches!(event.what, What::Move { .. }));
+        // what enters can be given some by what is there already
+        let new = event.card.as_ref().filter(|c| !c.rules.replacements.is_empty()).map(|c| c.obj.id);
         for (i, c) in self.cards.iter().enumerate() {
-            if c.rules.replacements.is_empty() && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
+            let id = CardId(i as u32);
+            let none = c.rules.replacements.is_empty() && new != Some(id);
+            if none && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
                 continue;
             }
-            let id = CardId(i as u32);
             if let Some(batch) = batch {
                 if let Some(then) = batch.field.iter().find(|s| s.obj.id == id) {
                     look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);

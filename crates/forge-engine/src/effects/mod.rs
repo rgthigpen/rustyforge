@@ -23,7 +23,7 @@ mod attractions;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
-mod chance;
+pub(crate) mod chance;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;
@@ -52,6 +52,7 @@ pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
 mod phasing;
+mod plain;
 pub(crate) mod play;
 mod poison;
 mod protect;
@@ -163,6 +164,7 @@ const FAMILIES: &[Family] = &[
     poison::lower,
     named::lower,
     phasing::lower,
+    plain::lower,
     lessen::lower,
     retarget::lower,
     |_, api, r, aim| rooms::lower(api, r, aim),
@@ -218,9 +220,14 @@ impl Game {
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
-                // nothing looks at that as cards moving together
+                // Nothing looks at that as cards moving together, unless the spell goes somewhere else: that is a
+                // replacement effect that moves it. Java: `MagicStack.removeCardFromStack`, and
+                // `CardFactoryUtil.setupAdventureAbility` for one of them.
                 let before = std::mem::take(&mut self.table);
                 self.leave_stack(io, id, Zone::Graveyard, fizzled, &how)?;
+                if self.card(id).zone != Zone::Graveyard {
+                    self.moves_event();
+                }
                 self.table = before;
             }
         }

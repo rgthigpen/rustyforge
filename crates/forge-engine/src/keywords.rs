@@ -45,9 +45,8 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
     };
     let with_counters = |kind: &str, rest: String| format!("K:etbCounter:{kind}:{n}\n{rest}");
     Some(match keyword {
-        // every creature that blocks it is a creature, which is all Java asks of the blocker
         K::Afflict => trigger(
-            "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield",
+            "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield | ValidBlocker$ Creature",
             &format!("DB$ LoseLife | Defined$ TriggeredDefendingPlayer | LifeAmount$ {n}"),
         ),
         K::Afterlife => trigger(
@@ -251,7 +250,7 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "{}\nSVar:KwRampage:SVar$KwBlockers/Times.{n}\n\
              SVar:KwBlockers:Count$Valid Creature.blockingTriggeredAttacker/Minus.1",
             trigger(
-                "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield",
+                "Mode$ AttackerBlocked | ValidCard$ Card.Self | TriggerZones$ Battlefield | ValidBlocker$ Creature",
                 "DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ KwRampage | NumDef$ KwRampage",
             )
         ),

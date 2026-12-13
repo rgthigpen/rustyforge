@@ -15,6 +15,7 @@ use crate::decide::{Choice, Question};
 use crate::events::{Arrival, Joins};
 use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
+use crate::replace::What as Attempted;
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
@@ -314,9 +315,17 @@ impl Landing {
     ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
         let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let amount = g.amount(&self.counter_amount, ctx, steps);
+        // Java taps a card that "enters tapped" before it moves, and it stays tapped if another replacement
+        // effect moves it then. Java: `TapEffect` with `ETB`.
+        let tapped = ctx.attempt.as_ref().is_some_and(|event| match &event.what {
+            Attempted::Move { to: Zone::Battlefield, how, .. } => {
+                how.tapped && ids.iter().any(|id| Target::Card(g.obj(*id)) == event.affected)
+            }
+            _ => false,
+        });
         let how = Arrival {
             controller: control,
-            tapped: self.tapped,
+            tapped: self.tapped || tapped && to == Zone::Battlefield,
             position,
             counters: if self.counts_later(to) {
                 Vec::new()
@@ -936,6 +945,8 @@ impl Search {
             open.retain(|id| g.card(*id).zone != Zone::Library || seen.contains(id));
         }
         if looks && top.is_some() {
+            // only searches of one's own library count
+            g.past_mut(p).searches += i32::from(decider == p);
             if self.remember_searcher {
                 g.remember(ctx, [Target::Player(p)]);
             }

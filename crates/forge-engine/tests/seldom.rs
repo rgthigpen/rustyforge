@@ -532,7 +532,9 @@ fn tapped(p: &Position, who: forge_engine::PlayerId) -> usize {
 
 #[test]
 fn limits_on_blockers_need_their_conditions() {
-    for (cards, damage) in [(0, 0), (8, 7)] {
+    // With eight cards Java refuses both and accepts either of them: `canAttackerBeBlockedWithAmount` at the end of
+    // `CombatUtil.validateBlockRestrictions`. One of the blocks stays, and 7 trample over the 4 of Craw Wurm.
+    for (cards, damage) in [(0, 0), (8, 3)] {
         let mut p = with_lands();
         p.field(ME, &["Akawalli, the Seething Tower"]);
         for _ in 0..cards {

@@ -8,6 +8,7 @@ use crate::chars::ability_id;
 use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, Outcome, What};
 use crate::rules::{
     AbilityChange, Alternative, CounterKind, Deed, Enters, Event, Extras, Face, Filter, Kw, Op, Phase, Prop, Trigger,
@@ -666,6 +667,12 @@ impl Game {
 
         let host = self.card(id).attached_to.filter(|_| old.zone == Zone::Battlefield).map(|host| self.snap(host));
         let (time, turn) = (self.tick(), self.turn);
+        let hidden = matches!(to, Zone::Hand | Zone::Library | Zone::Nowhere);
+        let kept = if hidden || old.counters.is_empty() || !self.is_odd(Quirk::CountersRemain, Some(old), None) {
+            Vec::new()
+        } else {
+            old.counters.clone()
+        };
         let card = self.card_mut(id);
         let before = card.last.replace(Arc::clone(old));
         card.stay += 1;
@@ -685,7 +692,7 @@ impl Game {
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);
         card.attached_to = None;
         card.damaged_by.clear();
-        card.counters.clear();
+        card.counters = kept;
         card.uses.clear();
         card.modes_chosen.clear();
         card.uses_ever.clear();
@@ -1036,12 +1043,15 @@ impl Game {
         if phase == Phase::Upkeep {
             self.tick_suspended();
         }
+        self.annals.upkeeps += i32::from(phase == Phase::Upkeep);
+        self.annals.ends += i32::from(phase == Phase::End);
         self.no_longer_later(phase);
         self.happen(Happened::Phase { phase, player }, Cause { player: Some(player), ..Cause::default() });
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
         self.casts.push(player);
+        self.past_mut(player).spells_ever += 1;
         if let Some(permanent) = self.card_mut(id).prepared_by.take() {
             self.unprepare(permanent);
         }
@@ -1206,7 +1216,9 @@ impl Game {
         // each chosen mode is a step of its own after the choice
         let chose = matches!(&item.steps[..], [charm, _, ..] if matches!(charm.effect.op, Op::Charm { .. }));
         if chose {
-            self.player_event(TriggerType::FacesDilemma, item.ctx.you, 0, None);
+            let you = item.ctx.you;
+            self.past_mut(you).dilemmas += 1;
+            self.player_event(TriggerType::FacesDilemma, you, 0, None);
         }
     }
 
@@ -1244,6 +1256,7 @@ impl Game {
 
     pub(crate) fn exert(&mut self, id: CardId, player: PlayerId) {
         self.card_mut(id).exerted_by.push(player);
+        self.annals.exerted.push(self.obj(id));
         let card = self.snap(id);
         self.say(|g| format!("{} exerts {}", g.player(player).name, g.name(id)));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
@@ -1432,6 +1445,12 @@ impl Game {
     /// band is still found with whom it attacks.
     pub(crate) fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
         let attacks = self.combat.iter().flat_map(|c| c.attacks.iter().chain(&c.removed));
+        // Java only looks at what an Aura or Equipment is attached to, even if it attacks itself because it is
+        // a creature
+        let hangs = ["Aura", "Fortification", "Equipment"].iter().any(|t| card.types().has_subtype(t));
+        if hangs && card.attached_to.is_none() {
+            return None;
+        }
         let attacker = card.attached_to.unwrap_or(card.obj.id);
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
@@ -1527,6 +1546,7 @@ impl Game {
 
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<Arc<Snap>>) {
         let cause = Cause { card: Some(Arc::clone(explorer)), player: Some(explorer.controller), ..Cause::default() };
+        self.past_mut(explorer.controller).explored += 1;
         self.happen(Happened::Explored { explorer: Arc::clone(explorer), found }, cause);
     }
 
@@ -1587,7 +1607,9 @@ impl Game {
             if self.replace(io, &mut Attempt::about_player(p, What::Draw))?.is_some() {
                 continue;
             }
-            let Some(&id) = self.player(p).library.first() else {
+            let library = &self.player(p).library;
+            let bottom = self.is_odd(Quirk::DrawsFromBottom, None, Some(p));
+            let Some(&id) = (if bottom { library.last() } else { library.first() }) else {
                 self.player_mut(p).drew_from_empty = true;
                 break;
             };
@@ -1600,6 +1622,10 @@ impl Game {
             let player = self.player_mut(p);
             (player.drawn, player.drawn_in_step) = (player.drawn + 1, player.drawn_in_step + step);
             let number = player.drawn;
+            let new = self.obj(id);
+            self.annals.drawn.push(new);
+            self.drawn_anyway.iter_mut().for_each(|all| all.push(new));
+            self.past_mut(p).last_drawn = Some(id);
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };

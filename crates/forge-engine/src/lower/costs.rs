@@ -9,12 +9,14 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{ApiType, StaticMode};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
+use crate::amounts::Measured;
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
     Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Valid, What, Zone,
 };
+use crate::tallies::Tally;
 
 impl Lower<'_> {
     /// What an X in a mana cost is, if the script says how to work it out. Otherwise the player
@@ -38,6 +40,13 @@ impl Lower<'_> {
         match c.mana_restriction.as_deref() {
             None => {}
             Some(name) if self.x_names.contains(&name) => out.times_x = Some(std::mem::take(&mut out.mana)),
+            // so often as the script says
+            Some("NumTimes") => {
+                out.x = Some(self.amount("NumTimes")?);
+                out.times_x = Some(std::mem::take(&mut out.mana));
+            }
+            // and the mana cost of what this is attached to
+            Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),
             Some(_) => return Err("cost special mana".to_owned()),
         }
         if let Some(water) = &c.waterbend {
@@ -65,13 +74,24 @@ impl Lower<'_> {
 
     /// `ReduceCost$` and `RaiseCost$` of a spell or ability itself.
     pub(crate) fn own_changes(self, r: &Reader<'_>, cost: &mut Cost) -> Lowered<()> {
+        // the player names a number before anything else, whether or not the mana cost asks for it
+        match r.get("Announce") {
+            None => {}
+            Some("X") => cost.announces = true,
+            Some(name) if self.x_names.contains(&name) => {}
+            Some(_) => return Err(format!("param {} Announce", r.what())),
+        }
         if let Some(n) = r.get("XMin") {
             cost.x_min = cost.x_min.max(n.parse().map_err(|_| r.bad("XMin", n))?);
         }
         cost.x_max = r.get("XMax").map(|n| self.amount(n)).transpose()?;
         if let Some(color) = r.get("XColor") {
             let one = |s: &ManaSymbol| s.colors().count() == 1;
-            cost.x_kind = Some(ManaSymbol::parse(color).filter(one).ok_or_else(|| r.bad("XColor", color))?);
+            cost.x_kind = Some(
+                ManaSymbol::parse(crate::lower::color_letter(color))
+                    .filter(one)
+                    .ok_or_else(|| r.bad("XColor", color))?,
+            );
         }
         if let Some(text) = r.get("ReduceCost") {
             let mana = match r.get("ReduceAmount") {
@@ -158,6 +178,11 @@ impl Lower<'_> {
             "Bargain" => paid(Extra::Bargain),
             "Teamwork" => paid(Extra::Teamwork),
             "OptionalCost" => paid(Extra::Generic),
+            "Surge" | "Foretold" => {
+                let how = if name == "Surge" { Alt::Surge } else { Alt::Foretold };
+                let cast = self.filter_with("Card", Prop::CastFor(how))?;
+                at_least(Count::SourceIs(cast, Amount::Fixed(1), Amount::Fixed(0)), 1)
+            }
             _ => return self.plain_condition(name),
         })
     }
@@ -184,6 +209,13 @@ impl Lower<'_> {
             };
             let less = less.ok_or_else(|| r.bad("UnlessCost", text))?;
             return Ok(Cost { mana_of: Some((self.defined(card)?, less)), ..Cost::default() });
+        }
+        if let Some(of) = text.strip_prefix("DefinedSACost_") {
+            // X is what it was for that spell
+            return Ok(Cost { mana_of: Some((self.defined(of)?, 0)), with_x: true, ..Cost::default() });
+        }
+        if text == "LifeTotalHalfUp" {
+            return Ok(Cost::of(vec![Part { pay: Pay::HalfLife, amount: Amount::Fixed(1) }]));
         }
         if text != "X" && self.face.svars.get(text).is_some() {
             let x = self.amount(text).map_err(|e| format!("cost unless {e}"))?;
@@ -235,6 +267,8 @@ impl Lower<'_> {
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
                 "OriginalHost" if part.kind == CostKind::Exile => What::This(crate::rules::GIVER.id),
+                "LastDrawn" if part.kind == CostKind::Discard => What::LastDrawn,
+                "All" if matches!(part.kind, CostKind::ExileFromHand | CostKind::ExileFromGrave) => What::All,
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
@@ -340,6 +374,12 @@ impl Lower<'_> {
                 _ => return Err(missing()),
             }),
             CostKind::CollectEvidence => Pay::Evidence,
+            CostKind::FlipCoin => Pay::Flip,
+            CostKind::AddMana => {
+                let kind = Colors::from_name(&crate::lower::color_name(part.arg(1).unwrap_or_default()));
+                Pay::AddMana(kind.filter(|c| c.count() == 1).ok_or_else(missing)?.0.trailing_zeros() as usize)
+            }
+            CostKind::AddCounterYou if part.arg(1) == Some("POISON") => Pay::PlayerCounters(crate::poison::poison()),
             CostKind::BeholdExile => exile(vec![Zone::Hand, Zone::Battlefield], Owners::Payer)?,
             CostKind::Unattach => Pay::Unattach(match part.arg(0) {
                 Some("CARDNAME" | "NICKNAME") => What::Source,
@@ -384,7 +424,7 @@ impl Lower<'_> {
             _ => None,
         });
         // Java: `SpellAbilityEffect.buildSpellAbility`
-        let forecast = r.flag("Forecast")?;
+        let (forecast, boast) = (r.flag("Forecast")?, r.flag("Boast")?);
         let zone = match r.get("ActivationZone") {
             Some(z) => zone(z)?,
             None if forecast => Zone::Hand,
@@ -417,6 +457,7 @@ impl Lower<'_> {
             your_turn: r.flag("PlayerTurn")? || forecast,
             opponents_turn: r.flag("OpponentTurn")?,
             first_combat: r.flag("ActivationFirstCombat")?,
+            boast,
             per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
                 (None, exhaust) => (exhaust || power_up).then_some(1),
                 (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -430,6 +471,11 @@ impl Lower<'_> {
             conditions: {
                 let mut all = self.conditions(r, "")?;
                 all.extend(forecast.then(|| during("Upkeep")).transpose()?);
+                if boast {
+                    let attacked = self.filter("Card.attackedThisTurn")?;
+                    let value = Amount::Count(Box::new(Count::SourceIs(attacked, Amount::Fixed(1), Amount::Fixed(0))));
+                    all.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+                }
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
                 all
             },
@@ -581,6 +627,9 @@ impl Lower<'_> {
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),
                 "Cycling" => SaProp::Tag(Tag::Cycling),
+                "Boast" => SaProp::Boasts,
+                "Exhaust" => SaProp::Exhausts,
+                "PowerUp" => SaProp::PowersUp,
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
                 "Saddle" => SaProp::Tag(Tag::Saddle),
@@ -588,6 +637,8 @@ impl Lower<'_> {
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Flashback" => SaProp::CastFor(Alt::Flashback),
+                "Dash" => SaProp::CastFor(Alt::Dash),
+                "Disturb" => SaProp::CastFor(Alt::Disturb),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
@@ -621,11 +672,40 @@ impl Lower<'_> {
         let relative = r.flag("Relative")?;
         let times = |text: &str| -> Lowered<Times> {
             Ok(match text {
-                "AffectedX" => Times::Affected(self.amount(text)?),
+                "AffectedX" => {
+                    let n = self.amount(text)?;
+                    let tally = match &n {
+                        Amount::Count(c) => match &**c {
+                            Count::Measured(Measured::Tally(tally)) => Some(tally),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match tally {
+                        // Java takes the types of the card that costs less, but looks for the others from here
+                        Some(Tally::TypesShared(d)) => Times::TypesShared(d.clone()),
+                        _ => Times::Affected(n),
+                    }
+                }
                 "Undaunted" => Times::Opponents,
                 "Strive" => Times::Targets,
                 "Escalate" => Times::Modes,
-                _ if relative => Times::Relative(self.amount(text)?),
+                _ if relative => {
+                    let n = self.amount(text)?;
+                    let tally = match &n {
+                        Amount::Count(c) => match &**c {
+                            Count::Measured(Measured::Tally(tally)) => Some(tally),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    // here that is the card with the spell or ability that costs less
+                    let itself = |d: &Defined| *d == Defined::OriginalHost;
+                    match tally {
+                        Some(Tally::ChosenColors(d)) if itself(d) => Times::ChosenColors,
+                        _ => Times::Relative(n),
+                    }
+                }
                 _ => {
                     let amount = self.amount(text)?;
                     // such an X is about the spell, which this does not look at

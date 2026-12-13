@@ -44,6 +44,7 @@ impl Game {
             gathered: None,
             recalled: Vec::new(),
             recalled_amount: 0,
+            recalled_then: Vec::new(),
             votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
@@ -51,6 +52,7 @@ impl Game {
             before_event: false,
             root: None,
             item: 0,
+            paying: None,
         }
     }
 
@@ -147,6 +149,7 @@ impl Game {
             | Prop::Is(_)
             | Prop::ActivePlayer
             | Prop::HasCardsIn(_)
+            | Prop::Player(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
             Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
@@ -321,6 +324,7 @@ impl Game {
                 card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&x))
             }
             Prop::PermanentCard => card.rules.is_permanent(),
+            Prop::Look(look) => self.looks(look, card, ctx),
         }
     }
 
@@ -387,6 +391,7 @@ impl Game {
                     Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
+                    Prop::Player(what) => self.player_is(p, what, ctx),
                     _ => false,
                 };
                 if holds {
@@ -1411,6 +1416,11 @@ impl Game {
                     Thing::Player(_) => None,
                 };
                 things.filter_map(card).collect()
+            }
+            Defined::Recalled => {
+                let then = |o: &Obj| ctx.recalled_then.iter().find(|s| s.obj.id == o.id).cloned();
+                let card = |t: &Target| if let Target::Card(o) = t { then(o).or_else(|| self.known(*o)) } else { None };
+                ctx.recalled.iter().filter_map(card).collect()
             }
             Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
             Defined::TargetedCards => {

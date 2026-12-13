@@ -69,6 +69,14 @@ else reads them.
 - Give cards abilities with `Lower::granted`, `gain_ability`, `gain_trigger` and `gain_static`. A
   keyword that can be printed can then also be given.
 - Keywords that Java turns into script lines are written as those lines in `keywords.rs`.
+- What happened before now is in `annals.rs`: in this turn, in the last one and in the whole game. Counts
+  look back with `Past`, filters for players with `PlayerPastStat`.
+- What only one or two cards ask for has a list of its own, so that the long ones stay readable: static
+  abilities are a `Quirk` (`quirks.rs`), filters a `Look` at a card (`looks.rs`) or `PlayerIs`
+  (`players.rs`), counts a `Tally` (`tallies.rs`), and effects without data are in `effects/plain.rs`.
+- A parameter that Java reads nowhere on such a line goes into `UNREAD` in `lower.rs`, after a search
+  through `forge-game` for both the parameter and the effect. Say there what it changes if Java is wrong
+  about the card.
 - Game state is plain cloneable data. Every decision of a player is a pick from a list.
 
 Others are changing the same files, so add to lists rather than reordering them, and leave code that
@@ -129,6 +137,11 @@ so that each state compares more of them. What attackers or blockers have to mee
 the recorder tries out some attacks and blocks each time and writes down whether a person could declare them.
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
+
+After a change to attacking or blocking, `tools/combats.sh $FORGE $FORGE_JAR 5000 SEED` asks Java about some 70,000
+declarations on random boards full of cards that have rules about it, without playing a game. What is allowed is
+decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
+with those first. The boards have no bands, no battles and at most three players.
 
 ## Suspected bugs in Java
 

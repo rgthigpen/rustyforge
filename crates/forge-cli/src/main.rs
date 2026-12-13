@@ -1,5 +1,6 @@
 //! Command-line tools for the card scripts.
 
+mod combats;
 mod coverage;
 mod dump;
 mod format;
@@ -45,6 +46,7 @@ Usage: forge [--res DIR] COMMAND
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
+  combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
   --commander, --players N  for stress and decks: give everybody commanders; how many players there are
 
   exercised [--used|--random|--only-ai|--unused] DIR...
@@ -132,6 +134,7 @@ fn main() -> ExitCode {
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
+        ["combats", ref files @ ..] if !files.is_empty() => combats::run(&res, files, verbose),
         ["offered"] => offered::run(&res, None),
         ["offered", name] => offered::run(&res, Some(name)),
         ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),

@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::counters::Puts;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
+use crate::quirks::Quirk;
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
 use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -23,6 +24,8 @@ struct Put {
     to: To,
     kinds: Kinds,
     amount: Amount,
+    /// As many as each of them says about itself.
+    own_amount: Option<Amount>,
     divided: bool,
     up_to: Option<Amount>,
     /// Asks whether to do it at all.
@@ -157,6 +160,7 @@ struct Proliferate {
 const MORE: &[&str] = &[
     "TriggeredCounterMap",
     "Choices",
+    "CounterNumPerDefined",
     "CounterTypes",
     "EachExistingCounter",
     "EachFromSource",
@@ -410,6 +414,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         keyword,
         kinds,
         amount: l.amount(amount)?,
+        own_amount: r.get("CounterNumPerDefined").map(|n| l.amount(n)).transpose()?,
         divided,
         up_to: r.get("UpTo").map(|_| l.amount(least)).transpose()?,
         optional: r.get("Optional").is_some(),
@@ -425,7 +430,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
 }
 
 impl Game {
-    fn choose_counter(
+    pub(super) fn choose_counter(
         &self,
         io: Io<'_, '_>,
         p: PlayerId,
@@ -482,6 +487,11 @@ impl Game {
     }
 }
 
+/// Whether it adapts although it has counters.
+fn adapts(g: &Game, t: Target) -> bool {
+    matches!(t, Target::Card(o) if g.is_odd(Quirk::Adapts, Some(&g.snap(o.id)), None))
+}
+
 impl Act for Put {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
@@ -515,12 +525,17 @@ impl Act for Put {
                 let Some(share) = at.and_then(|i| step.shares.get(i)) else { continue };
                 n = *share;
             }
+            if let (Some(own), Target::Card(o)) = (&self.own_amount, t) {
+                // Java: `AbilityUtils.calculateAmount` with that card as the source
+                let of = Ctx { you: ctx.you, ..g.ctx(o.id) };
+                n = g.amount(own, &of, steps);
+            }
             if let (Some(least), Target::Card(_)) = (&self.up_to, t) {
                 let least = g.amount(least, ctx, steps);
                 n = g.choose_number(io, ctx.you, source, (least..=n).collect())?;
             }
             match (self.once, t) {
-                (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 => continue,
+                (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 && !adapts(g, *t) => continue,
                 (Some(Once::Monstrosity), Target::Card(o)) => {
                     if g.card(o.id).monstrous {
                         continue;
