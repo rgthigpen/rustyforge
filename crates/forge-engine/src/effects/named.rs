@@ -421,6 +421,9 @@ impl Game {
     pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
         for &id in ids {
             let face = self.face_entering(id, how);
+            if self.cant_enter(id, face, how) {
+                continue;
+            }
             let card = self.card(id);
             let rules = Arc::clone(card.whole.face(face).unwrap_or(&card.printed));
             // what was chosen while it was cast stays with it

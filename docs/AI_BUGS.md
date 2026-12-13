@@ -68,6 +68,7 @@ anything is tapped.
 | What happens | Java | Status |
 |---|---|---|
 | With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn or ever (the exhaust ability of Trackhand Trainer), or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
+| Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.

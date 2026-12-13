@@ -1583,14 +1583,6 @@ pub enum Static {
     /// Keeps something away from the card that has it.
     Guard(Guard),
     Price(Box<PriceChange>),
-    /// These abilities cannot be activated.
-    NoActivation {
-        card: Option<Filter>,
-        sa: Vec<SaFilter>,
-        activator: Option<Filter>,
-        zone: Option<Zone>,
-        conditions: Vec<Condition>,
-    },
     /// These creatures can tap for abilities as if they had haste.
     ActivateAsIfHaste(Filter, Vec<Condition>),
     /// These players keep mana of these kinds.

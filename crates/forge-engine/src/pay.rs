@@ -56,10 +56,10 @@ impl Game {
             return false;
         }
         let card = self.snap(id);
-        !self.battlefield.iter().any(|s| {
-            self.card(*s).rules.statics.iter().any(|st| match &**st {
+        !self.static_sources().any(|s| {
+            self.card(s).rules.statics.iter().any(|st| match &**st {
                 Static::ActivateAsIfHaste(f, conditions) => {
-                    let ctx = self.ctx(*s);
+                    let ctx = self.ctx(s);
                     self.matches(f, &card, &ctx) && self.all_hold(conditions, &ctx)
                 }
                 _ => false,
@@ -880,10 +880,10 @@ impl Game {
     /// The kinds of mana this player does not lose (Java: `StaticAbilityUnspentMana`).
     fn kinds_kept(&self, p: PlayerId) -> u8 {
         let mut out = 0;
-        for id in &self.battlefield {
-            for s in &self.card(*id).rules.statics {
+        for id in self.static_sources() {
+            for s in &self.card(id).rules.statics {
                 if let Static::KeepMana { player, kinds, conditions } = &**s {
-                    let ctx = self.ctx(*id);
+                    let ctx = self.ctx(id);
                     if player.as_ref().is_none_or(|f| self.player_matches(f, p, &ctx))
                         && self.all_hold(conditions, &ctx)
                     {

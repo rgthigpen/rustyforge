@@ -1964,6 +1964,11 @@ impl<'a> Lower<'a> {
             rules.exiled_instead = true;
             return true;
         }
+        let only = [&usual[..], &["ReplacementResult"]].concat();
+        if has("Destination", "Battlefield") && known(&only) && crate::effects::attributes::is_enters_prepared(a) {
+            rules.enters.push(Enters::Prepared);
+            return true;
+        }
         let day = has("Destination", "Battlefield") && has("DayTime", "Neither") && a.api == ApiType::DayTime;
         let rest = rep.params.get("ReplacementResult").is_none_or(|v| v == "Updated");
         let only = [&usual[..], &["DayTime", "ReplacementResult"]].concat();
@@ -1989,11 +1994,6 @@ impl<'a> Lower<'a> {
         let r = Reader::new(names.join(","), &s.params);
         r.get("Mode");
         let mut conditions = self.static_conditions(&r)?;
-        if s.modes[..] == [StaticMode::CantBeActivated]
-            && let Ok(law) = self.no_activation(s, &conditions)
-        {
-            return Ok(vec![law]);
-        }
         if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
             r.finish()?;
             return Ok(laws);

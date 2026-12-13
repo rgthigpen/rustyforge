@@ -470,3 +470,14 @@ fn other_ways_to_cast_cost_less_or_more_too() {
     p.run(1);
     assert_eq!((p.zone(bolt), p.life(YOU)), (Zone::Exile, 18), "{}", p.log());
 }
+
+#[test]
+fn effects_change_costs_like_permanents_do() {
+    // {2}{R}{R}, less {1} for the one Wizard, but only for the next spell
+    let mut p = with(&["Mountain"; 6]);
+    p.field(ME, &["Kaza, Roil Chaser"]);
+    p.hand(ME, &["Stoke the Flames", "Stoke the Flames"]);
+    p.moves(ME, &["use Kaza, Roil Chaser", "main2", "cast Stoke the Flames", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), tapped(&p, ME)), (16, 4), "{}", p.log());
+}

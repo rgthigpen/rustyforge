@@ -353,6 +353,21 @@ impl Game {
         }
     }
 
+    /// Whether something keeps this card off the battlefield.
+    pub(crate) fn cant_enter(&self, id: CardId, face: Face, how: &Arrival) -> bool {
+        let old = self.snap(id);
+        let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+        let becomes = Snap { controller: you, zone: Zone::Battlefield, ..Snap::clone(&self.as_face(id, face)) };
+        let from = old.zone;
+        self.cant_happen(&Attempt {
+            what: What::Move { was: old, from, to: Zone::Battlefield, how: how.clone() },
+            affected: Target::Card(self.obj(id)),
+            card: Some(Arc::new(becomes)),
+            outcome: None,
+            counting: None,
+        })
+    }
+
     /// The face that a card will show on the battlefield.
     pub(crate) fn face_entering(&self, id: CardId, how: &Arrival) -> Face {
         let card = self.card(id);
