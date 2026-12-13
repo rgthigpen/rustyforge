@@ -1057,7 +1057,13 @@ impl Game {
     /// A player has paid for this ability, which need not be on the stack.
     pub(crate) fn activated_this(&mut self, item: &crate::state::StackItem) {
         // what was sacrificed for it is as it last was
-        let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        let mut card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        // Java: `GameAction.changeZone` tells the old card where it went, and only for what left the battlefield is
+        // there a copy of how it was (`addChangeZoneLKIInfo`). So what was discarded is in the graveyard.
+        if card.zone != Zone::Battlefield && !self.is_current(card.obj) {
+            let zone = self.card(card.obj.id).zone;
+            card = Arc::new(Snap { zone, ..Snap::clone(&card) });
+        }
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
         let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
             .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])

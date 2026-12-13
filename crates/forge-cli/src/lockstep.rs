@@ -725,14 +725,7 @@ impl Follower {
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
-            let face = match &c.specialized {
-                // it has been face down, and is its front again or stays like that
-                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
-                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
-                Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
-                None => format!("{:?}", java_face(c.rules.face)),
-            };
-            field("face", r.get(12), &face);
+            field("face", r.get(12), &java_state(c, c.rules.face));
         }
     }
 
@@ -1504,7 +1497,10 @@ impl Follower {
             Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
-        player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
+        // a token that enters as a copy has not been seen yet
+        let unseen = |s: CardId| self.java(s).is_none() && !self.ids.contains_key(&r.id(2));
+        let source = d.source.is_none_or(|s| self.is(r.id(2), s) || unseen(s));
+        player(r.get(1)) == Some(d.player) && r.get(3) == kind && source
     }
 
     /// Whether an ability was activated with a target that had been in the zone it looks at but is gone.
@@ -2834,6 +2830,17 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
     targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
 }
 
+/// What Java calls the state that a card is in with this face.
+fn java_state(c: &forge_engine::state::Card, face: Face) -> String {
+    match &c.specialized {
+        // it has been face down, and is its front again or stays like that
+        Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(face)),
+        Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
+        Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
+        None => format!("{:?}", java_face(face)),
+    }
+}
+
 /// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
     match face {
@@ -2898,7 +2905,8 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     // a person only decides while casting it whether to offer something
     let told = if r.get(8) == "-" && extra == Some("Offering") { "Offering" } else { r.get(8) };
     let alt_fits = told == alt || alt == "-" && told == "OtherCost" && one_of();
-    r.get(7) == format!("{face:?}") && alt_fits && (host != "-") == way.permit.is_some() && permitted
+    let face = if face == Face::Original { java_state(g.card(card), face) } else { format!("{face:?}") };
+    r.get(7) == face && alt_fits && (host != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.

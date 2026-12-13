@@ -409,8 +409,10 @@ impl Game {
             }
             Measured::DamageTimes(from, to) => {
                 let by = |o: &crate::state::Obj| self.known(*o).is_some_and(|s| self.matches(from, &s, ctx));
+                // Java: `Game.getDamageDoneThisTurn` has one number for each source, however often that dealt damage
                 let hits = self.damage_this_turn.iter();
-                hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx)).count() as i32
+                let hits = hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx));
+                hits.map(|(s, ..)| s).collect::<std::collections::HashSet<_>>().len() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {

@@ -96,6 +96,21 @@ impl Game {
         self.alter(vec![o], vec![What::Types(change)], until);
     }
 
+    fn can_enchant_player(&self, id: CardId, p: PlayerId) -> bool {
+        let fits = |f| self.player_matches(f, p, &self.ctx(id));
+        let player = self.player(p);
+        !player.lost && !player.untouchable && self.card(id).rules.enchant.as_ref().is_some_and(fits)
+    }
+
+    /// Attaches an Aura to a player if that is possible. Java: `Card.attachToEntity`.
+    pub(crate) fn attach_to_player(&mut self, id: CardId, p: PlayerId) {
+        if self.can_enchant_player(id, p) && self.card(id).marks.enchants != Some(p) {
+            let time = self.tick();
+            let card = self.card_mut(id);
+            (card.marks.enchants, card.timestamp) = (Some(p), time);
+        }
+    }
+
     /// State-based actions for everything that is attached. Returns the Auras that have to go to
     /// the graveyard, and whether anything came loose.
     ///
@@ -117,11 +132,7 @@ impl Game {
                 changed = true;
             }
             let c = self.card(id);
-            let enchants = |p: PlayerId| {
-                let fits = |f| self.player_matches(f, p, &self.ctx(id));
-                !self.player(p).lost && !self.player(p).untouchable && c.rules.enchant.as_ref().is_some_and(fits)
-            };
-            let cursed = c.marks.enchants.is_some_and(enchants);
+            let cursed = c.marks.enchants.is_some_and(|p| self.can_enchant_player(id, p));
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {
                 fallen.push(id);
             }

@@ -232,7 +232,7 @@ impl Lower<'_> {
                 } else if let Some(d) = name.strip_prefix("sharesControllerWith ") {
                     Fact::SameController(of(d)?)
                 } else if let Some(z) = name.strip_prefix("inRealZone") {
-                    Fact::Really(crate::lower::zone(z)?)
+                    Fact::Really(crate::lower::zone(z.trim())?)
                 } else {
                     return extreme(name, of);
                 }

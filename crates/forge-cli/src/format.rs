@@ -112,6 +112,6 @@ fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
     let colors: Vec<_> = (0..5).filter(|c| allowed.0 & (1 << c) != 0).collect();
     let basics = 100 - commanders.len() - main.len();
     main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
-    add_own_decks(&mut main, &pool.all, rng);
+    add_own_decks(&mut main, &pool.all, &pool.focus, rng);
     Cards { commanders, main }
 }

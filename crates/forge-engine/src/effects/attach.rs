@@ -156,6 +156,12 @@ impl Act for Attach {
             }
         };
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
+        if let Some(&Target::Player(host)) = chosen.first() {
+            if !self.optional || g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
+                what.iter().for_each(|o| g.attach_to_player(o.id, host));
+            }
+            return Ok(());
+        }
         let Some(&Target::Card(host)) = chosen.first() else { return Ok(()) };
         for o in what {
             if self.optional && !g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {

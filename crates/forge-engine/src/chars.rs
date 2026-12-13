@@ -1498,7 +1498,7 @@ fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
 pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
         // something face down has no name
-        Shared::Name => a.rules.name == b.rules.name && a.rules.face != Face::FaceDown,
+        Shared::Name => a.rules.name == b.rules.name && !a.rules.name.is_empty(),
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
         Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),

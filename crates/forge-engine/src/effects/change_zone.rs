@@ -748,7 +748,9 @@ impl Act for Known {
         }
         let mut ids = Vec::new();
         for o in cards {
-            if self.optional && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
+            // Java: `ChangeZoneEffect.removeFromStack` asks nobody, not even for a spell that "may" be exiled
+            let asks = self.optional && g.card(o.id).zone != Zone::Stack;
+            if asks && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
                 continue;
             }
             if self.from.contains(&g.card(o.id).zone) {

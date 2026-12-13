@@ -1302,3 +1302,72 @@ fn increment_looks_again_as_it_resolves() {
     assert!(p.log().contains("Topiary Lecturer triggers"), "{}", p.log());
     assert_eq!(p.game.card(lecturer).counters.len(), 0, "{}", p.log());
 }
+
+#[test]
+fn a_curse_can_be_attached_to_another_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    p.hand(ME, &["Maddening Hex", "Shock", "Shock"]);
+    p.moves(ME, &["cast Maddening Hex", "me", "main2", "cast Shock", "you", "end", "cast Shock", "you"]);
+    p.run(1);
+    // it triggers for the first one only, as it enchants the opponent by then
+    assert_eq!(p.log().matches("Maddening Hex triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn brazen_bluff_exiles_without_asking_as_in_java() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.field(YOU, &["Mountain"; 2]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.hand(YOU, &["Brazen Bluff", "Craw Wurm"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["respond", "cast Brazen Bluff"]);
+    p.run(1);
+    assert_eq!(p.zone(shock), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn mimic_vat_keeps_its_card_if_the_next_one_is_gone() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 2]);
+    p.field(ME, &["Mimic Vat", "Mimic Vat"]);
+    let [bears, wurm] = [0, 1].map(|i| p.field(ME, &[["Grizzly Bears", "Craw Wurm"][i]])[0]);
+    p.game.card_mut(wurm).damage = 9;
+    // the Vat whose trigger resolves last has the Wurm
+    p.moves(ME, &["then no", "then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+    p.game.card_mut(bears).damage = 9;
+    p.moves(ME, &["then yes", "then yes"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(wurm)), (Zone::Exile, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn what_is_discarded_for_its_own_ability_is_in_the_graveyard_by_then() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 3]);
+    p.field(ME, &["Mountain"]);
+    let diver = p.field(ME, &["Neerdiv, Devious Diver"])[0];
+    p.hand(ME, &["Mirrorshell Crab", "Shock"]);
+    p.moves(ME, &["cast Shock", "you", "respond", "use Mirrorshell Crab", "Shock"]);
+    p.run(1);
+    assert_eq!(p.game.card(diver).now.power, 3, "{}", p.log());
+}
+
+#[test]
+fn a_case_counts_the_sources_of_damage_and_not_how_often_they_dealt_any() {
+    for solved in [false, true] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain"; 6]);
+        p.field(YOU, &["Craw Wurm", "Craw Wurm"]);
+        p.hand(ME, &["Case of the Burning Masks", "Pyroclasm", "Shock"]);
+        // that makes three times already, but only two sources
+        let moves = ["cast Case of the Burning Masks", "Craw Wurm", "main2", "cast Pyroclasm", "cast Shock", "you"];
+        p.moves(ME, &moves[..if solved { 6 } else { 4 }]);
+        p.run(1);
+        let case = p.log().contains("Case of the Burning Masks triggers: To solve");
+        assert_eq!(case, solved, "{}", p.log());
+    }
+}

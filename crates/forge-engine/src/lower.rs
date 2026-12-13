@@ -1378,7 +1378,7 @@ impl<'a> Lower<'a> {
             };
             return yes(Prop::AttachedTo(Box::new(whose)));
         }
-        if let Some(z) = name.strip_prefix("inZone").or_else(|| name.strip_prefix("inRealZone")) {
+        if let Some(z) = name.strip_prefix("inZone") {
             let [zone] = any_zones(z)?[..] else { return Err(format!("filter {name}")) };
             return yes(Prop::InZone(zone));
         }
