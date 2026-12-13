@@ -233,7 +233,12 @@ impl Landing {
         };
         Ok(Self {
             at_end: at_end::lower(r)?,
-            to: zone(r.need("Destination")?)?,
+            // a search without one leaves what it finds where it is: `Search::nowhere`
+            to: if r.peek("Destination").is_none() && r.peek("Reveal").is_some() {
+                Zone::Hand
+            } else {
+                zone(r.need("Destination")?)?
+            },
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
             tapped: r.flag("Tapped")?,
             control: match r.get("GainControl") {
@@ -595,6 +600,8 @@ struct Known {
 /// Cards looked for in zones nobody can simply point at.
 #[derive(Debug)]
 struct Search {
+    /// What is found is only shown, and stays where it is.
+    nowhere: bool,
     /// The cards themselves, if the script names them.
     what: Option<Defined>,
     /// The player only chooses among them.
@@ -686,6 +693,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+    r.need("Destination")?;
     // the spell this is a part of, which Forge takes off the stack as a spell, not as a card
     let parent = !targets && r.get("Defined") == Some("Parent");
     let what = match (targets, r.get("ThisDefinedAndTgts"), r.get("Defined")) {
@@ -761,6 +769,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         }
     }
     let landing = Landing { ends_spell: false, hidden: true, ..Landing::read(l, r)? };
+    let nowhere = r.get("Destination").is_none();
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
@@ -769,6 +778,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     // only asked about if a search is not possible, and nothing stops searching
     let shuffles_anyway = r.get("ShuffleNonMandatory").is_none();
     Ok(Op::Act(Arc::new(Search {
+        nowhere,
         what,
         choose: choose.is_some(),
         from: r.get("Origin").map_or(Ok(Vec::new()), zones)?,
@@ -975,6 +985,14 @@ impl Act for Search {
                 g.player_mut(p).reigns.truncate(reigns);
                 found.extend(here?);
             }
+        }
+        if self.nowhere {
+            for id in found.iter().flat_map(|f| &f.ids) {
+                g.say(|g| format!("{} is revealed", g.name(*id)));
+                let o = g.obj(*id);
+                self.landing.memory.note(g, ctx, o, o);
+            }
+            found.iter_mut().for_each(|f| f.ids.clear());
         }
         // everything that goes to the same place goes there at once
         let searched: Vec<_> = found.iter().filter(|f| f.searched).flat_map(|f| f.ids.iter().copied()).collect();

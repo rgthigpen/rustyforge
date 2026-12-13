@@ -2141,3 +2141,18 @@ Types:Creature Ogre Warrior
 PT:3/3
 T:Mode$ ChangesZone | ValidCard$ Creature.Other+YouCtrl | Origin$ Any | Destination$ Battlefield | Execute$ TrigPump | TriggerZones$ Battlefield | TriggerDescription$ Whenever another creature you control enters, that creature gets +2/+0 and haste until end of turn.
 SVar:TrigPump:DB$ Pump | Defined$ TriggeredCardLKICopy | NumAtt$ +2 | KW$ Haste
+
+Name:Extrapolate the Impossible
+ManaCost:1 B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Sideboard | ChangeType$ Card.YouOwn | ChangeTypeDesc$ cards you own with different names | ChangeNum$ 2 | Exactly$ True | DifferentNames$ True | Hidden$ True | Reveal$ True | RememberChanged$ True | SubAbility$ DBChangeZone | StackDescription$ SpellDescription | SpellDescription$ You may reveal exactly two cards you own with different names from outside the game. An opponent chooses one of them. You put that card into your hand.
+SVar:DBChangeZone:DB$ ChangeZone | Chooser$ Opponent | Origin$ Sideboard | Destination$ Hand | ChangeType$ Card.IsRemembered | ChangeNum$ 1 | Mandatory$ True | Hidden$ True | SelectPrompt$ Select a card to put into that player's hand | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Turtles Forever
+ManaCost:3 W
+Types:Instant
+A:SP$ ChangeZone | Origin$ Library,Sideboard | ChangeType$ Creature.Legendary | ChangeNum$ 4 | RememberChanged$ True | Exactly$ True | Reveal$ True | Shuffle$ False | DifferentNames$ True | SubAbility$ DBChangeZone | SpellDescription$ Search your library and/or outside the game for exactly four legendary creature cards you own with different names, then reveal those cards. An opponent chooses two of them. Put the chosen cards into your hand and shuffle the rest into your library.
+SVar:DBChangeZone:DB$ ChangeZone | Chooser$ Opponent | NoLooking$ True | Hidden$ True | Origin$ Library,Sideboard | Destination$ Hand | ChangeType$ Card.IsRemembered | ChangeNum$ 2 | Mandatory$ True | SelectPrompt$ Select two cards for the hand | Shuffle$ False | ForgetChanged$ True | SubAbility$ DBChangeZoneAll
+SVar:DBChangeZoneAll:DB$ ChangeZoneAll | Origin$ Library,Sideboard | Destination$ Library | ChangeType$ Card.IsRemembered | Shuffle$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

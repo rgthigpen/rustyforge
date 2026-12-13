@@ -1836,3 +1836,33 @@ fn nobody_copies_it_if_the_offer_is_declined() {
         assert_eq!(p.log().matches("copies Shock").count(), copies, "{}", p.log());
     }
 }
+
+#[test]
+fn an_opponent_chooses_one_of_two_cards_from_outside() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let cards = p.put(ME, Zone::Sideboard, &["Craw Wurm", "Shock", "Shock"]);
+    p.hand(ME, &["Extrapolate the Impossible"]);
+    p.moves(ME, &["cast Extrapolate the Impossible", "then Craw Wurm", "Shock"]);
+    p.moves(YOU, &["then Shock"]);
+    p.run(1);
+    let there: Vec<_> = cards.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!(there, [Zone::Sideboard, Zone::Hand, Zone::Sideboard], "{}", p.log());
+}
+
+#[test]
+fn an_opponent_chooses_two_of_four_legends() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    let names = ["Danny Pink", "The Mimeoplasm", "Ranar the Ever-Watchful", "Rip, Spawn Hunter"];
+    let outside = p.put(ME, Zone::Sideboard, &names[..2]);
+    let library = p.put(ME, Zone::Library, &names[2..]);
+    p.hand(ME, &["Turtles Forever"]);
+    let picks = names.map(|n| format!("then {n}"));
+    p.moves(ME, &["cast Turtles Forever"]);
+    p.moves(ME, &picks.each_ref().map(String::as_str));
+    p.moves(YOU, &["then Danny Pink", "then Rip, Spawn Hunter"]);
+    p.run(1);
+    let there: Vec<_> = outside.iter().chain(&library).map(|id| p.zone(*id)).collect();
+    assert_eq!(there, [Zone::Hand, Zone::Library, Zone::Library, Zone::Hand], "{}", p.log());
+}
