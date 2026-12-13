@@ -91,6 +91,20 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// A colour, a creature type or other type, or a player for the card that asks.
+    Color,
+    Type,
+    Player,
+    /// Something that could deal damage, for the card that asks.
+    Source,
+    /// Which permanents to untap.
+    UntapSome,
+    /// Whether to untap a permanent that may stay tapped.
+    Untap,
+    /// Whose damage a shield that can't take all of it takes first.
+    DamageSource,
+    /// Which of several replacement effects is applied first.
+    Replacement,
     /// Which keyword an effect gives.
     Keyword,
     /// Which of several legendary permanents with one name to keep.
@@ -120,6 +134,11 @@ pub enum Choice {
         source: CardId,
         /// What the event was about.
         about: Vec<Target>,
+        text: String,
+    },
+    /// A replacement effect and the card it is on.
+    Replacement {
+        source: CardId,
         text: String,
     },
     Yes,
@@ -197,8 +216,11 @@ pub trait Agent {
         None
     }
 
-    /// Something this player controls went on top of the stack.
-    fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
+    /// Something this player controls went on top of the stack. A number is the X it has from now on, which no rule
+    /// allows; it is there to follow a game in which Forge's AI did that.
+    fn stacked(&mut self, _game: &Game, _player: PlayerId) -> Option<i32> {
+        None
+    }
 
     /// What to tap for the mana this player is about to pay, or `None` to leave it to the engine.
     fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<ManaSource>> {

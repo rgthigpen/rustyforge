@@ -74,6 +74,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     for name in names("staticAbilities") {
         l.gain_static(name, &mut change.gain)?;
     }
+    for name in names("Replacements") {
+        l.gain_replacement(name, &mut change.gain)?;
+    }
     // whatever uses them has been translated together with them
     if let Some(name) = names("sVars").find(|name| l.svar(name).is_none()) {
         return Err(format!("sub-ability {name}"));

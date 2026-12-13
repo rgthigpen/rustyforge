@@ -21,7 +21,7 @@ impl Game {
             let all: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
             let before = attacks.len();
             attacks.retain(|(id, _)| {
-                let has = |k| self.is_under(*id, k);
+                let has = |k| self.has(*id, k);
                 let other = |fits: &dyn Fn(CardId) -> bool| all.iter().any(|o| o != id && fits(*o));
                 let power = self.card(*id).now.power;
                 !(has(Kw::AttacksOnlyAlone) && all.len() > 1
@@ -47,7 +47,7 @@ impl Game {
                 }
             }
             let lonely = |id: &CardId| {
-                let has = |k| self.is_under(*id, k);
+                let has = |k| self.has(*id, k);
                 let power = self.card(*id).now.power;
                 has(Kw::NotBlockingAlone) && all.len() < 2
                     || has(Kw::BlocksWithTwo) && all.len() < 3

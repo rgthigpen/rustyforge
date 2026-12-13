@@ -135,6 +135,7 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Number(n) => n.to_string(),
         Choice::Text(text) | Choice::Mode(text) => text.clone(),
         Choice::Trigger { source, text, .. } => format!("{}: {text}", game.name(*source)),
+        Choice::Replacement { source, text } => format!("{}: {text}", game.name(*source)),
         Choice::Yes => "Yes".to_owned(),
         Choice::No => "No".to_owned(),
     }
@@ -192,6 +193,14 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::AttachTo => "Attach to:".to_owned(),
         Question::Arrange => "Put these away in which order?".to_owned(),
         Question::ManaColor => "Which mana?".to_owned(),
+        Question::Color => "Choose a color:".to_owned(),
+        Question::Type => "Choose a type:".to_owned(),
+        Question::Player => "Choose a player:".to_owned(),
+        Question::Source => "Choose a source:".to_owned(),
+        Question::UntapSome => "Untap:".to_owned(),
+        Question::Untap => "Untap this?".to_owned(),
+        Question::DamageSource => "Prevent damage from which source first?".to_owned(),
+        Question::Replacement => "Which of these applies first?".to_owned(),
         Question::KeepLegend => "Keep which one?".to_owned(),
     };
     text + &from

@@ -18,7 +18,7 @@ use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
     Op, Static, Trigger, Zone,
 };
-use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
+use crate::state::{Ctx, Game, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// How a copy differs from what it copies. Java: `CardFactory.getCloneStates`.
@@ -407,9 +407,7 @@ impl Act for CopyTokens {
         }
         let mut tokens = Vec::new();
         for p in who {
-            let mut made = Vec::new();
-            // whom each of them was made for
-            let mut made_for = Vec::new();
+            let mut copies: Vec<(Arc<CardRules>, Face, Option<PlayerId>)> = Vec::new();
             for (_, rules, face) in self.of.find(g, io, ctx, steps, true)? {
                 if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
                     continue;
@@ -429,20 +427,19 @@ impl Act for CopyTokens {
                 };
                 let mut rules = self.except.copy_all(&rules, |a| g.amount(a, ctx, steps));
                 rules.triggers.extend(self.end.clone());
-                let rules = Arc::new(rules);
-                for other in others {
-                    g.say(|g| format!("{} creates {n} copies of {}", g.player(p).name, rules.name));
-                    for _ in 0..n {
-                        let id = g.create(Arc::clone(&rules), p, Zone::Nowhere, true);
-                        g.show_face(id, face);
-                        made.push(id);
-                    }
-                    made_for.resize(made.len(), other);
-                }
+                // every one is an original of its own, so that the tokens made of it can be told apart
+                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
             }
-            // Java has each remember its player until it is there, which devour counts
-            for (id, other) in made.iter().zip(&made_for) {
+            let made = g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
+            // whom each of them was made for
+            let mut made_for = Vec::new();
+            for id in &made {
+                let original = copies.iter().find(|(rules, ..)| Arc::ptr_eq(rules, &g.card(*id).whole));
+                let (face, other) = original.map_or((Face::default(), None), |(_, face, other)| (*face, *other));
+                g.show_face(*id, face);
+                // Java has each remember its player until it is there, which devour counts
                 g.card_mut(*id).remembered.extend(other.map(Target::Player));
+                made_for.push(other);
             }
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;

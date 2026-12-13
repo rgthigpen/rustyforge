@@ -90,7 +90,7 @@ impl Act for Draft {
         }
         for id in drafted {
             g.say(|g| format!("{} drafts {}", g.player(p).name, g.name(id)));
-            let made = g.move_cards(&[id], Zone::Hand);
+            let made = g.move_cards(io, &[id], Zone::Hand)?;
             if self.remember {
                 g.remember(ctx, made.into_iter().map(Target::Card));
             }

@@ -59,6 +59,7 @@ impl Game {
         let player = self.player_mut(owner);
         player.commanders.push(id);
         (player.life, player.starting_life) = (LIFE, LIFE);
+        self.allow_commanders(owner);
     }
 
     /// The colours that a player's commanders allow. `None` without a commander.
@@ -106,7 +107,7 @@ impl Game {
                 if std::mem::take(&mut self.card_mut(id).just_moved) {
                     let question = Question::May(format!("Put {} into the command zone", self.name(id)));
                     if self.ask_yes(io, p, question, Some(id))? {
-                        self.move_cards(&[id], Zone::Command);
+                        self.move_cards(io, &[id], Zone::Command)?;
                         moved = true;
                     }
                 }

@@ -13,7 +13,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
-use crate::rules::{Amount, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
@@ -32,6 +32,8 @@ struct Landing {
     /// Only cards that can enter with the other face up, and that way.
     transformed: bool,
     /// They come back when the source leaves the battlefield.
+    /// A rule about what enters, as long as it stays.
+    effect: Option<Arc<CardRules>>,
     until_left: bool,
     /// Whether a spell that is moved is taken off the stack. Java: `ChangeZoneEffect` only does that
     /// for cards in known zones. One that is moved by a search still resolves.
@@ -186,6 +188,7 @@ impl Landing {
                 }
                 transformed => transformed,
             },
+            effect: r.get("StaticEffect").map(|name| super::effect::for_what_enters(l, name)).transpose()?,
             until_left: match r.get("Duration") {
                 None => false,
                 Some("UntilHostLeavesPlay") => true,
@@ -292,7 +295,15 @@ impl Landing {
             }
             entering.push(*id);
         }
+        if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty()) {
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+            how.effect = Some(g.add_effect(Arc::clone(rules), ctx.you, &source, Vec::new()));
+        }
+        let effect = how.effect;
         let after = g.arrive(io, &entering, to, how)?;
+        if let Some(effect) = effect.filter(|e| g.card(*e).remembered.is_empty()) {
+            g.end_effect(effect);
+        }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
         if self.attacking && to == Zone::Battlefield {
@@ -448,7 +459,11 @@ fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     Ok(Op::Act(Arc::new(Known {
         parent,
         what,
-        from: zones(r.need("Origin")?)?,
+        from: match r.need("Origin")? {
+            // an effect takes itself out of the game this way
+            "Command" if l.in_effect && r.get("Defined") == Some("Self") => vec![Zone::Command],
+            origin => zones(origin)?,
+        },
         landing: Landing::read(l, r)?,
         optional: r.get("Optional").is_some(),
         chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,

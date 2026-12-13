@@ -135,7 +135,7 @@ fn going_to_the_command_zone_is_not_noticed_by_the_commander() {
     p.moves(YOU, &["main2", "cast Leadership Vacuum", "me"]);
     p.run(2);
     assert_eq!(p.zone(rat), Zone::Command, "{}", p.log());
-    assert_eq!(p.game.player(ME).command, [rat]);
+    assert_eq!(p.game.player(ME).command[0], rat);
     assert_eq!(p.board(ME), ["Swamp"; 4], "{}", p.log());
 }
 
@@ -202,4 +202,20 @@ fn a_dead_copy_is_copied_as_what_it_was() {
     p.run(2);
     assert_eq!(p.board(ME), ["Island"; 2], "{}", p.log());
     assert_eq!(p.game.name(wurm), "Permeating Mass", "{}", p.log());
+}
+
+#[test]
+fn a_commander_need_not_go_to_a_hand() {
+    for (answer, zone) in [("yes", Zone::Command), ("no", Zone::Hand)] {
+        let mut p = Position::new();
+        p.field(ME, PLAINS);
+        p.game.add_commanders(ME, vec![rules("Isamaru, Hound of Konda")]);
+        let dog = p.game.player(ME).command[0];
+        p.field(YOU, &["Island"]);
+        p.hand(YOU, &["Unsummon"]);
+        p.moves(ME, &["cast Isamaru, Hound of Konda", answer]);
+        p.moves(YOU, &["main2", "cast Unsummon", "Isamaru, Hound of Konda"]);
+        p.run(2);
+        assert_eq!(p.zone(dog), zone, "{}", p.log());
+    }
 }

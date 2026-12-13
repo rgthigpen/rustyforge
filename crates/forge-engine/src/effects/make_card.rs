@@ -167,7 +167,8 @@ impl Act for MakeCard {
                 g.imprint(ctx, made);
             }
             if self.conjures {
-                g.deed_event(Deed::Conjure, p, &cards, cards.len() as i32);
+                let n = cards.len() as i32;
+                g.deed_event(Deed::Conjure, p, cards, n);
             }
             if self.to == Zone::Library && self.position.is_none() {
                 g.shuffle(io, p);

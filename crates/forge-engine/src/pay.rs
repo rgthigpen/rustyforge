@@ -4,6 +4,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
+use crate::lasting::Until;
+use crate::replace::{Attempt, What};
 use crate::rules::{Cost, CounterKind, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
@@ -80,7 +82,7 @@ impl Game {
                 continue;
             }
             let creature = c.rules.is(CoreType::Creature);
-            if creature && !c.settled && !self.has(id, Kw::Haste) {
+            if creature && !c.settled && !self.has(id, Kw::Haste) || self.cant_activate(p, id, true) {
                 continue;
             }
             let ctx = self.ctx(id);
@@ -181,19 +183,25 @@ impl Game {
         let id = ctx.source.obj.id;
         let c = self.card(id);
         let on_battlefield = c.zone == Zone::Battlefield;
+        // what a triggered ability comes from can be gone by the time it is paid for
+        let uses_source = cost.tap || cost.sacrifice_source || cost.exile_from_grave || cost.remove_counters.is_some();
+        if uses_source && !self.is_current(ctx.source.obj) {
+            return false;
+        }
         if cost.tap {
             let sick = c.rules.is(CoreType::Creature) && !c.settled && !self.has(id, Kw::Haste);
             if !on_battlefield || c.tapped || sick {
                 return false;
             }
         }
-        if (cost.sacrifice_source || cost.exile_source) && !on_battlefield
+        if cost.sacrifice_source && (!on_battlefield || self.cant_sacrifice(id))
+            || cost.exile_source && !on_battlefield
             || cost.exile_from_grave && c.zone != Zone::Graveyard
         {
             return false;
         }
         let life: i32 = cost.parts().filter_map(|c| c.life.as_ref()).map(|life| self.amount(life, ctx, &[])).sum();
-        if life > 0 && self.player(p).life < life {
+        if life > 0 && (self.player(p).life < life || self.cant_pay_life(p)) {
             return false;
         }
         let wants = |list: &dyn Fn(&Cost) -> Option<Wanted>| enough(cost.parts().filter_map(list));
@@ -243,6 +251,7 @@ impl Game {
         let Some((_, filter)) = &cost.sacrifice else { return Vec::new() };
         let mut list = self.find(Zone::Battlefield, filter, ctx);
         list.retain(|id| self.card(*id).controller == p && !(cost.sacrifice_source && *id == ctx.source.obj.id));
+        list.retain(|id| !self.cant_sacrifice(*id));
         list
     }
 
@@ -304,7 +313,9 @@ impl Game {
         for (card, ability, _) in plan.uses {
             self.tap(card);
             if self.card(card).rules.activated[ability].cost.sacrifice_source {
-                self.sacrifice(&[card]);
+                // Java: `CostPartWithList.executePayment`
+                self.collect_triggers(false);
+                self.sacrifice(io, &[card])?;
             }
         }
         let mut left = plan.pool;
@@ -330,15 +341,17 @@ impl Game {
         let choose = |list: Vec<CardId>| list.into_iter().map(Choice::Card).collect::<Vec<_>>();
         if let Some(life) = &cost.life {
             let n = self.amount(life, ctx, &[]);
-            self.lose_life(p, n);
+            self.lose_life(io, p, n)?;
         }
         if let Some((kind, n)) = &cost.remove_counters {
-            self.add_counters(id, kind, -n);
+            self.put_counters(id, kind, -n);
         }
+        // costs are paid one after the other, so each sees what the one before left
+        self.reset_triggers();
         if let Some((n, _)) = &cost.discard {
             let choices = choose(self.discardable(cost, p, ctx));
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
-            self.discard(&cards);
+            self.discard(io, &cards)?;
         }
         if let Some((n, filter)) = &cost.returns {
             let choices = choose(self.returnable(filter, p, ctx));
@@ -351,21 +364,23 @@ impl Game {
                 let returned: Vec<_> = returned.map(|a| (ctx.source.obj, a.defender)).collect();
                 combat.stand_ins.extend(returned);
             }
-            self.move_cards(&cards, Zone::Hand);
+            self.move_cards(io, &cards, Zone::Hand)?;
         }
+        self.reset_triggers();
         if cost.sacrifice_source {
-            self.sacrifice(&[id]);
+            self.sacrifice(io, &[id])?;
         }
+        self.reset_triggers();
         if let Some((n, _)) = &cost.sacrifice {
             let choices = choose(self.sacrificable(cost, p, ctx));
             if choices.len() < *n {
                 return Ok(false);
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
-            self.sacrifice(&cards);
+            self.sacrifice(io, &cards)?;
         }
         if cost.exile_source {
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
         }
         if let Some((n, filter)) = &cost.exile_either {
             let choices = choose(self.either(filter, p, ctx));
@@ -373,12 +388,12 @@ impl Game {
                 return Ok(false);
             }
             let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
-            self.move_cards(&cards, Zone::Exile);
+            self.move_cards(io, &cards, Zone::Exile)?;
         }
         if let Some((n, filter)) = &cost.exile_hand {
             let choices = choose(self.others_in_hand(filter, p, ctx));
             let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
-            self.move_cards(&cards, Zone::Exile);
+            self.move_cards(io, &cards, Zone::Exile)?;
         }
         if let Some((n, _)) = &cost.exile_graves {
             let choices = choose(self.exilable(cost, p, ctx));
@@ -386,10 +401,10 @@ impl Game {
                 return Ok(false);
             }
             let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
-            self.move_cards(&cards, Zone::Exile);
+            self.move_cards(io, &cards, Zone::Exile)?;
         }
         if cost.exile_from_grave {
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
         }
         Ok(true)
     }
@@ -399,6 +414,33 @@ impl Game {
             self.card_mut(id).tapped = true;
             self.tapped_event(id);
         }
+    }
+
+    /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
+    pub(crate) fn can_untap(&self, id: CardId, step: Option<PlayerId>) -> bool {
+        let card = self.card(id);
+        if !card.tapped || step.is_some() && self.has(id, Kw::StaysTapped) {
+            return false;
+        }
+        let event = Attempt {
+            what: What::Untap(step),
+            affected: Target::Card(self.obj(id)),
+            card: Some(self.snap(id)),
+            outcome: None,
+            counting: None,
+        };
+        !self.cant_happen(&event)
+    }
+
+    /// Untaps a permanent if it can. False if it stays tapped.
+    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
+        if !self.can_untap(id, step) {
+            return false;
+        }
+        let o = self.obj(id);
+        self.end(|u| *u == Until::Untaps(o));
+        self.card_mut(id).tapped = false;
+        true
     }
 
     pub(crate) fn target_card(&self, t: Target) -> Option<CardId> {

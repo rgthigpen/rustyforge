@@ -9,12 +9,12 @@ use forge_cards::{CoreType, Supertype};
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
-use crate::events::Arrival;
+use crate::events::{Arrival, By};
 use crate::rules::{
     ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Pays, Permit, Phase, Prop, Shared,
-    Static, TargetLimit, TargetSpec, Way, Whose, Zone,
+    TargetLimit, TargetSpec, Way, Whose, Zone,
 };
-use crate::state::{AbilityRef, CardId, Cast, Ctx, Game, PlayerId, Root, Snap, StackItem, Step, Target};
+use crate::state::{AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, PlayerId, Root, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -40,7 +40,7 @@ impl Game {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
-                    if self.sorcery_time(p) && self.has_land_play(p) {
+                    if self.sorcery_time(p) && self.has_land_play(p) && !self.cant_play_land(p, id) {
                         out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
                     }
                 } else if !split_second && self.can_cast(p, id, way) {
@@ -179,10 +179,17 @@ impl Game {
         let permit = self.may_play(way.permit);
         let flash = permit.as_ref().is_some_and(|m| m.flash)
             || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Sneak));
-        let instant = rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.flashes(p, &source);
+        let instant =
+            rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.with_flash(p, &source);
         // CR 205.4e
         let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);
         if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
+            return false;
+        }
+        if self.cant_cast(p, &source, self.sorcery_time(p)) {
+            return false;
+        }
+        if !self.can_be_cast_now(p, &source) {
             return false;
         }
         let terms = self.permit_terms(way.permit);
@@ -198,7 +205,7 @@ impl Game {
             return false;
         }
         let spell = spell_of(&listed.rules, rules, way);
-        let ctx = Ctx { you: p, ..self.ctx_of(source) };
+        let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(source) };
         if let Some(i) = way.alt {
             let alt = &listed.rules.ways[i];
             if alt.alt == Alt::Plotted && !self.sorcery_time(p) || !self.all_hold(&alt.conditions, &ctx) {
@@ -219,27 +226,6 @@ impl Game {
         })
     }
 
-    /// Whether a static ability lets `p` cast this as if it had flash. Java:
-    /// `StaticAbilityCastWithFlash.anyWithFlash`.
-    fn flashes(&self, p: PlayerId, card: &Arc<Snap>) -> bool {
-        let holds = |source: &Arc<Snap>, s: &Static, own: bool| {
-            let Static::Flash { cards, caster, everywhere, conditions } = s else { return false };
-            if own != *everywhere {
-                return false;
-            }
-            let mut ctx = self.ctx_of(Arc::clone(source));
-            if own {
-                ctx.you = p;
-            }
-            self.matches(cards, card, &ctx) && self.player_matches(caster, p, &ctx) && self.all_hold(conditions, &ctx)
-        };
-        card.rules.statics.iter().any(|s| holds(card, s, true))
-            || self.battlefield.iter().any(|id| {
-                let statics = &self.card(*id).rules.statics;
-                statics.iter().any(|s| matches!(**s, Static::Flash { .. }) && holds(&self.snap(*id), s, false))
-            })
-    }
-
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
         let c = self.card(id);
         c.controller == p
@@ -248,6 +234,12 @@ impl Game {
     }
 
     /// Whether some X allows both paying the cost and choosing targets.
+    /// "Cast this spell only if ..."
+    pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+        spell.rules.cast_only.is_empty()
+            || self.all_hold(&spell.rules.cast_only, &Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) })
+    }
+
     fn can_start(&self, p: PlayerId, cost: &Cost, effect: Option<&Effect>, ctx: &Ctx) -> bool {
         let targets = |ctx: &Ctx| effect.is_none_or(|e| self.has_targets(e, ctx));
         if !cost.mana.symbols.contains(&ManaSymbol::X) {
@@ -264,10 +256,11 @@ impl Game {
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.per_turn.is_some_and(|n| used >= n)
+            || self.cant_activate(p, id, matches!(a.effect.op, Op::Mana(_)))
         {
             return false;
         }
-        let ctx = self.ctx(id);
+        let ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         self.all_hold(&a.conditions, &ctx) && self.can_start(p, &a.cost, Some(&a.effect), &ctx)
     }
 
@@ -283,12 +276,13 @@ impl Game {
         }
     }
 
-    pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId, way: Way) {
+    pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, way: Way) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
-        let how = Arrival { face: Some(way.face), controller: Some(p), ..Arrival::default() };
-        self.move_cards_with(&[id], Zone::Battlefield, how);
+        let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
+        self.arrive(io, &[id], Zone::Battlefield, how)?;
+        Ok(())
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
@@ -328,7 +322,7 @@ impl Game {
         let face = self.face_cast(id, way);
         let source = self.as_face(id, face);
         let rules = Arc::clone(&source.rules);
-        let mut ctx = Ctx { you: p, ..self.ctx_of(Arc::clone(&source)) };
+        let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(Arc::clone(&source)) };
         let mut kicked = spell_cost(&listed, way, true, terms);
         kicked.mana.generic += self.commander_tax(id);
         if rules.kicker.is_some() && self.can_pay(&kicked, 0, p, &ctx) {
@@ -348,8 +342,9 @@ impl Game {
             cost.mana.symbols.extend(&more.mana.symbols);
         }
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
+        self.frozen = true;
         let from = self.card(id).zone;
-        self.move_cards_with(&[id], Zone::Stack, Arrival { face: Some(face), ..Arrival::default() });
+        self.move_cards_with(io, &[id], Zone::Stack, &Arrival { face: Some(face), ..Arrival::default() })?;
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
         let alt = terms.and_then(|t| t.alt).or(way.alt.map(|i| listed.ways[i].alt));
@@ -387,29 +382,42 @@ impl Game {
             trigger: None,
             text: self.name(id).to_owned(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.use_permit(way.permit);
         if from == Zone::Command {
             self.card_mut(id).commander_casts += 1;
         }
+        self.refresh();
+        self.reset_triggers();
+        self.cast_this_turn.push(self.snap(id));
         self.cast_event(id, p);
         self.targets_event();
+        self.unfreeze(io)?;
         Ok(true)
+    }
+
+    /// Tells the controller of what went on the stack last.
+    pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        let x = io[usize::from(p.0)].stacked(self, p);
+        if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
+            top.ctx.x = x;
+        }
     }
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
         let ability = Arc::clone(&self.card(id).rules.activated[index]);
         let used = AbilityRef::activated(&self.card(id).rules, index);
-        let mut ctx = self.ctx(id);
+        let mut ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         ctx.root = Some(Root::Activated(Arc::clone(&ability)));
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
+        self.frozen = true;
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         if !self.pay(io, &ability.cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
         if ability.discard_source {
-            self.discard(&[id]);
+            self.discard(io, &[id])?;
         }
         self.count_use(id, used);
         if ability.immediate {
@@ -427,8 +435,10 @@ impl Game {
             trigger: None,
             text: ability.text.clone(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.targets_event();
+        self.refresh();
+        self.unfreeze(io)?;
         Ok(true)
     }
 
@@ -567,8 +577,12 @@ impl Game {
         match t {
             Target::Player(p) => {
                 let kws = self.player(p).kws;
-                let protected = kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you;
-                !self.player(p).lost && !protected && self.player_matches(&spec.filter, p, ctx)
+                let protected =
+                    kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
+                !self.player(p).lost
+                    && !protected
+                    && self.player_matches(&spec.filter, p, ctx)
+                    && !self.cant_target(t, None, ctx)
             }
             Target::Card(o) => {
                 if !self.is_current(o)
@@ -582,10 +596,14 @@ impl Game {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
-                    && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
+                    && (card.now.kws.has(Kw::Shroud)
+                        || card.now.kws.has(Kw::Hexproof)
+                            && card.controller != ctx.you
+                            && !self.ignores_hexproof(ctx.you, t));
                 !protected
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
                     && self.matches(&spec.filter, &card, ctx)
+                    && !self.cant_target(t, Some(&card), ctx)
             }
         }
     }
@@ -666,10 +684,7 @@ impl Game {
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
-        let total = match &effect.op {
-            Op::Damage { amount, divided: true, .. } => Some(self.amount(amount, ctx, steps).max(0)),
-            _ => None,
-        };
+        let total = effect.op.divided().map(|n| self.amount(n, ctx, steps).max(0));
         if let Some(total) = total {
             // everything chosen gets at least one
             max = max.min(total as usize);
