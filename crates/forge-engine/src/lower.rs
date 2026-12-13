@@ -1134,7 +1134,8 @@ impl<'a> Lower<'a> {
             "ParentTargetedOwner" => owner(Defined::ParentTargets),
             "TargetedOrController" => Defined::All(vec![Defined::AllTargets, controller(Defined::AllTargets)]),
             "TargetedAndYou" => Defined::All(vec![Defined::You, Defined::AllTargets]),
-            "RememberedController" => controller(Defined::Remembered),
+            // Java asks the card that was remembered, not what it has become
+            "RememberedController" => controller(Defined::RememberedLki),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedPlayer" => Defined::EnchantedPlayer,

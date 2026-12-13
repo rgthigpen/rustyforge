@@ -241,7 +241,9 @@ impl Game {
         for (card, ability, _) in plan.uses {
             self.tap(card);
             if self.card(card).rules.activated[ability].cost.sacrifice_source {
+                // each mana ability is paid for on its own, so what it costs left on its own
                 self.sacrifice(&[card]);
+                self.moves_event();
             }
         }
         let mut left = plan.pool;
@@ -271,9 +273,11 @@ impl Game {
             let choices = choose(self.discardable(cost, p, ctx));
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
             self.discard(&cards);
+            self.moves_event();
         }
         if cost.sacrifice_source {
             self.sacrifice(&[id]);
+            self.moves_event();
         }
         if let Some((n, _)) = &cost.sacrifice {
             let choices = choose(self.sacrificable(cost, p, ctx));
@@ -282,6 +286,7 @@ impl Game {
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
             self.sacrifice(&cards);
+            self.moves_event();
         }
         if cost.exile_from_grave {
             self.move_cards(&[id], Zone::Exile);

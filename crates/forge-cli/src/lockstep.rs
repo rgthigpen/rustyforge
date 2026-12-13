@@ -42,6 +42,8 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+/// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
+const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
 
@@ -157,7 +159,7 @@ impl Follower {
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
             // Forge keeps the keywords of a player on a card there
-            let own = |r: &&Record| r.kind() == "effect" && r.get(2) != "Keyword Effects";
+            let own = |r: &&Record| r.kind() == "effect" && !["Keyword Effects", "Amass Effect"].contains(&r.get(2));
             let java = self.records[start..end].iter().filter(own);
             let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
             let here = g.cards_in(Zone::Command).into_iter();
@@ -447,6 +449,9 @@ impl Follower {
             }
             Question::Mode => {
                 let modes = self.next("modes", |r| Some(r.id(1)) == source)?.fields.get(2..)?.to_vec();
+                if modes.len() > d.max {
+                    self.fail(TOO_MANY_MODES.to_owned());
+                }
                 // a mode chosen twice is offered twice
                 let mut picked: Vec<usize> = Vec::new();
                 for m in modes {
@@ -1145,6 +1150,13 @@ impl Agent for Seat {
             let java = f.java(source);
             if let Some(i) = f.find("attackcost", |r| Some(r.id(2)) == java) {
                 f.check_enlisted_land(i);
+            }
+            return;
+        }
+        if d.question == Question::Mode && d.max == 0 {
+            let java = d.source.and_then(|id| f.java(id));
+            if f.find("modes", |r| Some(r.id(1)) == java && !r.get(2).is_empty()).is_some() {
+                f.fail(TOO_MANY_MODES.to_owned());
             }
             return;
         }

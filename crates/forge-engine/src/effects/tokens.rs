@@ -214,7 +214,7 @@ impl Act for Make {
         if n < 1 {
             return Ok(());
         }
-        let host = self.attached_to.as_ref().map(|d| g.defined_cards(d, ctx, steps).first().copied());
+        let host = self.attached_to.as_ref().map(|d| g.defined(d, ctx, steps).first().copied());
         for p in g.in_turn_order(g.defined_players(&self.owner, ctx, steps), None) {
             for token in &self.tokens {
                 let mut token = Arc::clone(token);
@@ -225,12 +225,24 @@ impl Act for Make {
                         (size(&self.power, sized.power), size(&self.toughness, sized.toughness));
                 }
                 let mut how = Arrival { tapped: self.tapped, ..Arrival::default() };
-                if let Some(host) = host {
-                    let legal = host.filter(|h| g.on_battlefield(*h) && g.could_attach(&token, p, h.id));
-                    if legal.is_none() && token.enchant.is_some() {
-                        continue;
+                let mut enchanted = None;
+                match host {
+                    None => {}
+                    Some(Some(Target::Player(on))) => {
+                        let of = Ctx { you: p, ..ctx.clone() };
+                        if token.enchant.as_ref().is_none_or(|f| !g.player_matches(f, on, &of)) {
+                            continue;
+                        }
+                        enchanted = Some(on);
                     }
-                    how.attach_to = legal.map(|h| h.id);
+                    Some(host) => {
+                        let card = host.and_then(|t| if let Target::Card(o) = t { Some(o) } else { None });
+                        let legal = card.filter(|h| g.on_battlefield(*h) && g.could_attach(&token, p, h.id));
+                        if legal.is_none() && token.enchant.is_some() {
+                            continue;
+                        }
+                        how.attach_to = legal.map(|h| h.id);
+                    }
                 }
                 let mut whom = Vec::new();
                 if let Some(attacked) = &self.attacking {
@@ -249,6 +261,7 @@ impl Act for Make {
                 }
                 let made = g.new_tokens(&token, p, n);
                 how.attacks = made.iter().copied().zip(whom).collect();
+                how.enchants = made.iter().copied().filter_map(|id| Some((id, enchanted?))).collect();
                 g.choose_entry(io, &made, &mut how)?;
                 g.move_cards_with(&made, Zone::Battlefield, how);
                 if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {

@@ -788,7 +788,8 @@ impl Game {
             }
             Defined::All(list) => unique(list.iter().flat_map(|d| self.defined(d, ctx, steps)).collect()),
             Defined::HostOf(d) => {
-                let hosts = self.defined(d, ctx, steps).into_iter().filter_map(|t| snap(&t)?.attached_to);
+                // what has left is asked what it was attached to then
+                let hosts = self.as_they_were(d, ctx, steps).into_iter().filter_map(|s| s.attached_to);
                 hosts.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachmentsOf(d) => {

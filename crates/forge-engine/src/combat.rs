@@ -98,11 +98,9 @@ impl Game {
             blockers: Vec::new(),
         });
         self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
-        for (id, _) in &attacks {
-            if !self.has(*id, Kw::Vigilance) {
-                self.tap(*id);
-            }
-        }
+        let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
+        tapped.retain(|id| self.tap(*id));
+        self.tapped_together(&tapped);
         self.attackers_event(&attacks);
         for (id, defender) in &attacks {
             self.say(|g| format!("{} attacks {}", g.name(*id), g.target_name(*defender)));
