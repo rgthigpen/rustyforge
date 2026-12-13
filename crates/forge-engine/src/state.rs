@@ -123,9 +123,8 @@ pub struct Snap {
     pub tapped: bool,
     pub counters: Vec<(CounterKind, i32)>,
     pub attached_to: Option<CardId>,
-    /// Enchanted by an Aura, equipped by an Equipment.
-    pub enchanted: bool,
-    pub equipped: bool,
+    /// Whether it is enchanted and whether it is equipped. `None` if that has to be looked up.
+    pub attachments: Option<(bool, bool)>,
     pub attacking: bool,
     pub blocking: bool,
     pub entered_this_turn: bool,
@@ -404,17 +403,25 @@ impl Game {
         self.is_current(o) && self.card(o.id).zone == Zone::Battlefield
     }
 
+    /// Whether an attachment of this kind is on it.
+    pub(crate) fn has_attached(&self, id: CardId, subtype: &str) -> bool {
+        let attached = self.battlefield.iter().map(|b| self.card(*b)).filter(|b| b.attached_to == Some(id));
+        self.card(id).zone == Zone::Battlefield && attached.into_iter().any(|b| b.rules.types.has_subtype(subtype))
+    }
+
     pub fn snap(&self, id: CardId) -> Arc<Snap> {
+        let mut snap = self.look(id);
+        if let Some(snap) = Arc::get_mut(&mut snap) {
+            snap.attachments = Some((self.has_attached(id, "Aura"), self.has_attached(id, "Equipment")));
+        }
+        snap
+    }
+
+    /// Like [`Game::snap`], for a look at the card that does not outlive the current state. Faster
+    /// because it does not search for attachments.
+    pub(crate) fn look(&self, id: CardId) -> Arc<Snap> {
         let c = self.card(id);
         let obj = self.obj(id);
-        let attached = |subtype: &str| {
-            c.zone == Zone::Battlefield
-                && self
-                    .battlefield
-                    .iter()
-                    .map(|b| self.card(*b))
-                    .any(|b| b.attached_to == Some(id) && b.rules.types.has_subtype(subtype))
-        };
         let attacks = || self.combat.iter().flat_map(|c| &c.attacks);
         Arc::new(Snap {
             obj,
@@ -428,8 +435,7 @@ impl Game {
             tapped: c.tapped,
             counters: c.counters.clone(),
             attached_to: c.attached_to,
-            enchanted: attached("Aura"),
-            equipped: attached("Equipment"),
+            attachments: None,
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,

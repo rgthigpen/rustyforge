@@ -43,7 +43,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     let on = match r.get("AllValid") {
         Some(f) => On::All(None, l.filter(f)?),
-        None => On::These(aim.who("Self")?),
+        None => On::These(aim.defined_or_targets("Self")?),
     };
     let who = match r.get("NewController") {
         None | Some("Targeted") if aim.targets => Some(Defined::Targets),

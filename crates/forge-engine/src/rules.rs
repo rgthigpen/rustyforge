@@ -239,6 +239,8 @@ pub enum Count {
     LifeLostThisWay,
     /// In a static: the amount with the affected card in place of the source.
     ForAffected(Amount),
+    /// 1 if the creature that the event is about has more power or toughness than the source.
+    Outgrown,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),

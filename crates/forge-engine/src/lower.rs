@@ -134,11 +134,21 @@ impl Aim<'_, '_> {
         self.whose()?.map_or_else(|| self.lower.defined(default), Ok)
     }
 
+    /// `Defined$`, or the targets, or else `default`. Some effects look at `Defined$` first.
+    pub fn defined_or_targets(&self, default: &str) -> Lowered<Defined> {
+        self.mark();
+        match self.r.get("Defined") {
+            Some(d) => self.lower.defined_with(d, self.targets),
+            None if self.targets => Ok(Defined::Targets),
+            None => self.lower.defined(default),
+        }
+    }
+
     /// The targets or `Defined$`, if there are any.
     pub fn whose(&self) -> Lowered<Option<Defined>> {
         self.mark();
         match (self.targets, self.r.get("Defined")) {
-            (true, None) => Ok(Some(Defined::Targets)),
+            (true, None | Some("Targeted" | "TargetedPlayer" | "TargetedCard")) => Ok(Some(Defined::Targets)),
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
             (false, d) => d.map(|d| self.lower.defined(d)).transpose(),
         }
@@ -152,8 +162,8 @@ impl Aim<'_, '_> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Lower<'a> {
-    face: &'a Face,
-    pub types: &'a TypeLists,
+    pub(crate) face: &'a Face,
+    pub(crate) types: &'a TypeLists,
     tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
     trigger: Option<TriggerType>,
@@ -170,6 +180,14 @@ impl<'a> Lower<'a> {
             return Err("ability that gives itself".to_owned());
         }
         Ok(Self { giving: self.giving + 1, ..self })
+    }
+
+    /// The same for lines that something stands for.
+    pub(crate) fn with_face<'b>(self, face: &'b Face) -> Lower<'b>
+    where
+        'a: 'b,
+    {
+        Lower { face, ..self }
     }
 
     pub(crate) fn svar(self, name: &str) -> Option<&'a SVar> {
@@ -1009,11 +1027,21 @@ impl<'a> Lower<'a> {
             Some("You") => true,
             Some(d) => return Err(r.bad("OptionalDecider", d)),
         };
+        let mut conditions = cx.conditions(&r, "")?;
+        match r.get("Condition") {
+            None => {}
+            Some("Evolve") => conditions.push(Condition {
+                value: Amount::Count(Box::new(Count::Outgrown)),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(1),
+            }),
+            Some(c) => return Err(format!("condition {c}")),
+        }
         let trigger = Trigger {
             event,
             effect: cx.sub(r.need("Execute")?)?,
             optional,
-            conditions: cx.conditions(&r, "")?,
+            conditions,
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
@@ -1168,6 +1196,7 @@ impl<'a> Lower<'a> {
                     cda: true,
                 }));
             }
+            _ if self.scripted_keyword(k, rules)? => {}
             _ => return Err(format!("keyword {keyword}")),
         }
         Ok(())

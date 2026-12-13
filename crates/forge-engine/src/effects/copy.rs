@@ -207,7 +207,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             return Err("param CopyPermanent DefinedName".to_owned());
         }
         Arc::new(CopyTokens {
-            of: aim.who("Self")?,
+            of: aim.defined_or_targets("Self")?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
             except,
@@ -219,7 +219,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         })
     } else {
         Arc::new(Become {
-            of: aim.who("Self")?,
+            of: aim.defined_or_targets("Self")?,
             what: match r.get("CloneTarget").map(|t| (t.strip_prefix("Valid "), t)) {
                 None => On::These(Defined::Source),
                 Some((Some(filter), _)) => On::All(None, l.filter(filter)?),

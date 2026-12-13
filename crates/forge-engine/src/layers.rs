@@ -608,7 +608,7 @@ impl Game {
         let Static::Continuous { affected, affected_zones, .. } = &*l.ability else { return Vec::new() };
         let ctx = || self.ctx(l.host);
         let defined = |id: Option<CardId>, f: &Option<Filter>| {
-            let fits = |id: &CardId| f.as_ref().is_none_or(|f| self.matches(f, &self.snap(*id), &ctx()));
+            let fits = |id: &CardId| f.as_ref().is_none_or(|f| self.matches(f, &self.look(*id), &ctx()));
             id.filter(fits).into_iter().collect()
         };
         match affected {
@@ -628,7 +628,7 @@ impl Game {
                     Zone::Stack => on_stack().filter(|id| self.card(*id).zone == Zone::Stack).collect(),
                     z => self.cards_in(*z),
                 });
-                all.filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
+                all.filter(|id| self.matches(f, &self.look(*id), &ctx)).collect()
             }
         }
     }

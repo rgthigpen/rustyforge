@@ -117,8 +117,12 @@ impl Game {
                     || types.has_subtype("Saga")
             }
             Prop::HasSourceAttached => ctx.source.attached_to == Some(card.obj.id),
-            Prop::Enchanted => card.enchanted,
-            Prop::Equipped => card.equipped,
+            Prop::Enchanted => {
+                card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Aura"), |(enchanted, _)| enchanted)
+            }
+            Prop::Equipped => {
+                card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
+            }
             Prop::EnteredThisTurn => card.entered_this_turn,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
@@ -182,7 +186,7 @@ impl Game {
     }
 
     pub(crate) fn find(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<CardId> {
-        self.cards_in(zone).into_iter().filter(|id| self.matches(f, &self.snap(*id), ctx)).collect()
+        self.cards_in(zone).into_iter().filter(|id| self.matches(f, &self.look(*id), ctx)).collect()
     }
 
     // --- amounts ---
@@ -250,6 +254,15 @@ impl Game {
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::Outgrown => {
+                let creature = |s: &Arc<Snap>| s.types().is(CoreType::Creature);
+                let moved = ctx.cause.as_ref().and_then(|c| c.moved).and_then(|o| self.known(o)).filter(creature);
+                let source = Some(source()).filter(creature);
+                let bigger = moved
+                    .zip(source)
+                    .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
+                i32::from(bigger)
+            }
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),

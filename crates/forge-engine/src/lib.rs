@@ -9,6 +9,7 @@ mod continuous;
 pub mod decide;
 pub mod effects;
 mod events;
+mod keywords;
 pub mod layers;
 pub mod library;
 pub mod lower;

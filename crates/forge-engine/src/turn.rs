@@ -25,7 +25,7 @@ pub enum Outcome {
     /// `None` is a draw.
     Finished(Winner),
     TurnLimit,
-    /// One turn went on for [`LONGEST_TURN`] resolutions.
+    /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
     EndlessTurn,
 }
 
@@ -34,6 +34,9 @@ const HAND_SIZE: usize = 7;
 /// More spells and abilities than any real turn has. CR 104.4b calls a loop nobody can stop a
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
 pub const LONGEST_TURN: u32 = 2000;
+
+/// Something that doubles every turn soon has more permanents than anyone can deal with.
+pub const MOST_PERMANENTS: usize = 1000;
 
 impl Game {
     /// Plays until someone wins or `max_turns` have passed.
@@ -277,6 +280,9 @@ impl Game {
             self.refresh();
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
+            }
+            if self.battlefield.len() > MOST_PERMANENTS {
+                return Err(Stop::Endless);
             }
             if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
                 return Ok(changed);
