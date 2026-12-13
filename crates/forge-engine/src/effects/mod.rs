@@ -23,6 +23,7 @@ mod cascade;
 mod chance;
 mod change_zone;
 mod choose;
+pub(crate) mod cipher;
 mod control;
 mod copy;
 mod counters;
@@ -235,7 +236,7 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
-            let by = item.ctx.source.cast.is_some().then_some((By::Cast, item.ctx.you));
+            let by = item.ctx.source.cast.is_some_and(|c| !c.copied).then_some((By::Cast, item.ctx.you));
             let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
             let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
@@ -298,6 +299,8 @@ impl Game {
         // the effect can be about what was given up
         ctx.paid = receipt.cards;
         self.refresh();
+        // Java: `AbilityUtils.resolve`. What triggered because of the cost is settled before the effect
+        self.reset_triggers();
         Ok(true)
     }
 
@@ -430,6 +433,7 @@ impl Game {
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
+                self.forget_departed();
                 self.moves_event();
             }
             self.refresh();
@@ -690,11 +694,8 @@ impl Game {
                         && !self.guarded_from_attachment(*h, id, false)
                         && !self.cant_attach(id, *h, false)
                 };
-                let mut hosts = match crate::attach::zone_enchanted(&enchant) {
-                    Zone::Battlefield => self.battlefield.clone(),
-                    zone => self.cards_in(zone),
-                };
-                hosts.retain(fits);
+                let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
+                let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
                 let players: Vec<_> =
                     self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
                 if !players.is_empty() && !creature {
@@ -704,6 +705,7 @@ impl Game {
                     entering.push(id);
                     continue;
                 }
+                // Java: `Card.cantBeEnchantedByMsg`
                 if hosts.is_empty() {
                     continue;
                 }

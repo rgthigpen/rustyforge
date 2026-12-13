@@ -586,6 +586,7 @@ impl Follower {
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         self.acting = Some(d.player);
         self.match_new_tokens(g);
+        self.match_entering_token(g, d);
         let source = d.source.and_then(|id| self.java(id));
         let yes_no = |yes: bool| Some(vec![usize::from(!yes)]);
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
@@ -675,6 +676,11 @@ impl Follower {
                 let i = self.find("made", |r| Some(r.id(2)) == source)?;
                 number(self.records[i].get(6).parse().ok()?)
             }
+            Question::X if self.suspends(d).is_some() => {
+                let made = self.records[self.at..self.until].iter().filter(|r| r.kind() == "mana").count();
+                let cost = g.card(d.source?).rules.suspend.as_ref()?.1.mana.mana_value();
+                number(i32::try_from(made).ok()? - cost)
+            }
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X of something as it resolves: counters, cards or life
                 let now = &self.records[self.at..self.until];
@@ -736,6 +742,17 @@ impl Follower {
                 }
                 Some(picked)
             }
+            Question::KeepTargets { old, part } => {
+                let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                let targets = self.records[i].get(6).split(';').nth(*part)?;
+                let same = |a: Target, b: &Target| match (a, b) {
+                    (Target::Card(a), Target::Card(b)) => a.id == b.id,
+                    (a, b) => a == *b,
+                };
+                let java: Vec<_> = targets.split(',').filter(|t| !t.is_empty() && *t != "-").collect();
+                let kept = |(t, o): (&&str, &Target)| self.target(t).is_some_and(|t| same(t, o));
+                yes_no(java.len() == old.len() && java.iter().zip(old).all(kept))
+            }
             Question::Target { part, chosen, .. } => {
                 if self.without_mode(g, d.source) {
                     self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
@@ -768,6 +785,8 @@ impl Follower {
                 let here = |c: &Choice| matches!(c, Choice::Card(id) if g.card(*id).zone == Zone::Battlefield);
                 if wanted.is_none() && (again || left && d.choices.iter().all(here)) && is_modal(g, d.source?) {
                     self.fail(format!("{AI_ODDITY}it kept the target a mode had the last time"));
+                } else if wanted.is_none() && self.target_has_left(g, d, i) {
+                    self.fail(format!("{AI_ODDITY}it kept a target from before that has left its zone"));
                 }
                 wanted
             }
@@ -902,12 +921,14 @@ impl Follower {
             Question::PlayAs => {
                 // `PlayEffect` first asks which card to play. If there is only one it says that this is not
                 // optional, but takes no for an answer, and that is not a question of its own here.
-                self.next("picks", |r| {
+                let picks = self.next("picks", |r| {
                     let about_it = r.get(3) == "refused" || list(r.get(4)).any(|c| Some(c) == source);
                     about_it && player(r.get(1)) == Some(d.player)
                 });
                 // it is asked whether to play the card first, and can still fail to do it after that
-                self.next("confirm", |r| r.get(2).starts_with("action"));
+                if picks.is_none_or(|r| r.get(3) != "refused") {
+                    self.next("confirm", |r| r.get(2).starts_with("action"));
+                }
                 let mut source = source;
                 if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
                     // the copy of a card, which Java numbers when it is cast
@@ -1114,6 +1135,13 @@ impl Follower {
         }
     }
 
+    /// What was done if it was to suspend the card that asks.
+    fn suspends(&self, d: &Decision) -> Option<&Record> {
+        let source = d.source.and_then(|id| self.java(id))?;
+        let acts = self.records[self.at..self.until].iter().filter(|r| r.kind() == "act");
+        acts.filter(|r| r.get(2) == "special" && r.get(8) == "Suspend").find(|r| r.id(3) == source)
+    }
+
     /// Which of several ways to cast a card that only differ in what they cost was used, such as warp twice.
     /// The line does not say, but the mana follows.
     fn by_mana_paid(&self, g: &Game, d: &Decision, act: usize, extra: Option<&str>, card: CardId) -> Option<usize> {
@@ -1137,7 +1165,9 @@ impl Follower {
         }
         let after = self.records[act + 1..self.until].iter().take_while(|r| r.kind() != "stack");
         let paid = i32::try_from(after.filter(|r| r.kind() == "mana").count()).ok()?;
-        fits.into_iter().min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
+        // convoke and the like pay for a part of the usual cost, but not of one without any mana
+        let fits = fits.into_iter().filter(|(_, cost)| *cost > 0 || paid == 0);
+        fits.min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
     }
 
     fn chose(&self, r: &Record, wanted: Wanted, d: &Decision) -> bool {
@@ -1153,6 +1183,21 @@ impl Follower {
             Wanted::Either => "binary",
         };
         player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
+    }
+
+    /// Whether an ability was activated with a target that had been in the zone it looks at but is gone.
+    fn target_has_left(&self, g: &Game, d: &Decision, stacked: usize) -> bool {
+        let zone = |c: &Choice| if let Choice::Card(id) = c { Some(g.card(*id).zone) } else { None };
+        let Some(from) = d.choices.first().and_then(zone) else { return false };
+        let r = &self.records[stacked];
+        let mut targets = r.get(6).split([',', ';']).filter(|t| !t.is_empty() && *t != "-");
+        r.get(1) == "ability"
+            && d.choices.iter().all(|c| zone(c) == Some(from))
+            && targets.any(|t| {
+                let was_there = |m: &&Record| m.kind() == "move" && m.get(1) == t && m.get(2) == format!("{from:?}");
+                matches!(self.target(t), Some(Target::Card(o)) if g.card(o.id).zone != from)
+                    && self.records[..self.at].iter().any(|m| was_there(&m))
+            })
     }
 
     /// What a recorded choice picks from these choices.
@@ -2102,6 +2147,19 @@ impl Follower {
                 let java = r.id(1);
                 self.ids.insert(java, new.remove(at));
             }
+        }
+    }
+
+    /// A token that is asked about before it is on the battlefield, which is the next new one of that name.
+    fn match_entering_token(&mut self, g: &Game, d: &Decision) {
+        let entering = |id: &CardId| g.card(*id).token && g.card(*id).zone == Zone::Nowhere;
+        let Some(id) = d.source.filter(entering).filter(|id| self.java(*id).is_none()) else { return };
+        let enters = |r: &&Record| {
+            let new = r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield";
+            new && r.get(4) == g.name(id) && !self.ids.contains_key(&r.id(1))
+        };
+        if let Some(java) = self.records[self.at..self.until].iter().find(enters).map(|r| r.id(1)) {
+            self.ids.insert(java, id);
         }
     }
 

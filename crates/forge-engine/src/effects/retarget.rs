@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Filter, Op};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `ChangeTargetsEffect`.
@@ -66,13 +66,31 @@ impl Act for ChangeTargets {
                         targets = vec![new];
                     }
                 } else {
-                    let allowed = |t: &Target| {
-                        self.only.as_ref().is_none_or(|f| match t {
-                            Target::Player(p) => g.player_matches(f, *p, ctx),
-                            Target::Card(o) => g.matches(f, &g.snap(o.id), ctx),
-                        })
-                    };
-                    targets = g.choose_again(io, ctx.you, &item.ctx, &item.steps, part, spell.id, allowed)?;
+                    // all of them are chosen again, or none
+                    let mut new: Vec<Target> = Vec::new();
+                    while new.len() < targets.len() {
+                        let mut open = g.legal_targets(&spec, &item.ctx, &item.steps[..part]);
+                        open.retain(|t| {
+                            let allowed = self.only.as_ref().is_none_or(|f| match t {
+                                Target::Player(p) => g.player_matches(f, *p, ctx),
+                                Target::Card(o) => g.matches(f, &g.snap(o.id), ctx),
+                            });
+                            allowed && !new.contains(t) && legal(g, *t, &new)
+                        });
+                        let choices = open.iter().map(|t| match t {
+                            Target::Card(o) => Choice::Card(o.id),
+                            Target::Player(p) => Choice::Player(*p),
+                        });
+                        let least = usize::from(!new.is_empty() && !open.is_empty());
+                        let question =
+                            Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
+                        let picked = g.ask(io, ctx.you, question, Some(spell.id), choices.collect(), least, 1)?;
+                        let Some(i) = picked.first() else { break };
+                        new.push(open[*i]);
+                    }
+                    if new.len() == targets.len() {
+                        targets = new;
+                    }
                 }
                 let cards = targets.iter().filter_map(|t| match t {
                     Target::Card(o) => Some((o.id, g.card(o.id).controller)),
@@ -99,41 +117,5 @@ impl Act for ChangeTargets {
             g.became_targets(at, &new_ones);
         }
         Ok(())
-    }
-}
-
-impl Game {
-    /// Chooses other targets for one part of a spell or ability: all of them again, or none. Those that are
-    /// kept need not be legal any more.
-    ///
-    /// Java: `SpellAbility.setupNewTargets`.
-    #[expect(clippy::too_many_arguments, reason = "the copy or spell in question is not one thing yet")]
-    pub(super) fn choose_again(
-        &self,
-        io: Io<'_, '_>,
-        p: PlayerId,
-        ctx: &Ctx,
-        steps: &[Step],
-        part: usize,
-        spell: CardId,
-        allowed: impl Fn(&Target) -> bool,
-    ) -> Result<Vec<Target>, Stop> {
-        let old = &steps[part].targets;
-        let Some(spec) = &steps[part].effect.target else { return Ok(old.clone()) };
-        let mut new: Vec<Target> = Vec::new();
-        while new.len() < old.len() {
-            let mut open = self.legal_targets(spec, ctx, &steps[..part]);
-            open.retain(|t| allowed(t) && !new.contains(t) && self.is_legal(*t, spec, ctx, &steps[..part], &new));
-            let choices = open.iter().map(|t| match t {
-                Target::Card(o) => Choice::Card(o.id),
-                Target::Player(p) => Choice::Player(*p),
-            });
-            let least = usize::from(!new.is_empty() && !open.is_empty());
-            let question = Question::NewTarget { old: self.target_name(old[new.len()]), chosen: new.len() };
-            let picked = self.ask(io, p, question, Some(spell), choices.collect(), least, 1)?;
-            let Some(i) = picked.first() else { return Ok(old.clone()) };
-            new.push(open[*i]);
-        }
-        Ok(new)
     }
 }

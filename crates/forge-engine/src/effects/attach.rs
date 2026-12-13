@@ -5,7 +5,6 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
-use crate::attach::zone_enchanted;
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::replace::{self, Attempt};
@@ -36,7 +35,26 @@ enum Where {
     Choose(Zone, Filter, bool),
 }
 
+/// Java: `UnattachEffect`.
+#[derive(Debug)]
+struct Unattach(Defined);
+
+impl Act for Unattach {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            if g.on_battlefield(o) {
+                g.unattach(o.id);
+            }
+        }
+        g.refresh();
+        Ok(())
+    }
+}
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::Unattach {
+        return Ok(Some(Op::Act(Arc::new(Unattach(aim.who("Self")?)))));
+    }
     if api != ApiType::Attach {
         return Ok(None);
     }
@@ -87,8 +105,9 @@ impl Game {
 
     fn may_attach(&self, id: CardId, host: CardId) -> bool {
         let c = self.card(id);
-        let zone = c.rules.enchant.as_ref().map_or(Zone::Battlefield, zone_enchanted);
-        if id == host || self.card(host).zone != zone || c.rules.is(CoreType::Creature) {
+        let zone = self.card(host).zone;
+        let there = zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(zone));
+        if id == host || !there || c.rules.is(CoreType::Creature) {
             return false;
         }
         match &c.rules.enchant {

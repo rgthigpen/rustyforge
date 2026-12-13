@@ -986,3 +986,17 @@ fn an_aura_that_falls_off_still_knows_what_it_was_on() {
     p.run(1);
     assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
 }
+
+#[test]
+fn an_aura_can_move_from_one_card_in_a_graveyard_to_another() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Plains", "Plains", "Grizzly Bears"]);
+    let [shock, grace] = p.put(ME, Zone::Graveyard, &["Shock", "Healing Grace"])[..] else { panic!("two cards") };
+    let volute = p.hand(ME, &["Spellweaver Volute"])[0];
+    p.hand(ME, &["Stunning Shot"]);
+    p.moves(ME, &["cast Spellweaver Volute", "Shock", "cast Stunning Shot", "Grizzly Bears"]);
+    p.moves(ME, &["then cast Shock", "then you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(shock)), (18, Zone::Exile), "{}", p.log());
+    assert_eq!(p.game.card(volute).attached_to, Some(grace), "{}", p.log());
+}

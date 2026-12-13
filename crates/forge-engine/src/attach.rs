@@ -5,13 +5,11 @@ use forge_cards::CoreType;
 use crate::rules::{Face, Filter, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId};
 
-/// Where what this Aura enchants is: some enchant a card in a graveyard.
-pub(crate) fn zone_enchanted(enchant: &Filter) -> Zone {
-    let mut zones = enchant.0.iter().flat_map(|a| &a.props).filter_map(|(negated, p)| match p {
-        Prop::InZone(z) if !negated => Some(*z),
-        _ => None,
-    });
-    zones.next().unwrap_or(Zone::Battlefield)
+impl Filter {
+    /// Whether it asks for cards in this zone.
+    pub(crate) fn names_zone(&self, zone: Zone) -> bool {
+        self.0.iter().flat_map(|a| &a.props).any(|(_, p)| *p == Prop::InZone(zone))
+    }
 }
 
 impl Game {
@@ -37,8 +35,9 @@ impl Game {
     fn attachable(&self, you: PlayerId, what: CardId, host: CardId, stays: bool, equips: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
-        let zone = c.rules.enchant.as_ref().filter(|_| is("Aura")).map_or(Zone::Battlefield, zone_enchanted);
-        if what == host || c.rules.is(CoreType::Creature) || h.zone != zone {
+        // an Aura says so if it enchants something in a graveyard
+        let there = h.zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(h.zone));
+        if what == host || c.rules.is(CoreType::Creature) || !there {
             return false;
         }
         let enchants = || {

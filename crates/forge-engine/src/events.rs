@@ -312,6 +312,8 @@ pub struct Table {
     pub moves: Vec<(Zone, Zone, Arc<Snap>, Obj)>,
     /// The battlefield before the first of them left it.
     pub before: Arc<Vec<Arc<Snap>>>,
+    /// What was on the battlefield before any of them moved.
+    pub there: Vec<Obj>,
 }
 
 impl Game {
@@ -398,6 +400,9 @@ impl Game {
         let hosts: Vec<_> = arrived.iter().filter_map(|id| Some((*id, self.card(*id).attached_to?))).collect();
         if self.table.before.is_empty() {
             self.table.before = Arc::clone(&batch.field);
+        }
+        if self.table.moves.is_empty() {
+            self.table.there.clone_from(&batch.there);
         }
         for (old, new, to) in batch.moved.iter().filter(|(old, _, to)| old.zone != *to) {
             self.table.moves.push((old.zone, *to, Arc::clone(old), *new));
@@ -595,15 +600,10 @@ impl Game {
             self.departed.push(Arc::clone(old));
             self.unprepare(id);
             self.host_left(old.obj);
+        }
+        if matches!(old.zone, Zone::Battlefield | Zone::Graveyard) {
             let phased = self.cards_in(Zone::PhasedOut);
             for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
-                if self.card(other).attached_to == Some(id) {
-                    self.detach(other, Arc::clone(old));
-                }
-            }
-        } else if old.zone == Zone::Graveyard {
-            // an Aura can enchant a card there
-            for other in self.battlefield.clone() {
                 if self.card(other).attached_to == Some(id) {
                     self.detach(other, Arc::clone(old));
                 }
@@ -657,7 +657,7 @@ impl Game {
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         card.seen_by.clear();
-        card.haunting = None;
+        (card.haunting, card.encoded_on) = (None, None);
         (card.must_attack, card.changed_sides) = (None, false);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {
@@ -740,6 +740,17 @@ impl Game {
         let resolved = self.abilities_resolved.iter();
         let times = resolved.filter(|(o, id, p)| *o == ctx.source.obj && *id == this && *p == ctx.you).count();
         trigger.resolves_per_turn.is_some_and(|n| times >= n as usize)
+    }
+
+    /// Once the cards of an effect have moved, Java lists anew what can trigger, with only this battlefield to
+    /// look back at (`CardZoneTable.triggerChangesZoneAll`). It does not settle first what earlier effects have
+    /// triggered. If each player in turn sacrifices something, what the first one sacrificed has lost its own
+    /// abilities about that by the time they are looked for.
+    pub(crate) fn forget_departed(&mut self) {
+        if self.holding_moves == 0 && !self.table.moves.is_empty() {
+            let there = &self.table.there;
+            self.departed.retain(|gone| there.contains(&gone.obj));
+        }
     }
 
     /// Everything that moved since the last time did so together.
@@ -949,7 +960,9 @@ impl Game {
         self.cast_this_turn.push(Arc::clone(&card));
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
-        let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
+        // how many spells that makes this turn, for storm
+        let amount = i32::try_from(self.cast_this_turn.len()).unwrap_or(i32::MAX);
+        let cause = Cause { x: Some(card.x_paid), amount, ..cause }.with(Key::SpellAbility, spell);
         self.cascade(id);
         for trigger in self.card(id).rules.when_cast.clone() {
             let ctx = self.ctx(id);
@@ -1331,11 +1344,13 @@ impl Game {
         self.happen_watched(mode, cause);
     }
 
-    /// The player attacked, or the one whose planeswalker is.
+    /// The player attacked, or the one whose planeswalker is or who protects the battle.
     pub(crate) fn defending_player(&self, defender: Target) -> Option<PlayerId> {
         match defender {
             Target::Player(p) => Some(p),
-            Target::Card(o) => self.known(o).map(|s| s.controller),
+            Target::Card(o) => self
+                .known(o)
+                .and_then(|s| if s.types().is(CoreType::Battle) { s.marks.protector } else { Some(s.controller) }),
         }
     }
 

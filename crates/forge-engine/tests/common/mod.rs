@@ -16,11 +16,12 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\n[WalkerTypes]\nJace\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nAvatar\nLhurgoyf\nDjinn\nElder\nFungus\nBeholder\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nDog\nEldrazi\nGargoyle\nAdvisor\nNoble\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 7] = [
+const CARDS: [&str; 8] = [
     include_str!("cards.txt"),
+    include_str!("battles.txt"),
     include_str!("costs.txt"),
     include_str!("crew.txt"),
     include_str!("lasting.txt"),
@@ -74,7 +75,8 @@ struct Scripted(Rc<RefCell<VecDeque<String>>>);
 const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
-    let verbs = ["cast ", "use ", "play ", "attack ", "special "];
+    // `then ...` waits for a question that is not asked right after a move
+    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
     WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -132,7 +134,7 @@ impl Agent for Scripted {
             let Some(next) = moves.front() else { break };
             let wanted = match d.question {
                 Question::Block(id) => next.strip_prefix(&format!("{} blocks ", g.name(id))).unwrap_or(""),
-                _ => next,
+                _ => next.strip_prefix("then ").unwrap_or(next),
             };
             let found = (0..d.choices.len()).find(|i| !picked.contains(i) && describe(g, &d.choices[*i]) == wanted);
             let Some(i) = found else { break };
