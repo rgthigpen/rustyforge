@@ -15,7 +15,7 @@ use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
     Event, Face, Kw, MayPlay, Op, Permit, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId};
+use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
 use crate::turn::Stop;
 
 /// How the cost of a keyword combines with what the spell costs anyway.
@@ -423,6 +423,12 @@ pub(crate) fn bestowed(front: &CardRules, l: Lower<'_>) -> Lowered<CardRules> {
 }
 
 impl AltCast {
+    /// Whether it can be cast for another cost at the same time. Java: only with a spell ability that
+    /// has no `AlternativeCost`.
+    pub(crate) fn takes_other_cost(&self) -> bool {
+        matches!(self.alt, Alt::AltCost | Alt::FaceDown)
+    }
+
     /// Whether Java has a spell ability for it all the time, which other things can allow to be cast
     /// from elsewhere.
     pub(crate) fn is_spell(&self) -> bool {
@@ -463,32 +469,33 @@ impl Game {
         Some(Terms { price, alt: None, exile: m.exile, raise: m.raise })
     }
 
-    /// Every static ability that lets `p` play this card from where it is.
-    pub(crate) fn permits(&self, p: PlayerId, id: CardId) -> Vec<Permit> {
-        let card = self.snap(id);
+    /// Every static ability that lets `p` play this card, looking like this, from where it is.
+    /// `allowed` says whether something else already lets it be played from there.
+    pub(crate) fn permits(&self, p: PlayerId, card: &Arc<Snap>, allowed: bool) -> Vec<Permit> {
         let mut out = Vec::new();
-        let sources = self.battlefield.iter().copied().chain((card.zone != Zone::Battlefield).then_some(id));
-        for source in sources {
+        let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
+        for source in self.battlefield.iter().copied().chain(own) {
             let s = self.card(source);
-            if s.controller != p || s.rules.statics.is_empty() {
+            if s.controller != p {
                 continue;
             }
             for (i, static_) in s.rules.statics.iter().enumerate() {
                 let Static::MayPlay(m) = &**static_ else { continue };
                 let ctx = self.ctx(source);
-                let reach = m.elsewhere || card.zone == Zone::Hand && card.owner == p;
                 if s.zone == m.active
-                    && reach
                     && m.zones.contains(&card.zone)
                     && m.limit.is_none_or(|n| self.uses(source, AbilityRef::Static(i)) < n)
                     && self.all_hold(&m.conditions, &ctx)
-                    && self.matches(&m.affected, &card, &ctx)
+                    && self.matches(&m.affected, card, &ctx)
                 {
-                    out.push(Permit::Static(source, i));
+                    out.push((Permit::Static(source, i), m.elsewhere));
                 }
             }
         }
-        out
+        // those that only change the cost need another one for the zone
+        let allowed =
+            allowed || card.zone == Zone::Hand && card.owner == p || out.iter().any(|(_, elsewhere)| *elsewhere);
+        out.into_iter().filter(|(_, elsewhere)| *elsewhere || allowed).map(|(permit, _)| permit).collect()
     }
 
     /// Uses up a permission that has a limit.

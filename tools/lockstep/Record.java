@@ -311,7 +311,16 @@ public final class Record {
             SpellAbility sa = si.getSpellAbility();
             Integer x = sa.getXManaCostPaid();
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
-                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa));
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa), modes(sa));
+        }
+
+        /** The modes of a spell that were chosen before it was cast, tab-separated. */
+        static String modes(SpellAbility sa) {
+            List<String> modes = new ArrayList<>();
+            for (SpellAbility s = sa.getApi() == ApiType.Charm ? sa.getSubAbility() : null; s != null; s = s.getSubAbility()) {
+                modes.add(s.getParamOrDefault("SpellDescription", "").replace('\t', ' '));
+            }
+            return String.join("\t", modes);
         }
 
         /** The alternative cost a spell is cast for. */
@@ -418,7 +427,8 @@ public final class Record {
         public boolean playChosenSpellAbility(SpellAbility sa) {
             String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId());
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
+                    sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-");
             return super.playChosenSpellAbility(sa);
         }
 

@@ -38,6 +38,9 @@ pub(crate) fn is_enters_prepared(a: &Ability) -> bool {
 impl Act for Prepare {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.what, ctx, steps) {
+            if !g.on_battlefield(o) {
+                continue;
+            }
             if self.on {
                 g.prepare(o.id, ctx.you);
             } else {

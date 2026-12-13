@@ -34,6 +34,8 @@ pub enum Question {
     OrderTriggers,
     /// Whether to use a "may" ability.
     May(String),
+    /// Whether to reveal a card that was just drawn, for its miracle cost.
+    Miracle,
     PayUnless(String),
     Discard,
     Sacrifice,

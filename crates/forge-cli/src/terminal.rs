@@ -159,6 +159,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
         Question::Exile => "Exile:".to_owned(),
+        Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
         Question::PlayAs => "Play it how?".to_owned(),
         Question::Return => "Return to hand:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),

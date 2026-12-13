@@ -84,7 +84,8 @@ impl Game {
             }
             return out;
         }
-        let permits = self.permits(p, id);
+        let warped = c.zone == Zone::Exile && c.warped && c.owner == p && c.entered_turn < self.turn;
+        let allowed = warped || c.zone == Zone::Exile && c.adventurer == Some(p);
         for face in faces {
             let Some(rules) = c.whole.face(face) else { continue };
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
@@ -93,15 +94,18 @@ impl Game {
             if c.zone == home && c.owner == p && !halves {
                 out.push(way);
             }
-            for &permit in &permits {
-                let terms = self.permit_terms(Some(permit));
-                let usual = terms.is_none_or(|t| t.price == Price::Usual);
-                if !halves && (!rules.aftermath || c.zone == Zone::Graveyard) {
-                    out.push(Way { permit: Some(permit), ..way });
-                }
-                for (i, alt) in rules.ways.iter().enumerate() {
-                    if usual && alt.is_spell() {
-                        out.push(Way { alt: Some(i), permit: Some(permit), ..way });
+            let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
+            let listed = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell()).map(|(i, _)| Some(i));
+            for alt in usual.into_iter().chain(listed) {
+                let way = Way { alt, ..way };
+                for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
+                    let fits = match self.permit_terms(Some(permit)).map(|t| t.price) {
+                        Some(Price::Free) => alt.is_none(),
+                        Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
+                        Some(Price::Usual) | None => true,
+                    };
+                    if fits {
+                        out.push(Way { permit: Some(permit), ..way });
                     }
                 }
             }
@@ -114,12 +118,7 @@ impl Game {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
-            if c.zone == Zone::Exile
-                && c.warped
-                && c.owner == p
-                && c.entered_turn < self.turn
-                && !rules.is(CoreType::Land)
-            {
+            if warped && !rules.is(CoreType::Land) {
                 out.push(Way { permit: Some(Permit::Warped), ..way });
             }
             if adventurer {

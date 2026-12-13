@@ -506,8 +506,7 @@ impl Game {
             pending = rest;
             let mut unwanted = Vec::new();
             for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
-                let question = Question::May(t.trigger.text.clone());
-                if !self.ask_yes(io, p, question, Some(t.ctx.source.obj.id))? {
+                if !self.ask_yes(io, p, Question::Miracle, Some(t.ctx.source.obj.id))? {
                     unwanted.push(i);
                 }
             }

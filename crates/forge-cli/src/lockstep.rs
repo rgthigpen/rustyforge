@@ -356,7 +356,16 @@ impl Follower {
                 number(x)
             }
             Question::Mode => {
-                let modes = self.next("modes", |r| Some(r.id(1)) == source)?.fields.get(2..)?.to_vec();
+                let modes = match self.next("modes", |r| Some(r.id(1)) == source) {
+                    Some(r) => r.fields.get(2..)?.to_vec(),
+                    // an effect that casts a spell does not ask, but the stack shows what it was
+                    None => {
+                        let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                        let on_stack = self.records[i].fields.get(11..)?.to_vec();
+                        let offered = |m: &String| d.choices.contains(&Choice::Mode(m.clone()));
+                        on_stack.into_iter().filter(offered).collect()
+                    }
+                };
                 let picked = modes.iter().map(|m| d.choices.iter().position(|c| *c == Choice::Mode(m.clone())));
                 picked.collect()
             }
@@ -442,6 +451,9 @@ impl Follower {
                 let r =
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
+            }
+            Question::Miracle => {
+                yes_no(self.find("pending", |r| Some(r.id(2)) == source && r.get(3).ends_with("Miracle")).is_some())
             }
             Question::PlayAs => {
                 // it is asked whether to play the card first, and can still fail to do it after that
@@ -543,6 +555,15 @@ impl Follower {
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
         let answer = picked.or_else(any).map(|i| vec![i]);
+        if answer.is_none() && r.get(2) == "use" && g.phase == Phase::DeclareBlockers && blocks(g, card) {
+            // `AiController.choosePostBlockValueAbility` asks whether the ability is useful, not whether it
+            // can be activated
+            let known = g.card(card).rules.activated.iter().any(|a| same_text(g, card, &a.text, r.get(4)));
+            if known {
+                self.fail(format!("{AI_ODDITY}it used an ability of a doomed blocker that it could not activate"));
+            }
+            return None;
+        }
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
@@ -699,6 +720,11 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, w
         (_, Ok(java)) => !ids.contains_key(&java),
         _ => true,
     };
+    // one card can have several, with or without another cost
+    let permitted = permitted
+        && r.fields.get(10).is_none_or(|price| {
+            (price == "other") == g.may_play(way.permit).is_some_and(|m| m.free || m.cost.is_some())
+        });
     if g.may_play(way.permit).is_some_and(|m| m.instead_of_mana) {
         return r.get(7) == format!("{:?}", way.face) && r.get(8) == "OtherCost" && r.get(9) == "-";
     }
@@ -713,6 +739,10 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, w
         face => java_face(face),
     };
     r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted
+}
+
+fn blocks(g: &Game, card: CardId) -> bool {
+    g.combat.iter().flat_map(|c| &c.attacks).any(|a| a.blockers.iter().any(|b| b.id == card))
 }
 
 /// Only who and what, not which stay in a zone.
