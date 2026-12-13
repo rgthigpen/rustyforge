@@ -846,12 +846,13 @@ impl CardRules {
 }
 
 impl Event {
-    /// Whether this is about the card itself going to some zone, wherever it comes from. Such an
-    /// ability works in that zone, not on the battlefield.
+    /// Whether this is about the card itself going to some zone, from anywhere or from a zone other
+    /// than the battlefield. Such an ability works in that zone, not on the battlefield.
     pub fn follows_card(&self) -> bool {
         match self {
-            Self::ZoneChange { from: None, to: Some(to), card } => {
-                !to.contains(&Zone::Battlefield)
+            Self::ZoneChange { from, to: Some(to), card } => {
+                from.as_ref().is_none_or(|z| !z.contains(&Zone::Battlefield))
+                    && !to.contains(&Zone::Battlefield)
                     && card.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
             }
             _ => false,
