@@ -165,3 +165,41 @@ fn odric_shares_what_one_of_them_has() {
     assert!(!p.game.card(bear).tapped, "{}", p.log());
     assert_eq!(p.life(YOU), 18);
 }
+
+#[test]
+fn an_attacker_that_is_not_paid_for_can_pay_for_another() {
+    let mut p = Position::new();
+    p.field(YOU, &["Propaganda"]);
+    p.field(ME, &["Plains", "Plains"]);
+    let land = p.field(ME, &["Mutavault"])[0];
+    p.field(ME, &["Grizzly Bears"]);
+    // one Plains makes it a creature; the other one and Mutavault itself pay for the Bears
+    p.moves(ME, &["use Mutavault", "attack Mutavault", "attack Grizzly Bears", "yes"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    assert!(p.game.card(land).tapped, "{}", p.log());
+}
+
+#[test]
+fn a_lone_blocker_stays_if_the_other_was_not_paid_for() {
+    let mut p = Position::new();
+    p.field(ME, &["Boggart Brute"]);
+    p.field(YOU, &["Hipparion", "Grizzly Bears"]);
+    p.moves(ME, &["attack Boggart Brute"]);
+    p.moves(YOU, &["Hipparion blocks Boggart Brute", "Grizzly Bears blocks Boggart Brute"]);
+    p.run(1);
+    // nothing pays for Hipparion
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
+#[test]
+fn a_dead_copy_is_copied_as_what_it_was() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Mirage Mirror"]);
+    let wurm = p.field(YOU, &["Permeating Mass", "Craw Wurm"])[1];
+    p.moves(ME, &["end", "main1", "use Mirage Mirror", "Permeating Mass", "Permeating Mass blocks Craw Wurm"]);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.board(ME), ["Island"; 2], "{}", p.log());
+    assert_eq!(p.game.name(wurm), "Permeating Mass", "{}", p.log());
+}

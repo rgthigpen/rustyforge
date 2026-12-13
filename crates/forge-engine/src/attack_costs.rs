@@ -43,6 +43,8 @@ impl Game {
                 && !self.pay_in_combat(io, id, &cost)?
             {
                 kept.retain(|(a, _)| *a != id);
+                // from now on it can be tapped to pay for the others
+                self.card_mut(id).tapped &= !tapping.contains(&id);
                 if self.attackers_have_company(&kept) {
                     continue;
                 }
@@ -55,7 +57,7 @@ impl Game {
                 self.enlist(io, p, id, &all, &ctx)?;
             }
         }
-        for id in tapping {
+        for id in tapping.into_iter().filter(|id| kept.iter().any(|(a, _)| a == id)) {
             self.card_mut(id).tapped = false;
         }
         // something can have been sacrificed to pay for another

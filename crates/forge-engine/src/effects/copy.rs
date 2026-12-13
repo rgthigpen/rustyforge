@@ -359,6 +359,10 @@ impl Original {
     /// `token` if the copies are going to be tokens.
     fn find(&self, g: &Game, io: Io<'_, '_>, ctx: &Ctx, steps: &[Step], token: bool) -> Result<Vec<Found>, Stop> {
         let known = |d: &Defined| {
+            if *d == Defined::Source {
+                // as it was when it had the ability, even if it has died since
+                return g.known(ctx.source.obj).into_iter().collect();
+            }
             let found = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                 Target::Card(o) => g.known(o),
                 Target::Player(_) => None,

@@ -57,6 +57,8 @@ struct Follower {
     ids: HashMap<JavaId, CardId>,
     states: usize,
     problem: Option<String>,
+    /// The line that says whether an attack or block was paid for, while that is being done.
+    paying: Option<usize>,
 }
 
 fn player(text: &str) -> Option<PlayerId> {
@@ -486,6 +488,7 @@ impl Follower {
             }
             Question::PayAttack(_) => {
                 let i = self.find("attackcost", |r| Some(r.id(2)) == source)?;
+                self.paying = Some(i);
                 yes_no(self.records[i].get(3) == "yes")
             }
             Question::Enlist(_) => {
@@ -1308,7 +1311,9 @@ impl Agent for Seat {
 
     fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<ManaSource>> {
         let mut f = self.0.borrow_mut();
-        let end = f.find("stack", |_| true).unwrap_or(f.until);
+        // every attacker and blocker is paid for on its own
+        let paid = f.paying.take().unwrap_or(f.until);
+        let end = f.find("stack", |_| true).unwrap_or(f.until).min(paid);
         let mut out: Vec<ManaSource> = Vec::new();
         let mut tapped = None;
         for i in f.at..end {
@@ -1499,7 +1504,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
     // what is done with opening hands comes before the first state
     let at = records.iter().rposition(|r| r.kind() == "card").map_or(first, |i| i + 1).min(first);
-    let follower = Follower { records, at, until: first, ids, states: 0, problem: None };
+    let follower = Follower { records, at, until: first, ids, states: 0, problem: None, paying: None };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..players).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);

@@ -148,3 +148,18 @@ ManaCost:no cost
 Types:Artifact Mutagen
 A:AB$ PutCounter | Cost$ 1 T Sac<1/CARDNAME/this token> | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SorcerySpeed$ True | SpellDescription$ Put a +1/+1 counter on target creature. Activate only as a sorcery.
 Oracle:{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature. Activate only as a sorcery.
+
+Name:Permeating Mass
+ManaCost:G
+Types:Creature Spirit
+PT:1/3
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature | CombatDamage$ True | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever CARDNAME deals combat damage to a creature, that creature becomes a copy of CARDNAME.
+SVar:TrigCopy:DB$ Clone | Defined$ Self | CloneZone$ Battlefield | CloneTarget$ TriggeredTargetLKICopy
+Oracle:Whenever Permeating Mass deals combat damage to a creature, that creature becomes a copy of Permeating Mass.
+
+Name:Mirage Mirror
+ManaCost:3
+Types:Artifact
+A:AB$ Clone | Cost$ 2 | ValidTgts$ Artifact,Creature,Enchantment,Land | TgtPrompt$ Select target artifact, creature, enchantment, or land. | Duration$ UntilEndOfTurn | SpellDescription$ CARDNAME becomes a copy of target artifact, creature, enchantment, or land until end of turn.
+AI:RemoveDeck:All
+Oracle:{2}: Mirage Mirror becomes a copy of target artifact, creature, enchantment, or land until end of turn.

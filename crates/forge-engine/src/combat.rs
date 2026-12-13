@@ -221,6 +221,13 @@ impl Game {
                 }
             }
         }
+        for a in &mut combat.attacks {
+            // CR 702.111: a lone block on a creature with menace is not allowed, unless the others were
+            // not paid for
+            if a.blockers.len() == 1 && self.has(a.attacker.id, Kw::Menace) {
+                a.blockers.clear();
+            }
+        }
         for i in 0..combat.attacks.len() {
             for b in combat.attacks[i].blockers.clone() {
                 if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
@@ -234,10 +241,6 @@ impl Game {
             self.keep_blockers_with_company(p, &mut combat);
         }
         for a in &mut combat.attacks {
-            // CR 702.111: a lone block on a creature with menace is not allowed
-            if a.blockers.len() == 1 && self.has(a.attacker.id, Kw::Menace) {
-                a.blockers.clear();
-            }
             a.blocked = !a.blockers.is_empty();
         }
         self.combat = Some(combat.clone());
