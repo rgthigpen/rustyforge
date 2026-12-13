@@ -430,6 +430,8 @@ pub enum Trait {
     AllCounters,
     /// The X paid for it.
     X,
+    /// The mana spent to cast it.
+    ManaSpent,
     /// Symbols of any of these colors in its mana cost.
     Symbols(Colors),
 }

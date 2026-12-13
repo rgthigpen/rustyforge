@@ -598,6 +598,7 @@ impl Game {
             Trait::Power => c.now.power,
             Trait::Toughness => c.now.toughness,
             Trait::ManaValue => mana_value(c),
+            Trait::ManaSpent => len(&c.spent),
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),

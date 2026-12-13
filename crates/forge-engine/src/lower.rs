@@ -435,6 +435,12 @@ impl<'a> Lower<'a> {
                 };
                 self.group_count(group, &e.body).ok_or_else(missing)?
             }
+            // with the X paid for it, also once it has left the stack
+            "TriggeredSpellAbility"
+                if self.trigger == Some(TriggerType::SpellCast) && e.body.trim() == "CardManaCostLKI" =>
+            {
+                self.group_count(Group::TriggerCard, "CardManaCost").ok_or_else(missing)?
+            }
             source => match self.counted_players(source) {
                 Some((who, several)) => self.player_count(who?, several, &e.body).ok_or_else(missing)?,
                 None => Err(missing()),
@@ -1842,6 +1848,7 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
                 "CardPower" => Trait::Power,
                 "CardToughness" => Trait::Toughness,
                 "CardManaCost" => Trait::ManaValue,
+                "CastTotalManaSpent" => Trait::ManaSpent,
                 "CardNumColors" => Trait::Colors,
                 "CardCounters.ALL" => Trait::AllCounters,
                 _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
