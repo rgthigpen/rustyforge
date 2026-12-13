@@ -430,7 +430,8 @@ impl Lower<'_> {
             None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
-        if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
+        let usual = matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard);
+        if from.is_some_and(|z| z != zone) || !usual && !(self.in_effect && zone == Zone::Command) {
             return Err("param ActivationZone".to_owned());
         }
         // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does
@@ -616,6 +617,9 @@ impl Lower<'_> {
                 "Outlast" => SaProp::Tag(Tag::Outlast),
                 "Saddle" => SaProp::Tag(Tag::Saddle),
                 "Station" => SaProp::Tag(Tag::Station),
+                "Ninjutsu" => SaProp::Tag(Tag::Ninjutsu),
+                "Unearth" => SaProp::Tag(Tag::Unearth),
+                "ClassLevelUp" => SaProp::Tag(Tag::Class),
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Flashback" => SaProp::CastFor(Alt::Flashback),
@@ -626,6 +630,9 @@ impl Lower<'_> {
                 "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
+                _ if name.starts_with("IsTargeting ") => {
+                    SaProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
+                }
                 _ if name.starts_with("cmc") && base == SaBase::Spell => {
                     let (cmp, to) = self.compare(&name[3..])?;
                     SaProp::ManaValue(cmp, to)

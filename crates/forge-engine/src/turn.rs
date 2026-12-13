@@ -177,6 +177,7 @@ impl Game {
         }
         self.hit_players.clear();
         self.cast_this_turn.clear();
+        self.aimed_this_turn.clear();
         self.attacked_this_turn.clear();
         self.combats = 0;
         self.blocked_this_turn.clear();

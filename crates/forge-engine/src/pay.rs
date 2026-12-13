@@ -626,7 +626,8 @@ impl Game {
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let source = self.snap(u.card);
-        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
+        let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p, targets });
         self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
         self.activated_this(&StackItem {

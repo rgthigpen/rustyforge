@@ -14,7 +14,7 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static, Tag,
     TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
@@ -138,7 +138,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 .cost(&paid(price.unwrap_or(&k.details), keyword)?)?
                 .with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
-            let ninjutsu = activated(cost, effect, format!("Ninjutsu {}", k.details));
+            let ninjutsu =
+                Activated { tag: Tag::Ninjutsu, ..activated(cost, effect, format!("Ninjutsu {}", k.details)) };
             if price.is_some() {
                 rules.activated.push(Arc::new(Activated { zone: Zone::Command, ..ninjutsu.clone() }));
             }
@@ -302,7 +303,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         Keyword::Unearth => {
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Unearth)));
-            let unearth = activated(cost()?, effect, format!("Unearth {}", k.details));
+            let unearth =
+                Activated { tag: Tag::Unearth, ..activated(cost()?, effect, format!("Unearth {}", k.details)) };
             rules.activated.push(Arc::new(Activated { zone: Zone::Graveyard, sorcery_speed: true, ..unearth }));
             return Ok(true);
         }

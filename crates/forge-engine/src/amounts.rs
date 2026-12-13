@@ -30,6 +30,8 @@ pub enum Measured {
     DamageTimes(Filter, Filter),
     /// Abilities like this that players activated this turn.
     Activated(Box<crate::watched::SpellFilter>),
+    /// How many of these spells and abilities are like this.
+    Spells(Defined, Box<crate::watched::SpellFilter>),
     /// Turns you have begun.
     Turns,
     /// Counters put on such cards this turn by such players.
@@ -478,6 +480,7 @@ impl Game {
             Measured::Activated(f) => {
                 self.activated_this_turn.iter().filter(|s| self.spell_matches(f, s, ctx)).count() as i32
             }
+            Measured::Spells(d, f) => self.count_spells(d, f, ctx, steps) as i32,
             Measured::DamageTimes(from, to) => {
                 let by = |o: &crate::state::Obj| self.known(*o).is_some_and(|s| self.matches(from, &s, ctx));
                 let hits = self.damage_this_turn.iter();

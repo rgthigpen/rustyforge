@@ -12,8 +12,8 @@ use forge_cards::TriggerType;
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Tag, Zone};
-use crate::state::{Cause, Ctx, Game, PlayerId, Root, Snap, StackItem, Target};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Op, Tag, Zone};
+use crate::state::{Cause, Ctx, Game, Paid, PlayerId, Root, Snap, StackItem, Target};
 
 /// What an object is to an event. Java: `AbilityKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +146,10 @@ enum SpellProp {
     PowerUp,
     /// Activated by a keyword such as equip.
     Tag(Tag),
+    Boast,
+    /// The first thing it does is one of several.
+    Modal,
+    SacrificedToPay,
     NumTargets(Cmp, i32),
     /// Asked of the card it comes from.
     Source(Filter),
@@ -654,8 +658,16 @@ impl Lower<'_> {
                     "Exhaust" => SpellProp::Exhaust,
                     "PowerUp" => SpellProp::PowerUp,
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
+                    "Outlast" => SpellProp::Tag(Tag::Outlast),
+                    "Ninjutsu" => SpellProp::Tag(Tag::Ninjutsu),
+                    "Unearth" => SpellProp::Tag(Tag::Unearth),
+                    "Backup" => SpellProp::Tag(Tag::Backup),
+                    "Boast" => SpellProp::Boast,
+                    "Modal" => SpellProp::Modal,
+                    "SacrificedToPay" => SpellProp::SacrificedToPay,
+                    "Warp" => SpellProp::Source(self.filter("Card.CastSa Spell.Warp")?),
                     _ if name.starts_with("IsTargeting ") => {
-                        SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
+                        SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..].replace('~', "+"))?)
                     }
                     "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
                     "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
@@ -674,8 +686,9 @@ impl Lower<'_> {
                     }
                     // everything else that is about how it was cast or paid for
                     _ if self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_none()
-                        && name != "Other"
-                        && name != "Self" =>
+                        && !["Other", "Self", "Colorless", "Permanent", "IsRemembered"].contains(&name)
+                        && !name.starts_with("named")
+                        && !name.starts_with("sharesNameWith") =>
                     {
                         return Err(format!("spell filter {}", name.split(' ').next().unwrap_or(name)));
                     }
@@ -866,6 +879,9 @@ impl Game {
                     SpellProp::Exhaust => s.item.exhaust,
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Tag(tag) => s.item.tag == *tag,
+                    SpellProp::Boast => matches!(&s.item.ctx.root, Some(Root::Activated(a)) if a.boast),
+                    SpellProp::Modal => s.item.steps.first().is_some_and(|s| matches!(s.effect.op, Op::Charm { .. })),
+                    SpellProp::SacrificedToPay => s.item.ctx.paid.iter().any(|(how, _)| *how == Paid::Sacrificed),
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
                 };

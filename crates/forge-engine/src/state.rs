@@ -887,6 +887,8 @@ pub struct Game {
     pub abilities_resolved: Vec<(Obj, usize, PlayerId)>,
     /// Spells as they were when they were cast this turn.
     pub cast_this_turn: Vec<Arc<Snap>>,
+    /// What these spells targeted.
+    pub aimed_this_turn: Vec<(Obj, Vec<Target>)>,
     /// Creatures as they were when they attacked this turn, and what they attacked.
     pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
     /// Damage dealt this turn: by what, to what, and how much.
@@ -988,6 +990,7 @@ impl Game {
             abilities_resolved: Vec::new(),
             combats_over: 0,
             cast_this_turn: Vec::new(),
+            aimed_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),

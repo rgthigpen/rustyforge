@@ -12,7 +12,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
     SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::statics::Rule;
 
 /// What is being paid for.
@@ -42,6 +42,12 @@ pub(crate) struct Bill<'a> {
 impl<'a> Bill<'a> {
     pub fn source(&self) -> CardId {
         self.ctx.source.obj.id
+    }
+
+    /// What the spell or ability targets, as far as that has been chosen.
+    pub(crate) fn targets(&self) -> Vec<Target> {
+        let steps = self.steps.map(|s| s.iter().flat_map(|s| &s.targets).copied().collect());
+        steps.unwrap_or_else(|| self.ctx.targets.clone())
     }
 
     pub fn is_spell(&self) -> bool {
@@ -393,11 +399,17 @@ impl Game {
             && !p.conditions.is_empty()
         {
             let (ability, source) = (std::sync::Arc::new(a.clone()), std::sync::Arc::clone(&card));
-            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer }));
+            let targets = bill.targets();
+            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer, targets }));
         }
+        // nobody knows yet what it will target
+        if !hopeful && bill.steps.is_none() && p.sa.iter().any(SaFilter::asks_targets) {
+            return false;
+        }
+        let wish = hopeful && bill.steps.is_none();
         let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
-            && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
+            && (p.sa.is_empty() || p.sa.iter().any(|f| wish && f.asks_targets() || self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
         if !holds || p.first && self.cast_one_before(p, bill.payer, &ctx) {
@@ -412,7 +424,9 @@ impl Game {
     /// Whether the player already cast a spell this turn that the change is about.
     fn cast_one_before(&self, p: &PriceChange, player: PlayerId, ctx: &Ctx) -> bool {
         self.cast_this_turn.iter().filter(|s| s.controller == player).any(|s| {
-            let as_cast = self.ctx_of(std::sync::Arc::clone(s));
+            let aimed = self.aimed_this_turn.iter().find(|(o, _)| *o == s.obj);
+            let targets = aimed.map(|(_, targets)| targets.clone()).unwrap_or_default();
+            let as_cast = Ctx { targets, ..self.ctx_of(std::sync::Arc::clone(s)) };
             let bill = Bill { ctx: &as_cast, payer: player, of: Of::Spell, steps: None };
             p.card.as_ref().is_none_or(|f| self.matches(f, s, ctx))
                 && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, &bill, ctx)))
@@ -478,6 +492,10 @@ impl Game {
             SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
             SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
             SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
+            SaProp::Targeting(d) => {
+                let wanted = self.defined(d, ctx, &[]);
+                bill.targets().iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
+            }
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
     }

@@ -793,13 +793,16 @@ impl Game {
         self.count_use(id, used);
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
-            self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
+            self.refresh();
+            self.unfreeze(io)?;
             return Ok(true);
         }
         // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
         // in a graveyard
         let source = self.snap(id);
-        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p });
+        let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        self.annals.used.push(Used { ability: Arc::clone(&ability), source, by: p, targets });
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;

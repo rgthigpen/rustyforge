@@ -26,6 +26,7 @@ pub struct Used {
     pub ability: Arc<Activated>,
     pub source: Arc<Snap>,
     pub by: PlayerId,
+    pub targets: Vec<Target>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -502,7 +503,7 @@ impl Game {
             }
             Past::Used(f) => {
                 let such = self.annals.used.iter().chain(ctx.paying.as_deref()).filter(|u| {
-                    let of = Ctx { you: u.by, ..self.ctx_of(Arc::clone(&u.source)) };
+                    let of = Ctx { you: u.by, targets: u.targets.clone(), ..self.ctx_of(Arc::clone(&u.source)) };
                     let bill = Bill { ctx: &of, payer: u.by, of: Of::Ability(&u.ability), steps: None };
                     self.sa_matches(f, &bill, ctx)
                 });

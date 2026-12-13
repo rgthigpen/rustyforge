@@ -185,6 +185,14 @@ impl Game {
         self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
     }
 
+    pub(crate) fn count_spells(&self, d: &Defined, f: &SpellFilter, ctx: &Ctx, steps: &[Step]) -> usize {
+        let fits = |i: &StackItem| {
+            let source = i.spell.map_or_else(|| Arc::clone(&i.ctx.source), |id| self.snap(id));
+            self.spell_matches(f, &Spell::of(i, source), ctx)
+        };
+        self.spells(&What::Spells(d.clone()), ctx, steps).iter().filter(|i| fits(i)).count()
+    }
+
     /// Where on the stack the spells and abilities are that this refers to.
     pub(super) fn stack_positions(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<usize> {
         let at = |t: Target| {

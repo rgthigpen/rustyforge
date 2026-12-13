@@ -108,7 +108,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         let before = rules.activated.len();
         inside.ability(a, &mut rules)?;
         for a in &mut rules.activated[before..] {
-            if matches!(a.effect.op, Op::Mana(_)) || a.zone != Zone::Battlefield {
+            if matches!(a.effect.op, Op::Mana(_)) || !matches!(a.zone, Zone::Battlefield | Zone::Command) {
                 return Err("param Effect Abilities".to_owned());
             }
             Arc::make_mut(a).zone = Zone::Command;

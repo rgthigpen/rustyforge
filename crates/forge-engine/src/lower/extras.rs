@@ -148,7 +148,12 @@ impl Lower<'_> {
                 }
             }
             K::Affinity => {
-                let what = field();
+                let what = match field() {
+                    "Affinity" => "Permanent.withAffinity",
+                    "Outlaw" => "Permanent.Outlaw",
+                    "Historic" => "Permanent.Historic",
+                    what => what,
+                };
                 let join = if what.contains('.') { "+" } else { "." };
                 let count = format!("Count$Valid {what}{join}YouCtrl");
                 let text =

@@ -1041,6 +1041,11 @@ impl Game {
         }
         let card = self.snap(id);
         self.cast_this_turn.push(Arc::clone(&card));
+        let targets = self.stack.last().into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
+        let targets: Vec<_> = targets.copied().collect();
+        if !targets.is_empty() {
+            self.aimed_this_turn.push((card.obj, targets));
+        }
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         // how many spells that makes this turn, for storm
@@ -1708,7 +1713,7 @@ impl Game {
                 self.adjust_aura(&mut t);
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
-                    let text = t.trigger.text.clone();
+                    let (text, tag) = (t.trigger.text.clone(), t.trigger.tag);
                     self.stack.push(StackItem {
                         spell: None,
                         lost_card: false,
@@ -1716,7 +1721,7 @@ impl Game {
                         steps,
                         trigger: Some(t.trigger),
                         loyalty: false,
-                        tag: crate::rules::Tag::Plain,
+                        tag,
                         exhaust: false,
                         power_up: false,
                         text,

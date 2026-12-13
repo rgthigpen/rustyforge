@@ -1775,6 +1775,8 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("AttachedBy ") => {
                 Defined::HostOf(Box::new(self.defined(&text["AttachedBy ".len()..])?))
             }
+            // Java looks at all players if it does not know what comes before the dot, and at no cards
+            _ if text.starts_with('.') => self.defined_with(&format!("Player{text}"), targets)?,
             _ if text.contains('.') && !text.contains(' ') => {
                 let (name, rest) = text.split_once('.').unwrap_or_default();
                 // what an attacker attacks can be a planeswalker as well, but these are only about players
@@ -2291,7 +2293,15 @@ impl<'a> Lower<'a> {
         let not = if prefix.is_empty() { None } else { r.get("ConditionNotPresent") };
         // Forge only looks at this if there is something that has to be present
         r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
-        if let Some(filter) = r.get(names[0]).or(not) {
+        if let (false, Some(text), Some(d)) = (prefix.is_empty(), r.get(names[0]), r.get("ConditionDefined"))
+            && self.asks_spells(d, text)
+        {
+            let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
+            r.get(names[2]);
+            let spells = self.defined_with(d, r.get("ValidTgts").is_some())?;
+            let found = Measured::Spells(spells, Box::new(self.spell_filter(text)?));
+            out.push(Condition { value: Amount::Count(Box::new(Count::Measured(found))), cmp, to });
+        } else if let Some(filter) = r.get(names[0]).or(not) {
             let mut filter = self.filter(filter)?;
             let compare = if not.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
             let (cmp, to) = self.compare(compare)?;
@@ -2329,6 +2339,17 @@ impl<'a> Lower<'a> {
             out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
         }
         self.more_conditions(r, prefix, names, out)
+    }
+
+    /// Whether a condition is about spells and not about their cards. Java: `AbilityUtils.getDefinedObjects`
+    /// finds both, and each of them looks at the filter in its own way.
+    fn asks_spells(self, about: &str, filter: &str) -> bool {
+        let copies = || {
+            let mut svars = self.face.svars.iter();
+            svars.any(|(_, s)| matches!(s, SVar::Ability(a) if a.params.contains("RememberCopies")))
+        };
+        let only_spells = ["IsTargeting ", "ManaSpent "].iter().any(|p| filter.contains(p));
+        only_spells || about == "Remembered" && filter.starts_with("Spell") && copies()
     }
 
     fn more_conditions(
@@ -2552,8 +2573,10 @@ impl<'a> Lower<'a> {
                 r.finish()?;
                 rules.spell = Some(effect);
             }
-            AbilityKind::Activated => {
+            AbilityKind::Activated | AbilityKind::Static => {
                 let ability = self.activated_ability(a, &r, effect)?;
+                // Java: `MagicStack.add` resolves an `AbilityStatic` at once
+                let ability = Activated { immediate: a.kind == AbilityKind::Static, ..ability };
                 // Forge offers it once for each cost
                 if let Some(text) = r.get("AlternateCost") {
                     let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
@@ -2563,7 +2586,7 @@ impl<'a> Lower<'a> {
                 r.finish()?;
                 rules.activated.push(Arc::new(ability));
             }
-            AbilityKind::Static | AbilityKind::Sub => return Err("ability kind".to_owned()),
+            AbilityKind::Sub => return Err("ability kind".to_owned()),
         }
         Ok(())
     }
@@ -2873,6 +2896,7 @@ impl<'a> Lower<'a> {
             cost,
             tests,
             chapter: None,
+            tag: Tag::Plain,
             phases: during,
             recheck: r.get("NoResolvingCheck").is_none() && mode != T::Always,
             resolves_per_turn: match r.get("ResolvedLimit") {
@@ -3261,7 +3285,7 @@ impl<'a> Lower<'a> {
                     if names[..i].contains(name) {
                         continue;
                     }
-                    let effect = self.sub(name)?;
+                    let (effect, cost) = self.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
@@ -3274,6 +3298,7 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };
                         rules.triggers.push(Arc::new(trigger));

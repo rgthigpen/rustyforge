@@ -1260,6 +1260,14 @@ pub enum SaProp {
     CastFor(Alt),
     /// Something about its card.
     Card(Prop),
+    /// One of its targets is one of these.
+    Targeting(Defined),
+}
+
+impl SaFilter {
+    pub(crate) fn asks_targets(&self) -> bool {
+        self.props.iter().any(|(_, p)| matches!(p, SaProp::Targeting(_)))
+    }
 }
 
 pub const COLORLESS_MANA: u8 = 32;
@@ -1755,6 +1763,11 @@ pub enum Tag {
     Outlast,
     Saddle,
     Station,
+    Ninjutsu,
+    Unearth,
+    Backup,
+    /// Gives a Class its next level.
+    Class,
 }
 
 /// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.
@@ -2053,6 +2066,8 @@ pub struct Trigger {
     pub finds_aura: bool,
     /// As for [`Activated::giver`].
     pub giver: Option<Obj>,
+    /// The keyword that it belongs to.
+    pub tag: Tag,
 }
 
 impl Trigger {
@@ -2086,6 +2101,7 @@ impl Trigger {
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
             chapter: None,
+            tag: Tag::Plain,
             name: String::new(),
             cost: None,
             text: text.into(),
