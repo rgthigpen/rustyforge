@@ -104,7 +104,8 @@ target/release/forge playable --names > target/known.txt     # before you start
    write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
    breaking Forge's own rules, shown in the Java source. Never use it to hide a difference.
    Every one needs a line in [AI_BUGS.md](AI_BUGS.md) in the same commit: our own AI will be written
-   from that list. Other mistakes of Forge's AI that you notice go there too.
+   from that list. Other mistakes of Forge's AI that you notice go there too. `RECORDER_FAULT` is for what only our
+   recorder makes Java do. Such games are no matches, and the recorder has to be repaired.
 5. The last lines say how many new cards were used in games that match. Cards that never came up are
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
    Forge's AI never plays some cards and never uses others in some way. `DECIDES=random` in front of
