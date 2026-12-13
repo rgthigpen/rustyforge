@@ -52,6 +52,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
+import forge.game.replacement.ReplacementEffect;
 import forge.game.spellability.AbilitySub;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
@@ -246,6 +247,7 @@ public final class Record {
         public void priority(GameEventPlayerPriority e) {
             if (!started) {
                 started = true;
+                line("writes", "effects");
                 for (Player p : game.getPlayers()) {
                     for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
                         for (Card c : p.getCardsIn(z)) {
@@ -283,6 +285,11 @@ public final class Record {
                         host instanceof Card h ? h.getId() : "-",
                         KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
             }
+            for (Card c : game.getCardsIn(ZoneType.Command)) {
+                if (c.isImmutable()) {
+                    line("effect", c.getId(), effectName(c), who(c.getController()));
+                }
+            }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
             }
@@ -292,6 +299,11 @@ public final class Record {
                     line("fight", a.getId(), target(combat.getDefenderByAttacker(a)), ids(combat.getBlockers(a)));
                 }
             }
+        }
+
+        /** The name without the id of the card it is from. */
+        static String effectName(Card c) {
+            return c.getName().replaceAll(" \\(\\d+\\)", "");
         }
 
         @Subscribe
@@ -336,7 +348,9 @@ public final class Record {
 
         @Subscribe
         public void moved(GameEventCardChangeZone e) {
-            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType());
+            boolean effect = e.to() != null && e.to().zoneType() == ZoneType.Command;
+            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(),
+                    effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : "");
         }
 
         @Subscribe
@@ -417,6 +431,21 @@ public final class Record {
         @Override
         public boolean confirmTrigger(WrappedAbility sa) {
             return yes("trigger " + sa.getHostCard().getId(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public boolean confirmReplacementEffect(ReplacementEffect re, SpellAbility sa, GameEntity affected, String question) {
+            return yes("replacement " + re.getHostCard().getId(), super.confirmReplacementEffect(re, sa, affected, question));
+        }
+
+        @Override
+        public ReplacementEffect chooseSingleReplacementEffect(List<ReplacementEffect> possible) {
+            ReplacementEffect chosen = super.chooseSingleReplacementEffect(possible);
+            if (possible.size() > 1) {
+                out.line("replace", Recorder.who(player), chosen.getHostCard().getId(),
+                        chosen.getParamOrDefault("Description", "").replace('\t', ' ').replace('\n', ' '));
+            }
+            return chosen;
         }
 
         @Override

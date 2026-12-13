@@ -121,10 +121,11 @@ impl Game {
         cost
     }
 
-    pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId) {
+    pub(crate) fn play_land(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<(), Stop> {
         self.player_mut(p).lands_played += 1;
         self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
-        self.move_cards(&[id], Zone::Battlefield);
+        self.move_cards(io, &[id], Zone::Battlefield)?;
+        Ok(())
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
@@ -136,7 +137,8 @@ impl Game {
         }
         let cost = self.spell_cost(id, ctx.kicked);
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
-        self.move_cards(&[id], Zone::Stack);
+        self.frozen = true;
+        self.move_cards(io, &[id], Zone::Stack)?;
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
         ctx.source = self.snap(id);
@@ -155,7 +157,10 @@ impl Game {
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.refresh();
+        self.reset_triggers();
         self.cast_event(id, p);
+        self.unfreeze(io)?;
         Ok(true)
     }
 
@@ -164,18 +169,21 @@ impl Game {
         let mut ctx = self.ctx(id);
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
+        self.frozen = true;
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         if !self.pay(io, &ability.cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
         if ability.discard_source {
-            self.discard(&[id]);
+            self.discard(io, &[id])?;
         }
         self.count_use(id, AbilityRef::Activated(index));
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.refresh();
+        self.unfreeze(io)?;
         Ok(true)
     }
 

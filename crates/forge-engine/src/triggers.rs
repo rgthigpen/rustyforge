@@ -1,0 +1,197 @@
+//! Triggered abilities on their way from the event to the stack. Java: `trigger/TriggerHandler`.
+//!
+//! While something resolves or is paid for, events only wait ([`Game::happen`]). At certain points
+//! the abilities that trigger on them are looked for ([`Game::collect_triggers`]), and once the
+//! stack is free again they get in line for it ([`Game::run_waiting`]).
+
+use std::sync::Arc;
+
+use crate::effects::Io;
+use crate::events::Happened;
+use crate::rules::{Event, Trigger, Zone};
+use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Snap};
+use crate::turn::Stop;
+
+/// Something that happened and whose triggers are not in line for the stack yet.
+#[derive(Clone, Debug)]
+pub struct Waiting {
+    event: Happened,
+    cause: Arc<Cause>,
+    /// The battlefield as abilities that look back in time see it.
+    before: Arc<Vec<Arc<Snap>>>,
+    /// The abilities that trigger, once that is settled.
+    found: Option<Vec<PendingTrigger>>,
+}
+
+/// A triggered ability that a spell or ability made. It triggers once.
+#[derive(Clone, Debug)]
+pub struct Delayed {
+    pub trigger: Arc<Trigger>,
+    /// The spell or ability it comes from, with what the trigger remembers.
+    pub from: Ctx,
+    pub this_turn: bool,
+}
+
+impl Game {
+    /// Something happened. Triggers are looked for now, unless the stack is frozen.
+    pub(crate) fn happen(&mut self, event: Happened, cause: Cause) {
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before: Arc::default(), found: None };
+        if !self.frozen {
+            waiting.found = Some(self.find_triggers(&waiting, false));
+        }
+        self.waiting.push(waiting);
+    }
+
+    /// Something happened, and triggers are looked for later in any case. `before` is the
+    /// battlefield as abilities that look back in time see it.
+    pub(crate) fn happen_later(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
+        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, found: None });
+    }
+
+    /// Settles what triggers on everything that happened so far. What enters the battlefield can be
+    /// left out, because what sees it enter is only clear once everything entering with it has.
+    pub(crate) fn collect_triggers(&mut self, except_entering: bool) {
+        for i in 0..self.waiting.len() {
+            let w = &self.waiting[i];
+            if w.found.is_none() && !(except_entering && w.event.is_entering()) {
+                let found = self.find_triggers(w, false);
+                self.waiting[i].found = Some(found);
+            }
+        }
+    }
+
+    /// Like [`Game::collect_triggers`], and what has left by now no longer sees what happens next.
+    pub(crate) fn reset_triggers(&mut self) {
+        self.collect_triggers(false);
+        self.departed.clear();
+    }
+
+    /// The stack is free again.
+    pub(crate) fn unfreeze(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        self.frozen = false;
+        self.reset_triggers();
+        self.run_waiting(io).map(drop)
+    }
+
+    /// Puts what triggered in line for the stack. True if anything might have to be checked again.
+    pub(crate) fn run_waiting(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        let mut changed = false;
+        for mut w in std::mem::take(&mut self.waiting) {
+            changed |= w.event.is_entering();
+            for t in self.find_triggers(&w, true) {
+                if self.use_trigger(&t) {
+                    self.run_now(io, &t.trigger.effect, t.ctx)?;
+                    changed = true;
+                }
+            }
+            let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
+            for t in found {
+                if self.use_trigger(&t) {
+                    self.pending.push(t);
+                    changed = true;
+                }
+            }
+            self.run_delayed(Some(&w));
+        }
+        self.run_delayed(None);
+        Ok(changed)
+    }
+
+    /// Delayed triggers for this event, or the ones that were only waiting for the stack.
+    fn run_delayed(&mut self, w: Option<&Waiting>) {
+        for d in self.delayed.clone() {
+            let mut ctx = d.from.clone();
+            ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
+            let fires = match w {
+                Some(w) => {
+                    ctx.cause = Some(Arc::clone(&w.cause));
+                    self.event_matches(&d.trigger.event, &w.event, &ctx)
+                }
+                None => d.trigger.event == Event::Reflexive,
+            };
+            if fires && self.all_hold(&d.trigger.conditions, &ctx) {
+                let at = self.delayed.iter().position(|x| Arc::ptr_eq(&x.trigger, &d.trigger));
+                at.map(|i| self.delayed.remove(i));
+                self.pending.push(PendingTrigger { trigger: d.trigger, ctx, index: None });
+            }
+        }
+    }
+
+    fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
+        let mut out = Vec::new();
+        let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
+        let active = |id: CardId| self.card(id).rules.triggers.iter().any(|t| wanted(t));
+        let others = (0..self.cards.len()).map(|i| CardId(i as u32));
+        let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
+        for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
+            self.triggers_of(&self.snap(id), w, false, &wanted, &mut out);
+        }
+        for gone in &self.departed {
+            self.triggers_of(gone, w, true, &wanted, &mut out);
+        }
+        out
+    }
+
+    fn triggers_of(
+        &self,
+        now: &Arc<Snap>,
+        w: &Waiting,
+        gone: bool,
+        wanted: &impl Fn(&Trigger) -> bool,
+        out: &mut Vec<PendingTrigger>,
+    ) {
+        let then = w.before.iter().find(|s| s.obj == now.obj);
+        for (index, trigger) in now.rules.triggers.iter().enumerate() {
+            if !wanted(trigger) || !trigger.works_in(now.zone) {
+                continue;
+            }
+            let looks_back = trigger.event.looks_back();
+            // what arrived during the event does not look back at it, and what left only does that
+            let arrived = now.zone == Zone::Battlefield && !w.before.is_empty() && then.is_none();
+            // nor does something in a graveyard notice what died together with it
+            let along = now.zone == Zone::Graveyard && w.before.iter().any(|s| s.obj.id == now.obj.id);
+            if looks_back && (arrived || along) || !looks_back && gone {
+                continue;
+            }
+            let source = then.filter(|_| looks_back).unwrap_or(now);
+            let mut ctx = self.ctx_of(Arc::clone(source));
+            ctx.cause = Some(Arc::clone(&w.cause));
+            let ability = AbilityRef::Trigger(index);
+            let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
+            if self.event_matches(&trigger.event, &w.event, &ctx)
+                && self.all_hold(&trigger.conditions, &ctx)
+                && !used_up()
+            {
+                out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx, index: Some(index) });
+            }
+        }
+    }
+
+    fn trigger_uses(&self, source: Obj, ability: AbilityRef) -> u32 {
+        if self.is_current(source) {
+            return self.uses(source.id, ability);
+        }
+        let since = self.gone_uses.iter().find(|(o, a, _)| *o == source && *a == ability).map_or(0, |(.., n)| *n);
+        let before =
+            self.known(source).map_or(0, |s| s.uses.iter().find(|(a, _)| *a == ability).map_or(0, |(_, n)| *n));
+        before + since
+    }
+
+    /// Counts a use of an ability that has a limit per turn. False if it was used up.
+    fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
+        let (Some(limit), Some(index)) = (t.trigger.per_turn, t.index) else { return true };
+        let (source, ability) = (t.ctx.source.obj, AbilityRef::Trigger(index));
+        if self.trigger_uses(source, ability) >= limit {
+            return false;
+        }
+        if self.is_current(source) {
+            self.count_use(source.id, ability);
+        } else {
+            match self.gone_uses.iter_mut().find(|(o, a, _)| *o == source && *a == ability) {
+                Some((.., n)) => *n += 1,
+                None => self.gone_uses.push((source, ability, 1)),
+            }
+        }
+        true
+    }
+}

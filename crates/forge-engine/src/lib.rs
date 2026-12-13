@@ -10,9 +10,11 @@ mod events;
 pub mod library;
 pub mod lower;
 mod pay;
+pub mod replace;
 pub mod rng;
 pub mod rules;
 pub mod state;
+pub mod triggers;
 mod turn;
 
 pub use decide::{Agent, Choice, Decision, ManaSource, Question};

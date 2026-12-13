@@ -31,7 +31,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 impl Act for Fight {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let fighter = |d: &Defined| {
             let o = *g.defined_cards(d, ctx, steps).first()?;
             (g.on_battlefield(o) && g.card(o.id).rules.is(CoreType::Creature)).then(|| g.snap(o.id))
@@ -41,7 +41,7 @@ impl Act for Fight {
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),
                 (Arc::clone(&b), Target::Card(a.obj), b.now.power),
             ];
-            g.deal_damage(&hits, false);
+            g.deal_damage(io, &hits, false)?;
         }
         Ok(())
     }

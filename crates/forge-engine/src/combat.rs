@@ -164,7 +164,7 @@ impl Game {
             let dealt: Vec<_> = self.fighters().filter(|o| deals(self, *o)).collect();
             self.combat.iter_mut().for_each(|c| c.dealt_first_strike.clone_from(&dealt));
         }
-        self.deal_damage(&hits, true);
+        self.deal_damage(io, &hits, true)?;
         self.refresh();
         Ok(assigned)
     }

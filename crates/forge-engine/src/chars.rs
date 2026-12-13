@@ -26,6 +26,8 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            recalled: Vec::new(),
+            attempt: None,
         }
     }
 
@@ -212,8 +214,9 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
-            Prop::SelfCard => card.obj == ctx.source.obj,
-            Prop::Other => card.obj != ctx.source.obj,
+            // it is still the same card once it has moved
+            Prop::SelfCard => card.obj.id == ctx.source.obj.id,
+            Prop::Other => card.obj.id != ctx.source.obj.id,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
@@ -491,6 +494,7 @@ impl Game {
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::Replaced => ctx.attempt.iter().map(|e| e.affected).collect(),
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
                 let cards: Vec<_> = match &**d {

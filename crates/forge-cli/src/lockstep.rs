@@ -43,7 +43,7 @@ impl Record {
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
 /// Lines that make up one state.
-const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
+const STATE: [&str; 6] = ["state", "player", "permanent", "effect", "onstack", "fight"];
 
 struct Follower {
     records: Vec<Record>,
@@ -149,6 +149,17 @@ impl Follower {
             .collect();
         for id in g.battlefield.iter().filter(|id| !named.contains(id)) {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
+        }
+        if self.records.iter().take(50).any(|r| r.kind() == "writes") {
+            let java = self.records[start..end].iter().filter(|r| r.kind() == "effect");
+            let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
+            let here = g.cards_in(Zone::Command).into_iter();
+            let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
+            java.sort_unstable();
+            here.sort_unstable();
+            if java != here {
+                differences.push(format!("effects: Java {java:?}, here {here:?}"));
+            }
         }
         self.compare_stack(g, start, end, &mut differences);
         if differences.is_empty() {
@@ -462,6 +473,19 @@ impl Follower {
                 let name = names.get(mask.trailing_zeros() as usize)?;
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
             }
+            Question::Replacement => {
+                let who = d.player;
+                let r = self.next("replace", |r| player(r.get(1)) == Some(who)).map(|r| (r.id(2), r.get(3).to_owned()));
+                let Some((host, text)) = r else { return Some(vec![0]) };
+                let of = |c: &Choice, same: bool| match c {
+                    Choice::Replacement { source, text: t } => {
+                        self.is(host, *source) && (!same || same_text(g, *source, t, &text))
+                    }
+                    _ => false,
+                };
+                let find = |same| d.choices.iter().position(|c| of(c, same));
+                Some(vec![find(true).or_else(|| find(false))?])
+            }
             Question::Mulligan | Question::Bottom => None,
         }
     }
@@ -542,8 +566,19 @@ impl Follower {
         for i in self.at..self.until {
             let r = &self.records[i];
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield" && !self.ids.contains_key(&r.id(1)) {
-                let (java, Some(id)) = (r.id(1), new.next()) else { return };
+                let (java, Some(id)) = (r.id(1), new.next()) else { break };
                 self.ids.insert(java, id);
+            }
+        }
+        // effects that resolved spells leave behind, some of which may be over already
+        let mut new: Vec<_> = (0..g.cards.len()).map(|i| CardId(i as u32)).collect();
+        new.retain(|id| g.card(*id).effect_of.is_some() && !taken.contains(id));
+        for i in self.at..self.until {
+            let r = &self.records[i];
+            if r.kind() == "move" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {
+                let Some(at) = new.iter().position(|id| g.name(*id) == r.get(4)) else { continue };
+                let java = r.id(1);
+                self.ids.insert(java, new.remove(at));
             }
         }
     }
@@ -693,7 +728,9 @@ impl Agent for Seat {
                 order.push(id);
             }
         }
-        (order.len() == cards.len()).then_some(order)
+        // what did not leave after all can go anywhere
+        order.extend(cards.iter().filter(|id| !order.contains(id)).copied().collect::<Vec<_>>());
+        Some(order)
     }
 
     fn mana_left(&mut self, _: &Game, p: PlayerId) -> Option<[i32; 6]> {

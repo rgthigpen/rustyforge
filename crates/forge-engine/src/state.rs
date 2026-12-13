@@ -6,8 +6,11 @@ use std::sync::Arc;
 
 use forge_cards::types::TypeLine;
 
+use crate::events::Batch;
+use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::triggers::{Delayed, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -66,6 +69,8 @@ pub struct Card {
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+    /// Set for an effect in the command zone: the card it came from.
+    pub effect_of: Option<Arc<Snap>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +123,8 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
+    /// Effects left behind by what this player cast or used.
+    pub command: Vec<CardId>,
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
@@ -150,6 +157,10 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What a delayed trigger was told to remember.
+    pub recalled: Vec<Target>,
+    /// While a replacement effect is applied: the event it changes.
+    pub attempt: Option<Box<Attempt>>,
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -176,6 +187,8 @@ pub struct StackItem {
 pub struct PendingTrigger {
     pub trigger: Arc<Trigger>,
     pub ctx: Ctx,
+    /// Its place among the abilities of its source.
+    pub index: Option<usize>,
 }
 
 impl PendingTrigger {
@@ -228,6 +241,18 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    /// What happened and has not been looked at for triggers yet, or whose triggers were found but
+    /// are not waiting for the stack yet.
+    pub waiting: Vec<Waiting>,
+    pub delayed: Vec<Delayed>,
+    /// While something resolves or is paid for, triggers have to wait.
+    pub frozen: bool,
+    /// Uses this turn of triggers whose source is gone.
+    pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
+    /// The cards that are moving at the same time right now.
+    pub open_batch: Option<Batch>,
+    /// Replacement effects that are being applied. Each gets one chance at an event.
+    pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
@@ -254,6 +279,12 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            waiting: Vec::new(),
+            delayed: Vec::new(),
+            frozen: false,
+            gone_uses: Vec::new(),
+            open_batch: None,
+            applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
             resolved: 0,
@@ -296,6 +327,7 @@ impl Game {
             remembered: Vec::new(),
             uses: Vec::new(),
             last: None,
+            effect_of: None,
         });
         id
     }
@@ -427,6 +459,7 @@ impl Game {
             Zone::Hand => &mut self.player_mut(owner).hand,
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
+            Zone::Command => &mut self.player_mut(owner).command,
             Zone::Battlefield => &mut self.battlefield,
             Zone::Stack | Zone::Nowhere => return None,
         })
@@ -439,6 +472,7 @@ impl Game {
             Zone::Hand => from(|p| &p.hand),
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
+            Zone::Command => from(|p| &p.command),
             Zone::Battlefield => self.battlefield.clone(),
             Zone::Stack => self.stack.iter().filter_map(|s| s.spell).collect(),
             Zone::Nowhere => Vec::new(),
@@ -471,7 +505,8 @@ impl Game {
     /// Checks that the state makes sense. Tests run this constantly.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = vec![0u32; self.cards.len()];
-        let zones = [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Battlefield, Zone::Stack];
+        let zones =
+            [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Battlefield, Zone::Stack];
         for zone in zones {
             for id in self.cards_in(zone) {
                 seen[id.0 as usize] += 1;

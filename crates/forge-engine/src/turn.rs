@@ -65,10 +65,10 @@ impl Game {
             let mut mulligans = 0;
             loop {
                 let hand = self.player(p).hand.clone();
-                self.move_cards(&hand, Zone::Library);
+                self.move_cards(io, &hand, Zone::Library)?;
                 self.shuffle(io, p);
                 let top: Vec<_> = self.player(p).library.iter().take(HAND_SIZE).copied().collect();
-                self.move_cards(&top, Zone::Hand);
+                self.move_cards(io, &top, Zone::Hand)?;
                 if mulligans == HAND_SIZE || !self.ask_yes(io, p, Question::Mulligan, None)? {
                     break;
                 }
@@ -79,7 +79,7 @@ impl Game {
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
                 let how = crate::events::Arrival { bottom: true, ..Default::default() };
-                self.move_cards_with(&[id], Zone::Library, how);
+                self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
         }
         Ok(())
@@ -92,6 +92,7 @@ impl Game {
         self.players.iter_mut().for_each(|p| p.lands_played = 0);
         self.creature_died = false;
         self.resolved = 0;
+        self.gone_uses.clear();
         for card in &mut self.cards {
             card.uses.clear();
         }
@@ -99,8 +100,8 @@ impl Game {
         self.phase = Phase::Untap;
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
-                let card = self.card_mut(id);
-                (card.tapped, card.settled) = (false, true);
+                self.card_mut(id).settled = true;
+                self.untap(id, Some(p));
             }
         }
 
@@ -108,7 +109,8 @@ impl Game {
         // the whole first draw step of a two-player game is skipped
         if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
             self.phase = Phase::Draw;
-            self.draw(p, 1);
+            self.reset_triggers();
+            self.draw(io, p, 1)?;
             self.step(io, Phase::Draw)?;
         }
         self.step(io, Phase::Main1)?;
@@ -124,6 +126,7 @@ impl Game {
             return Ok(());
         }
         self.phase = phase;
+        self.reset_triggers();
         self.phase_event(phase);
         self.priority(io)
     }
@@ -134,14 +137,18 @@ impl Game {
             return Ok(());
         }
         self.phase = Phase::DeclareAttackers;
+        self.frozen = true;
         self.declare_attackers(io)?;
+        self.unfreeze(io)?;
         self.priority(io)?;
         // with nothing attacking, the block and damage steps are skipped
         let attacked = self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(|a| self.on_battlefield(a.attacker)));
         if attacked {
             if self.winner.is_none() {
                 self.phase = Phase::DeclareBlockers;
+                self.frozen = true;
                 self.declare_blockers(io)?;
+                self.unfreeze(io)?;
                 self.priority(io)?;
             }
             for first_strike in [true, false] {
@@ -167,7 +174,7 @@ impl Game {
             let extra = hand.len().saturating_sub(HAND_SIZE);
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
-            self.discard(&cards);
+            self.discard(io, &cards)?;
             for id in self.battlefield.clone() {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
@@ -233,7 +240,7 @@ impl Game {
             }
             passes = 0;
             if let Choice::PlayLand(id) = choice {
-                self.play_land(player, id);
+                self.play_land(io, player, id)?;
                 failed.clear();
                 continue;
             }
@@ -258,12 +265,25 @@ impl Game {
     fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         loop {
-            self.departed.clear();
-            self.refresh();
-            if cfg!(debug_assertions) {
-                self.check().map_err(Stop::Broken)?;
+            // an action that achieves nothing is not repeated forever
+            for _ in 0..9 {
+                self.reset_triggers();
+                self.refresh();
+                if cfg!(debug_assertions) {
+                    self.check().map_err(Stop::Broken)?;
+                }
+                if self.winner.is_some() {
+                    return Ok(changed);
+                }
+                let mut again = self.state_based(io)?;
+                self.collect_triggers(false);
+                again |= self.run_waiting(io)?;
+                if !again {
+                    break;
+                }
+                changed = true;
             }
-            if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
+            if self.winner.is_some() || !self.stack_triggers(io)? {
                 return Ok(changed);
             }
             changed = true;
@@ -314,13 +334,16 @@ impl Game {
                 changed = true;
             }
         }
-        for id in &destroyed {
-            self.say(|g| format!("{} dies", g.name(*id)));
-        }
-        let mut gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
-        gone.extend(self.in_graveyard_order(io, &destroyed));
-        if !gone.is_empty() {
-            self.move_cards(&gone, Zone::Graveyard);
+        let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
+        let destroyed = self.in_graveyard_order(io, &destroyed);
+        if !gone.is_empty() || !destroyed.is_empty() {
+            let opened = self.open_batch(&[&gone[..], &destroyed].concat());
+            self.move_cards(io, &gone, Zone::Graveyard)?;
+            for id in &destroyed {
+                self.card_mut(*id).deathtouched = false;
+            }
+            self.destroy(io, &destroyed, true)?;
+            self.close_batch(opened);
             changed = true;
         }
         changed |= self.legend_rule(io)?;
@@ -341,8 +364,8 @@ impl Game {
             let snap = self.snap(id);
             let n = snap.counters(&CounterKind::P1P1).min(snap.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.add_counters(id, &CounterKind::P1P1, -n);
-                self.add_counters(id, &CounterKind::M1M1, -n);
+                self.put_counters(id, &CounterKind::P1P1, -n);
+                self.put_counters(id, &CounterKind::M1M1, -n);
                 changed = true;
             }
         }
@@ -364,7 +387,7 @@ impl Game {
                 let choices = same.iter().copied().map(Choice::Card).collect();
                 let kept = self.ask_cards(io, p, Question::KeepLegend, None, choices, 1, 1)?;
                 let gone: Vec<_> = same.into_iter().filter(|o| !kept.contains(o)).collect();
-                self.move_cards(&gone, Zone::Graveyard);
+                self.move_cards(io, &gone, Zone::Graveyard)?;
                 return Ok(true);
             }
         }
@@ -382,7 +405,9 @@ impl Game {
         self.cards = cards;
         for p in &lost {
             let player = self.player_mut(*p);
-            for list in [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile] {
+            let lists =
+                [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile, &mut player.command];
+            for list in lists {
                 list.clear();
             }
         }

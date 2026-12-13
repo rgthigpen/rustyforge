@@ -46,6 +46,8 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// Which of several replacement effects is applied first.
+    Replacement,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
 }
@@ -69,6 +71,11 @@ pub enum Choice {
         source: CardId,
         /// What the event was about.
         about: Vec<Target>,
+        text: String,
+    },
+    /// A replacement effect and the card it is on.
+    Replacement {
+        source: CardId,
         text: String,
     },
     Yes,

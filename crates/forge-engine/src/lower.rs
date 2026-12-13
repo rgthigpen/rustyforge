@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use forge_cards::ability::{Ability, AbilityKind, Replacement, SVar, StaticAbility};
+use forge_cards::ability::{Ability, AbilityKind, SVar, StaticAbility};
 use forge_cards::compile::{Card, Face};
 use forge_cards::cost::{Cost as ScriptCost, CostKind};
 use forge_cards::expr::{Amount as ScriptAmount, Expr};
@@ -18,10 +18,11 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
+use crate::replace::{Layer, Occasion, Outcome, Replacement};
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
-    Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    CounterKind, Defined, DiscardMode, Duration, Effect, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op, Phase,
+    Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -36,7 +37,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None }.face()
+    Lower { face, types, tokens, trigger: None, replacing: None, replaces_self: false }.face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -151,11 +152,15 @@ impl Aim<'_, '_> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Lower<'a> {
-    face: &'a Face,
-    types: &'a TypeLists,
-    tokens: Tokens<'a>,
+    pub(crate) face: &'a Face,
+    pub(crate) types: &'a TypeLists,
+    pub(crate) tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
-    trigger: Option<TriggerType>,
+    pub(crate) trigger: Option<TriggerType>,
+    /// The event that the effect being translated replaces.
+    pub(crate) replacing: Option<ReplacementType>,
+    /// Whether that event is always about the card itself.
+    pub(crate) replaces_self: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -176,9 +181,8 @@ impl<'a> Lower<'a> {
             activated: Vec::new(),
             triggers: Vec::new(),
             statics: Vec::new(),
-            enters: Vec::new(),
+            replacements: Vec::new(),
             enchant: None,
-            cant_be_countered: false,
             oracle: f.oracle.replace("\\n", "\n"),
         };
         for t in &f.types.core {
@@ -215,7 +219,7 @@ impl<'a> Lower<'a> {
             note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
         }
         for r in &f.replacements {
-            note(self.replacement(r, &mut rules));
+            note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
         }
         self.basic_land_mana(&mut rules);
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
@@ -515,6 +519,7 @@ impl<'a> Lower<'a> {
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            "ReplacedCard" | "ReplacedCardLKI" if self.replacing.is_some() => Defined::Replaced,
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
             "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
@@ -603,6 +608,14 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// What an ability in an SVar does first.
+    pub(crate) fn api_of(self, name: &str) -> Option<ApiType> {
+        match self.face.svars.get(name) {
+            Some(SVar::Ability(a)) => Some(a.api),
+            _ => None,
+        }
+    }
+
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
         let target = match r.get("ValidTgts") {
@@ -653,6 +666,11 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn op(self, api: ApiType, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+        if self.replacing.is_some()
+            && let Some(op) = crate::effects::lower_replacing(self, api, r)?
+        {
+            return Ok(op);
+        }
         let aim = Aim { lower: self, r, targets, used: Cell::new(false) };
         let who = |default: &str| aim.who(default);
         let whose = || aim.whose();
@@ -719,15 +737,13 @@ impl<'a> Lower<'a> {
                 kind: counter_kind(r.need("CounterType")?)?,
                 amount: amount("CounterNum", "1")?,
             },
-            // nothing regenerates yet, so NoRegen changes nothing
-            ApiType::Destroy => {
-                r.get("NoRegen");
-                Op::Destroy { what: who("Self")? }
-            }
-            ApiType::DestroyAll => {
-                r.get("NoRegen");
-                Op::DestroyAll { whose: whose()?, filter: self.filter(r.need("ValidCards")?)? }
-            }
+            // given at all, whatever it says
+            ApiType::Destroy => Op::Destroy { what: who("Self")?, regenerate: r.get("NoRegen").is_none() },
+            ApiType::DestroyAll => Op::DestroyAll {
+                whose: whose()?,
+                filter: self.filter(r.need("ValidCards")?)?,
+                regenerate: r.get("NoRegen").is_none(),
+            },
             ApiType::Sacrifice => match r.get("SacValid") {
                 None | Some("Self") if !targets => {
                     if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
@@ -1002,13 +1018,23 @@ impl<'a> Lower<'a> {
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             m => return Err(format!("trigger {m}")),
         };
-        if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
-            return Err("param TriggerZones".to_owned());
-        }
-        let on_stack = matches!(&event, Event::SpellCast { card: Some(f), .. } if mentions_self(f));
-        if on_stack {
-            return Err("trigger SpellCast of itself".to_owned());
-        }
+        let immediate = r.get("Static").is_some();
+        let zones = match (r.get("TriggerZones"), t.mode) {
+            (Some(z), _) => Some(any_zones(z)?),
+            // Java: TriggerChangesZone.correctZones
+            (None, T::ChangesZone) => {
+                let from = r.get("Origin").unwrap_or("Any");
+                let itself = r.get("ValidCard").is_some_and(|f| f.contains("Self"));
+                if itself && from == "Any" {
+                    Some(any_zones(r.need("Destination")?)?)
+                } else if from.split(',').any(|z| z == "Battlefield") && !immediate {
+                    Some(vec![Zone::Battlefield])
+                } else {
+                    None
+                }
+            }
+            (None, _) => None,
+        };
         let optional = match r.get("OptionalDecider") {
             None => false,
             Some("You") => true,
@@ -1024,6 +1050,8 @@ impl<'a> Lower<'a> {
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
             text: t.params.get("TriggerDescription").unwrap_or_default().replace("CARDNAME", &self.face.name),
+            zones,
+            immediate,
         };
         r.finish()?;
         Ok(trigger)
@@ -1097,45 +1125,6 @@ impl<'a> Lower<'a> {
         Ok(out)
     }
 
-    /// Only effects that change how the card itself enters.
-    pub(crate) fn replacement(self, rep: &Replacement, rules: &mut CardRules) -> Lowered<()> {
-        let r = Reader::new(rep.event.name(), &rep.params);
-        r.get("Event");
-        if r.get("ReplacementResult").is_some_and(|v| v != "Updated") {
-            return Err("param Moved ReplacementResult".to_owned());
-        }
-        if rep.event != ReplacementType::Moved
-            || r.get("ValidCard") != Some("Card.Self")
-            || r.get("Destination") != Some("Battlefield")
-        {
-            return Err(format!("replacement {}", rep.event));
-        }
-        let mut name = Some(r.need("ReplaceWith")?);
-        r.finish()?;
-        while let Some(svar) = name {
-            let Some(SVar::Ability(a)) = self.face.svars.get(svar) else { return Err(format!("sub-ability {svar}")) };
-            let r = Reader::new(a.api.name(), &a.params);
-            r.get("DB");
-            r.get("ETB");
-            let conditions = self.conditions(&r, "Condition")?;
-            if r.get("Defined").is_some_and(|d| d != "Self") {
-                return Err("replacement of another card".to_owned());
-            }
-            rules.enters.push(match a.api {
-                ApiType::Tap => Enters::Tapped(conditions),
-                ApiType::PutCounter => Enters::Counters(
-                    counter_kind(r.need("CounterType")?)?,
-                    self.amount(r.get("CounterNum").unwrap_or("1"))?,
-                    conditions,
-                ),
-                api => return Err(format!("replacement with {api}")),
-            });
-            name = r.get("SubAbility");
-            r.finish()?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
         let Some(keyword) = k.keyword else { return self.special_keyword(&k.raw, rules) };
         if k.details.is_empty()
@@ -1168,23 +1157,18 @@ impl<'a> Lower<'a> {
             }
             (Keyword::Prowess, KeywordArgs::None) => {
                 let one = Amount::Fixed(1);
-                rules.triggers.push(Arc::new(Trigger {
-                    event: Event::SpellCast {
-                        card: Some(self.filter("Card.nonCreature")?),
-                        player: Some(self.filter("You")?),
-                    },
-                    effect: simple(Op::Pump {
-                        what: Defined::Source,
-                        power: one.clone(),
-                        toughness: one,
-                        kws: KwSet::EMPTY,
-                        duration: Duration::EndOfTurn,
-                    }),
-                    optional: false,
-                    conditions: Vec::new(),
-                    per_turn: None,
-                    text: "Prowess".to_owned(),
-                }));
+                let event = Event::SpellCast {
+                    card: Some(self.filter("Card.nonCreature")?),
+                    player: Some(self.filter("You")?),
+                };
+                let pump = simple(Op::Pump {
+                    what: Defined::Source,
+                    power: one.clone(),
+                    toughness: one,
+                    kws: KwSet::EMPTY,
+                    duration: Duration::EndOfTurn,
+                });
+                rules.triggers.push(Arc::new(Trigger::new(event, pump, "Prowess".to_owned())));
             }
             _ => return Err(format!("keyword {keyword}")),
         }
@@ -1208,17 +1192,34 @@ impl<'a> Lower<'a> {
                         conditions
                     }
                 };
-                rules.enters.push(Enters::Counters(kind, amount, conditions));
+                let put = simple(Op::Act(crate::effects::enters_with(kind, amount)));
+                let text = format!("{} enters with counters.", self.face.name);
+                let itself = self.filter("Card.Self")?;
+                rules.replacements.push(Arc::new(Replacement::entering(itself, put, conditions, text)));
             }
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
-                rules.enters.push(Enters::Tapped(Vec::new()));
+                let tap = simple(Op::Act(crate::effects::enters_tapped()));
+                let itself = self.filter("Card.Self")?;
+                rules.replacements.push(Arc::new(Replacement::entering(itself, tap, Vec::new(), raw.to_owned())));
             }
             "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => {
                 rules.kws = rules.kws.with(Kw::MustAttack);
             }
             "CARDNAME can't block." => rules.kws = rules.kws.with(Kw::CantBlock),
             "Unblockable" | "CARDNAME can't be blocked." => rules.kws = rules.kws.with(Kw::Unblockable),
-            "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
+            "This spell can't be countered." | "CARDNAME can't be countered." => {
+                let itself = Some(self.filter("Card.Self")?);
+                rules.replacements.push(Arc::new(Replacement {
+                    on: Occasion::Countered { card: itself },
+                    layer: Layer::CantHappen,
+                    zones: None,
+                    conditions: Vec::new(),
+                    optional: None,
+                    effect: None,
+                    outcome: Outcome::Replaced,
+                    text: raw.to_owned(),
+                }));
+            }
             name => return Err(format!("keyword line {name}")),
         }
         Ok(())
@@ -1270,10 +1271,6 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
 
 pub(crate) fn alternative(base: Base) -> Alternative {
     Alternative { negated: false, base, props: Vec::new() }
-}
-
-pub(crate) fn mentions_self(f: &Filter) -> bool {
-    f.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
 }
 
 pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
@@ -1335,6 +1332,16 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Exile" => Zone::Exile,
         _ => return Err(format!("zone {name}")),
     })
+}
+
+/// A list of zones where an ability works or that a move is about.
+pub(crate) fn any_zones(text: &str) -> Lowered<Vec<Zone>> {
+    let one = |name: &str| match name {
+        "Command" => Ok(Zone::Command),
+        "Stack" => Ok(Zone::Stack),
+        name => zone(name),
+    };
+    text.split(',').map(|z| one(z.trim())).collect()
 }
 
 pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {

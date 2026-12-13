@@ -65,7 +65,9 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
         Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
+        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
+            t.clone()
+        }
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

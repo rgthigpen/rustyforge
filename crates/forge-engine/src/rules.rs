@@ -10,6 +10,7 @@ use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
+use crate::replace::Replacement;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -85,6 +86,8 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
+    /// Where the effects that resolved spells and abilities leave behind are kept.
+    Command,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -272,6 +275,8 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// The card that the event a replacement effect changes is about.
+    Replaced,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -407,10 +412,12 @@ pub enum Op {
     },
     Destroy {
         what: Defined,
+        regenerate: bool,
     },
     DestroyAll {
         whose: Option<Defined>,
         filter: Filter,
+        regenerate: bool,
     },
     Sacrifice {
         who: Defined,
@@ -519,18 +526,55 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    /// As soon as the stack is free, for triggers that a spell or ability makes while it resolves.
+    Reflexive,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -542,6 +586,30 @@ pub struct Trigger {
     pub conditions: Vec<Condition>,
     pub per_turn: Option<u32>,
     pub text: String,
+    /// Where the card has to be. `None` is anywhere.
+    pub zones: Option<Vec<Zone>>,
+    /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
+    pub immediate: bool,
+}
+
+impl Trigger {
+    /// An ability of a permanent that triggers every time.
+    pub fn new(event: Event, effect: Arc<Effect>, text: String) -> Self {
+        Self {
+            event,
+            effect,
+            optional: false,
+            conditions: Vec::new(),
+            per_turn: None,
+            text,
+            zones: Some(vec![Zone::Battlefield]),
+            immediate: false,
+        }
+    }
+
+    pub fn works_in(&self, zone: Zone) -> bool {
+        self.zones.as_ref().is_none_or(|z| z.contains(&zone))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -583,13 +651,6 @@ pub enum Static {
     },
 }
 
-/// Something that happens to a permanent as it enters.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Enters {
-    Tapped(Vec<Condition>),
-    Counters(CounterKind, Amount, Vec<Condition>),
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRules {
     pub name: String,
@@ -608,15 +669,19 @@ pub struct CardRules {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
-    pub enters: Vec<Enters>,
+    pub replacements: Vec<Arc<Replacement>>,
     pub enchant: Option<Filter>,
-    pub cant_be_countered: bool,
     pub oracle: String,
 }
 
 impl CardRules {
     pub fn is(&self, t: CoreType) -> bool {
         self.types.is(t)
+    }
+
+    pub fn can_be_damaged(&self) -> bool {
+        use CoreType as T;
+        self.is(T::Creature) || self.is(T::Planeswalker) || self.is(T::Battle)
     }
 
     pub fn is_permanent(&self) -> bool {

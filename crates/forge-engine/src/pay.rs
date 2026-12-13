@@ -4,6 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
+use crate::replace::{Attempt, What};
 use crate::rules::{Cost, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
@@ -234,7 +235,7 @@ impl Game {
         for (card, ability, _) in plan.uses {
             self.tap(card);
             if self.card(card).rules.activated[ability].cost.sacrifice_source {
-                self.sacrifice(&[card]);
+                self.sacrifice(io, &[card])?;
             }
         }
         let mut left = plan.pool;
@@ -248,29 +249,33 @@ impl Game {
         self.player_mut(p).pool = left;
         if let Some(life) = &cost.life {
             let n = self.amount(life, ctx, &[]);
-            self.lose_life(p, n);
+            self.lose_life(io, p, n)?;
         }
         if let Some((kind, n)) = &cost.remove_counters {
-            self.add_counters(id, kind, -n);
+            self.put_counters(id, kind, -n);
         }
+        // costs are paid one after the other, so each sees what the one before left
+        self.reset_triggers();
         if let Some((n, _)) = &cost.discard {
             let choices = choose(self.discardable(cost, p, ctx));
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
-            self.discard(&cards);
+            self.discard(io, &cards)?;
         }
+        self.reset_triggers();
         if cost.sacrifice_source {
-            self.sacrifice(&[id]);
+            self.sacrifice(io, &[id])?;
         }
+        self.reset_triggers();
         if let Some((n, _)) = &cost.sacrifice {
             let choices = choose(self.sacrificable(cost, p, ctx));
             if choices.len() < *n {
                 return Ok(false);
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
-            self.sacrifice(&cards);
+            self.sacrifice(io, &cards)?;
         }
         if cost.exile_from_grave {
-            self.move_cards(&[id], Zone::Exile);
+            self.move_cards(io, &[id], Zone::Exile)?;
         }
         Ok(true)
     }
@@ -280,6 +285,21 @@ impl Game {
             self.card_mut(id).tapped = true;
             self.tapped_event(id);
         }
+    }
+
+    /// Untaps a permanent, in the untap step of `step` if that is why. False if it stays tapped.
+    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
+        let event = Attempt {
+            what: What::Untap(step),
+            affected: Target::Card(self.obj(id)),
+            card: Some(self.snap(id)),
+            outcome: None,
+        };
+        if !self.card(id).tapped || self.cant_happen(&event) {
+            return false;
+        }
+        self.card_mut(id).tapped = false;
+        true
     }
 
     pub(crate) fn target_card(&self, t: Target) -> Option<CardId> {
