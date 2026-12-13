@@ -15,6 +15,8 @@ use crate::turn::Stop;
 enum Mode {
     Transform,
     Flip,
+    Up,
+    Down,
 }
 
 #[derive(Debug)]
@@ -32,6 +34,8 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let mode = match r.need("Mode")? {
         "Transform" => Mode::Transform,
         "Flip" => Mode::Flip,
+        "TurnFaceUp" => Mode::Up,
+        "TurnFaceDown" => Mode::Down,
         m => return Err(r.bad("Mode", m)),
     };
     let what = aim.who("Self")?;
@@ -60,6 +64,9 @@ impl Act for SetState {
             let changed = match self.mode {
                 Mode::Transform => g.transform(o.id, false),
                 Mode::Flip => g.show_face(o.id, Face::Flipped),
+                // an instant or sorcery can only be shown, and stays as it is
+                Mode::Up => g.card(o.id).whole.is_permanent() && g.turn_up(o.id, false),
+                Mode::Down => g.turn_down(o.id),
             };
             if changed && self.remember {
                 g.remember(ctx, [Target::Card(o)]);

@@ -86,6 +86,10 @@ pub struct Card {
     pub warped: bool,
     /// Back from the graveyard for one turn, and then exiled wherever it would go.
     pub unearthed: bool,
+    /// Put onto the battlefield face down by an effect.
+    pub manifested: bool,
+    /// Discarded into the zone it is in.
+    pub discarded: bool,
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
@@ -103,6 +107,7 @@ pub struct Card {
 pub enum AbilityRef {
     Activated(usize),
     Trigger(usize),
+    Static(usize),
 }
 
 /// A card as it was at one moment, for "last known information".
@@ -155,6 +160,8 @@ pub struct Player {
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
+    /// Life lost this turn, damage included.
+    pub life_lost: i32,
     pub drew_from_empty: bool,
     pub lost: bool,
 }
@@ -350,6 +357,8 @@ impl Game {
             plotted: false,
             warped: false,
             unearthed: false,
+            manifested: false,
+            discarded: false,
             prepared: None,
             prepared_by: None,
             transformed: 0,

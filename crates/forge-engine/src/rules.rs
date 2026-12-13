@@ -11,6 +11,7 @@ use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
+use crate::state::CardId;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -205,13 +206,16 @@ pub enum Prop {
     DoubleFaced,
     CanTransform,
     AdventureCard,
+    /// The top card of a library.
+    TopLibrary,
     Prepared,
     WasCast,
-    /// Cast from this zone.
-    CastFrom(Zone),
-    /// The zone it was cast from was yours, or that of its controller.
-    CastFromYours,
-    CastFromTheirs,
+    /// Cast from this zone, belonging to `you` or else to its controller, if that matters.
+    CastFrom {
+        zone: Zone,
+        yours: Option<bool>,
+        by_you: bool,
+    },
     CastByYou,
     FaceDown,
     CastFor(Alt),
@@ -251,6 +255,8 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// Whether the source matches chooses between the two.
+    SourceIs(Filter, Amount, Amount),
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
 }
@@ -358,6 +364,9 @@ pub struct Produced {
 
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
+
+/// As the least number of modes of a [`Op::Charm`]: every mode that is possible.
+pub const ALL_MODES: usize = usize::MAX;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -521,6 +530,9 @@ pub struct Cost {
     pub life: Option<Amount>,
     pub sacrifice_source: bool,
     pub sacrifice: Option<(usize, Filter)>,
+    pub exile_source: bool,
+    /// Exile so many others, permanents you control or cards from your graveyard.
+    pub exile_either: Option<(usize, Filter)>,
     pub discard: Option<(usize, Filter)>,
     pub remove_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
@@ -597,6 +609,7 @@ pub struct Modifiers {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
+    MayPlay(Box<MayPlay>),
     /// Something creatures must or can't do.
     Rule {
         rule: Kw,
@@ -633,6 +646,8 @@ pub enum Face {
     FaceDown,
     /// The front as an Aura. Java has no such state, but changes the types of the card.
     Bestowed,
+    /// The front with other numbers and colours.
+    Prototype,
 }
 
 /// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
@@ -646,24 +661,36 @@ pub enum Alt {
     AltCost,
     Bestow,
     Blitz,
+    Buyback,
     Dash,
     Disturb,
+    Entwine,
     Escape,
     Evoke,
     Flashback,
     Foretold,
+    JumpStart,
     Madness,
+    Mayhem,
+    MTMtE,
     Overload,
     Plotted,
+    Prototype,
+    Retrace,
+    Spectacle,
+    Surge,
     /// Not an alternative cost in Java, which only lets it be cast when the time has come.
     Suspended,
     Warp,
+    WebSlinging,
 }
 
 /// Things to do with a card that neither use the stack nor cast it. Java: `AbilityStatic`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Special {
     TurnUp,
+    /// Turn a manifested creature face up for its mana cost.
+    Unmanifest,
     Foretell,
     Plot,
     Suspend,
@@ -694,6 +721,31 @@ pub enum Permit {
     Prepared,
     /// Something lets it be played while it resolves.
     Effect,
+    /// A [`Static::MayPlay`] of this card, by its position.
+    Static(CardId, usize),
+}
+
+/// Lets its controller play cards. Java: `StaticAbilityContinuous` with `MayPlay$`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MayPlay {
+    pub affected: Filter,
+    /// Where those cards have to be.
+    pub zones: Vec<Zone>,
+    /// Where the card with this ability has to be.
+    pub active: Zone,
+    /// Whether it allows more than playing for another cost from where it is possible anyway.
+    pub elsewhere: bool,
+    pub conditions: Vec<Condition>,
+    /// Uses each turn.
+    pub limit: Option<u32>,
+    pub free: bool,
+    pub cost: Option<Cost>,
+    /// Paid in addition.
+    pub raise: Option<Cost>,
+    pub flash: bool,
+    /// What the spell has to be.
+    pub spell: Option<Filter>,
+    pub exile: bool,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -736,6 +788,9 @@ pub struct CardRules {
     pub foretell: bool,
     pub plot: Option<Cost>,
     pub madness: Option<Cost>,
+    pub rebound: bool,
+    /// The mana cost, power and toughness of its smaller version.
+    pub prototype: Option<(ManaCost, i32, i32)>,
     /// Time counters and cost.
     pub suspend: Option<(Amount, Cost)>,
     /// Exiled instead of going to a graveyard.
@@ -797,6 +852,11 @@ impl Event {
 }
 
 impl Effect {
+    /// Whether it has modes that all happen.
+    pub(crate) fn is_all_modes(&self) -> bool {
+        matches!(self.op, Op::Charm { min: ALL_MODES, .. })
+    }
+
     /// This effect with another one after everything that is chained to it.
     pub(crate) fn then(&self, last: &Arc<Self>) -> Arc<Self> {
         let next = self.next.as_ref().map_or_else(|| Arc::clone(last), |next| next.then(last));

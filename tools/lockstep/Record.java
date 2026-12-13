@@ -322,8 +322,18 @@ public final class Record {
                 return sa.getAlternativeCost().toString();
             } else if (sa.isOptionalCostPaid(OptionalCost.AltCost)) {
                 return "AltCost";
+            } else if (sa.isBuyback()) {
+                return "Buyback";
+            } else if (sa.isEntwine()) {
+                return "Entwine";
+            } else if (sa.isJumpstart()) {
+                return "JumpStart";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Retrace)) {
+                return "Retrace";
+            } else if (sa.hasParam("Prototype")) {
+                return "Prototype";
             } else if (sa.isTurnFaceUp()) {
-                return "TurnUp";
+                return sa.isManifestUp() ? "Unmanifest" : "TurnUp";
             }
             return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
@@ -400,7 +410,7 @@ public final class Record {
         public boolean playChosenSpellAbility(SpellAbility sa) {
             String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard());
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId());
             return super.playChosenSpellAbility(sa);
         }
 

@@ -265,10 +265,12 @@ impl Game {
             Prop::CanTransform => matches!(card.rules.layout, Layout::Transform | Layout::Modal),
             Prop::AdventureCard => card.rules.layout == Layout::Adventure,
             Prop::Prepared => card.prepared,
+            Prop::TopLibrary => self.player(card.owner).library.first() == Some(&card.obj.id),
             Prop::WasCast => card.cast.is_some(),
-            Prop::CastFrom(zone) => card.cast.is_some_and(|c| c.from == *zone),
-            Prop::CastFromYours => card.cast.is_some() && card.owner == ctx.you,
-            Prop::CastFromTheirs => card.cast.is_some() && card.owner == card.controller,
+            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+                let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
+                c.from == *zone && whose && (!by_you || c.by == ctx.you)
+            }),
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
             Prop::FaceDown => card.rules.face == Face::FaceDown,
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
@@ -399,6 +401,9 @@ impl Game {
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
+            Count::SourceIs(f, yes, no) => {
+                self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
+            }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
         }
     }

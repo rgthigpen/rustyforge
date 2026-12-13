@@ -9,12 +9,13 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::{ApiType, CoreType, Keyword};
 
 use crate::decide::Agent;
+use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    Activated, Alt, AltCast, Amount, CardRules, Cost, Defined, Effect, Event, Face, Kw, Op, Prop, Special, Trigger,
-    Zone,
+    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Defined, Effect, Event, Face, Kw,
+    MayPlay, Op, Permit, Prop, Special, Static, Trigger, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId};
+use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId};
 use crate::turn::Stop;
 
 /// How the cost of a keyword combines with what the spell costs anyway.
@@ -83,6 +84,60 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Plot => {
             rules.plot = Some(cost()?);
             way(Alt::Plotted, Cost::default(), Pays::WithExtras, Zone::Exile)
+        }
+        Keyword::JumpStart | Keyword::Retrace => {
+            let (alt, what) =
+                if keyword == Keyword::Retrace { (Alt::Retrace, "Land") } else { (Alt::JumpStart, "Card") };
+            let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
+            let discard = Cost { mana, discard: Some((1, l.filter(what)?)), ..Cost::default() };
+            way(alt, discard, Pays::WithExtras, Zone::Graveyard)
+        }
+        Keyword::Buyback | Keyword::Entwine => {
+            let alt = if keyword == Keyword::Buyback { Alt::Buyback } else { Alt::Entwine };
+            let mana = l.script().mana_cost.clone().ok_or("keyword without a mana cost")?;
+            let cost = Cost { mana, ..Cost::default() }.and(&cost()?);
+            let instead = if alt == Alt::Entwine { Some(entwined(l)?) } else { None };
+            AltCast { instead, ..way(alt, cost, Pays::WithExtras, Zone::Hand) }
+        }
+        Keyword::Spectacle => way(Alt::Spectacle, cost()?, Pays::Only, Zone::Hand),
+        Keyword::Surge => way(Alt::Surge, cost()?, Pays::Only, Zone::Hand),
+        Keyword::Mayhem if !k.details.is_empty() => way(Alt::Mayhem, cost()?, Pays::WithExtras, Zone::Graveyard),
+        Keyword::WebSlinging => {
+            let cost = Cost { returns: Some((1, l.filter("Creature.tapped")?)), ..cost()? };
+            way(Alt::WebSlinging, cost, Pays::WithExtras, Zone::Hand)
+        }
+        Keyword::MoreThanMeetsTheEye => {
+            AltCast { face: Some(Face::Backside), ..way(Alt::MTMtE, cost()?, Pays::Only, Zone::Hand) }
+        }
+        Keyword::Prototype => {
+            let [mana, power, toughness] = k.details.split(':').collect::<Vec<_>>()[..] else {
+                return Err("keyword Prototype with parameters".to_owned());
+            };
+            let mana = ManaCost::parse(mana).map_err(|_| "keyword Prototype".to_owned())?;
+            let number = |text: &str| text.parse().map_err(|_| "keyword Prototype".to_owned());
+            rules.prototype = Some((mana.clone(), number(power)?, number(toughness)?));
+            let cost = Cost { mana, ..Cost::default() };
+            AltCast { face: Some(Face::Prototype), ..way(Alt::Prototype, cost, Pays::Only, Zone::Hand) }
+        }
+        Keyword::Craft => {
+            let cost = cost()?;
+            if cost.mana.symbols.contains(&ManaSymbol::X) {
+                return Err("keyword Craft with X".to_owned());
+            }
+            let back = simple(Op::Move {
+                what: Defined::Source,
+                from: vec![Zone::Exile],
+                to: Zone::Battlefield,
+                bottom: false,
+                tapped: false,
+                yours: None,
+                transformed: true,
+                remember: false,
+                forget: false,
+            });
+            let craft = activated(Cost { exile_source: true, ..cost }, back, "Craft".to_owned());
+            rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..craft }));
+            return Ok(true);
         }
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
         Keyword::Warp => way(Alt::Warp, cost()?, Pays::Only, Zone::Hand),
@@ -155,6 +210,65 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     Ok(AltCast { alt: Alt::AltCost, cost, extras: true, from, face: None, instead: None, conditions })
 }
 
+/// Permission to play cards of some kind.
+pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
+    let zones = |text: &str| -> Lowered<Vec<Zone>> {
+        // cards are never played from the other places some scripts list
+        let names = text.split(',').filter(|z| !matches!(*z, "Command" | "Sideboard"));
+        names.map(crate::lower::zone).collect()
+    };
+    let affected_in = zones(r.need("AffectedZone")?)?;
+    let active = match r.get("EffectZone") {
+        None | Some("Battlefield") => Zone::Battlefield,
+        Some("All") if affected_in.len() == 1 && r.get("Affected").is_some_and(|f| f.contains("Self")) => {
+            affected_in[0]
+        }
+        Some(z) => crate::lower::zone(z).map_err(|_| r.bad("EffectZone", z))?,
+    };
+    // who else may look at the card changes nothing here
+    r.get("MayLookAt");
+    r.get("MayPlayText");
+    let cost = |key: &str| -> Lowered<Option<Cost>> {
+        let Some(text) = r.get(key) else { return Ok(None) };
+        l.cost(&ScriptCost::parse(text).map_err(|_| r.bad(key, text))?).map(Some)
+    };
+    let number = |n: &str| n.parse().map_err(|_| r.bad("MayPlayLimit", n));
+    let exile = match r.get("ReplaceGraveyard") {
+        None => false,
+        Some("Exile") => true,
+        Some(z) => return Err(r.bad("ReplaceGraveyard", z)),
+    };
+    Ok(Static::MayPlay(Box::new(MayPlay {
+        affected: l.filter(r.need("Affected")?)?,
+        zones: affected_in,
+        active,
+        elsewhere: !r.flag("MayPlayDontGrantZonePermissions")?,
+        conditions,
+        limit: r.get("MayPlayLimit").map(number).transpose()?,
+        free: r.flag("MayPlayWithoutManaCost")?,
+        cost: cost("MayPlayAltManaCost")?,
+        raise: cost("RaiseCost")?,
+        flash: r.flag("MayPlayWithFlash")?,
+        spell: r.get("ValidAfterStack").map(|f| l.filter(f)).transpose()?,
+        exile,
+    })))
+}
+
+/// The spell with all of its modes.
+fn entwined(l: Lower<'_>) -> Lowered<Arc<Effect>> {
+    let spell = l.script().abilities.iter().find(|a| a.kind == AbilityKind::Spell && a.api == ApiType::Charm);
+    let spell = spell.ok_or("keyword Entwine without modes")?;
+    let mut params = spell.params.clone();
+    params.remove("SP");
+    params.remove("Cost");
+    let spell = Ability { params, targets: None, kind: AbilityKind::Sub, ..spell.clone() };
+    let mut effect = Arc::unwrap_or_clone(l.effect(&spell)?);
+    if let Op::Charm { min, max, .. } = &mut effect.op {
+        (*min, *max) = (ALL_MODES, ALL_MODES);
+    }
+    Ok(Arc::new(effect))
+}
+
 /// The spell with every possible target instead of the chosen one.
 fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let spell = l.script().abilities.iter().find(|a| a.kind == AbilityKind::Spell);
@@ -167,7 +281,9 @@ fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     if spell.api == ApiType::Counter || spell.params.contains("TargetType") {
         return Err("keyword Overload of spells".to_owned());
     }
-    let everything = format!("Valid{zone} {valid}");
+    let players =
+        l.filter(valid)?.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
+    let everything = if players { valid.to_owned() } else { format!("Valid{zone} {valid}") };
     let mut params = spell.params.clone();
     for key in ["SP", "ValidTgts", "TgtPrompt", "TargetMin", "TargetMax"] {
         params.remove(key);
@@ -196,6 +312,19 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
     })
 }
 
+/// The card with the numbers and colours of its prototype. Java: `CardFactory.getCloneStates`.
+pub(crate) fn prototype(front: &CardRules, (mana, power, toughness): &(ManaCost, i32, i32)) -> CardRules {
+    CardRules {
+        colors: mana.colors(),
+        mana_cost: Some(mana.clone()),
+        power: *power,
+        toughness: *toughness,
+        face: Face::Prototype,
+        ways: Vec::new(),
+        ..front.clone()
+    }
+}
+
 /// The card as an Aura. Java: `Card.animateBestow`.
 pub(crate) fn bestowed(front: &CardRules, l: Lower<'_>) -> Lowered<CardRules> {
     let mut types = (*front.types).clone();
@@ -220,11 +349,68 @@ impl AltCast {
                 | Alt::FaceDown
                 | Alt::Fuse
                 | Alt::Overload
+                | Alt::Prototype
+                | Alt::WebSlinging
         )
     }
 }
 
 impl Game {
+    /// The static ability behind a permit.
+    pub(crate) fn may_play(&self, permit: Option<Permit>) -> Option<MayPlay> {
+        let Some(Permit::Static(id, i)) = permit else { return None };
+        match &**self.card(id).rules.statics.get(i)? {
+            Static::MayPlay(m) => Some((**m).clone()),
+            _ => None,
+        }
+    }
+
+    /// How a permit changes the casting of a spell.
+    pub(crate) fn permit_terms(&self, permit: Option<Permit>) -> Option<Terms> {
+        let m = self.may_play(permit)?;
+        let price = match m.cost {
+            _ if m.free => Price::Free,
+            Some(cost) => Price::Instead(Box::new(cost)),
+            None => Price::Usual,
+        };
+        Some(Terms { price, alt: None, exile: m.exile, raise: m.raise })
+    }
+
+    /// Every static ability that lets `p` play this card from where it is.
+    pub(crate) fn permits(&self, p: PlayerId, id: CardId) -> Vec<Permit> {
+        let card = self.snap(id);
+        let mut out = Vec::new();
+        let sources = self.battlefield.iter().copied().chain((card.zone != Zone::Battlefield).then_some(id));
+        for source in sources {
+            let s = self.card(source);
+            if s.controller != p || s.rules.statics.is_empty() {
+                continue;
+            }
+            for (i, static_) in s.rules.statics.iter().enumerate() {
+                let Static::MayPlay(m) = &**static_ else { continue };
+                let ctx = self.ctx(source);
+                let reach = m.elsewhere || card.zone == Zone::Hand && card.owner == p;
+                if s.zone == m.active
+                    && reach
+                    && m.zones.contains(&card.zone)
+                    && m.limit.is_none_or(|n| self.uses(source, AbilityRef::Static(i)) < n)
+                    && self.all_hold(&m.conditions, &ctx)
+                    && self.matches(&m.affected, &card, &ctx)
+                {
+                    out.push(Permit::Static(source, i));
+                }
+            }
+        }
+        out
+    }
+
+    /// Uses up a permission that has a limit.
+    pub(crate) fn use_permit(&mut self, permit: Option<Permit>) {
+        if let Some(Permit::Static(id, i)) = permit {
+            self.count_use(id, AbilityRef::Static(i));
+        }
+    }
+
     /// Whether the card is where it can be cast like this by `p`.
     pub(crate) fn offers(&self, p: PlayerId, id: CardId, alt: &AltCast) -> bool {
         let c = self.card(id);
@@ -234,6 +420,9 @@ impl Game {
             && match alt.alt {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
+                Alt::Mayhem => c.discarded && !later,
+                Alt::Surge => self.cast_this_turn.contains(&p),
+                Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
                 _ => true,
             }
     }
@@ -242,6 +431,10 @@ impl Game {
         let rules = &self.card(id).whole;
         match kind {
             Special::TurnUp => rules.turn_up.as_ref().map(|(cost, _)| cost.clone()),
+            Special::Unmanifest => {
+                let mana = rules.mana_cost.clone().filter(|_| self.card(id).manifested && rules.is(CoreType::Creature));
+                mana.map(|mana| Cost { mana, ..Cost::default() })
+            }
             Special::Foretell => {
                 let mana = ManaCost { generic: 2, symbols: Vec::new() };
                 rules.foretell.then(|| Cost { mana, ..Cost::default() })
@@ -254,7 +447,8 @@ impl Game {
     /// What `p` can do now without using the stack.
     pub(crate) fn specials(&self, p: PlayerId) -> Vec<(CardId, Special)> {
         let down = |id: &&CardId| self.card(**id).face == Face::FaceDown && self.card(**id).controller == p;
-        let down = self.battlefield.iter().filter(down).map(|id| (*id, Special::TurnUp));
+        let down =
+            self.battlefield.iter().filter(down).flat_map(|id| [(*id, Special::TurnUp), (*id, Special::Unmanifest)]);
         let hand = self.player(p).hand.iter();
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
         let timely = |id: CardId, kind: Special| match kind {
@@ -263,7 +457,7 @@ impl Game {
                 let rules = &self.card(id).rules;
                 rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p)
             }
-            Special::TurnUp => true,
+            Special::TurnUp | Special::Unmanifest => true,
             Special::Foretell => self.active == p,
             Special::Plot => self.sorcery_time(p),
         };
@@ -281,11 +475,15 @@ impl Game {
         kind: Special,
     ) -> Result<bool, Stop> {
         let Some(cost) = self.special_cost(id, kind) else { return Ok(false) };
-        let ctx = Ctx { you: p, ..self.ctx(id) };
-        if !self.pay(io, &cost, 0, p, &ctx)? {
+        let mut ctx = Ctx { you: p, ..self.ctx(id) };
+        ctx.x = self.choose_x(io, p, &cost, &ctx)?;
+        if !self.pay(io, &cost, ctx.x, p, &ctx)? {
             return Ok(false);
         }
         match kind {
+            Special::Unmanifest => {
+                self.turn_up(id, false);
+            }
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
                 self.turn_up(id, counter);

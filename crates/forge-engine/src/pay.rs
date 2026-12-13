@@ -147,7 +147,7 @@ impl Game {
 
     /// Permanents that cannot make mana for a cost because the cost uses them itself.
     fn excluded(cost: &Cost, source: CardId) -> Vec<CardId> {
-        if cost.tap || cost.sacrifice_source { vec![source] } else { Vec::new() }
+        if cost.tap || cost.sacrifice_source || cost.exile_source { vec![source] } else { Vec::new() }
     }
 
     pub(crate) fn can_pay(&self, cost: &Cost, x: i32, p: PlayerId, ctx: &Ctx) -> bool {
@@ -160,7 +160,9 @@ impl Game {
                 return false;
             }
         }
-        if cost.sacrifice_source && !on_battlefield || cost.exile_from_grave && c.zone != Zone::Graveyard {
+        if (cost.sacrifice_source || cost.exile_source) && !on_battlefield
+            || cost.exile_from_grave && c.zone != Zone::Graveyard
+        {
             return false;
         }
         if let Some(life) = &cost.life
@@ -172,6 +174,7 @@ impl Game {
             || cost.discard.as_ref().is_some_and(|(n, _)| self.discardable(cost, p, ctx).len() < *n)
             || cost.exile_graves.as_ref().is_some_and(|(n, _)| self.exilable(cost, p, ctx).len() < *n)
             || cost.exile_hand.as_ref().is_some_and(|(n, f)| self.others_in_hand(f, p, ctx).len() < *n)
+            || cost.exile_either.as_ref().is_some_and(|(n, f)| self.either(f, p, ctx).len() < *n)
             || cost.returns.as_ref().is_some_and(|(n, f)| self.returnable(f, p, ctx).len() < *n)
         {
             return false;
@@ -212,6 +215,12 @@ impl Game {
     fn others_in_hand(&self, filter: &Filter, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
         let hand = self.player(p).hand.iter().copied();
         hand.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
+    }
+
+    fn either(&self, filter: &Filter, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
+        let own = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
+        let all = own.chain(self.player(p).graveyard.iter().copied());
+        all.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
     }
 
     fn returnable(&self, filter: &Filter, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
@@ -296,6 +305,17 @@ impl Game {
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
             self.sacrifice(&cards);
+        }
+        if cost.exile_source {
+            self.move_cards(&[id], Zone::Exile);
+        }
+        if let Some((n, filter)) = &cost.exile_either {
+            let choices = choose(self.either(filter, p, ctx));
+            if choices.len() < *n {
+                return Ok(false);
+            }
+            let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
+            self.move_cards(&cards, Zone::Exile);
         }
         if let Some((n, filter)) = &cost.exile_hand {
             let choices = choose(self.others_in_hand(filter, p, ctx));

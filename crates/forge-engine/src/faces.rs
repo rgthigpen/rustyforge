@@ -157,6 +157,18 @@ impl Game {
         true
     }
 
+    /// Java: `Card.turnFaceDown`.
+    pub(crate) fn turn_down(&mut self, id: CardId) -> bool {
+        let double = matches!(self.card(id).whole.layout, Layout::Transform | Layout::Modal);
+        if double || !self.show_face(id, Face::FaceDown) {
+            return false;
+        }
+        let time = self.tick();
+        self.card_mut(id).timestamp = time;
+        self.refresh();
+        true
+    }
+
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
     pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
         let card = self.card(id);
@@ -222,13 +234,20 @@ impl Game {
     pub(crate) fn leave_stack(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, to: Zone, failed: bool) {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
-        let spent = rules.aftermath || card.exile_after || card.cast.is_some_and(|c| c.alt == Some(Alt::Flashback));
+        let alt = card.cast.and_then(|c| c.alt);
+        let spent = rules.aftermath || card.exile_after || matches!(alt, Some(Alt::Flashback | Alt::JumpStart));
+        let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
+        let rebounds = rules.rebound && from_hand && owner == controller;
         if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
             self.move_cards(&[id], Zone::Exile);
             self.card_mut(id).adventurer = Some(controller);
         } else if !failed && rules.types.has_subtype("Omen") {
             self.move_cards(&[id], Zone::Library);
             self.shuffle(io, owner);
+        } else if !failed && to == Zone::Graveyard && alt == Some(Alt::Buyback) {
+            self.move_cards(&[id], Zone::Hand);
+        } else if !failed && to == Zone::Graveyard && rebounds {
+            self.rebound(id, controller);
         } else {
             self.move_cards(&[id], if spent { Zone::Exile } else { to });
         }

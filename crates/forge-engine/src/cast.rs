@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
-use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
+use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way, Zone,
+    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way,
+    Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Chars, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -30,11 +31,12 @@ impl Game {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
         let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
-        for id in player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(others).copied() {
+        let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        for id in own.chain(others).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if self.as_face(id, way.face).rules.is(CoreType::Land) {
-                    if self.sorcery_time(p) && player.lands_played == 0 {
+                    if self.sorcery_time(p) && player.lands_played == 0 && way.alt.is_none() {
                         out.push(if usual { Choice::PlayLand(id) } else { Choice::PlayLandAs(id, way) });
                     }
                 } else if self.can_cast(p, id, way) {
@@ -82,6 +84,7 @@ impl Game {
             }
             return out;
         }
+        let permits = self.permits(p, id);
         for face in faces {
             let Some(rules) = c.whole.face(face) else { continue };
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
@@ -89,6 +92,18 @@ impl Game {
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
             if c.zone == home && c.owner == p && !halves {
                 out.push(way);
+            }
+            for &permit in &permits {
+                let terms = self.permit_terms(Some(permit));
+                let usual = terms.is_none_or(|t| t.price == Price::Usual);
+                if !halves && (!rules.aftermath || c.zone == Zone::Graveyard) {
+                    out.push(Way { permit: Some(permit), ..way });
+                }
+                for (i, alt) in rules.ways.iter().enumerate() {
+                    if usual && alt.is_spell() {
+                        out.push(Way { alt: Some(i), permit: Some(permit), ..way });
+                    }
+                }
             }
             let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
@@ -131,8 +146,23 @@ impl Game {
         let listed = self.as_face(id, way.face);
         let source = self.as_face(id, self.face_cast(id, way));
         let rules = &source.rules;
-        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash);
-        if way.alt.is_none() && rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
+        let permit = self.may_play(way.permit);
+        let flash = permit.as_ref().is_some_and(|m| m.flash);
+        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || flash;
+        // CR 205.4e
+        let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);
+        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
+            return false;
+        }
+        let terms = self.permit_terms(way.permit);
+        let priced = way.alt.is_some() || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
+        if let Some(f) = permit.and_then(|m| m.spell) {
+            let spell = Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&source) };
+            if !self.matches(&f, &spell, &self.ctx(id)) {
+                return false;
+            }
+        }
+        if !priced && rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
             return false;
         }
         let spell = spell_of(&listed.rules, rules, way);
@@ -146,9 +176,16 @@ impl Game {
         let rules = &ctx.source.rules;
         // paying the kicker can change how many targets are needed, and X which
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
-            let cost = spell_cost(&listed.rules, way, kicked, None);
+            let cost = spell_cost(&listed.rules, way, kicked, terms.as_ref());
             self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
         })
+    }
+
+    fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
+        let c = self.card(id);
+        c.controller == p
+            && (c.rules.is(CoreType::Creature) || c.rules.is(CoreType::Planeswalker))
+            && c.rules.types.supertypes.contains(&Supertype::Legendary)
     }
 
     /// Whether some X allows both paying the cost and choosing targets.
@@ -189,6 +226,7 @@ impl Game {
 
     pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId, way: Way) {
         self.player_mut(p).lands_played += 1;
+        self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
         let how = Arrival { face: Some(way.face), controller: Some(p), ..Arrival::default() };
         self.move_cards_with(&[id], Zone::Battlefield, how);
@@ -203,6 +241,8 @@ impl Game {
         way: Way,
         terms: Option<&Terms>,
     ) -> Result<bool, Stop> {
+        let permitted = self.permit_terms(way.permit);
+        let terms = terms.or(permitted.as_ref());
         let listed = Arc::clone(&self.as_face(id, way.face).rules);
         let face = self.face_cast(id, way);
         let source = self.as_face(id, face);
@@ -236,6 +276,7 @@ impl Game {
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, rules.name));
         self.stack.push(StackItem { spell: Some(id), ctx, steps, trigger: None, text: rules.name.clone() });
         io[usize::from(p.0)].stacked(self, p);
+        self.use_permit(way.permit);
         self.cast_event(id, p);
         Ok(true)
     }
@@ -272,7 +313,7 @@ impl Game {
         Ok(true)
     }
 
-    fn choose_x(&self, io: Io<'_, '_>, p: PlayerId, cost: &Cost, ctx: &Ctx) -> Result<i32, Stop> {
+    pub(crate) fn choose_x(&self, io: Io<'_, '_>, p: PlayerId, cost: &Cost, ctx: &Ctx) -> Result<i32, Stop> {
         if !cost.mana.symbols.contains(&ManaSymbol::X) {
             return Ok(ctx.x);
         }
@@ -295,7 +336,10 @@ impl Game {
     pub(crate) fn has_targets(&self, effect: &Effect, ctx: &Ctx) -> bool {
         effect.chain().all(|e| {
             let modes = match &e.op {
-                Op::Charm { modes, min, .. } => modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).count() >= *min,
+                Op::Charm { modes, min, .. } => {
+                    let open = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).count();
+                    open >= if *min == ALL_MODES { 1 } else { *min }
+                }
                 _ => true,
             };
             let targets = e.target.as_ref().is_none_or(|t| {
@@ -369,12 +413,18 @@ impl Game {
             steps.push(Step { effect: Arc::clone(e), targets, shares });
             if let Op::Charm { modes, min, max } = &e.op {
                 let open: Vec<_> = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).collect();
-                if open.len() < *min {
+                let (min, max) = if *min == ALL_MODES { (open.len(), open.len()) } else { (*min, *max) };
+                if open.len() < min {
                     return Ok(false);
                 }
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
-                let mut picked = self.ask(io, p, Question::Mode, source, choices, *min, (*max).min(open.len()))?;
+                // entwined spells have every mode without asking
+                let mut picked = if e.is_all_modes() {
+                    (0..min).collect()
+                } else {
+                    self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
+                };
                 // modes happen in printed order
                 picked.sort_unstable();
                 for i in picked {
@@ -461,14 +511,15 @@ fn spell_cost(rules: &CardRules, way: Way, kicked: bool, terms: Option<&Terms>) 
         Some(i) => (rules.ways[i].cost.clone(), None),
         None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),
     };
-    for mana in printed.into_iter().chain(kicker.map(|k| &k.mana)) {
+    if let Some(mana) = printed {
         cost.mana.generic += mana.generic;
         cost.mana.symbols.extend(&mana.symbols);
     }
+    if let Some(raise) = terms.and_then(|t| t.raise.as_ref()) {
+        cost = cost.and(raise);
+    }
     if let Some(k) = kicker {
-        cost.life = cost.life.or_else(|| k.life.clone());
-        cost.sacrifice = cost.sacrifice.or_else(|| k.sacrifice.clone());
-        cost.discard = cost.discard.or_else(|| k.discard.clone());
+        cost = cost.and(k);
     }
     cost
 }

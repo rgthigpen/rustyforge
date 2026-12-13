@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Phase, Prop, Way, Zone};
+use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Permit, Phase, Prop, Way, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
@@ -444,6 +444,8 @@ impl Follower {
                 yes_no(r.get(3) == "yes")
             }
             Question::PlayAs => {
+                // it is asked whether to play the card first, and can still fail to do it after that
+                self.next("confirm", |r| r.get(2).starts_with("action"));
                 let wanted = self.find("stack", |r| r.get(1) == "spell" && Some(r.id(2)) == source).map(|i| {
                     let r = &self.records[i];
                     (r.get(9).to_owned(), r.get(10).to_owned())
@@ -525,10 +527,10 @@ impl Follower {
         let r = &self.records[i];
         let picked = d.choices.iter().position(|c| match (r.get(2), c) {
             ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
-                *id == card && way_fits(g, r, card, Way::default())
+                *id == card && way_fits(g, r, &self.ids, card, Way::default())
             }
             ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
-                *id == card && way_fits(g, r, card, *way)
+                *id == card && way_fits(g, r, &self.ids, card, *way)
             }
             ("special", Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
             ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
@@ -597,9 +599,9 @@ impl Follower {
             failed = true;
             self.at = self.until;
             self.compare(g, p);
-            // it paid with mana that was in the pool, and the refund untapped the land that had made it
-            let untapped = |p: &String| p.lines().all(|l| l.ends_with(" tapped: Java untapped, here tapped"));
-            if refunded && self.problem.as_ref().is_some_and(untapped) {
+            // Java's refund untaps the lands that had made the mana, or puts it back into the pool
+            let refund = |l: &str| l.ends_with(" tapped: Java untapped, here tapped") || l.contains(" mana: Java ");
+            if refunded && self.problem.as_ref().is_some_and(|p| p.lines().all(refund)) {
                 self.problem = Some(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
             }
         }
@@ -680,17 +682,23 @@ fn needs_power_x(g: &Game, card: CardId) -> bool {
     })
 }
 
-/// A bestowed card is only changed in Java, not in another state.
+/// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
-    if face == Face::Bestowed { Face::Original } else { face }
+    if matches!(face, Face::Bestowed | Face::Prototype) { Face::Original } else { face }
 }
 
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
 /// in one way.
-fn way_fits(g: &Game, r: &Record, card: CardId, way: Way) -> bool {
+fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, way: Way) -> bool {
     if r.fields.len() <= 7 {
         return way == Way::default();
     }
+    // with several permissions, Java says which card gives it
+    let permitted = match (way.permit, r.get(9).parse::<JavaId>()) {
+        (Some(Permit::Static(id, _)), Ok(java)) => ids.get(&java) == Some(&id),
+        (_, Ok(java)) => !ids.contains_key(&java),
+        _ => true,
+    };
     let alt = match g.way_alt(card, way) {
         // Java knows this from the face alone
         None | Some(Alt::Fuse) => "-".to_owned(),
@@ -701,7 +709,7 @@ fn way_fits(g: &Game, r: &Record, card: CardId, way: Way) -> bool {
         Face::FaceDown => Face::Original,
         face => java_face(face),
     };
-    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some()
+    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.

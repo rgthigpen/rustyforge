@@ -153,7 +153,8 @@ impl Game {
         }
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
-        (card.warped, card.unearthed) = (false, false);
+        (card.warped, card.unearthed, card.manifested) = (false, false, false);
+        card.discarded = how.discarded;
         card.entered_turn = turn;
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
@@ -290,9 +291,7 @@ impl Game {
         if phase == Phase::Upkeep {
             self.tick_suspended();
         }
-        if phase == Phase::End {
-            self.next_end_step();
-        }
+        self.no_longer_later(phase);
         self.happen(&Happened::Phase { phase, player }, &Cause { player: Some(player), ..Cause::default() });
     }
 
@@ -366,6 +365,7 @@ impl Game {
     pub(crate) fn lose_life(&mut self, p: PlayerId, n: i32) {
         if n > 0 {
             self.player_mut(p).life -= n;
+            self.player_mut(p).life_lost += n;
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
         }
     }
@@ -383,6 +383,7 @@ impl Game {
                         continue;
                     }
                     self.player_mut(*p).life -= n;
+                    self.player_mut(*p).life_lost += n;
                     None
                 }
                 Target::Card(o) => {

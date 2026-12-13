@@ -33,6 +33,8 @@ pub(crate) struct Terms {
     pub alt: Option<Alt>,
     /// Exiled instead of going to the graveyard from the stack.
     pub exile: bool,
+    /// Paid in addition.
+    pub raise: Option<Cost>,
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +96,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             n => Some(l.amount(n.unwrap_or("1"))?),
         },
         optional: r.flag("Optional")?,
-        terms: Terms { price, alt: None, exile },
+        terms: Terms { price, alt: None, exile, raise: None },
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
@@ -148,9 +150,6 @@ impl Play {
             let min = usize::from(single || !self.optional);
             let question = Question::Find("a card to play".to_owned());
             let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
-            if single && !g.ask_yes(io, p, Question::May(format!("Play {}", g.name(id))), source)? {
-                break;
-            }
             cards.retain(|c| *c != id);
             let ways = self.ways(g, ctx, p, id);
             if ways.is_empty() {
@@ -196,12 +195,13 @@ impl Play {
                 continue;
             }
             if !(whole.layout == Layout::Split && face == Face::Original)
+                && (!rules.aftermath || g.card(id).zone == Zone::Graveyard)
                 && (rules.mana_cost.is_some() || self.terms.price != Price::Usual)
             {
                 out.push(way);
             }
             for (i, alt) in rules.ways.iter().enumerate() {
-                if alt.alt == Alt::Fuse || usual && alt.is_spell() {
+                if alt.alt == Alt::Fuse && g.card(id).zone == Zone::Hand || usual && alt.is_spell() {
                     out.push(Way { alt: Some(i), ..way });
                 }
             }
@@ -227,8 +227,12 @@ impl Act for Madness {
         if !g.is_current(o) {
             return Ok(());
         }
-        let play =
-            Play::one(Terms { price: Price::Instead(Box::new(self.0.clone())), alt: Some(Alt::Madness), exile: false });
+        let play = Play::one(Terms {
+            price: Price::Instead(Box::new(self.0.clone())),
+            alt: Some(Alt::Madness),
+            exile: false,
+            raise: None,
+        });
         if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
             g.move_cards(&[o.id], Zone::Graveyard);
         }
@@ -258,7 +262,7 @@ impl Act for PlaySuspended {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            let play = Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false });
+            let play = Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, raise: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -381,12 +385,27 @@ impl Act for Depart {
     }
 }
 
-/// An ability that waits for the next end step.
+/// An ability that waits for the next end step, or for the next upkeep of its controller.
 #[derive(Clone, Debug)]
 pub struct Later {
     act: Arc<dyn Act>,
     ctx: Ctx,
     text: String,
+    upkeep: bool,
+}
+
+/// Cast it for free once more. Java: the `Rebound` replacement in `CardFactoryUtil`.
+#[derive(Debug)]
+struct Rebound(Obj);
+
+impl Act for Rebound {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        if g.is_current(self.0) {
+            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, raise: None });
+            play.play(g, io, ctx, ctx.you, vec![self.0.id], Some(1))?;
+        }
+        Ok(())
+    }
 }
 
 /// Puts the source onto the battlefield from the graveyard for the rest of the turn.
@@ -418,7 +437,7 @@ impl Game {
             Departure::Exile | Departure::Warp => format!("Exile {name} at the beginning of the next end step."),
         };
         let ctx = Ctx { you, ..self.ctx(id) };
-        self.later.push(Later { act: Arc::new(Depart(self.obj(id), how)), ctx, text });
+        self.later.push(Later { act: Arc::new(Depart(self.obj(id), how)), ctx, text, upkeep: false });
     }
 
     /// What happens after a permanent spell that was cast in a special way has resolved. Java:
@@ -435,12 +454,28 @@ impl Game {
         }
     }
 
-    pub(crate) fn next_end_step(&mut self) {
-        for Later { act, ctx, text } in std::mem::take(&mut self.later) {
+    /// Exiles a spell that resolved, to be cast again in the next upkeep.
+    pub(crate) fn rebound(&mut self, id: CardId, you: PlayerId) {
+        let name = self.name(id).to_owned();
+        self.move_cards(&[id], Zone::Exile);
+        let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
+        let ctx = Ctx { you, ..self.ctx(id) };
+        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, upkeep: true });
+    }
+
+    /// Puts what waited for this step in line.
+    pub(crate) fn no_longer_later(&mut self, phase: Phase) {
+        let active = self.active;
+        let due =
+            |l: &Later| if l.upkeep { phase == Phase::Upkeep && l.ctx.you == active } else { phase == Phase::End };
+        let (now, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later).into_iter().partition(due);
+        self.later = rest;
+        for Later { act, ctx, text, upkeep } in now {
             let id = ctx.source.obj.id;
             self.line_up(id, act, &text, Vec::new());
             if let Some(t) = self.pending.last_mut() {
                 t.ctx = ctx;
+                Arc::make_mut(&mut t.trigger).optional = upkeep;
             }
         }
     }

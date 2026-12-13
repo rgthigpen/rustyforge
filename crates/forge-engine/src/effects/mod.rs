@@ -13,6 +13,7 @@ use crate::turn::Stop;
 
 pub(crate) mod attributes;
 mod fight;
+mod manifest;
 pub(crate) mod play;
 mod set_state;
 
@@ -32,7 +33,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, set_state::lower, attributes::lower, play::lower];
+const FAMILIES: &[Family] = &[fight::lower, set_state::lower, attributes::lower, play::lower, manifest::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {

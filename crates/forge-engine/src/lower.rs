@@ -193,6 +193,8 @@ impl<'a> Lower<'a> {
             plot: None,
             madness: None,
             suspend: None,
+            rebound: false,
+            prototype: None,
             exiled_instead: false,
             daybound: false,
             nightbound: false,
@@ -248,6 +250,9 @@ impl<'a> Lower<'a> {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
+        if let Some(small) = rules.prototype.take() {
+            rules.faces.push(Arc::new(crate::ways::prototype(&rules, &small)));
+        }
         if missing.is_empty() && rules.ways.iter().any(|w| w.alt == Alt::Bestow) {
             match crate::ways::bestowed(&rules, self) {
                 Ok(aura) => rules.faces.push(Arc::new(aura)),
@@ -346,6 +351,13 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some((what, rest)) = e.body.split_once('.')
+                    && (what.starts_with("wasCastFrom") || matches!(what, "Escaped" | "Foretold" | "Madness"))
+                {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let name = what[..1].to_lowercase() + &what[1..];
+                    let filter = self.filter(&format!("Card.{name}"))?;
+                    count(Count::SourceIs(filter, self.amount(yes)?, self.amount(no)?))
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {
@@ -421,25 +433,18 @@ impl<'a> Lower<'a> {
     }
 
     /// `wasCastFromYourHandByYou`. Java: `CardProperty`, `wasCast...`.
-    fn cast_props(self, name: &str) -> Option<Vec<(bool, Prop)>> {
+    fn cast_prop(self, name: &str) -> Option<Prop> {
         let rest = name.strip_prefix("wasCast")?;
         let (rest, by_you) = rest.strip_suffix("ByYou").map_or((rest, false), |r| (r, true));
-        let mut props = vec![(false, Prop::WasCast)];
-        if by_you {
-            props.push((false, Prop::CastByYou));
-        }
-        if let Some(from) = rest.strip_prefix("From") {
-            let (from, whose) = match (from.strip_prefix("Your"), from.strip_prefix("Their")) {
-                (Some(from), _) => (from, Some(Prop::CastFromYours)),
-                (_, Some(from)) => (from, Some(Prop::CastFromTheirs)),
-                _ => (from, None),
-            };
-            props.extend(whose.map(|p| (false, p)));
-            props.push((false, Prop::CastFrom(zone(from).ok()?)));
-        } else if !rest.is_empty() {
-            return None;
-        }
-        Some(props)
+        let Some(from) = rest.strip_prefix("From") else {
+            return rest.is_empty().then_some(if by_you { Prop::CastByYou } else { Prop::WasCast });
+        };
+        let (from, yours) = match (from.strip_prefix("Your"), from.strip_prefix("Their")) {
+            (Some(from), _) => (from, Some(true)),
+            (_, Some(from)) => (from, Some(false)),
+            _ => (from, None),
+        };
+        Some(Prop::CastFrom { zone: zone(from).ok()?, yours, by_you })
     }
 
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
@@ -464,19 +469,11 @@ impl<'a> Lower<'a> {
             }
         };
         let player = matches!(base, Base::Player | Base::You | Base::Opponent);
-        let mut props = Vec::new();
-        for p in &a.props {
-            match self.cast_props(&p.name).filter(|_| !player) {
-                Some(several) if !p.negated || several.len() == 1 => {
-                    props.extend(several.into_iter().map(|(n, prop)| (n != p.negated, prop)));
-                }
-                _ => {
-                    let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
-                    props.push((negated != p.negated, prop));
-                }
-            }
-        }
-        Ok(Alternative { negated: a.negated, base, props })
+        let props = a.props.iter().map(|p| {
+            let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
+            Ok((negated != p.negated, prop))
+        });
+        Ok(Alternative { negated: a.negated, base, props: props.collect::<Lowered<_>>()? })
     }
 
     pub(crate) fn prop(self, name: &str) -> Lowered<(bool, Prop)> {
@@ -514,6 +511,7 @@ impl<'a> Lower<'a> {
             "DoubleFaced" => return yes(Prop::DoubleFaced),
             "CanTransform" => return yes(Prop::CanTransform),
             "AdventureCard" => return yes(Prop::AdventureCard),
+            "TopLibrary" => return yes(Prop::TopLibrary),
             "IsPrepared" => return yes(Prop::Prepared),
             "faceDown" => return yes(Prop::FaceDown),
             "faceUp" => return no(Prop::FaceDown),
@@ -522,8 +520,11 @@ impl<'a> Lower<'a> {
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
             "foretold" => return yes(Prop::CastFor(Alt::Foretold)),
-            "wasCast" => return yes(Prop::WasCast),
+            "madness" => return yes(Prop::CastFor(Alt::Madness)),
             _ => {}
+        }
+        if let Some(p) = self.cast_prop(name) {
+            return yes(p);
         }
         for (prefix, make) in [
             ("power", Prop::Power as fn(Cmp, Amount) -> Prop),
@@ -670,6 +671,11 @@ impl<'a> Lower<'a> {
                     out.remove_counters = Some((counter_kind(&part.args[1])?, n));
                 }
                 CostKind::ExileFromGrave if of_source => out.exile_from_grave = true,
+                CostKind::Exile if of_source => out.exile_source = true,
+                CostKind::ExileCtrlOrGrave if out.exile_either.is_none() => {
+                    let filter = part.arg(1).ok_or_else(missing)?;
+                    out.exile_either = Some((fixed()?, self.filter(&list(filter))?));
+                }
                 CostKind::ExileFromGrave if out.exile_graves.is_none() => {
                     let filter = part.arg(1).filter(|f| !matches!(*f, "All" | "Random")).ok_or_else(missing)?;
                     out.exile_graves = Some((fixed()?, self.filter(&list(filter))?));
@@ -1161,6 +1167,9 @@ impl<'a> Lower<'a> {
         let rule = |rule: Kw, affected: Filter, conditions| Static::Rule { rule, affected, conditions };
         let conditions = self.static_conditions(&r)?;
         let out = match mode {
+            StaticMode::Continuous if r.get("MayPlay").is_some_and(|v| v == "True") => {
+                crate::ways::may_play(self, &r, conditions)?
+            }
             StaticMode::Continuous => {
                 let characteristic = r.flag("CharacteristicDefining")?;
                 if r.get("EffectZone").is_some_and(|z| z != "All" || !characteristic) {
@@ -1298,6 +1307,7 @@ impl<'a> Lower<'a> {
             // the two halves are put together where the card is
             (Keyword::Fuse, KeywordArgs::None) => {}
             (Keyword::Aftermath, KeywordArgs::None) => rules.aftermath = true,
+            (Keyword::Rebound, KeywordArgs::None) => rules.rebound = true,
             (Keyword::Daybound, KeywordArgs::None) => rules.daybound = true,
             (Keyword::Nightbound, KeywordArgs::None) => rules.nightbound = true,
             (Keyword::Prowess, KeywordArgs::None) => {
@@ -1337,7 +1347,12 @@ impl<'a> Lower<'a> {
                     Some(text) => {
                         let (params, _) = Params::parse(text);
                         let r = Reader::new("etbCounter", &params);
-                        let conditions = self.conditions(&r, "")?;
+                        let mut conditions = self.conditions(&r, "")?;
+                        if let Some(valid) = r.get("ValidCard") {
+                            let (yes, no) = (Amount::Fixed(1), Amount::Fixed(0));
+                            let value = Amount::Count(Box::new(Count::SourceIs(self.filter(valid)?, yes, no)));
+                            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+                        }
                         r.finish()?;
                         conditions
                     }
@@ -1387,6 +1402,8 @@ impl Cost {
             exile_graves: self.exile_graves.clone().or_else(|| other.exile_graves.clone()),
             exile_hand: self.exile_hand.clone().or_else(|| other.exile_hand.clone()),
             returns: self.returns.clone().or_else(|| other.returns.clone()),
+            exile_source: self.exile_source || other.exile_source,
+            exile_either: self.exile_either.clone().or_else(|| other.exile_either.clone()),
         }
     }
 
@@ -1399,6 +1416,7 @@ impl Cost {
             || self.exile_graves.is_some() && other.exile_graves.is_some()
             || self.exile_hand.is_some() && other.exile_hand.is_some()
             || self.returns.is_some() && other.returns.is_some()
+            || self.exile_either.is_some() && other.exile_either.is_some()
     }
 }
 
