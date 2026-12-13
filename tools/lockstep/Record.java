@@ -174,6 +174,9 @@ public final class Record {
                     return t;
                 });
             }
+            if (recorder.draws != null) {
+                recorder.draws.watcher = null;
+            }
             recorder.line("end", end);
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(file))) {
                 synchronized (recorder.lines) {
@@ -219,15 +222,32 @@ public final class Record {
         return all.isEmpty() ? null : all.get(n % all.size());
     }
 
-    private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
-        MyRandom.setRandom(new Random(seed) {
-            @Override
-            public int nextInt() {
-                int drawn = super.nextInt();
-                recorder.drew(drawn);
-                return drawn;
+    /**
+     * Random numbers that the recorder gets to see. Every thread that starts during a game keeps them
+     * ({@code MyRandom} hands them on), so they have to let go of the game once it is over.
+     */
+    private static final class Draws extends Random {
+        private volatile Recorder watcher;
+
+        Draws(long seed, Recorder watcher) {
+            super(seed);
+            this.watcher = watcher;
+        }
+
+        @Override
+        public int nextInt() {
+            int drawn = super.nextInt();
+            Recorder w = watcher;
+            if (w != null) {
+                w.drew(drawn);
             }
-        });
+            return drawn;
+        }
+    }
+
+    private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
+        recorder.draws = new Draws(seed, recorder);
+        MyRandom.setRandom(recorder.draws);
         GameRules rules = new GameRules(type);
         rules.setAppliedVariants(EnumSet.of(type));
         List<RegisteredPlayer> players = new ArrayList<>();
@@ -278,6 +298,7 @@ public final class Record {
     public static final class Recorder {
         final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
         volatile Game game;
+        volatile Draws draws;
         private boolean started;
         /** Where the last state starts that somebody had priority in. */
         private int asked;
@@ -735,7 +756,7 @@ public final class Record {
             }
             if (inside == 0) {
                 String answer = made == null ? "" : String.valueOf(text.apply(made));
-                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
+                out.line("choose", Recorder.who(player), sa == null || sa.getHostCard() == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
             }
             return made;
         }
