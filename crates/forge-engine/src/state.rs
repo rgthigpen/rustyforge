@@ -341,6 +341,12 @@ pub struct Game {
     pub moved_this_turn: Vec<(Zone, Zone, Arc<Snap>)>,
     /// Cards that left the battlefield or a graveyard this turn, as they were.
     pub left_this_turn: Vec<Arc<Snap>>,
+    /// Damage dealt this turn: by what, to what, and how much.
+    pub damage_this_turn: Vec<(Obj, Target, i32)>,
+    /// Counters put on cards this turn: by whom, on what, which, and how many.
+    pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
+    /// How much more the last damage did to each permanent than it took to destroy it.
+    pub last_excess: Vec<(Obj, i32)>,
     /// Who took the first turn.
     pub first: Option<PlayerId>,
     /// Cards that moved during the current effect.
@@ -382,6 +388,9 @@ impl Game {
             attacked_this_turn: Vec::new(),
             moved_this_turn: Vec::new(),
             left_this_turn: Vec::new(),
+            damage_this_turn: Vec::new(),
+            counters_this_turn: Vec::new(),
+            last_excess: Vec::new(),
             first: None,
             batch: Batch::default(),
             holding_moves: 0,

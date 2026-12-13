@@ -458,6 +458,10 @@ impl Game {
                     .collect::<Vec<_>>())
             }
             Count::RememberedSize => len(&self.memory(ctx)) + len(&self.chosen(ctx).numbers),
+            Count::DamageDealt => {
+                let by_it = self.damage_this_turn.iter().filter(|(by, ..)| *by == ctx.source.obj);
+                by_it.map(|(.., n)| n).sum()
+            }
             Count::RememberedNumber => self.chosen(ctx).numbers.iter().sum(),
             Count::Crimes => self.player(ctx.you).crimes,
             Count::ChosenSize => len(&self.chosen(ctx).cards),

@@ -592,6 +592,8 @@ impl Game {
         }
         let hits = &self.shielded(hits);
         let mut dealt = Vec::new();
+        let mut lethal: Vec<(Obj, i32)> = Vec::new();
+        self.last_excess.clear();
         let mut lost: Vec<(PlayerId, i32)> = Vec::new();
         for (source, target, n) in hits {
             if *n <= 0 {
@@ -617,6 +619,9 @@ impl Game {
                         continue;
                     }
                     let snap = self.snap(o.id);
+                    if lethal.iter().all(|(l, _)| l != o) {
+                        lethal.push((*o, self.takes(o.id)));
+                    }
                     if creature {
                         let card = self.card_mut(o.id);
                         card.damage += n;
@@ -633,7 +638,13 @@ impl Game {
                 };
                 format!("{} deals {n} damage to {}{life}", source.rules.name, g.target_name(*target))
             });
+            self.damage_this_turn.push((source.obj, *target, *n));
             dealt.push((source, *target, snap, *n));
+        }
+        for (o, n) in lethal {
+            let n = if self.card(o.id).deathtouched { 1 } else { n };
+            let total: i32 = dealt.iter().filter(|d| d.1 == Target::Card(o)).map(|d| d.3).sum();
+            self.last_excess.push((o, total - n));
         }
         for (i, (source, target, snap, n)) in dealt.iter().enumerate() {
             let cause = Cause {
@@ -664,6 +675,18 @@ impl Game {
         }
         self.damaged_once_events(&dealt, combat);
         dealt.iter().map(|d| (d.0.obj.id, d.1)).collect()
+    }
+
+    /// Damage it takes to destroy a permanent. Java: `Card.getExcessDamageValue`.
+    pub(crate) fn takes(&self, id: CardId) -> i32 {
+        let c = self.card(id);
+        let creature = c.rules.is(CoreType::Creature).then(|| {
+            let left = (c.now.toughness - c.damage).max(0);
+            if c.deathtouched { 0 } else { left }
+        });
+        let walker = c.rules.is(CoreType::Planeswalker);
+        let walker = walker.then(|| self.count_on(Target::Card(self.obj(id)), &CounterKind::Loyalty));
+        creature.into_iter().chain(walker).min().unwrap_or(0)
     }
 
     /// Leaves out damage to permanents with a shield counter, which costs them one.

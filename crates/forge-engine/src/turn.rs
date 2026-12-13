@@ -103,6 +103,8 @@ impl Game {
         self.attacked_this_turn.clear();
         self.moved_this_turn.clear();
         self.left_this_turn.clear();
+        self.damage_this_turn.clear();
+        self.counters_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();
         self.resolved = 0;

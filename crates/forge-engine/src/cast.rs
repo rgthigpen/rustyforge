@@ -315,7 +315,12 @@ impl Game {
                 // before anything is targeted, whoever will be could control it
                 let whose = spec.whose.as_ref().filter(|d| !steps.is_empty() || **d != Defined::Targets);
                 let right = whose.is_none_or(|d| self.defined_players(d, ctx, steps).contains(&card.controller));
-                !protected && right && self.matches(&spec.filter, &card, ctx)
+                let aims = spec.targeting.as_ref().is_none_or(|f| {
+                    let item = self.stack.iter().find(|i| i.spell == Some(o.id));
+                    let mut targets = item.into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
+                    targets.any(|t| self.target_matches(f, *t, ctx))
+                });
+                !protected && right && aims && self.matches(&spec.filter, &card, ctx)
             }
         }
     }

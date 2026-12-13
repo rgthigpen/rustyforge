@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, Defined, Filter, Kw, Op, Zone};
 use crate::state::{Ctx, Game, Snap, Step, Target};
 use crate::turn::Stop;
 
@@ -21,6 +21,10 @@ struct Deal {
     optional: Option<Defined>,
     hold: bool,
     remember: bool,
+    /// The name the damage beyond what was needed is stored under, and whose counts.
+    excess: Option<(String, Option<Filter>)>,
+    /// Who gets that damage instead, if the source is like this.
+    redirect: Option<(Defined, Option<Filter>)>,
 }
 
 #[derive(Debug)]
@@ -57,8 +61,16 @@ enum Dealers {
 #[derive(Debug)]
 struct Resolve;
 
-const MORE: &[&str] =
-    &["DamageSource", "DamageMap", "CardChoices", "PlayerChoices", "OptionalDecider", "RememberDamaged"];
+const MORE: &[&str] = &[
+    "DamageSource",
+    "DamageMap",
+    "CardChoices",
+    "PlayerChoices",
+    "OptionalDecider",
+    "RememberDamaged",
+    "ExcessSVar",
+    "ExcessDamage",
+];
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
@@ -82,6 +94,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             if hold && remember {
                 return Err("param DealDamage RememberDamaged with DamageMap".to_owned());
             }
+            let condition = |key: &str| r.get(key).map(|f| l.filter(f)).transpose();
+            let excess = match r.get("ExcessSVar") {
+                Some(name) => Some((name.to_owned(), condition("ExcessSVarCondition")?)),
+                None => None,
+            };
+            let redirect = match with("ExcessDamage")? {
+                Some(d) => Some((d, condition("ExcessDamageCondition")?)),
+                None => None,
+            };
+            if hold && excess.is_some() {
+                return Err("param DealDamage ExcessSVar with DamageMap".to_owned());
+            }
             Arc::new(Deal {
                 from: with("DamageSource")?.unwrap_or(Defined::Source),
                 to,
@@ -89,6 +113,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 optional: with("OptionalDecider")?,
                 hold,
                 remember,
+                excess,
+                redirect,
             })
         }
         ApiType::EachDamage => {
@@ -182,11 +208,32 @@ impl Act for Deal {
             g.held_damage = Some(Vec::new());
         }
         let share = |i: usize| shares.as_ref().and_then(|s| s.get(i)).copied().unwrap_or(n);
-        let hits: Vec<_> = dealers
-            .iter()
-            .flat_map(|d| targets.iter().enumerate().map(|(i, t)| (Arc::clone(d), *t, share(i))))
-            .collect();
+        let mut hits: Vec<_> = Vec::new();
+        for d in &dealers {
+            for (i, t) in targets.iter().enumerate() {
+                let n = share(i);
+                let redirect = self.redirect.as_ref().filter(|(_, f)| f.as_ref().is_none_or(|f| g.matches(f, d, ctx)));
+                match (t, redirect) {
+                    (Target::Card(o), Some((who, _))) if n > 0 && g.on_battlefield(*o) => {
+                        let mut takes = g.takes(o.id);
+                        if d.now.kws.has(Kw::Deathtouch) && takes > 0 {
+                            takes = 1;
+                        }
+                        hits.push((Arc::clone(d), *t, n.min(takes)));
+                        let other = g.defined(who, ctx, steps).first().copied();
+                        hits.extend(other.map(|t| (Arc::clone(d), t, n - n.min(takes))));
+                    }
+                    _ => hits.push((Arc::clone(d), *t, n)),
+                }
+            }
+        }
         let dealt = g.deal_damage(&hits, false);
+        if let Some((name, only)) = &self.excess {
+            let fits =
+                |o: crate::state::Obj| only.as_ref().is_none_or(|f| g.known(o).is_some_and(|s| g.matches(f, &s, ctx)));
+            let total = g.last_excess.iter().filter(|(o, n)| *n > 0 && fits(*o)).map(|(_, n)| n).sum();
+            ctx.set(name, total);
+        }
         if self.remember {
             // Java only looks at what this card itself dealt
             let own = dealt.into_iter().filter(|(by, _)| *by == source).map(|(_, t)| t);

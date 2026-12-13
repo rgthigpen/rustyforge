@@ -117,6 +117,8 @@ impl Game {
         }
         let first = match t {
             Target::Card(o) => {
+                let snap = self.snap(o.id);
+                self.counters_this_turn.push((by, snap, kind.clone(), n));
                 let card = self.card_mut(o.id);
                 let first = !card.got_counters.contains(kind);
                 card.got_counters.push(kind.clone());

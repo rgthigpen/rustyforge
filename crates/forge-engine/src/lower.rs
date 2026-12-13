@@ -18,7 +18,7 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
-use crate::amounts::{Group, Measure, Measured};
+use crate::amounts::{Group, Measure, Measured, Stat};
 use crate::filters::Fact;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
@@ -320,7 +320,7 @@ impl<'a> Lower<'a> {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
-        if COMPUTED.contains(&text) {
+        if COMPUTED.contains(&text) && !self.is_named_by_effect(text) {
             return Err(format!("amount {text}"));
         }
         if self.is_named_by_effect(text) {
@@ -344,8 +344,9 @@ impl<'a> Lower<'a> {
     /// result, nor anything that is not a count. It takes those for zero.
     pub(crate) fn count_svar(self, text: &str) -> Lowered<Amount> {
         let (name, math) = text.split_once('/').map_or((text, None), |(n, m)| (n, Some(m)));
-        let by_dice =
-            |a: &Ability| ["ResultSVar", "ChosenSVar", "OtherSVar"].iter().any(|k| a.params.get(k) == Some(name));
+        let by_dice = |a: &Ability| {
+            ["ResultSVar", "ChosenSVar", "OtherSVar", "ExcessSVar"].iter().any(|k| a.params.get(k) == Some(name))
+        };
         let of_svar = |v: &SVar| matches!(v, SVar::Ability(a) if by_dice(a));
         let value = if self.face.abilities.iter().any(by_dice) || self.face.svars.iter().any(|(_, v)| of_svar(v)) {
             Amount::Fixed(0)
@@ -364,7 +365,7 @@ impl<'a> Lower<'a> {
 
     /// Whether some effect of this card writes a number under this name.
     fn is_named_by_effect(self, name: &str) -> bool {
-        let keys = ["ResultSVar", "ChosenSVar", "OtherSVar"];
+        let keys = ["ResultSVar", "ChosenSVar", "OtherSVar", "ExcessSVar"];
         let writes = |a: &Ability| {
             keys.iter().any(|k| a.params.get(k) == Some(name))
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
@@ -430,6 +431,11 @@ impl<'a> Lower<'a> {
                         "ChosenSize" => count(Count::ChosenSize),
                         "ImprintedSize" => count(Count::ImprintedSize),
                         "CardPower" => count(Count::SourcePower),
+                        "TotalDamageDoneByThisTurn" => count(Count::DamageDealt),
+                        "CardNumColors" => {
+                            let source = Group::Of(Defined::Source);
+                            count(Count::Measured(Measured::Cards(source, Measure::Sum(Stat::Colors))))
+                        }
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
                         "OppsLifeTotal" | "OppLifeTotal" => count(Count::Life(Defined::Opponents)),
@@ -759,6 +765,7 @@ impl<'a> Lower<'a> {
             "Imprinted" | "ImprintedLKI" => now(Defined::Imprinted),
             "ImprintedController" => controller(Defined::Imprinted),
             "ImprintedOwner" => owner(Defined::Imprinted),
+            "TargetedAndYou" => Defined::Several(vec![Defined::AllTargets, Defined::You]),
             "TargetedOrController" => Defined::Several(vec![Defined::AllTargets, controller(Defined::AllTargets)]),
             "DirectRemembered" | "RememberedCard" => Defined::Remembered,
             "ChosenCardController" => controller(Defined::ChosenCards),
@@ -942,6 +949,7 @@ impl<'a> Lower<'a> {
                     unique: false,
                     divide: None,
                     whose: None,
+                    targeting: None,
                     together: Vec::new(),
                 })
             }
@@ -968,6 +976,7 @@ impl<'a> Lower<'a> {
                     Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
                     Some(d) => Some(self.defined(d)?),
                 },
+                targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
                 together: TOGETHER.iter().filter(|(key, _)| r.get(key).is_some()).map(|(_, t)| *t).collect(),
             }),
         };
@@ -1708,6 +1717,7 @@ impl<'a> Lower<'a> {
                     unique: false,
                     divide: None,
                     whose: None,
+                    targeting: None,
                     together: Vec::new(),
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
@@ -1812,6 +1822,7 @@ impl CardRules {
                 unique: false,
                 divide: None,
                 whose: None,
+                targeting: None,
                 together: Vec::new(),
             };
             self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));

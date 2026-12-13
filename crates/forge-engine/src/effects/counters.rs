@@ -194,15 +194,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 return Err("value MoveCounter from or to several".to_owned());
             }
             let two_targets = r.peek("TargetMin") == Some("2");
-            if two_targets {
-                return Err("value MoveCounter TargetMin$ 2".to_owned());
-            }
             let amount = match r.get("CounterNum").unwrap_or("1") {
                 "All" => MoveAmount::All,
                 "Any" => MoveAmount::Any { at_least_one: r.get("NonZero").is_some() },
                 n => MoveAmount::Fixed(l.amount(n)?),
             };
-            let from = l.defined_with(r.need("Source")?, aim.targets)?;
+            let from = if two_targets {
+                aim.mark();
+                Defined::First(Box::new(Defined::Targets))
+            } else {
+                l.defined_with(r.need("Source")?, aim.targets)?
+            };
             let to = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();

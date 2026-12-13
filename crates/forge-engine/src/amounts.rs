@@ -26,6 +26,12 @@ pub enum Measured {
     StartingLife,
     /// Turns you have begun.
     Turns,
+    /// Counters put on such cards this turn by such players.
+    CountersAdded {
+        kind: Option<CounterKind>,
+        by: Filter,
+        on: Filter,
+    },
     /// Whether you played first.
     First,
     /// Different creatures you attacked with this turn.
@@ -138,6 +144,12 @@ impl Lower<'_> {
                     let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
                     return cards(Group::In(zones, self.filter(filter)?), measure);
                 }
+                if let Some(rest) = what.strip_prefix("CountersAddedThisTurn ") {
+                    let parts: Vec<_> = rest.split(' ').collect();
+                    let [kind, by, on] = parts[..] else { return Err(missing()) };
+                    let kind = if kind == "Any" { None } else { Some(counter_kind(kind)?) };
+                    return Ok(Some(Measured::CountersAdded { kind, by: self.filter(by)?, on: self.filter(on)? }));
+                }
                 let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
                 if let Some(colors) = what.strip_prefix("DevotionDual.").or_else(|| what.strip_prefix("Devotion.")) {
                     let mut all = 0;
@@ -182,6 +194,7 @@ impl Lower<'_> {
                 };
                 self.player_stat(who, body).ok_or_else(missing)?.map(Some)
             }
+            name if name.starts_with("TriggerObjects") => cards(of(&format!("Triggered{}", &name[14..]))?, body),
             "TargetedPlayer" => self.player_stat(self.defined("TargetedPlayer")?, body).ok_or_else(missing)?.map(Some),
             "TargetedController" => {
                 self.player_stat(self.defined("TargetedController")?, body).ok_or_else(missing)?.map(Some)
@@ -326,6 +339,14 @@ impl Game {
             }
             Measured::Party => self.party(ctx.you),
             Measured::StartingLife => self.player(ctx.you).starting_life,
+            Measured::CountersAdded { kind, by, on } => {
+                let added = self.counters_this_turn.iter().filter(|(p, card, k, _)| {
+                    kind.as_ref().is_none_or(|kind| kind == k)
+                        && self.player_matches(by, *p, ctx)
+                        && self.matches(on, card, ctx)
+                });
+                added.map(|(.., n)| n).sum()
+            }
             Measured::Turns => self.player(ctx.you).turns,
             Measured::First => i32::from(self.first == Some(ctx.you)),
             Measured::Attackers => {

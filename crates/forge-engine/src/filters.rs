@@ -29,6 +29,11 @@ pub enum Fact {
     /// There is X in its mana cost.
     CostsX,
     Monstrous,
+    /// Right now, not when it was last seen.
+    Really(Zone),
+    DealtDamage,
+    DealtDamageToYou,
+    AttackingAlone,
     /// These three are about players. A permanent card was put into their graveyard this turn.
     Descended,
     LostLife,
@@ -72,6 +77,9 @@ impl Lower<'_> {
             "sharesCardTypeWith" => Fact::SharesCardType(Defined::Source),
             "sharesCreatureTypeWith" => Fact::SharesCreatureType(Defined::Source),
             "firstTurnControlled" => Fact::New,
+            "dealtDamageThisTurn" => Fact::DealtDamage,
+            "dealtDamageToYouThisTurn" => Fact::DealtDamageToYou,
+            "attackingAlone" => Fact::AttackingAlone,
             "hasXCost" => Fact::CostsX,
             "IsMonstrous" => Fact::Monstrous,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
@@ -110,6 +118,8 @@ impl Lower<'_> {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered")) {
                     Fact::Blocking(of(d)?)
+                } else if let Some(z) = name.strip_prefix("inRealZone") {
+                    Fact::Really(crate::lower::zone(z)?)
                 } else if let Some(d) = name.strip_prefix("sharesNameWith ") {
                     Fact::SameNameAs(of(d)?)
                 } else if let Some(z) = name.strip_prefix("ThisTurnEnteredFrom_") {
@@ -182,6 +192,15 @@ impl Game {
             }
             Fact::New => card.new,
             Fact::Descended | Fact::LostLife | Fact::Criminal => false,
+            Fact::Really(zone) => self.is_current(card.obj) && card.zone == *zone,
+            Fact::DealtDamage => self.damage_this_turn.iter().any(|(by, ..)| *by == card.obj),
+            Fact::DealtDamageToYou => {
+                self.damage_this_turn.iter().any(|(by, to, _)| *by == card.obj && *to == Target::Player(ctx.you))
+            }
+            Fact::AttackingAlone => {
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                card.attacking && attacks.filter(|a| self.is_current(a.attacker)).count() == 1
+            }
             Fact::CostsX => card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)),
             Fact::Monstrous => card.monstrous,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),

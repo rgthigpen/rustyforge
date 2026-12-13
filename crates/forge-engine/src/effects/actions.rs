@@ -38,11 +38,21 @@ struct Clash {
     remember: bool,
 }
 
+/// Java: `RemoveFromCombatEffect`.
+#[derive(Debug)]
+struct Withdraw {
+    who: Defined,
+    remember: bool,
+}
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
         ApiType::Connive => {
             Arc::new(Connive { who: aim.who("Self")?, amount: l.amount(r.get("ConniveNum").unwrap_or("1"))? })
+        }
+        ApiType::RemoveFromCombat => {
+            Arc::new(Withdraw { who: aim.who("Self")?, remember: r.flag("RememberRemovedFromCombat")? })
         }
         ApiType::Endure => Arc::new(Endure {
             who: aim.who("Self")?,
@@ -174,6 +184,24 @@ impl Act for Clash {
         }
         for p in [you, other] {
             g.player_event(TriggerType::Clashed, p, 0, (winner == Some(p)).then_some(Flag::Won));
+        }
+        Ok(())
+    }
+}
+
+impl Act for Withdraw {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.who, ctx, steps) {
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            let Some(combat) = &mut g.combat else { return Ok(()) };
+            combat.attacks.retain(|a| a.attacker != o);
+            // an attacker stays blocked without its blocker
+            combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
+            if self.remember {
+                g.remember(ctx, [Target::Card(o)]);
+            }
         }
         Ok(())
     }
