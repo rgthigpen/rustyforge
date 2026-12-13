@@ -22,6 +22,8 @@ use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
 pub(crate) const KEYWORDS: &[&str] = &[
+    "Affinity",
+    "Augment",
     "Awaken",
     "Blitz",
     "Cascade",
@@ -293,6 +295,9 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Dash => way(Alt::Dash, cost()?, Pays::Only, Zone::Hand),
         Keyword::Warp => way(Alt::Warp, cost()?, Pays::Only, Zone::Hand),
         Keyword::Blitz => {
+            // only for a creature spell, which is what such a card is
+            let (price, only) = k.details.split_once(':').unwrap_or((&k.details, ""));
+            let cost = if only == "Spell.Creature" { l.cost(&paid(price, keyword)?)? } else { cost()? };
             rules.triggers.push(Arc::new(Trigger::new(
                 Event::ZoneChange {
                     from: Some(vec![Zone::Battlefield]),
@@ -302,7 +307,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) }),
                 "When this creature dies, draw a card.".to_owned(),
             )));
-            way(Alt::Blitz, cost()?, Pays::WithExtras, Zone::Hand)
+            way(Alt::Blitz, cost, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Unearth => {
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Unearth)));

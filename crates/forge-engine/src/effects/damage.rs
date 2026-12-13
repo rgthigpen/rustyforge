@@ -35,6 +35,8 @@ enum To {
         cards: Option<Filter>,
         players: Option<Defined>,
         amount: Amount,
+        /// Nobody chooses them, and they are remembered.
+        at_random: bool,
     },
     All {
         whose: Option<Defined>,
@@ -96,7 +98,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     players: with("ValidPlayers")?,
                 }
             } else if cards.is_some() || players.is_some() {
-                To::Choose { cards, players, amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))? }
+                To::Choose {
+                    cards,
+                    players,
+                    amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
+                    at_random: r.get("Random").is_some(),
+                }
             } else {
                 To::Defined(aim.who("Self")?, r.get("DividedAsYouChoose").is_some())
             };
@@ -186,7 +193,7 @@ impl Act for Deal {
                 step.targets.clone()
             }
             To::Defined(d, false) => g.defined(d, ctx, steps),
-            To::Choose { cards, players, amount } => {
+            To::Choose { cards, players, amount, at_random } => {
                 let mut open: Vec<Target> = Vec::new();
                 if let Some(f) = cards {
                     open.extend(g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| Target::Card(g.obj(id))));
@@ -195,7 +202,17 @@ impl Act for Deal {
                     open.extend(g.defined_players(d, ctx, steps).into_iter().map(Target::Player));
                 }
                 let n = usize::try_from(g.amount(amount, ctx, steps)).unwrap_or(0);
-                g.choose_objects(io, ctx.you, source, &open, (n, n))?
+                if *at_random {
+                    let mut chosen = Vec::new();
+                    for _ in 0..n.min(open.len()) {
+                        let all: Vec<_> = (0..open.len()).collect();
+                        chosen.extend(g.random_one("DamageDealEffect", &all).map(|i| open.remove(i)));
+                    }
+                    g.remember(ctx, chosen.clone());
+                    chosen
+                } else {
+                    g.choose_objects(io, ctx.you, source, &open, (n, n))?
+                }
             }
             To::All { whose, cards, players } => {
                 let mut all = Vec::new();

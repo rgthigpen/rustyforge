@@ -107,6 +107,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.get("RememberNewCard").is_some() || r.get("RememberCopies").is_some(),
             })
         }
+        ApiType::ChangeX => {
+            aim.mark();
+            Arc::new(ChangeX {
+                what: l.defined_with(r.need("Defined")?, aim.targets)?,
+                value: l.amount(r.need("Value")?)?,
+            })
+        }
         ApiType::Counter => {
             let what = match r.get("Defined") {
                 Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
@@ -154,6 +161,32 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
+}
+
+/// Java: `ChangeXEffect`.
+#[derive(Debug)]
+struct ChangeX {
+    what: Defined,
+    value: Amount,
+}
+
+impl Act for ChangeX {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.value, ctx, steps);
+        let items: Vec<_> = g.spells(&What::Spells(self.what.clone()), ctx, steps).iter().map(|i| i.ctx.item).collect();
+        for at in 0..g.stack.len() {
+            if !items.contains(&g.stack[at].ctx.item) {
+                continue;
+            }
+            let item = &mut g.stack[at];
+            item.ctx.x = n;
+            Arc::make_mut(&mut item.ctx.source).x_paid = n;
+            if let Some(id) = item.spell {
+                g.card_mut(id).x_paid = n;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Game {

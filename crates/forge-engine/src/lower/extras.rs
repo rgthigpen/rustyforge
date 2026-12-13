@@ -191,6 +191,8 @@ impl Lower<'_> {
             }
             K::Typecycling => {
                 let (what, cost) = (field().to_owned(), field().to_owned());
+                // Java: `KeywordWithCostAndType.getValidType`
+                let what = if what == "Affinity" { "Card.withAffinity".to_owned() } else { what };
                 let text = format!(
                     "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
                      | Destination$ Hand | ChangeType$ {what} | SpellDescription$ Search your library for a {what} \

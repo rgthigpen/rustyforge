@@ -973,6 +973,14 @@ pub enum Defined {
     TriggerCardBefore,
     /// The card that gives the ability, or the source itself.
     OriginalHost,
+    /// The card that was remembered last.
+    LastRemembered,
+    /// What that remembers.
+    OriginalHostRemembered,
+    /// For whom a coin came up heads, or tails.
+    Flipped {
+        heads: bool,
+    },
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
     TriggerPlayer,
@@ -1546,6 +1554,26 @@ pub enum What {
     /// Every card there.
     All,
     Cards(Filter),
+    /// Cards that also have to be something together.
+    Set(Filter, Together),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Together {
+    DifferentNames,
+    /// That many card types among them.
+    Types(usize),
+    /// So many symbols of these colors in their mana costs.
+    Symbols(Colors, i32),
+    /// Exactly this mana value.
+    ManaValue(Amount),
+}
+
+impl Together {
+    /// Whether the cost says how many cards there are. Otherwise it is any number, and at least one.
+    pub(crate) fn counts(&self) -> bool {
+        matches!(self, Self::DifferentNames | Self::Types(_))
+    }
 }
 
 /// Owners cards a part of a cost can be paid with.

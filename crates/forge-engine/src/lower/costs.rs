@@ -14,9 +14,11 @@ use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
-    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Valid, What, Zone,
+    Prop, SaBase, SaFilter, SaProp, SpecialFor, Spent, Tag, Times, Together, Valid, What, Zone,
 };
 use crate::tallies::Tally;
+
+const EXILES: &[CostKind] = &[CostKind::Exile, CostKind::ExileFromGrave];
 
 impl Lower<'_> {
     /// What an X in a mana cost is, if the script says how to work it out. Otherwise the player
@@ -229,7 +231,13 @@ impl Lower<'_> {
                 }
                 Some(color) => color,
             };
-            return Err(r.bad("UnlessColor", symbol));
+            let kind = ManaSymbol::parse(crate::lower::color_letter(symbol));
+            return Ok(Cost {
+                mana: ManaCost { generic: 0, symbols: vec![ManaSymbol::X] },
+                x: Some(x),
+                x_kind: Some(kind.ok_or_else(|| r.bad("UnlessColor", symbol))?),
+                ..Cost::default()
+            });
         }
         match ScriptCost::parse(text) {
             Ok(c) => self.cost(&c),
@@ -272,7 +280,30 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
-                _ => What::Cards(self.filter(&list(text))?),
+                _ => {
+                    for (mark, kinds) in [
+                        ("+WithDifferentNames", &[CostKind::Discard][..]),
+                        ("+withTypesGE", EXILES),
+                        ("+withTotalManaSymbols_", EXILES),
+                        ("+withTotalCMCEQ", EXILES),
+                    ] {
+                        let Some((of, n)) = text.split_once(mark).filter(|_| kinds.contains(&part.kind)) else {
+                            continue;
+                        };
+                        let together = match mark {
+                            "+WithDifferentNames" => Together::DifferentNames,
+                            "+withTypesGE" => Together::Types(n.parse().map_err(|_| missing())?),
+                            "+withTotalCMCEQ" => Together::ManaValue(self.amount(n)?),
+                            _ => {
+                                let (color, n) = n.split_once("_GE").ok_or_else(missing)?;
+                                let color = Colors::from_name(color).ok_or_else(missing)?;
+                                Together::Symbols(color, n.parse().map_err(|_| missing())?)
+                            }
+                        };
+                        return Ok(What::Set(self.filter(&list(of))?, together));
+                    }
+                    What::Cards(self.filter(&list(text))?)
+                }
             })
         };
         let exile = |from: Vec<Zone>, whose| Ok::<_, String>(Pay::Exile { from, whose, what: what()? });
@@ -463,7 +494,13 @@ impl Lower<'_> {
                 (None, exhaust) => (exhaust || power_up).then_some(1),
                 (Some(n), _) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
             },
-            activator: r.get("Activator").filter(|a| *a != "You").map(|a| self.filter(a)).transpose()?,
+            activator: match r.get("Activator") {
+                None | Some("You") => None,
+                // Java: `Player.isValid` only knows a few names, and nobody is anything else. So what Frogkin
+                // Kidnapper has taken never comes back
+                Some("RememberedOwner") => Some(Filter(Vec::new())),
+                Some(a) => Some(self.filter(a)?),
+            },
             not_while_paying: r.flag("InstantSpeed")?,
             per_turn: match r.get("ActivationLimit") {
                 None => forecast.then_some(1),

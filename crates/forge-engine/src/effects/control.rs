@@ -81,6 +81,7 @@ struct Generic {
     choices: Vec<(Arc<Effect>, String)>,
     fallback: Option<Arc<Effect>>,
     amount: Amount,
+    at_random: bool,
     remember_chooser: bool,
     together: Together,
 }
@@ -211,6 +212,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
+                at_random: match r.get("AtRandom") {
+                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
+                    random => random.is_some(),
+                },
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
                 together: together(r)?,
             })
@@ -458,8 +463,12 @@ impl Act for Generic {
                 };
                 let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
                 let n = n.min(open.len());
-                let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
-                let picked = g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?;
+                let picked = if self.at_random {
+                    g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
+                } else {
+                    let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
+                    g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?
+                };
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
                 for effect in effects {

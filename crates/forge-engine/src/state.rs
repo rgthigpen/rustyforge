@@ -891,6 +891,9 @@ pub struct Game {
     pub abilities_resolved: Vec<(Obj, usize, PlayerId)>,
     /// Spells as they were when they were cast this turn.
     pub cast_this_turn: Vec<Arc<Snap>>,
+    /// What is being paid for right now, the last one first of all: the card, whether it is a spell, and whether
+    /// creatures are tapped for teamwork. Java: `Game.costPaymentStack`.
+    pub paying: Vec<(CardId, bool, bool)>,
     /// What these spells targeted.
     pub aimed_this_turn: Vec<(Obj, Vec<Target>)>,
     /// Creatures as they were when they attacked this turn, and what they attacked.
@@ -995,6 +998,7 @@ impl Game {
             abilities_resolved: Vec::new(),
             combats_over: 0,
             cast_this_turn: Vec::new(),
+            paying: Vec::new(),
             aimed_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),

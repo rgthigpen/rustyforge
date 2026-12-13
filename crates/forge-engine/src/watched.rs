@@ -187,6 +187,8 @@ pub enum Flag {
     Visiting,
     /// Cumulative upkeep.
     Paid,
+    /// Sacrificed for a spell with emerge, or tapped for teamwork.
+    Helping,
     /// It was the library of whoever searched it.
     /// Or: the ability belongs to what made it trigger.
     Own,
@@ -260,6 +262,8 @@ pub enum Test {
     CastThisTurn(Filter, Cmp, i32),
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
+    /// The spell or ability costs {X}.
+    CostsX,
     SingleTarget,
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
@@ -381,6 +385,10 @@ impl Lower<'_> {
                 }
                 let key = if mode == T::BecomesTarget { Key::Target } else { Key::Targets };
                 any(&mut tests, "ValidTarget", key)?;
+                // Java gives it the card that the spell or ability comes from
+                if mode == T::BecomesTargetOnce {
+                    any(&mut tests, "ValidCause", Key::Source)?;
+                }
                 if r.flag("Valiant")? {
                     tests.push(Test::Flag(Flag::Valiant, true));
                 }
@@ -594,7 +602,7 @@ impl Lower<'_> {
         {
             tests.push(Test::Amount(cmp, n));
         }
-        let first = matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost);
+        let first = matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost | T::Investigated);
         if first && r.flag("FirstTime")? {
             tests.push(Test::Flag(Flag::FirstTime, true));
         }
@@ -623,6 +631,9 @@ impl Lower<'_> {
                 }
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
+                }
+                if r.get("HasXManaCost").is_some() {
+                    tests.push(Test::CostsX);
                 }
                 if let Some(text) = r.get("ActivatorThisTurnCast") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
@@ -656,7 +667,16 @@ impl Lower<'_> {
                     tests.push(Test::AtLeast { key: Key::Blockers, filter: self.filter(f)?, cmp, n });
                 }
             }
+            T::Sacrificed => match r.get("WhileKeyword") {
+                None => {}
+                Some("Spell.withEmerge") => tests.push(Test::Flag(Flag::Helping, true)),
+                Some(f) => return Err(r.bad("WhileKeyword", f)),
+            },
             T::LifeGained | T::Taps => {
+                // Java only looks whether it is there
+                if mode == T::Taps && r.get("Teamwork").is_some() {
+                    tests.push(Test::Flag(Flag::Helping, true));
+                }
                 if let Some(f) = r.get("ValidPlayer").filter(|_| mode == T::Taps) {
                     tests.push(Test::Any { key: Key::Player, filter: self.filter(f)?, inverted: false });
                 }
@@ -1055,6 +1075,13 @@ impl Game {
                     cause = cause.weighted(Key::Targets, targets);
                     !left.is_empty()
                 }
+                Test::CostsX => spell(&cause).is_some_and(|s| {
+                    let x = |m: &forge_cards::mana::ManaCost| m.symbols.contains(&forge_cards::mana::ManaSymbol::X);
+                    match &s.item.ctx.root {
+                        Some(Root::Activated(a)) => x(&a.cost.mana),
+                        _ => s.source.rules.mana_cost.as_ref().is_some_and(x),
+                    }
+                }),
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
                 Test::YourTurn(yours) => (self.active == ctx.you) == *yours,
             };

@@ -7,6 +7,7 @@ use crate::state::{Ctx, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerIs {
+    Anyone,
     CardsIn {
         zone: Zone,
         card: Filter,
@@ -93,7 +94,15 @@ impl Lower<'_> {
         if let Some(of) = name.strip_prefix("wasAttackedThisTurnBy ") {
             return is(PlayerIs::WasAttackedBy(self.filter(of)?));
         }
+        if let Some(kind) = name.strip_prefix("Condition Counters.") {
+            let (cmp, n) = self.compare("GE1")?;
+            return is(PlayerIs::Counters { kind: counter_kind(kind)?, cmp, n });
+        }
         match name {
+            // Java has no such property and takes that for something that is true, so anybody can use the ability
+            // of Personal Incarnation
+            "Owner" => is(PlayerIs::Anyone),
+            "OriginalHostRemembered" => Ok(Some(Prop::Is(Box::new(Defined::OriginalHostRemembered)))),
             "castSpellThisTurn" => is(PlayerIs::Cast),
             "MaxSpeed" => is(PlayerIs::Speed(crate::designations::MAX)),
             "NoSpeed" => is(PlayerIs::Speed(0)),
@@ -124,6 +133,7 @@ impl Game {
             PlayerIs::Counters { kind, cmp, n } => {
                 cmp.test(self.count_on(Target::Player(p), kind), self.amount(n, ctx, &[]))
             }
+            PlayerIs::Anyone => true,
             PlayerIs::Did(did) => self.player_did(p, did, ctx),
             PlayerIs::Speed(n) => self.player(p).standing.speed == *n,
             PlayerIs::AttackedBySource => {

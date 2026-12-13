@@ -14,7 +14,7 @@ use crate::rules::{
     Static, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Cause, Ctx, Game, MovedTogether, PlayerId, Snap, Target};
-use crate::watched::{Key, Thing};
+use crate::watched::{Key, Test, Thing};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Law {
@@ -240,6 +240,10 @@ pub struct AboutTriggers {
     /// Kinds of events by their script names.
     pub modes: Option<Vec<String>>,
     pub cause: Option<Filter>,
+    /// What dealt the damage and what it was dealt to, and whether that has to be combat damage.
+    pub source: Option<Filter>,
+    pub target: Option<Filter>,
+    pub combat: Option<bool>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
     /// Where the card with the ability is.
@@ -373,6 +377,9 @@ impl Lower<'_> {
                     let about = AboutTriggers {
                         card: filter("ValidCard")?,
                         cause: filter("ValidCause")?,
+                        source: filter("ValidSource")?,
+                        target: filter("ValidTarget")?,
+                        combat: r.get("CombatDamage").map(|v| v.eq_ignore_ascii_case("True")),
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
@@ -996,6 +1003,31 @@ impl Game {
                         about.cause.is_none() || cause.under(Key::Attackers).any(fits)
                     }
                     Happened::Attacks { card, .. } | Happened::Cast { card, .. } => self.fits(&about.cause, card, own),
+                    Happened::Damage { source, target, combat, .. } => {
+                        about.combat.is_none_or(|c| c == *combat)
+                            && self.fits(&about.source, source, own)
+                            && self.fits_target(&about.target, *target, own)
+                    }
+                    Happened::Watched(
+                        mode @ (TriggerType::DamageDoneOnce | TriggerType::DamageDealtOnce | TriggerType::DamageAll),
+                    ) => {
+                        // what the trigger itself is about, so that it is the same damage for both
+                        let seen = self.passes(&trigger.tests, cause, ctx).unwrap_or_else(|| cause.clone());
+                        let mut tests: Vec<_> = about.combat.map(Test::Combat).into_iter().collect();
+                        if *mode == TriggerType::DamageAll {
+                            tests.push(Test::Damage(about.source.clone(), about.target.clone()));
+                        } else {
+                            let (from, to) = match mode {
+                                TriggerType::DamageDoneOnce => (Key::Sources, Key::Target),
+                                _ => (Key::Source, Key::Targets),
+                            };
+                            for (key, filter) in [(from, &about.source), (to, &about.target)] {
+                                let any = |f: &Filter| Test::Any { key, filter: f.clone(), inverted: false };
+                                tests.extend(filter.as_ref().map(any));
+                            }
+                        }
+                        self.passes(&tests, &seen, own).is_some()
+                    }
                     _ => true,
                 };
             if again {

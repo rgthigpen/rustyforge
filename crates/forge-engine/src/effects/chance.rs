@@ -55,6 +55,8 @@ struct Flip {
     lost: Option<Arc<Effect>>,
     until_lost: bool,
     remember_winner: bool,
+    /// Writes down for each player what came up last. Java: `Card.addFlipResult`.
+    note: bool,
     remember_loser: bool,
     /// Remembers how many were won, or lost.
     remember_number: Option<bool>,
@@ -125,6 +127,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 until_lost: r.get("FlipUntilYouLose").is_some(),
                 remember_winner: r.get("RememberWinner").is_some(),
                 remember_loser: r.get("RememberLoser").is_some(),
+                note: no_call && r.get("RememberResult").is_some(),
                 remember_number: match r.get("RememberNumber") {
                     None => None,
                     Some("Wins") => Some(true),
@@ -335,6 +338,11 @@ impl Roll {
     }
 }
 
+/// The name of what came up for a player.
+pub(crate) fn coin_of(p: PlayerId) -> String {
+    format!("coin of {}", p.0)
+}
+
 impl Act for Flip {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
@@ -385,6 +393,12 @@ impl Act for Flip {
                 }
                 if remember {
                     g.remember(ctx, [Target::Player(p)]);
+                }
+                if self.note {
+                    let heads = name == "Wins";
+                    let vars = &mut g.chosen_mut(ctx).vars;
+                    vars.retain(|(k, _)| *k != coin_of(p));
+                    vars.push((coin_of(p), i32::from(heads)));
                 }
                 if let Some(effect) = effect {
                     ctx.set(name, count);

@@ -147,6 +147,8 @@ pub enum Look {
     MakesSameMana,
     /// Has a creature type of one of your commanders that everybody can see.
     LikeCommander,
+    /// It is being attacked.
+    Attacked,
     /// Nothing is like that.
     Never,
     /// Phased out, and otherwise like that.
@@ -322,6 +324,7 @@ impl Lower<'_> {
             "CanEnchantRemembered" => Look::FitsOn(Defined::Remembered),
             "CanBeEnchantedBy" => Look::TakesSource,
             "HasDevoured" => Look::Devoured,
+            "Defending" => Look::Attacked,
             "exploited" => Look::Exploited,
             "CanBeSacrificedBy" => Look::CanBeSacrificed,
             "canProduceSameManaTypeWith" => Look::MakesSameMana,
@@ -402,6 +405,10 @@ impl Game {
                 attacker.and_then(|a| self.defender_of(&a)) == Some(card.controller)
             }
             Look::Never => false,
+            Look::Attacked => {
+                let mut attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                attacks.any(|a| a.defender == Target::Card(card.obj) && self.on_battlefield(a.attacker))
+            }
             Look::Devoured => !self.card(card.obj.id).marks.devoured.is_empty(),
             Look::Exploited => self.card(ctx.source.obj.id).marks.exploited.contains(&card.obj.id),
             Look::CanBeSacrificed => {

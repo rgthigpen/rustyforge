@@ -29,6 +29,8 @@ struct ChooseCard {
     /// `None` is a random number of them.
     amount: Option<Amount>,
     at_random: bool,
+    /// Also what is on the stack, whatever it is like.
+    spells_too: bool,
     min: Option<Amount>,
     each: Vec<String>,
     /// As many of their own as of others.
@@ -138,6 +140,7 @@ struct Cleanup {
     types: bool,
     colors: bool,
     names: bool,
+    coins: bool,
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -197,6 +200,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     n => Some(l.amount(n)?),
                 },
                 at_random: r.get("AtRandom").is_some(),
+                spells_too: r.get("IncludeSpellsOnStack").is_some(),
                 min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
                 each,
                 own_and_others: r.get("ControlAndNot").is_some(),
@@ -244,6 +248,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 types: on("ClearChosenType"),
                 colors: on("ClearChosenColor"),
                 names: on("ClearNamedCard"),
+                coins: on("ClearCoinFlips"),
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
@@ -404,7 +409,7 @@ impl Act for ChooseCard {
         let source = ctx.source.obj.id;
         let first = self.first.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
         let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), first);
-        let all: Vec<Target> = match &self.defined {
+        let mut all: Vec<Target> = match &self.defined {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
                 let found = self.from.iter().flat_map(|z| g.cards_in(*z));
@@ -412,6 +417,11 @@ impl Act for ChooseCard {
                 found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
         };
+        if self.spells_too {
+            let spells = g.cards_in(Zone::Stack).into_iter().map(|id| Target::Card(g.obj(id)));
+            let spells: Vec<_> = spells.filter(|t| !all.contains(t)).collect();
+            all.splice(0..0, spells);
+        }
         let most = match &self.amount {
             Some(n) => g.amount(n, ctx, steps),
             None => g.roll("ChooseCardEffect", all.len() + 1) as i32,
@@ -628,6 +638,9 @@ impl Act for Cleanup {
         }
         if self.names {
             chosen.names.clear();
+        }
+        if self.coins {
+            chosen.vars.retain(|(k, _)| !k.starts_with("coin of "));
         }
         Ok(())
     }

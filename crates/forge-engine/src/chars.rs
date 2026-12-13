@@ -1263,6 +1263,24 @@ impl Game {
                 players(who)
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::Flipped { heads } => {
+                let vars = &self.chosen(ctx).vars;
+                let fits = |p: &PlayerId| {
+                    let name = crate::effects::coin_of(*p);
+                    vars.iter().any(|(k, n)| *k == name && (*n == 1) == *heads)
+                };
+                players(self.alive().into_iter().filter(fits).collect())
+            }
+            Defined::LastRemembered => {
+                let last = self.memory(ctx).last().copied();
+                let card = |t| if let Target::Card(o) = t { Some(Target::Card(self.obj(o.id))) } else { None };
+                last.and_then(card).into_iter().collect()
+            }
+            Defined::OriginalHostRemembered => {
+                let giver = self.defined(&Defined::OriginalHost, ctx, steps);
+                let of = |t: &Target| if let Target::Card(o) = t { Some(o.id) } else { None };
+                giver.iter().filter_map(of).flat_map(|id| self.card(id).remembered.clone()).collect()
+            }
             Defined::OriginalHost => {
                 let giver = match &ctx.root {
                     Some(Root::Activated(a)) => a.giver,

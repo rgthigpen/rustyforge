@@ -71,6 +71,7 @@ pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
 
+pub(crate) use chance::coin_of;
 pub(crate) use contraptions::Sprocket;
 pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;

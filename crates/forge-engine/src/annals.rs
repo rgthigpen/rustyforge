@@ -72,6 +72,8 @@ pub struct Annals {
     /// Counters removed this turn.
     pub removed: Vec<(CounterKind, Target, Option<Arc<Snap>>, i32)>,
     pub used: Vec<Used>,
+    /// Who has investigated this turn, once for each time.
+    pub investigated: Vec<PlayerId>,
     /// Whether this is an extra turn.
     pub extra_turn: bool,
     pub upkeeps: i32,
@@ -408,6 +410,7 @@ impl Game {
         self.annals.regenerated.clear();
         self.annals.drawn.clear();
         self.annals.used.clear();
+        self.annals.investigated.clear();
         (self.annals.upkeeps, self.annals.ends, self.annals.most_sources) = (0, 0, 0);
         self.annals.moves.clone_from(&self.moves);
         let lands = self.battlefield.iter().map(|id| self.card(*id));

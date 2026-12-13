@@ -108,6 +108,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("ChangeZone", "Amount"),
     // only writes into the log of the game
     ("Cleanup", "Log"),
+    ("Effect", "OneOff"),
     ("Nothing", "Defined"),
     // what the question says
     ("Sacrifice", "OrString"),
@@ -1273,8 +1274,8 @@ impl<'a> Lower<'a> {
                     Base::Core(*t)
                 } else if let Some(t) = Supertype::ALL.iter().find(|t| t.name() == name) {
                     Base::Super(*t)
-                } else if self.types.contains(name) || name == "Contraption" {
-                    // Java has no list with Contraptions, and does not look at one here
+                } else if self.types.contains(name) || ["Contraption", "Nautilid"].contains(&name) {
+                    // Java has no list with Contraptions or with Nautilids, and does not look at one here
                     Base::Sub(name.to_owned())
                 } else {
                     return Err(format!("filter base {name}"));
@@ -1409,6 +1410,7 @@ impl<'a> Lower<'a> {
             "CastSa Spell.Warp" => return yes(Prop::CastFor(Alt::Warp)),
             "impended" => return yes(Prop::CastFor(Alt::Impending)),
             "prowled" => return yes(Prop::CastFor(Alt::Prowl)),
+            "freerunning" => return yes(Prop::CastFor(Alt::Freerunning)),
             "spectacle" => return yes(Prop::CastFor(Alt::Spectacle)),
             "sneaked" => return yes(Prop::CastFor(Alt::Sneak)),
             "foretold" => return yes(Prop::Foretold),
@@ -1716,6 +1718,7 @@ impl<'a> Lower<'a> {
             "ParentTargetedController" => controller(Defined::ParentTargets),
             "Remembered" | "RememberedCard" | "Player.IsRemembered" => Defined::Remembered,
             "RememberedLKI" => Defined::RememberedLki,
+            "RememberedLast" => Defined::LastRemembered,
             "Imprinted" => Defined::Imprinted,
             // an effect made by `DamagePreventEffect` keeps it there
             "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
@@ -1759,6 +1762,8 @@ impl<'a> Lower<'a> {
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
+            "FlippedHeads" => Defined::Flipped { heads: true },
+            "FlippedTails" => Defined::Flipped { heads: false },
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,

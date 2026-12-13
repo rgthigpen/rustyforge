@@ -329,6 +329,8 @@ impl Game {
             ctx.kind = AbilityKind::Triggered;
             // the event itself may ask about its cause
             ctx.cause = Some(Arc::clone(&w.cause));
+            // and about what has given it
+            ctx.root = trigger.giver.map(|_| Root::Trigger(Arc::clone(trigger)));
             if !self.event_matches(&trigger.event, &w.event, &ctx) {
                 continue;
             }
