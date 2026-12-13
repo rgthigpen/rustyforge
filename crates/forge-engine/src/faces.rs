@@ -90,7 +90,7 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         colors: left.colors.union(right.colors),
         types: Arc::new(types),
         kws: left.kws.union(right.kws),
-        keywords: all(&left.keywords, &right.keywords),
+        named: all(&left.named, &right.named),
         activated: all(&left.activated, &right.activated),
         triggers: all(&left.triggers, &right.triggers),
         statics: all(&left.statics, &right.statics),
@@ -154,9 +154,13 @@ impl Game {
     /// Makes a card show one of its faces. False if it already did, or has no such face.
     pub(crate) fn show_face(&mut self, id: CardId, face: Face) -> bool {
         let card = self.card_mut(id);
-        let Some(rules) = card.whole.face(face).filter(|_| card.face != face).cloned() else { return false };
-        card.now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
-        (card.face, card.printed, card.rules) = (face, Arc::clone(&rules), rules);
+        if card.face == face || card.whole.face(face).is_none() && card.original().face(face).is_none() {
+            return false;
+        }
+        card.face = face;
+        card.printed = Arc::clone(card.whole.face(face).unwrap_or(&card.whole));
+        card.rules = Arc::clone(card.base());
+        card.now = Chars::of(&card.rules);
         true
     }
 
@@ -200,7 +204,7 @@ impl Game {
     /// Java: `Card.canTransform`. `by_day` says whether it happens because of day and night.
     pub(crate) fn can_transform(&self, id: CardId, by_day: bool) -> bool {
         let card = self.card(id);
-        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) {
+        if !matches!(card.whole.layout, Layout::Transform | Layout::Modal) || card.face == Face::FaceDown {
             return false;
         }
         let other = if card.face == Face::Backside { Face::Original } else { Face::Backside };

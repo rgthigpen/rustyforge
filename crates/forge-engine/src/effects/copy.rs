@@ -1,0 +1,388 @@
+//! Tokens that are copies of permanents, and permanents that become copies.
+
+use std::sync::Arc;
+
+use forge_cards::script::Layout;
+use forge_cards::types::{Kinds, TypeLine, TypeLists};
+use forge_cards::{ApiType, CoreType, Supertype};
+
+use super::pump::On;
+use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
+use crate::continuous::{colors, lost_keywords};
+use crate::decide::Question;
+use crate::events::Arrival;
+use crate::layers::{Memory, What};
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Gained, KwSet, Op, Static, Zone,
+};
+use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
+use crate::turn::Stop;
+
+/// How a copy differs from what it copies. Java: `CardFactory.getCloneStates`.
+#[derive(Debug)]
+struct Except {
+    name: Option<String>,
+    colors: Option<ColorChange>,
+    non_legendary: bool,
+    lose_core: bool,
+    lose_unfit_subtypes: bool,
+    types: TypeLine,
+    creature_types: Option<Vec<String>>,
+    power: Option<Amount>,
+    toughness: Option<Amount>,
+    gain: Gained,
+    lose_kws: KwSet,
+    lose_named: Vec<String>,
+    lists: TypeLists,
+}
+
+impl Except {
+    fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
+        let mut types = TypeLine::default();
+        for name in r.get("AddTypes").into_iter().flat_map(|v| v.split(" & ")) {
+            if l.type_or_color(name).is_none() {
+                return Err(r.bad("AddTypes", name));
+            }
+            types.add(name);
+        }
+        let mut gain = l.granted(r.get("AddKeywords").unwrap_or_default())?;
+        if gain.hidden != KwSet::EMPTY || gain.switches > 0 {
+            return Err("value Clone AddKeywords$ HIDDEN".to_owned());
+        }
+        let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(','));
+        for name in names("AddTriggers") {
+            l.gain_trigger(name, &mut gain.gain)?;
+        }
+        for name in names("AddAbilities") {
+            l.gain_ability(name, &mut gain.gain)?;
+        }
+        for name in names("AddStaticAbilities") {
+            l.gain_static(name, &mut gain.gain)?;
+        }
+        // whatever uses them has been translated together with them
+        if let Some(name) = names("AddSVars").find(|name| l.svar(name).is_none()) {
+            return Err(format!("sub-ability {name}"));
+        }
+        let colors = match (r.get("SetColor"), r.get("AddColors")) {
+            (Some(c), _) => Some(ColorChange { colors: colors(c, ",")?, add: false }),
+            (None, Some(c)) => Some(ColorChange { colors: colors(c, ",")?, add: true }),
+            (None, None) => None,
+        };
+        let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeywords"))?;
+        Ok(Self {
+            name: r.get("NewName").map(str::to_owned),
+            colors,
+            non_legendary: r.flag("NonLegendary")?,
+            lose_core: r.flag("RemoveCardTypes")?,
+            lose_unfit_subtypes: r.flag("RemoveSubTypes")?,
+            types,
+            creature_types: r.get("SetCreatureTypes").map(|v| v.split(' ').map(str::to_owned).collect()),
+            power: r.get("SetPower").map(|n| l.amount(n)).transpose()?,
+            toughness: r.get("SetToughness").map(|n| l.amount(n)).transpose()?,
+            gain: gain.gain,
+            lose_kws,
+            lose_named,
+            lists: l.types.clone(),
+        })
+    }
+
+    /// The same for every face.
+    fn copy_all(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32 + Copy) -> CardRules {
+        let faces = original.faces.iter().map(|f| Arc::new(self.copy(f, amount))).collect();
+        CardRules { faces, ..self.copy(original, amount) }
+    }
+
+    /// What the copy says, if `original` is what it copies.
+    fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
+        let mut rules = original.clone();
+        if let Some(name) = &self.name {
+            let renamed = |text: &str| text.replace(&original.name, name);
+            for a in &mut rules.activated {
+                let text = renamed(&a.text);
+                Arc::make_mut(a).text = text;
+            }
+            for t in &mut rules.triggers {
+                let text = renamed(&t.text);
+                Arc::make_mut(t).text = text;
+            }
+            rules.name.clone_from(name);
+        }
+        match self.colors {
+            Some(ColorChange { colors, add: true }) => rules.colors = rules.colors.union(colors),
+            Some(ColorChange { colors, add: false }) => rules.colors = colors,
+            None => {}
+        }
+        let mut types = TypeLine::clone(&rules.types);
+        if self.non_legendary {
+            types.supertypes.retain(|t| *t != Supertype::Legendary);
+        }
+        if self.lose_core {
+            types.core.clear();
+            if self.lose_unfit_subtypes {
+                types.drop_unfit_subtypes(&self.lists);
+            }
+        }
+        for t in &self.types.core {
+            types.add(t.name());
+        }
+        for t in &self.types.supertypes {
+            types.add(t.name());
+        }
+        self.types.subtypes.iter().for_each(|t| types.add(t));
+        types.core.sort();
+        types.supertypes.sort();
+        if let Some(list) = &self.creature_types
+            && (types.is(CoreType::Creature) || types.is(CoreType::Kindred))
+        {
+            types.subtypes.retain(|t| !self.lists.kinds(t).has(Kinds::CREATURE));
+            list.iter().for_each(|t| types.add(t));
+        }
+        if types != *rules.types {
+            rules.types = Arc::new(types);
+        }
+        rules.kws = rules.kws.without(self.lose_kws);
+        rules.lose_named(|name| self.lose_named.iter().any(|lost| name.starts_with(lost)));
+        if rules.sized || rules.is(CoreType::Creature) {
+            rules.power = self.power.as_ref().map_or(rules.power, &amount);
+            rules.toughness = self.toughness.as_ref().map_or(rules.toughness, &amount);
+        }
+        // what it defined about itself no longer counts
+        rules.statics.retain(|s| match &**s {
+            Static::Continuous { affected: Affected::Source(None), modifiers: m, cda: true, .. } => {
+                !(self.power.is_some() && m.set_power.is_some()
+                    || self.toughness.is_some() && m.set_toughness.is_some()
+                    || self.creature_types.is_some() && m.types.as_ref().is_some_and(|t| t.every_creature)
+                    || matches!(self.colors, Some(ColorChange { add: false, .. })) && m.colors.is_some())
+            }
+            _ => true,
+        });
+        rules.gain(&self.gain);
+        rules.complete();
+        rules
+    }
+}
+
+/// What a copy of this would be, and the face it shows. Java keeps the size and colours that
+/// something had when it left as if they were printed on it.
+///
+/// Java: `CardFactory.getCloneStates`. Only tokens that are copies have both sides of what transforms.
+fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
+    let shown = s.base.face;
+    let all = match s.original.layout {
+        _ if shown == Face::FaceDown => false,
+        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Prepare | Layout::Split => true,
+        Layout::Transform | Layout::Modal => token,
+        _ => false,
+    };
+    let mut rules = CardRules::clone(if all || shown == Face::Bestowed { &s.original } else { &s.base });
+    if !all {
+        rules =
+            CardRules { face: Face::Original, faces: Vec::new(), layout: Layout::Single, mana_value: None, ..rules };
+    }
+    if !g.is_current(s.obj) {
+        let change = |rules: &mut CardRules| {
+            (rules.power, rules.toughness) = s.now.own_size;
+            rules.colors = s.rules.colors;
+        };
+        match rules.faces.iter_mut().find(|f| f.face == shown) {
+            Some(face) => change(Arc::make_mut(face)),
+            None => change(&mut rules),
+        }
+    }
+    let back = all && shown == Face::Backside;
+    (rules, if back { Face::Backside } else { Face::Original })
+}
+
+/// Java: `CopyPermanentEffect`.
+#[derive(Debug)]
+struct CopyTokens {
+    of: Defined,
+    who: Defined,
+    amount: Amount,
+    except: Except,
+    tapped: bool,
+    pump: Arc<AbilityChange>,
+    pump_until: Duration,
+    optional: bool,
+    remember: bool,
+    at_end: Option<AtEnd>,
+}
+
+/// Java: `CloneEffect`.
+#[derive(Debug)]
+struct Become {
+    of: Defined,
+    what: On,
+    except: Except,
+    pump: Arc<AbilityChange>,
+    pump_until: Duration,
+    /// It keeps the ability that does this.
+    keeps_ability: bool,
+    duration: Duration,
+    optional: bool,
+    remember: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if !matches!(api, ApiType::CopyPermanent | ApiType::Clone) {
+        return Ok(None);
+    }
+    for missing in ["Choices", "Populate"] {
+        if r.get(missing).is_some() {
+            return Err(format!("param {api} {missing}"));
+        }
+    }
+    let pump =
+        AbilityChange { gain: l.granted(r.get("PumpKeywords").unwrap_or_default())?.gain, ..AbilityChange::default() };
+    let pump_until = match r.get("PumpDuration") {
+        None => Duration::Permanent,
+        Some(_) => l.duration_of(r, "PumpDuration")?,
+    };
+    let except = Except::lower(l, r)?;
+    Ok(Some(Op::Act(if api == ApiType::CopyPermanent {
+        if r.get("DefinedName").is_some() {
+            return Err("param CopyPermanent DefinedName".to_owned());
+        }
+        Arc::new(CopyTokens {
+            of: aim.defined_or_targets("Self")?,
+            who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
+            amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
+            except,
+            tapped: r.flag("TokenTapped")?,
+            pump: Arc::new(pump),
+            pump_until,
+            optional: r.flag("Optional")?,
+            remember: r.flag("RememberTokens")?,
+            at_end: at_end::lower(r)?,
+        })
+    } else {
+        Arc::new(Become {
+            of: aim.defined_or_targets("Self")?,
+            what: match r.get("CloneTarget").map(|t| (t.strip_prefix("Valid "), t)) {
+                None => On::These(Defined::Source),
+                Some((Some(filter), _)) => On::All(None, l.filter(filter)?),
+                Some((None, t)) => On::These(l.defined_with(t, aim.targets)?),
+            },
+            except,
+            pump: Arc::new(pump),
+            pump_until,
+            keeps_ability: r.flag("GainThisAbility")?,
+            duration: match r.get("Duration") {
+                None => Duration::Permanent,
+                Some(_) => l.duration(r)?,
+            },
+            optional: r.flag("Optional")?,
+            remember: r.flag("RememberCloneOrigin")?,
+        })
+    })))
+}
+
+impl Act for CopyTokens {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let question = Question::May("create a copy".to_owned());
+        if self.optional && !g.ask_yes(io, ctx.you, question, Some(ctx.source.obj.id))? {
+            return Ok(());
+        }
+        let n = g.amount(&self.amount, ctx, steps).max(0);
+        let mut who = g.defined_players(&self.who, ctx, steps);
+        if who.is_empty() {
+            who.push(ctx.you);
+        }
+        let mut tokens = Vec::new();
+        for p in who {
+            let of: Vec<_> = g
+                .defined(&self.of, ctx, steps)
+                .into_iter()
+                .filter_map(|t| match t {
+                    Target::Card(o) => g.known(o),
+                    Target::Player(_) => None,
+                })
+                .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
+                .collect();
+            let mut made = Vec::new();
+            for s in of {
+                let (rules, face) = copied(g, &s, true);
+                let rules = Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps)));
+                g.say(|g| format!("{} creates {n} copies of {}", g.player(p).name, rules.name));
+                for _ in 0..n {
+                    let id = g.create(Arc::clone(&rules), p, Zone::Nowhere, true);
+                    g.show_face(id, face);
+                    made.push(id);
+                }
+            }
+            let how = Arrival { tapped: self.tapped, ..Arrival::default() };
+            let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
+            if *self.pump != AbilityChange::default()
+                && let Some(until) = g.until(self.pump_until, ctx)
+            {
+                g.alter(moved.clone(), vec![What::Abilities(Arc::clone(&self.pump))], until);
+            }
+            tokens.extend(&moved);
+            if self.remember {
+                g.remember(ctx, moved.into_iter().map(Target::Card));
+            }
+        }
+        // Java sets this up even if there was nothing to copy
+        g.at_end(&self.at_end, &tokens, ctx);
+        Ok(())
+    }
+}
+
+impl Act for Become {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
+        let first = g.defined(&self.of, ctx, steps).into_iter().find_map(|t| match t {
+            Target::Card(o) => g.known(o),
+            Target::Player(_) => None,
+        });
+        let Some(of) = first else { return Ok(()) };
+        let host = g.card(ctx.source.obj.id).controller;
+        let question = Question::May(format!("copy {}", of.rules.name));
+        if self.optional && !g.ask_yes(io, host, question, Some(ctx.source.obj.id))? {
+            return Ok(());
+        }
+        let mut rules = self.except.copy_all(&copied(g, &of, false).0, |a| g.amount(a, ctx, steps));
+        let keep = |rules: &mut CardRules| match &ctx.root {
+            Some(Root::Activated(a)) if self.keeps_ability => rules.activated.push(Arc::clone(a)),
+            Some(Root::Trigger(t)) if self.keeps_ability => rules.triggers.push(Arc::clone(t)),
+            _ => {}
+        };
+        keep(&mut rules);
+        rules.faces.iter_mut().for_each(|f| keep(Arc::make_mut(f)));
+        let rules = Arc::new(rules);
+        let time = g.tick();
+        let cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
+        for o in cards {
+            g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
+            let card = g.card_mut(o.id);
+            let mut memory = Memory {
+                remembered: std::mem::take(&mut card.remembered),
+                imprinted: std::mem::take(&mut card.imprinted),
+            };
+            // Java forgets all of it for good if a card makes a copy of itself out of something
+            if o == ctx.source.obj {
+                memory = Memory::default();
+            }
+            g.alter_at(time, vec![o], vec![What::Copy(Arc::clone(&rules), memory)], until.clone());
+            if *self.pump != AbilityChange::default()
+                && let Some(until) = g.until(self.pump_until, ctx)
+            {
+                g.alter_at(time, vec![o], vec![What::Abilities(Arc::clone(&self.pump))], until);
+            }
+            if self.remember {
+                g.card_mut(o.id).remembered.push(Target::Card(of.obj));
+            }
+            g.refresh();
+            let room = |rules: &CardRules| rules.types.has_subtype("Room");
+            if room(&rules) && !room(&g.card(o.id).whole) && g.card(o.id).face == Face::Original {
+                // none of its doors has been unlocked. Java: `Card.updateRooms`
+                g.show_face(o.id, Face::EmptyRoom);
+                g.refresh();
+            }
+            g.note_worlds(&[o.id]);
+        }
+        Ok(())
+    }
+}

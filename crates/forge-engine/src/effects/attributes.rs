@@ -55,10 +55,10 @@ impl Game {
     /// A copy of its other spell waits in exile until it is cast or the permanent leaves.
     pub(crate) fn prepare(&mut self, id: CardId, by: PlayerId) {
         let card = self.card(id);
-        if card.prepared.is_some() || card.whole.face(Face::PreparedSpell).is_none() {
+        if card.prepared.is_some() || card.original().face(Face::PreparedSpell).is_none() {
             return;
         }
-        let copy = self.create(Arc::clone(&self.card(id).whole), by, Zone::Exile, true);
+        let copy = self.create(Arc::clone(self.card(id).original()), by, Zone::Exile, true);
         self.show_face(copy, Face::PreparedSpell);
         self.player_mut(by).exile.push(copy);
         self.card_mut(copy).prepared_by = Some(id);

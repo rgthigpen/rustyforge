@@ -644,3 +644,18 @@ SVar:DBChangeZone:DB$ ChangeZone | Origin$ Library | Destination$ Graveyard | De
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
 SVar:X:Count$Compare Y GE2.2.1
 SVar:Y:Count$ValidGraveyard Instant.YouOwn,Sorcery.YouOwn
+
+Name:Quick Double
+ManaCost:U
+Types:Instant
+A:SP$ CopyPermanent | ValidTgts$ Creature | SpellDescription$ Create a token that's a copy of target creature.
+
+Name:Poor Likeness
+ManaCost:U
+Types:Instant
+A:SP$ Clone | ValidTgts$ Creature | CloneTarget$ Valid Creature.namedGrizzly Bears | SpellDescription$ Grizzly Bears become copies of target creature.
+
+Name:Moonrise
+ManaCost:U
+Types:Instant
+A:SP$ SetState | ValidTgts$ Creature | Mode$ Transform | SpellDescription$ Transform target creature.

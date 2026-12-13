@@ -1,0 +1,196 @@
+//! Protection, hexproof from something, landwalk and "prevent all damage" lines.
+//!
+//! Java writes these out as several static abilities and replacement effects each, in
+//! `CardFactoryUtil.addStaticAbility` and `addReplacementEffect`. All of them are about the card
+//! that has them, so here they are asked of that card only.
+
+use std::sync::Arc;
+
+use forge_cards::mana::Colors;
+
+use crate::lower::{Lower, Lowered};
+use crate::rules::{CardRules, Filter, Gained, Static};
+use crate::state::{CardId, Ctx, Game, Snap, Target};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Guard {
+    /// Protection from everything if there is no filter.
+    Protection {
+        from: Option<Filter>,
+        except: Option<Except>,
+        /// The exception only counts for what is attached already.
+        except_attached: bool,
+    },
+    /// Opponents cannot target it with these.
+    HexproofFrom(Filter),
+    /// Cannot be blocked by a player who controls one of these.
+    Landwalk(Filter),
+    /// No damage from this, to this or both.
+    Prevent { by: bool, to: bool, combat: bool },
+}
+
+/// What can be attached in spite of protection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Except {
+    These(Filter),
+    /// The card that gives the protection, once that is known.
+    Giver(Option<CardId>),
+}
+
+impl Lower<'_> {
+    /// `Protection from red`, `Protection:Creature.nonHuman:non-Human creatures`
+    pub(crate) fn protection(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
+        let guard = if let Some(text) = raw.strip_prefix("Protection:") {
+            let fields: Vec<_> = text.split(':').collect();
+            if fields[0].starts_with("Player") {
+                return Err(format!("keyword Protection from {}", fields[0]));
+            }
+            Guard::Protection {
+                from: Some(self.filter(fields[0])?),
+                except: match fields.get(2) {
+                    None => None,
+                    Some(&"Card.CardUID_HostCardUID") => Some(Except::Giver(None)),
+                    Some(f) => Some(Except::These(self.filter(f)?)),
+                },
+                except_attached: fields.len() > 3,
+            }
+        } else {
+            let from = match raw.strip_prefix("Protection from ") {
+                Some("everything") => None,
+                Some("each color") => Some(self.filter("Card.nonColorless")?),
+                Some("colorless") => Some(self.filter("Card.Colorless")?),
+                Some(color) if Colors::from_name(color).is_some_and(|c| c.count() == 1) => Some(self.of_color(color)?),
+                _ => return Err(format!("keyword {raw}")),
+            };
+            Guard::Protection { from, except: None, except_attached: false }
+        };
+        rules.statics.push(Arc::new(Static::Guard(guard)));
+        Ok(())
+    }
+
+    /// `details` is what comes after `Hexproof:`.
+    pub(crate) fn hexproof_from(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
+        let mut fields = details.split(':');
+        let kind = fields.next().unwrap_or_default();
+        if fields.next().is_some_and(|text| text.contains("abilities")) {
+            return Err(format!("keyword Hexproof from {kind}"));
+        }
+        let color = Colors::from_name(kind).is_some_and(|c| c.count() == 1);
+        let from = if color { self.of_color(kind)? } else { self.filter(kind)? };
+        rules.statics.push(Arc::new(Static::Guard(Guard::HexproofFrom(from))));
+        Ok(())
+    }
+
+    pub(crate) fn landwalk(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
+        let lands = self.filter(details.split(':').next().unwrap_or_default())?;
+        rules.statics.push(Arc::new(Static::Guard(Guard::Landwalk(lands))));
+        Ok(())
+    }
+
+    fn of_color(self, name: &str) -> Lowered<Filter> {
+        let mut letters = name.chars();
+        let first = letters.next().map(|c| c.to_ascii_uppercase());
+        self.filter(&format!("Card.{}{}", first.unwrap_or_default(), letters.as_str()))
+    }
+}
+
+/// `Prevent all combat damage that would be dealt by CARDNAME.`
+pub(crate) fn prevention(text: &str) -> Option<Guard> {
+    let (combat, rest) = match text.strip_prefix("Prevent all ")? {
+        rest if rest.starts_with("combat ") => (true, &rest["combat ".len()..]),
+        rest => (false, rest),
+    };
+    let (by, to) = match rest {
+        "damage that would be dealt to and dealt by CARDNAME." => (true, true),
+        "damage that would be dealt by CARDNAME." => (true, false),
+        "damage that would be dealt to CARDNAME." => (false, true),
+        _ => return None,
+    };
+    Some(Guard::Prevent { by, to, combat })
+}
+
+impl Gained {
+    /// These abilities as `giver` gives them, if it matters who does.
+    pub(crate) fn given_by(&self, giver: CardId) -> Option<Self> {
+        let wants = |s: &Arc<Static>| {
+            matches!(&**s, Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }))
+        };
+        if !self.named.iter().any(|n| n.gain.statics.iter().any(wants)) {
+            return None;
+        }
+        let mut own = self.clone();
+        for s in own.named.iter_mut().flat_map(|n| &mut n.gain.statics).filter(|s| wants(s)) {
+            if let Static::Guard(Guard::Protection { except, .. }) = Arc::make_mut(s) {
+                *except = Some(Except::Giver(Some(giver)));
+            }
+        }
+        Some(own)
+    }
+}
+
+impl Game {
+    fn guards(&self, id: CardId) -> impl Iterator<Item = &Guard> {
+        self.card(id).rules.statics.iter().filter_map(|s| match &**s {
+            Static::Guard(g) => Some(g),
+            _ => None,
+        })
+    }
+
+    /// Whether something about the attacker itself stops this block.
+    pub(crate) fn guarded_from_blocks(&self, attacker: &Snap, blocker: &Snap) -> bool {
+        let ctx = || self.ctx(attacker.obj.id);
+        self.guards(attacker.obj.id).any(|g| match g {
+            Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, blocker, &ctx())),
+            Guard::Landwalk(lands) => {
+                let own = self.battlefield.iter().filter(|id| self.card(**id).controller == blocker.controller);
+                let ctx = ctx();
+                own.copied().any(|id| self.matches(lands, &self.snap(id), &ctx))
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether a spell or ability with this context cannot target it.
+    pub(crate) fn guarded_from_targets(&self, id: CardId, by: &Ctx) -> bool {
+        let source = || self.known(by.source.obj).unwrap_or_else(|| Arc::clone(&by.source));
+        self.guards(id).any(|g| match g {
+            Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(id))),
+            Guard::HexproofFrom(f) => by.you != self.card(id).controller && self.matches(f, &source(), &self.ctx(id)),
+            _ => false,
+        })
+    }
+
+    /// Whether `what` cannot be attached to it; `stays` if it is attached already.
+    pub(crate) fn guarded_from_attachment(&self, id: CardId, what: CardId, stays: bool) -> bool {
+        self.guards(id).any(|g| match g {
+            Guard::Protection { from, except, except_attached } => {
+                let (what, ctx) = (self.snap(what), self.ctx(id));
+                let excepted = (stays || !except_attached)
+                    && match except {
+                        None => false,
+                        Some(Except::These(f)) => self.matches(f, &what, &ctx),
+                        Some(Except::Giver(id)) => *id == Some(what.obj.id),
+                    };
+                !excepted && from.as_ref().is_none_or(|f| self.matches(f, &what, &ctx))
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn is_prevented(&self, source: &Snap, target: Target, in_combat: bool) -> bool {
+        let by = self.on_battlefield(source.obj)
+            && self
+                .guards(source.obj.id)
+                .any(|g| matches!(g, Guard::Prevent { by: true, combat, .. } if !combat || in_combat));
+        by || match target {
+            Target::Card(o) if self.on_battlefield(o) => self.guards(o.id).any(|g| match g {
+                Guard::Prevent { to, combat, .. } => *to && (!combat || in_combat),
+                Guard::Protection { from, .. } => {
+                    from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(o.id)))
+                }
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+}

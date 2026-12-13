@@ -559,7 +559,7 @@ impl Game {
                 let ctx = self.ctx(source);
                 if s.zone == m.active
                     && m.zones.contains(&card.zone)
-                    && m.limit.is_none_or(|n| self.uses(source, AbilityRef::Static(i)) < n)
+                    && m.limit.is_none_or(|n| self.uses(source, AbilityRef::fixed(&s.rules, i)) < n)
                     && self.all_hold(&m.conditions, &ctx)
                     && self.matches(&m.affected, card, &ctx)
                 {
@@ -576,7 +576,10 @@ impl Game {
     /// Uses up a permission that has a limit.
     pub(crate) fn use_permit(&mut self, permit: Option<Permit>) {
         if let Some(Permit::Static(id, i)) = permit {
-            self.count_use(id, AbilityRef::Static(i));
+            let rules = Arc::clone(&self.card(id).rules);
+            if i < rules.statics.len() {
+                self.count_use(id, AbilityRef::fixed(&rules, i));
+            }
         }
     }
 
@@ -612,7 +615,7 @@ impl Game {
             Special::Plot => rules.plot.clone(),
             Special::UnlockLeft | Special::UnlockRight => {
                 let door = if kind == Special::UnlockLeft { Face::LeftSplit } else { Face::RightSplit };
-                let half = rules.face(door).filter(|_| self.is_locked(id, door))?;
+                let half = self.card(id).original().face(door).filter(|_| self.is_locked(id, door))?;
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
             Special::Suspend => rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
@@ -621,7 +624,7 @@ impl Game {
 
     fn is_locked(&self, id: CardId, door: Face) -> bool {
         let face = self.card(id).face;
-        self.card(id).whole.types.has_subtype("Room") && face != Face::Original && face != door
+        self.card(id).original().types.has_subtype("Room") && face != Face::Original && face != door
     }
 
     /// Java: `Card.unlockRoom`.

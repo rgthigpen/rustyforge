@@ -7,10 +7,10 @@ use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
-    Affected, Alt, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Face, Filter, Fold, Group, Kw,
-    KwSet, MathOp, Measure, Milestone, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
+    Alternative, Amount, Base, Condition, Count, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
+    PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
 };
-use crate::state::{CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -27,141 +27,12 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            root: None,
+            item: 0,
         }
     }
 
-    // --- continuous effects ---
-
-    /// Works out every permanent's characteristics again (CR 613).
-    ///
-    /// Abilities are added before power and toughness, so later layers can depend on earlier ones.
-    pub(crate) fn refresh(&mut self) {
-        let ids = self.battlefield.clone();
-        for &id in &ids {
-            let c = self.card_mut(id);
-            c.rules = Arc::clone(&c.printed);
-            c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
-            let quick = match c.cast.and_then(|cast| cast.alt) {
-                Some(Alt::Dash | Alt::Blitz) => true,
-                Some(Alt::Suspended) => c.rules.is(CoreType::Creature),
-                _ => false,
-            };
-            if quick || c.unearthed {
-                c.now.kws = c.now.kws.with(Kw::Haste);
-            }
-        }
-        let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
-        for &id in &ids {
-            let c = self.card(id);
-            statics.extend(c.rules.statics.iter().map(|s| (c.timestamp, id, Arc::clone(s))));
-        }
-        statics.sort_by_key(|(time, ..)| *time);
-
-        // layer 6: abilities
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers, conditions } = &**s
-                && modifiers.kws != KwSet::EMPTY
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let now = &mut self.card_mut(target).now;
-                    now.kws = now.kws.union(modifiers.kws);
-                }
-            }
-        }
-        let lasting = std::mem::take(&mut self.lasting);
-        for l in &lasting {
-            for o in &l.affected {
-                if self.on_battlefield(*o) {
-                    let now = &mut self.card_mut(o.id).now;
-                    now.kws = now.kws.union(l.kws);
-                }
-            }
-        }
-
-        // layers 7a and 7b: setting power and toughness
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers: m, conditions } = &**s
-                && (m.set_power.is_some() || m.set_toughness.is_some())
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let (p, t) = self.pair(&m.set_power, &m.set_toughness, *id, target);
-                    let now = &mut self.card_mut(target).now;
-                    now.power = p.unwrap_or(now.power);
-                    now.toughness = t.unwrap_or(now.toughness);
-                }
-            }
-        }
-
-        // layer 7c: counters and everything that adds
-        for &id in &ids {
-            let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1) - snap.counters(&CounterKind::M1M1);
-            let now = &mut self.card_mut(id).now;
-            now.power += n;
-            now.toughness += n;
-        }
-        for l in &lasting {
-            for o in &l.affected {
-                if self.on_battlefield(*o) {
-                    let now = &mut self.card_mut(o.id).now;
-                    now.power += l.power;
-                    now.toughness += l.toughness;
-                }
-            }
-        }
-        self.lasting = lasting;
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers: m, conditions } = &**s
-                && (m.power.is_some() || m.toughness.is_some())
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let (p, t) = self.pair(&m.power, &m.toughness, *id, target);
-                    let now = &mut self.card_mut(target).now;
-                    now.power += p.unwrap_or(0);
-                    now.toughness += t.unwrap_or(0);
-                }
-            }
-        }
-        self.follow_the_sun();
-    }
-
-    fn pair(
-        &self,
-        p: &Option<Amount>,
-        t: &Option<Amount>,
-        source: CardId,
-        target: CardId,
-    ) -> (Option<i32>, Option<i32>) {
-        let eval = |a: &Amount| {
-            let per_target = matches!(a, Amount::Count(c) if matches!(**c, Count::ForAffected(_)));
-            self.amount(a, &self.ctx(if per_target { target } else { source }), &[])
-        };
-        (p.as_ref().map(eval), t.as_ref().map(eval))
-    }
-
-    fn affected(&self, source: CardId, affected: &Affected, conditions: &[Condition]) -> Vec<CardId> {
-        let ctx = self.ctx(source);
-        if !self.all_hold(conditions, &ctx) {
-            return Vec::new();
-        }
-        match affected {
-            Affected::Source => vec![source],
-            Affected::SourceIf(f) => {
-                if self.matches(f, &self.snap(source), &ctx) {
-                    vec![source]
-                } else {
-                    Vec::new()
-                }
-            }
-            Affected::AttachedTo(f) => {
-                let to = self.card(source).attached_to.filter(|to| self.card(*to).zone == Zone::Battlefield);
-                to.filter(|to| self.matches(f, &self.snap(*to), &ctx)).into_iter().collect()
-            }
-            Affected::Filter(f) => {
-                self.battlefield.iter().copied().filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
-            }
-        }
-    }
+    // --- rules from static abilities ---
 
     /// Statics that forbid or require something are asked each time, not applied like abilities.
     pub(crate) fn is_under(&self, id: CardId, rule: Kw) -> bool {
@@ -180,15 +51,18 @@ impl Game {
 
     /// Whether a static on the battlefield stops `blocker` from blocking `attacker`.
     pub(crate) fn block_forbidden(&self, attacker: &Snap, blocker: &Snap) -> bool {
-        self.battlefield.iter().any(|id| {
-            self.card(*id).rules.statics.iter().any(|s| match &**s {
-                Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
-                    let ctx = self.ctx(*id);
-                    self.matches(a, attacker, &ctx) && self.matches(b, blocker, &ctx) && self.all_hold(conditions, &ctx)
-                }
-                _ => false,
+        self.guarded_from_blocks(attacker, blocker)
+            || self.battlefield.iter().any(|id| {
+                self.card(*id).rules.statics.iter().any(|s| match &**s {
+                    Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
+                        let ctx = self.ctx(*id);
+                        self.matches(a, attacker, &ctx)
+                            && self.matches(b, blocker, &ctx)
+                            && self.all_hold(conditions, &ctx)
+                    }
+                    _ => false,
+                })
             })
-        })
     }
 
     // --- filters ---
@@ -255,8 +129,12 @@ impl Game {
                     || types.has_subtype("Saga")
             }
             Prop::HasSourceAttached => ctx.source.attached_to == Some(card.obj.id),
-            Prop::Enchanted => card.enchanted,
-            Prop::Equipped => card.equipped,
+            Prop::Enchanted => {
+                card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Aura"), |(enchanted, _)| enchanted)
+            }
+            Prop::Equipped => {
+                card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
+            }
             Prop::EnteredThisTurn => card.entered_this_turn,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
@@ -264,11 +142,18 @@ impl Game {
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
             Prop::BackSide => card.rules.face == Face::Backside,
+            // Java asks the card itself here, not what it is a copy of
             Prop::Transformed => {
-                card.rules.face == Face::Backside && matches!(card.rules.layout, Layout::Transform | Layout::Modal)
+                let layout = self.card(card.obj.id).whole.layout;
+                card.rules.face == Face::Backside && matches!(layout, Layout::Transform | Layout::Modal)
             }
-            Prop::DoubleFaced => matches!(card.rules.layout, Layout::Transform | Layout::Modal | Layout::Meld),
-            Prop::CanTransform => matches!(card.rules.layout, Layout::Transform | Layout::Modal),
+            Prop::DoubleFaced => {
+                let layout = self.card(card.obj.id).whole.layout;
+                matches!(layout, Layout::Transform | Layout::Modal | Layout::Meld)
+            }
+            Prop::CanTransform => {
+                matches!(self.card(card.obj.id).whole.layout, Layout::Transform | Layout::Modal)
+            }
             Prop::AdventureCard => card.rules.layout == Layout::Adventure,
             Prop::Prepared => card.prepared,
             Prop::WasCast => card.cast.is_some(),
@@ -278,7 +163,7 @@ impl Game {
             }),
             Prop::Foretold => card.foretold,
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
-            Prop::Keyword(k) => card.rules.keywords.iter().any(|have| have.starts_with(k)),
+            Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
             Prop::FaceDown => card.rules.face == Face::FaceDown,
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
@@ -393,7 +278,7 @@ impl Game {
     }
 
     pub(crate) fn find(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<CardId> {
-        self.cards_in(zone).into_iter().filter(|id| self.matches(f, &self.snap(*id), ctx)).collect()
+        self.cards_in(zone).into_iter().filter(|id| self.matches(f, &self.look(*id), ctx)).collect()
     }
 
     // --- amounts ---
@@ -463,6 +348,15 @@ impl Game {
             }
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::Outgrown => {
+                let creature = |s: &Arc<Snap>| s.types().is(CoreType::Creature);
+                let moved = ctx.cause.as_ref().and_then(|c| c.moved).and_then(|o| self.known(o)).filter(creature);
+                let source = Some(source()).filter(creature);
+                let bigger = moved
+                    .zip(source)
+                    .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
+                i32::from(bigger)
+            }
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::SourceIs(f, yes, no) => {
@@ -561,9 +455,15 @@ impl Game {
         match group {
             Group::Defined(d) => {
                 let (mut cards, mut players) = (Vec::new(), Vec::new());
+                let source = ctx.source.obj;
+                let arrived = self.card(source.id).zone == Zone::Battlefield;
+                if *d == Defined::Source && !self.is_current(source) && !arrived {
+                    // Java looks at the card as it was, not at what it is in the zone it went to
+                    return (vec![Arc::clone(&ctx.source)], players);
+                }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
-                        Target::Card(o) => cards.extend(self.known(o).map(|s| self.sized(s))),
+                        Target::Card(o) => cards.extend(self.known(o)),
                         Target::Player(p) => players.push(p),
                     }
                 }
@@ -571,7 +471,7 @@ impl Game {
             }
             Group::TriggerCard => {
                 let card = ctx.cause.as_ref().and_then(|c| c.card.clone());
-                (card.map(|c| self.sized(self.known(c.obj).unwrap_or(c))).into_iter().collect(), Vec::new())
+                (card.map(|c| self.known(c.obj).unwrap_or(c)).into_iter().collect(), Vec::new())
             }
             Group::Cards(zones, f) => {
                 (zones.iter().flat_map(|z| self.find(*z, f, ctx)).map(|id| self.snap(id)).collect(), Vec::new())
@@ -596,10 +496,7 @@ impl Game {
     }
 
     fn measure(&self, group: &Group, measure: &Measure, ctx: &Ctx, steps: &[Step]) -> i32 {
-        let (mut cards, players) = self.group(group, ctx, steps);
-        if let Measure::Each(_, Trait::Power | Trait::Toughness) = measure {
-            cards = cards.into_iter().map(|c| self.sized(c)).collect();
-        }
+        let (cards, players) = self.group(group, ctx, steps);
         let value = |t: &Trait, c: &Snap| match t {
             Trait::Power => c.now.power,
             Trait::Toughness => c.now.toughness,
@@ -714,22 +611,6 @@ impl Game {
         }
     }
 
-    /// Power and toughness that a card works out for itself count wherever it is.
-    pub(crate) fn own_size(&self, snap: &Arc<Snap>) -> Option<(i32, i32)> {
-        let mut size = None;
-        for s in &snap.rules.statics {
-            if let Static::Continuous { affected: Affected::Source, modifiers: m, conditions } = &**s
-                && conditions.is_empty()
-                && (m.set_power.is_some() || m.set_toughness.is_some())
-            {
-                let ctx = self.ctx_of(Arc::clone(snap));
-                let eval = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| self.amount(a, &ctx, &[]));
-                size = Some((eval(&m.set_power, snap.now.power), eval(&m.set_toughness, snap.now.toughness)));
-            }
-        }
-        size
-    }
-
     pub(crate) fn defined(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
         let cause = ctx.cause.as_deref();
         let players = |list: Vec<PlayerId>| list.into_iter().map(Target::Player).collect();
@@ -754,7 +635,7 @@ impl Game {
                 let o = ctx.source.obj;
                 // CR 400.7: an ability can find its source after one move to a public zone
                 let moved = Obj { stay: o.stay + 1, ..o };
-                let public = matches!(self.card(o.id).zone, Zone::Graveyard | Zone::Exile);
+                let public = matches!(self.card(o.id).zone, Zone::Graveyard | Zone::Exile | Zone::Battlefield);
                 vec![Target::Card(if public && self.is_current(moved) { moved } else { o })]
             }
             Defined::You => vec![Target::Player(ctx.you)],
@@ -815,19 +696,27 @@ impl Game {
                 hosts.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachmentsOf(d) => {
-                let hosts = self.defined(d, ctx, steps);
-                let on = |id: &&CardId| {
-                    let to = self.card(**id).attached_to;
-                    hosts.iter().any(|t| matches!(t, Target::Card(o) if Some(o.id) == to))
-                };
-                self.battlefield.iter().filter(on).map(|id| Target::Card(self.obj(*id))).collect()
+                let mut on = Vec::new();
+                for t in self.defined(d, ctx, steps) {
+                    let Target::Card(o) = t else { continue };
+                    if self.on_battlefield(o) {
+                        on.extend(self.attached_to(o.id));
+                    } else if let Some(last) = self.known(o).filter(|s| s.zone == Zone::Battlefield) {
+                        // what was attached to it when it left
+                        on.extend(last.attached.iter().copied());
+                    }
+                }
+                on.retain(|id| self.card(*id).zone == Zone::Battlefield);
+                unique(on).into_iter().map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
             }
-            Defined::TriggerTarget => cause.and_then(|c| c.target).into_iter().collect(),
+            Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
+                c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
+            }),
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
@@ -838,7 +727,9 @@ impl Game {
                 let cards: Vec<_> = match &**d {
                     // these are judged as they were when it happened
                     Defined::TriggerCard => cause.and_then(|c| c.card.clone()).into_iter().collect(),
-                    Defined::TriggerTarget => cause.and_then(|c| c.target_snap.clone()).into_iter().collect(),
+                    Defined::TriggerTarget => {
+                        cause.map_or_else(Vec::new, |c| c.target_snap.iter().chain(&c.more_targets).cloned().collect())
+                    }
                     d => self.defined(d, ctx, steps).iter().filter_map(snap).collect(),
                 };
                 let controller = matches!(d_kind, Defined::ControllerOf(_));
@@ -902,7 +793,18 @@ pub(crate) fn creature_types(card: &Snap) -> Vec<&str> {
     if !types.is(CoreType::Creature) && !types.is(CoreType::Kindred) {
         return Vec::new();
     }
+    if let Some(all) = &types.every_creature {
+        return all.iter().map(String::as_str).collect();
+    }
     types.subtypes.iter().map(String::as_str).filter(|t| !OTHER_SUBTYPES.contains(t)).collect()
+}
+
+/// Whether they have a creature type in common.
+pub(crate) fn same_creature_type(a: &Snap, b: &Snap) -> bool {
+    // of two lists, the one that is not "all of them" is the shorter one
+    let (few, many) = if a.types().every_creature.is_some() { (b, a) } else { (a, b) };
+    let many_can = many.types().is(CoreType::Creature) || many.types().is(CoreType::Kindred);
+    many_can && creature_types(few).into_iter().any(|t| many.types().has_subtype(t))
 }
 
 fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
@@ -915,7 +817,7 @@ pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
         Shared::Name => a.rules.name == b.rules.name,
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
-        Shared::CreatureType => creature_types(a).iter().any(|t| creature_types(b).contains(t)),
+        Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),
         Shared::ManaValue => mana_value(a) == mana_value(b),
     }

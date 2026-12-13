@@ -10,10 +10,11 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::layers::{Until, What};
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
-    Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Duration, Event, Face, Filter, Kw, KwSet, Op, Phase,
-    Trigger, Way, Zone,
+    AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
+    Phase, Trigger, Way, Zone,
 };
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -210,7 +211,7 @@ impl Play {
             let Some(rules) = whole.face(face) else { continue };
             let way = Way { face, alt: None, permit: Some(crate::rules::Permit::Effect) };
             if rules.is(CoreType::Land) {
-                if g.active == p && g.player(p).lands_played == 0 && self.spell.is_none() {
+                if g.active == p && g.has_land_play(p) && self.spell.is_none() {
                     out.push(way);
                 }
                 continue;
@@ -497,7 +498,8 @@ impl Act for Encore {
         for (o, opponent) in made.iter().zip(opponents) {
             g.card_mut(o.id).must_attack = Some(opponent);
         }
-        g.change(made, 0, 0, KwSet::EMPTY.with(Kw::Haste), Duration::EndOfTurn);
+        let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
+        g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
         g.leave_later(ctx.source.obj.id, &tokens, Departure::Sacrifice, ctx.you);
         Ok(())
     }
@@ -525,7 +527,9 @@ impl Game {
         let creature = self.card(id).zone == Zone::Battlefield && self.card(id).rules.is(CoreType::Creature);
         let Some(combat) = self.combat.as_mut().filter(|_| creature) else { return };
         if let Some((_, defender)) = combat.stand_ins.iter().find(|(o, _)| *o == paid_for) {
-            combat.attacks.push(Attack { attacker, defender: *defender, blocked: false, blockers: Vec::new() });
+            let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+            let defender = *defender;
+            combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
         }
     }
 

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU, rules};
-use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::rules::{CounterKind, Face, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Outcome, PlayerId};
 
@@ -1041,4 +1041,42 @@ fn a_spell_goes_on_without_its_card() {
     p.run(1);
     assert_eq!(p.zone(spell), Zone::Graveyard, "{}", p.log());
     assert_eq!(p.game.player(ME).hand.len(), hand - 1 + 3, "{}", p.log());
+}
+
+#[test]
+fn a_token_that_is_a_copy_has_both_sides() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island", "Island"]);
+    let angler = p.field(ME, &["Baithook Angler"])[0];
+    p.hand(ME, &["Moonrise", "Quick Double"]);
+    p.moves(ME, &["cast Moonrise", "main2", "cast Quick Double"]);
+    p.run(1);
+    let copy = *p.game.battlefield.iter().find(|id| p.game.card(**id).token).unwrap_or_else(|| panic!("{}", p.log()));
+    // CR 707.8a: with the same side up, and the other one still there
+    for id in [angler, copy] {
+        let card = p.game.card(id);
+        assert_eq!((card.rules.name.as_str(), card.rules.face), ("Hook-Haunt Drifter", Face::Backside), "{}", p.log());
+        assert_eq!(card.whole.name, "Baithook Angler");
+    }
+}
+
+#[test]
+fn what_becomes_a_copy_only_gets_the_side_that_is_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island", "Island"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let angler = p.field(YOU, &["Baithook Angler"])[0];
+    p.hand(ME, &["Moonrise", "Poor Likeness"]);
+    p.moves(ME, &["cast Moonrise", "Baithook Angler", "main2", "cast Poor Likeness", "Hook-Haunt Drifter"]);
+    p.run(1);
+    let (copy, original) = (&p.game.card(bear).rules, &p.game.card(angler).rules);
+    assert_eq!(
+        (copy.name.as_str(), original.name.as_str()),
+        ("Hook-Haunt Drifter", "Hook-Haunt Drifter"),
+        "{}",
+        p.log()
+    );
+    assert_eq!((copy.face, original.face), (Face::Original, Face::Backside));
+    // CR 202.3b: only the back itself has the mana value of its front
+    assert_eq!((copy.mana_value, original.mana_value), (None, Some(2)));
 }

@@ -270,7 +270,7 @@ impl Act for Dig {
             let mut open = top.clone();
             open.retain(|id| {
                 left.is_none_or(|n| mana_value(&g.snap(*id)) <= n)
-                    && self.filter.as_ref().is_none_or(|f| g.matches(f, &g.sized_snap(*id), ctx))
+                    && self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx))
             });
             if self.optional && self.ask_first && !open.is_empty() {
                 let text = "proceed with the optional ability".to_owned();
@@ -367,7 +367,7 @@ impl Act for DigMultiple {
             let top: Vec<_> = g.player(p).library.iter().take(look).copied().collect();
             let mut taken: Vec<CardId> = Vec::new();
             let fits = |g: &Game, f: &Filter| {
-                top.iter().copied().filter(|id| g.matches(f, &g.sized_snap(*id), ctx)).collect::<Vec<_>>()
+                top.iter().copied().filter(|id| g.matches(f, &g.snap(*id), ctx)).collect::<Vec<_>>()
             };
             let last = self.kinds.iter().rposition(|f| !fits(g, f).is_empty());
             for (i, kind) in self.kinds.iter().enumerate() {
@@ -444,7 +444,7 @@ impl DigUntil {
                 if *left <= 0 {
                     break;
                 }
-            } else if g.matches(&self.until, &g.sized_snap(id), ctx) {
+            } else if g.matches(&self.until, &g.snap(id), ctx) {
                 found.push(id);
                 if self.forget_others {
                     g.change_memory(ctx, |remembered, _| remembered.clear());

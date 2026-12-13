@@ -101,7 +101,7 @@ impl MakeCard {
                     Target::Card(o) => Some(g.card(o.id)).filter(|c| !c.token),
                     Target::Player(_) => None,
                 });
-                cards.map(|c| Arc::clone(&c.printed)).collect()
+                cards.map(|c| Arc::clone(&c.whole)).collect()
             }
             What::Pick { from, amount, random } => {
                 let mut open = from.clone();

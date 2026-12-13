@@ -310,7 +310,7 @@ impl Landing {
             Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
         };
         let you = control.unwrap_or(g.card(id).owner);
-        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach(id, *h, you));
+        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, *h, false));
         hosts
     }
 
@@ -835,7 +835,7 @@ impl Search {
         let mut left = self.total.as_ref().map(|(what, n)| (*what, g.amount(n, ctx, steps)));
         let mut chosen: Vec<CardId> = Vec::new();
         while chosen.len() < n {
-            let power = |id: CardId| g.sized_snap(id).now.power;
+            let power = |id: CardId| g.snap(id).now.power;
             open.retain(|id| {
                 chosen.iter().all(|c| {
                     self.different.iter().all(|d| match d {
@@ -858,7 +858,7 @@ impl Search {
             if let Some((what, n)) = &mut left {
                 *n -= match what {
                     Total::ManaValue => mana_value(&g.snap(id)),
-                    Total::Power => g.sized_snap(id).now.power,
+                    Total::Power => g.snap(id).now.power,
                 };
             }
         }
@@ -921,14 +921,15 @@ impl Game {
         if can && self.combat.is_some() {
             let defender = self.one_player(io, ctx, self.opponents(self.active))?;
             if let (Some(combat), Some(defender)) = (&mut self.combat, defender) {
-                combat.attacks.push(Attack { attacker: o, defender, blocked: false, blockers: Vec::new() });
+                let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+                combat.attacks.push(Attack { attacker: o, defender, band, blocked: false, blockers: Vec::new() });
             }
         }
         Ok(())
     }
 
     fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
-        ids.iter().copied().filter(|id| self.matches(filter, &self.sized_snap(*id), ctx)).collect()
+        ids.iter().copied().filter(|id| self.matches(filter, &self.snap(*id), ctx)).collect()
     }
 
     /// What cards count as exiled with, if they go to exile now. Forge does not note that for
@@ -937,16 +938,6 @@ impl Game {
         let o = ctx.source.obj;
         let here = self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
         (to == Zone::Exile && here).then_some(o)
-    }
-
-    /// Whether an Aura or Equipment can be attached to something.
-    pub(super) fn can_attach(&self, attachment: CardId, host: CardId, you: PlayerId) -> bool {
-        let rules = &self.card(attachment).rules;
-        attachment != host
-            && match &rules.enchant {
-                Some(enchant) => self.matches(enchant, &self.snap(host), &Ctx { you, ..self.ctx(attachment) }),
-                None => rules.types.has_subtype("Equipment") && self.card(host).rules.is(CoreType::Creature),
-            }
     }
 
     /// The cards in this player's part of a zone.
