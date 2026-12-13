@@ -8,6 +8,7 @@ use forge_cards::{ApiType, CoreType};
 use super::play::Play;
 use super::{Act, Io};
 use crate::chars::mana_value;
+use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Alternative, Amount, Base, Cmp, Defined, Filter, Op, Prop, Zone};
@@ -46,6 +47,16 @@ impl Act for Discover {
                     g.remember(ctx, [Target::Card(o)]);
                 }
                 let play = Play::free(up_to(n));
+                if play.ways(g, ctx, p, id).is_empty() {
+                    // Java asks anyway, and what somebody wants to cast but cannot stays in exile
+                    let source = Some(ctx.source.obj.id);
+                    let question = Question::May("cast it rather than put it into your hand".to_owned());
+                    if !g.ask_yes(io, p, question, source)? {
+                        g.move_cards(io, &[id], Zone::Hand)?;
+                    }
+                    g.bottom_at_random(io, p, rest)?;
+                    continue;
+                }
                 let (played, failed) = play.attempt(g, io, ctx, p, vec![id], Some(1))?;
                 // Java asks whether to cast it or put it into the hand, and that stays the answer
                 if played.is_empty() && !failed {

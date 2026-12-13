@@ -663,7 +663,14 @@ impl Act for Vote {
         let source = ctx.source.obj.id;
         let objects = match &self.options {
             Options::Effects(_) => Vec::new(),
-            Options::Objects(d) => g.defined(d, ctx, steps),
+            Options::Objects(d) => {
+                let mut all = g.defined(d, ctx, steps);
+                if all.iter().all(|t| matches!(t, Target::Player(_))) {
+                    // Java has the players in the order they sit here, whoever has the turn
+                    all.sort_by_key(|t| if let Target::Player(p) = t { Some(*p) } else { None });
+                }
+                all
+            }
         };
         let choices: Vec<_> = match &self.options {
             Options::Effects(list) => list.iter().map(|(_, text)| Choice::Mode(text.clone())).collect(),

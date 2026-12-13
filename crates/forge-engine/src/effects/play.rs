@@ -328,7 +328,7 @@ impl Play {
     }
 
     /// Java: `AbilityUtils.getSpellsFromPlayEffect`.
-    fn ways(&self, g: &Game, ctx: &Ctx, p: PlayerId, id: CardId) -> Vec<Way> {
+    pub(super) fn ways(&self, g: &Game, ctx: &Ctx, p: PlayerId, id: CardId) -> Vec<Way> {
         let whole = &g.card(id).whole;
         let faces: &[Face] = match whole.layout {
             _ if self.transformed => &[Face::Backside],

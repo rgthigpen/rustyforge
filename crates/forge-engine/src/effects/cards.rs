@@ -416,7 +416,8 @@ impl Act for LookAtTop {
             return Ok(());
         }
         let mut players = Vec::new();
-        for p in g.defined_players(&self.who, ctx, steps) {
+        // Java: `SpellAbilityEffect.getPlayers`
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             if !self.optional || g.ask_yes(io, p, Question::May(name.to_owned()), source)? {
                 players.push(p);
             }

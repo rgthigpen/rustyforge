@@ -862,6 +862,10 @@ impl Act for Known {
         }
         let mut ids = Vec::new();
         for o in cards {
+            // a token that is gone is nothing that anybody is asked about
+            if matches!(g.card(o.id).zone, Zone::Nowhere | Zone::PhasedOut) {
+                continue;
+            }
             // Java: `ChangeZoneEffect.removeFromStack` asks nobody, not even for a spell that "may" be exiled
             let asks = self.optional && g.card(o.id).zone != Zone::Stack;
             if asks && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
@@ -1219,8 +1223,15 @@ impl Act for MoveAll {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
                 g.in_order_of(io, p, ids, source)?
             };
-        } else if matches!(to, Zone::Graveyard | Zone::Exile) {
-            ids = g.in_zone_order(io, &ids, to);
+        } else if to != Zone::Library && !self.random_order && !self.shuffle {
+            ids = match &self.landing.control {
+                // whoever gets them all decides
+                Some(d) if ids.len() > 1 => {
+                    let p = g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you);
+                    io[g.who_decides(p)].zone_order(g, p, &ids, to).unwrap_or(ids)
+                }
+                _ => g.in_zone_order(io, &ids, to),
+            };
         }
         let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
         for (old, zone, new) in &moved {
