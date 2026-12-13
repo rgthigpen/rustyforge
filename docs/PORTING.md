@@ -160,6 +160,25 @@ its AI belong in [AI_BUGS.md](AI_BUGS.md).
 |---|---|---|
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
+| "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Read in the source |
+| Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Random games |
+
+## Refused for a reason
+
+Read this before you try these again.
+
+- Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
+  (`GainsStickerAbilitiesOf`). From reading the source,
+  `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time
+  it runs, and `TriggerHandler.registerActiveTrigger` tells triggers apart by their id. So the same
+  ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
+  often depends on how many of these calls happened in between. To play it as Java does means to copy each
+  place that calls either of them.
+- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
+  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
+  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
+  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
+  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
 
 ## Done
 

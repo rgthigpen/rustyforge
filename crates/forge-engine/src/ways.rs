@@ -191,6 +191,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 divide: None,
                 chooser: None,
                 at_random: false,
+                random_number: false,
                 radiance: false,
                 targeting: None,
                 spells: None,
@@ -317,6 +318,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 divide: None,
                 chooser: None,
                 at_random: false,
+                random_number: false,
                 radiance: false,
                 targeting: None,
                 spells: None,
@@ -362,6 +364,11 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
 
 fn paid(text: &str, keyword: Keyword) -> Lowered<ScriptCost> {
     ScriptCost::parse(text).map_err(|_| format!("keyword {keyword} with parameters"))
+}
+
+/// Casting a card on a later turn that something else has foretold, for this.
+pub(crate) fn foretold(mana: ManaCost) -> AltCast {
+    AltCast { alt: Alt::Foretold, cost: Cost { mana, ..Cost::default() }, ..plotted() }
 }
 
 /// Casting a plotted card on a later turn.
@@ -542,7 +549,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
         // cards are never played from the other place some scripts list
         let names = text.split(',').filter(|z| *z != "Sideboard");
-        names.map(crate::lower::zone).collect()
+        if text == "All" { crate::lower::zones(text) } else { names.map(crate::lower::zone).collect() }
     };
     let affected_in = zones(r.need("AffectedZone")?)?;
     let active = match r.get("EffectZone") {
@@ -555,7 +562,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         None => Permitted::You,
         Some("Player") => Permitted::Anyone,
         Some("CardOwner") => Permitted::Owner,
-        Some("ActivePlayer") => Permitted::Active,
+        Some("ActivePlayer" | "Player.Active") => Permitted::Active,
         Some(p) => return Err(r.bad("MayPlayPlayer", p)),
     };
     let look = looker(r)?;

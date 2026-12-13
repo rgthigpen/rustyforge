@@ -171,11 +171,13 @@ impl Act for Attach {
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
         let host = match chosen.first() {
             Some(Target::Card(host)) => *host,
-            Some(Target::Player(p)) => {
-                for o in what {
-                    g.attach_to_player(o.id, *p);
-                    if self.remember && g.card(o.id).marks.enchants == Some(*p) {
-                        g.remember(ctx, [Target::Card(o)]);
+            Some(Target::Player(host)) => {
+                if !self.optional || g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
+                    for o in what {
+                        g.attach_to_player(o.id, *host);
+                        if self.remember && g.card(o.id).marks.enchants == Some(*host) {
+                            g.remember(ctx, [Target::Card(o)]);
+                        }
                     }
                 }
                 return Ok(());

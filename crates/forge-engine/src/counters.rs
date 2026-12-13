@@ -170,17 +170,17 @@ impl Game {
 
     /// The same, where `by` also says whether that is an effect, and not a cost, a special action or a rule.
     pub(crate) fn put_counters_by(&mut self, io: Io<'_, '_>, puts: Puts, by: (PlayerId, bool)) -> Result<(), Stop> {
-        self.put_counters_up_to(io, puts, by, None)
+        self.put_counters_up_to(io, puts, by, None).map(|_| ())
     }
 
-    /// The same, but nothing ends up with more than `most` counters of a kind because of it.
+    /// The same, but nothing ends up with more than `most` counters of a kind because of it. Returns what came of it.
     pub(crate) fn put_counters_up_to(
         &mut self,
         io: Io<'_, '_>,
         puts: Puts,
         (by, effect): (PlayerId, bool),
         most: Option<i32>,
-    ) -> Result<(), Stop> {
+    ) -> Result<Puts, Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
             let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
@@ -214,7 +214,7 @@ impl Game {
             self.counters_added(*t, kind, *n, by);
         }
         if together.is_empty() {
-            return Ok(());
+            return Ok(together);
         }
         for (t, ..) in &together {
             if let Target::Player(p) = t {
@@ -222,8 +222,8 @@ impl Game {
             }
         }
         self.refresh();
-        self.counters_together(together, by);
-        Ok(())
+        self.counters_together(together.clone(), by);
+        Ok(together)
     }
 
     /// All counters of one effect, or those that something enters with. Java:
@@ -236,7 +236,11 @@ impl Game {
             }
         });
         for t in &each {
-            let cause = Cause::default().with(Key::Object, self.as_thing(*t));
+            // what was put there just now is in that list already
+            let now = together.iter().filter(|(u, ..)| u == t).count();
+            let ever = |g: &Self, id| g.counters_this_turn.iter().filter(|(_, card, ..)| card.obj.id == id).count();
+            let first = matches!(t, Target::Card(o) if ever(self, o.id) <= now);
+            let cause = Cause::default().with(Key::Object, self.as_thing(*t)).flag(Flag::FirstTime, first);
             self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
             let counters = together.iter().filter(|(u, ..)| u == t).cloned().collect();
@@ -261,7 +265,7 @@ impl Game {
                     && self.card(o.id).zone != Zone::PhasedOut
                     && !self.cant_put_counter(&self.snap(o.id), kind)
             }
-            Target::Player(p) => !self.player(p).lost,
+            Target::Player(p) => !self.player(p).lost && !self.cant_give_counter(p, kind),
             Target::Ability(_) => false,
         }
     }
