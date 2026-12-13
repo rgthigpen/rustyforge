@@ -10,7 +10,7 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -658,7 +658,8 @@ impl Game {
                         && !self.guarded_from_attachment(*h, id, false)
                         && !self.cant_attach(id, *h, false)
                 };
-                let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
+                let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
+                let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
                 let players: Vec<_> =
                     self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
                 if !players.is_empty() && !creature {
@@ -669,8 +670,7 @@ impl Game {
                     continue;
                 }
                 // Java: `Card.cantBeEnchantedByMsg`
-                let elsewhere = enchant.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::InZone(_))));
-                if hosts.is_empty() && !(elsewhere && self.cards_in(Zone::Graveyard).iter().any(fits)) {
+                if hosts.is_empty() {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();

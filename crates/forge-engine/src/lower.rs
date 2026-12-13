@@ -2741,9 +2741,12 @@ impl<'a> Lower<'a> {
 impl CardRules {
     /// Also sets the spell, which for an Aura that enchants players targets one of them.
     pub(crate) fn set_enchant(&mut self, filter: Filter) {
+        // some enchant a card in a graveyard
+        let zone = |(_, p): &(bool, Prop)| if let Prop::InZone(z) = p { Some(*z) } else { None };
+        let named: Vec<_> = filter.0.iter().flat_map(|a| a.props.iter().filter_map(zone)).collect();
         let target = TargetSpec {
             filter: filter.clone(),
-            zones: vec![Zone::Battlefield],
+            zones: if named.is_empty() { vec![Zone::Battlefield] } else { named },
             min: Amount::Fixed(1),
             max: Amount::Fixed(1),
             unique: false,

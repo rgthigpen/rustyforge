@@ -562,6 +562,8 @@ impl Game {
             self.departed.push(Arc::clone(old));
             self.unprepare(id);
             self.host_left(old.obj);
+        }
+        if matches!(old.zone, Zone::Battlefield | Zone::Graveyard) {
             let phased = self.cards_in(Zone::PhasedOut);
             for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {

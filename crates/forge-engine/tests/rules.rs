@@ -2000,6 +2000,17 @@ fn mana_of_any_color_pays_for_the_top_card_of_another_library() {
 }
 
 #[test]
+fn an_aura_can_enchant_a_card_in_a_graveyard_and_bring_it_back() {
+    let mut p = with_lands();
+    let bear = p.put(YOU, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let aura = p.hand(ME, &["Animate Dead"])[0];
+    p.moves(ME, &["cast Animate Dead", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(aura)), (Zone::Battlefield, Zone::Battlefield), "{}", p.log());
+    assert!(p.game.card(bear).controller == ME && p.game.card(aura).attached_to == Some(bear), "{}", p.log());
+}
+
+#[test]
 fn cleave_is_a_second_spell_without_the_words_in_brackets() {
     for (cast, dies) in [("cast Fierce Retribution", false), ("cast Fierce Retribution with Cleave", true)] {
         let mut p = with_lands();

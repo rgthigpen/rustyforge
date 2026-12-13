@@ -2,8 +2,15 @@
 
 use forge_cards::CoreType;
 
-use crate::rules::Zone;
+use crate::rules::{Filter, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId};
+
+impl Filter {
+    /// Whether it asks for cards in this zone.
+    pub(crate) fn names_zone(&self, zone: Zone) -> bool {
+        self.0.iter().flat_map(|a| &a.props).any(|(_, p)| *p == Prop::InZone(zone))
+    }
+}
 
 impl Game {
     /// Whether the rules let `what` be attached to `host`; `stays` if it is already.
@@ -17,7 +24,9 @@ impl Game {
     pub(crate) fn can_attach_for(&self, you: PlayerId, what: CardId, host: CardId, stays: bool) -> bool {
         let (c, h) = (self.card(what), self.card(host));
         let is = |subtype: &str| c.rules.types.has_subtype(subtype);
-        if what == host || c.rules.is(CoreType::Creature) || h.zone != Zone::Battlefield {
+        // an Aura says so if it enchants something in a graveyard
+        let there = h.zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(h.zone));
+        if what == host || c.rules.is(CoreType::Creature) || !there {
             return false;
         }
         let enchants = || {
