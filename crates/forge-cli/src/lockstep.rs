@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
 use forge_cards::CoreType;
@@ -1209,26 +1210,44 @@ fn used(text: &str) -> BTreeSet<&str> {
 
 /// With `known`, a list of card names from before a change, also says how many new cards were used.
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
-    let library = Library::load(res)?;
     let mut exercised = BTreeSet::new();
     let mut files: Vec<_> = fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).collect();
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
     let (mut same, mut states, mut odd) = (0, 0, 0);
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
-    for file in &files {
-        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let text = fs::read_to_string(file)?;
-        let result = replay(&library, &text);
-        let problem = match result {
-            Ok(r) => {
-                states += r.states;
-                r.problem
-            }
-            Err(e) => Some(e),
-        };
-        if problem.is_none() {
-            exercised.extend(used(&text).into_iter().map(str::to_owned));
+    // a library translates cards when they are first needed, so every thread has its own
+    let threads = std::thread::available_parallelism().map_or(1, Into::into).min(files.len().div_ceil(50)).max(1);
+    let next = AtomicUsize::new(0);
+    let work = || -> io::Result<Vec<_>> {
+        let library = Library::load(res)?;
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file) = files.get(at) else { break };
+            let text = fs::read_to_string(file)?;
+            let (states, problem) = match replay(&library, &text) {
+                Ok(r) => (r.states, r.problem),
+                Err(e) => (0, Some(e)),
+            };
+            let cards: Vec<_> = match problem {
+                None => used(&text).into_iter().map(str::to_owned).collect(),
+                Some(_) => Vec::new(),
+            };
+            done.push((at, states, problem, cards));
         }
+        Ok(done)
+    };
+    let mut games = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let done = jobs.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        done.collect::<io::Result<Vec<_>>>()
+    })?
+    .concat();
+    games.sort_by_key(|(at, ..)| *at);
+    for (at, compared, problem, cards) in games {
+        let name = files[at].file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        states += compared;
+        exercised.extend(cards);
         match problem {
             None => same += 1,
             Some(p) if p.starts_with(AI_ODDITY) => odd += 1,
@@ -1251,6 +1270,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }
     if let Some(known) = known {
+        let library = Library::load(res)?;
         let known = fs::read_to_string(known)?;
         let known: BTreeSet<&str> = known.lines().collect();
         let playable = library.cards.entries.iter().filter_map(|e| library.rules(e).ok());
