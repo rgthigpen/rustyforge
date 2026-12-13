@@ -875,6 +875,7 @@ pub enum Deed {
     /// Discarded or milled everything that had to be.
     DiscardAll,
     MillAll,
+    Conjure,
     BecomeMonarch,
     /// Day became night, or night day.
     ChangeTime,

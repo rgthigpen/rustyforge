@@ -1553,7 +1553,7 @@ impl<'a> Lower<'a> {
                 card: filter("ValidCard")?,
                 first: false,
             },
-            T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::DiscardedAll | T::MilledAll => {
+            T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::DiscardedAll | T::MilledAll | T::ConjureAll => {
                 // nothing shuffles a library but effects
                 r.get("ShuffleFromEffect");
                 let deed = match t.mode {
@@ -1561,6 +1561,7 @@ impl<'a> Lower<'a> {
                     T::Surveil => Deed::Surveil,
                     T::Shuffled => Deed::Shuffle,
                     T::SeekAll => Deed::Seek,
+                    T::ConjureAll => Deed::Conjure,
                     T::DiscardedAll => Deed::DiscardAll,
                     _ => Deed::MillAll,
                 };
