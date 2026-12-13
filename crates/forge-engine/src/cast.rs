@@ -17,7 +17,7 @@ use crate::rules::{
     Phase, Prop, Shared, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, PlayerId, Root, Snap, StackItem, Step, Target,
+    AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
 };
 use crate::turn::Stop;
 
@@ -220,6 +220,8 @@ impl Game {
             }
         }
         let rules = Arc::clone(&ctx.source.rules);
+        let ahead = self.changes_spells().then(|| self.as_spell(p, id, self.face_cast(id, way), ctx.source.cast));
+        let then = ahead.as_ref().unwrap_or(self);
         // an extra payment or a promise can change how many targets are needed, and X which
         let mut promised = ctx.clone();
         Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
@@ -230,9 +232,29 @@ impl Game {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
                 let ctx = Ctx { extras, ..ctx.clone() };
-                costs.iter().any(|cost| self.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx))
+                costs.iter().any(|cost| then.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx))
             })
         })
+    }
+
+    /// Whether something gives abilities to spells, which can make them cheaper.
+    fn changes_spells(&self) -> bool {
+        use crate::rules::Static;
+        let gives = |s: &Arc<Static>| {
+            matches!(&**s, Static::Continuous { affected_zones, modifiers, .. }
+                if affected_zones.contains(&Zone::Stack) && modifiers.abilities.is_some())
+        };
+        self.static_sources().any(|id| self.card(id).rules.statics.iter().any(gives))
+    }
+
+    /// The game as it would be while this is cast.
+    fn as_spell(&self, p: PlayerId, id: CardId, face: Face, cast: Option<Cast>) -> Self {
+        let mut ahead = self.clone();
+        ahead.show_face(id, face);
+        let card = ahead.card_mut(id);
+        (card.zone, card.controller, card.cast) = (Zone::Stack, p, cast);
+        ahead.refresh();
+        ahead
     }
 
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
@@ -414,6 +436,10 @@ impl Game {
         card.cast = Some(cast);
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
+        if self.changes_spells() {
+            // what it gets can depend on who casts it
+            self.refresh();
+        }
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
@@ -490,6 +516,8 @@ impl Game {
         let Some(receipt) = self.pay(io, &ability.cost, &bill, None)? else { return Ok(false) };
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
+        let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
+        let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
@@ -501,6 +529,7 @@ impl Game {
             trigger: None,
             text: ability.text.clone(),
         });
+        self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.targets_event();
         self.refresh();
@@ -663,6 +692,13 @@ impl Game {
     }
 
     /// `others` are targets of the same effect, which can rule this one out.
+    /// Whether the spell on this card could have this as its first target, if it has targets.
+    pub fn could_target(&self, p: PlayerId, card: CardId, t: Target) -> bool {
+        let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx(card) };
+        let spec = self.card(card).rules.spell.as_ref().and_then(|e| e.target.clone());
+        spec.is_none_or(|spec| self.is_legal(t, &spec, &ctx, &[], &[]))
+    }
+
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;

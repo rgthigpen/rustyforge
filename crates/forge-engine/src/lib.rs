@@ -10,6 +10,7 @@ mod combat;
 mod continuous;
 mod cost;
 mod counters;
+pub mod crew;
 pub mod damage;
 pub mod decide;
 pub mod designations;

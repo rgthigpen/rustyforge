@@ -503,3 +503,37 @@ A:SP$ Dig | Defined$ You | DigNum$ 3 | ChangeNum$ All | DestinationZone$ Exile |
 SVar:DBEffect:DB$ Effect | RememberObjects$ RememberedCard | StaticAbilities$ Play | SubAbility$ DBCleanup | ForgetOnMoved$ Exile
 SVar:Play:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ You may play remembered card.
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Healing Grace
+ManaCost:W
+Types:Instant
+A:SP$ ChooseSource | Choices$ Card,Emblem | SubAbility$ DBEffect | StackDescription$ SpellDescription | SpellDescription$ Prevent the next 3 damage that would be dealt to any target this turn by a source of your choice. You gain 3 life.
+SVar:DBEffect:DB$ Effect | ValidTgts$ Any | TgtPrompt$ Select any target to prevent damage to | ReplacementEffects$ GraceDamage | ForgetOnMoved$ Battlefield | RememberObjects$ Targeted | SubAbility$ DBGainLife
+SVar:GraceDamage:Event$ DamageDone | ValidTarget$ Card.IsRemembered,Player.IsRemembered | ValidSource$ Card.ChosenCardStrict,Emblem.ChosenCard | ReplaceWith$ GraceDmg | PreventionEffect$ True | Description$ Prevent the next 3 damage that would be dealt to any target this turn by a source of your choice.
+SVar:GraceDmg:DB$ ReplaceDamage | Amount$ ShieldAmount
+SVar:DBGainLife:DB$ GainLife | LifeAmount$ 3
+SVar:ShieldAmount:Number$3
+
+Name:Devouring Rage
+ManaCost:4 R
+Types:Instant Arcane
+A:SP$ Pump | Cost$ 4 R Sac<X/Spirit> | ValidTgts$ Creature | NumAtt$ +Z | SpellDescription$ Target creature gets +3/+0 until end of turn. For each Spirit sacrificed this way, that creature gets an additional +3/+0 until end of turn.
+SVar:Z:SVar$Y/Thrice
+SVar:Y:Sacrificed$Amount/Plus.1
+SVar:X:Count$xPaid
+
+Name:Sami, Wildcat Captain
+ManaCost:4 R W
+Types:Legendary Creature Human Artificer Rogue
+PT:4/4
+K:Double Strike
+K:Vigilance
+S:Mode$ Continuous | Affected$ Card.wasCastByYou | AffectedZone$ Stack | AddKeyword$ Affinity:Artifact | Description$ Spells you cast have affinity for artifacts. (They cost {1} less to cast for each artifact you control.)
+
+Name:Jhessian Zombies
+ManaCost:4 U B
+Types:Creature Zombie
+PT:2/4
+K:Fear
+K:TypeCycling:Swamp:2
+K:TypeCycling:Island:2

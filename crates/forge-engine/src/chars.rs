@@ -107,6 +107,11 @@ impl Game {
             }
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
+            Prop::Saddled => card.marks.saddled.times > 0,
+            Prop::Suspected => card.marks.suspected,
+            Prop::Solved => card.marks.solved,
+            Prop::Harnessed => card.marks.harnessed,
+            p @ (Prop::CrewedThisTurn | Prop::SaddledThisTurn | Prop::CrewedBySource) => self.rode(p, card, ctx),
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::ChosenColor => card.rules.colors.intersects(self.chosen(ctx).colors),
             Prop::ChosenType => {
@@ -116,7 +121,7 @@ impl Game {
             Prop::ChosenCard(strict) => {
                 self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
             }
-            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
+            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if *o == card.obj)),
             Prop::EffectSource => {
                 self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
             }
@@ -343,6 +348,13 @@ impl Game {
         match a {
             Amount::Fixed(n) => *n,
             Amount::Count(c) => self.count(c, ctx, steps),
+            // Java: `AbilityUtils.calculateAmount`. Without anything that was paid it stops looking
+            Amount::Math(value, _)
+                if matches!(&**value, Amount::Count(c) if matches!(**c, Count::PaidWith(how, _)
+                    if ctx.paid.iter().all(|(paid, _)| *paid != how))) =>
+            {
+                0
+            }
             Amount::Math(value, ops) => ops.iter().fold(self.amount(value, ctx, steps), |n, op| {
                 let eval = |a: &Amount| self.amount(a, ctx, steps);
                 match op {
@@ -649,7 +661,7 @@ impl Game {
             OfCards::Number => len(cards),
             OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
             OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
-            OfCards::TapPower => cards.iter().map(|c| c.now.power.max(0)).sum(),
+            OfCards::TapPower => cards.iter().map(|c| self.tap_power_paid(c, ctx)).sum(),
             OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
             OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
             OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),
@@ -988,7 +1000,8 @@ fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
 
 pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
-        Shared::Name => a.rules.name == b.rules.name,
+        // something face down has no name
+        Shared::Name => a.rules.name == b.rules.name && a.rules.face != Face::FaceDown,
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
         Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),

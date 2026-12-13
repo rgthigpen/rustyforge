@@ -125,12 +125,13 @@ impl Owed {
 }
 
 impl Game {
-    /// Statics that change costs, in the order Forge collects them: permanents, the stack, and then
-    /// the card itself if it is somewhere else.
+    /// Statics that change costs, in the order Forge collects them: permanents, the stack, effects in
+    /// the command zone, and then the card itself if it is somewhere else.
     fn price_changes(&self, bill: &Bill<'_>) -> Vec<(CardId, std::sync::Arc<Static>)> {
         let source = bill.source();
         let on_stack = self.stack.iter().rev().filter_map(|s| s.spell);
-        let mut cards: Vec<_> = self.rule_sources().chain(on_stack).collect();
+        let mut cards: Vec<_> =
+            self.battlefield.iter().copied().chain(on_stack).chain(self.cards_in(Zone::Command)).collect();
         if !cards.contains(&source) {
             cards.push(source);
         }

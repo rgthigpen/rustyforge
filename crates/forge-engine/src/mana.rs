@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{
-    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, Static, What, Zone,
+    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
@@ -428,29 +428,11 @@ impl Game {
         {
             return false;
         }
-        if self.activation_forbidden(p, id, a) || self.cant_activate(p, id, a.is_mana) {
+        if self.cant_activate(p, id, a) {
             return false;
         }
         a.conditions.is_empty()
             || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
-    }
-
-    /// Java: `StaticAbilityCantBeCast.cantBeActivatedAbility`.
-    fn activation_forbidden(&self, p: PlayerId, id: CardId, a: &Activated) -> bool {
-        let mut own = None;
-        self.rule_sources().any(|s| {
-            self.card(s).rules.statics.iter().any(|st| {
-                let Static::NoActivation { card, sa, activator, zone, conditions } = &**st else { return false };
-                let ctx = self.ctx(s);
-                let own = own.get_or_insert_with(|| self.ctx(id));
-                let bill = Bill { ctx: own, payer: p, of: Of::Ability(a), steps: None };
-                zone.is_none_or(|z| self.card(id).zone == z)
-                    && card.as_ref().is_none_or(|f| self.matches(f, &self.snap(id), &ctx))
-                    && activator.as_ref().is_none_or(|f| self.player_matches(f, p, &ctx))
-                    && (sa.is_empty() || sa.iter().any(|f| self.sa_matches(f, &bill, &ctx)))
-                    && self.all_hold(conditions, &ctx)
-            })
-        })
     }
 
     fn mana_ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
@@ -563,8 +545,9 @@ impl Game {
         let made = output.iter().fold(0, |set, k| set | k);
         let mut out = Vec::new();
         let card = self.snap(tapped);
-        for id in self.rule_sources() {
-            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate) {
+        for id in self.static_sources() {
+            let zone = self.card(id).zone;
+            for t in self.card(id).rules.triggers.iter().filter(|t| t.immediate && t.works_in(zone)) {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {

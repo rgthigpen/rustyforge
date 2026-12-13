@@ -10,6 +10,7 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
+use crate::crew::Ridden;
 use crate::effects::Act;
 pub use crate::layers::{
     AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
@@ -307,6 +308,15 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    Saddled,
+    Suspected,
+    Solved,
+    Harnessed,
+    /// Crewed or saddled the source this turn.
+    CrewedThisTurn,
+    SaddledThisTurn,
+    /// The source crewed it this turn.
+    CrewedBySource,
     /// Its gift was promised.
     Gifted,
     /// A spell with exactly one target.
@@ -1309,6 +1319,8 @@ pub enum Tag {
     Cycling,
     Crew,
     Outlast,
+    Saddle,
+    Station,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1437,6 +1449,13 @@ pub enum Event {
         by: Option<Filter>,
         card: Option<Filter>,
     },
+    /// It became crewed or saddled.
+    Ridden(Box<Ridden>),
+    /// A Case was solved.
+    Solved {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
     Explored {
         explorer: Option<Filter>,
         found: Option<Filter>,
@@ -1484,6 +1503,9 @@ pub enum Deed {
 pub enum Use {
     Exploit,
     Enlist,
+    Crew,
+    Saddle,
+    Station,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1583,14 +1605,6 @@ pub enum Static {
     /// Keeps something away from the card that has it.
     Guard(Guard),
     Price(Box<PriceChange>),
-    /// These abilities cannot be activated.
-    NoActivation {
-        card: Option<Filter>,
-        sa: Vec<SaFilter>,
-        activator: Option<Filter>,
-        zone: Option<Zone>,
-        conditions: Vec<Condition>,
-    },
     /// These creatures can tap for abilities as if they had haste.
     ActivateAsIfHaste(Filter, Vec<Condition>),
     /// These players keep mana of these kinds.
@@ -1983,6 +1997,17 @@ impl Event {
             Self::FullyUnlocked { .. } => "FullyUnlock",
             Self::Used { how: Use::Exploit, .. } => "Exploited",
             Self::Used { how: Use::Enlist, .. } => "Enlisted",
+            Self::Used { how: Use::Crew, .. } => "Crewed",
+            Self::Used { how: Use::Saddle, .. } => "Saddled",
+            Self::Used { how: Use::Station, .. } => "Stationed",
+            Self::Ridden(r) => {
+                if r.saddled {
+                    "BecomesSaddled"
+                } else {
+                    "BecomesCrewed"
+                }
+            }
+            Self::Solved { .. } => "CaseSolved",
             Self::Explored { .. } => "Explores",
             Self::Expended { .. } => "ManaExpend",
             Self::Exerted { .. } => "Exerted",

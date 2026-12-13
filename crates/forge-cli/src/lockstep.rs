@@ -618,6 +618,12 @@ impl Follower {
                 let i = self.find("made", |r| Some(r.id(2)) == source)?;
                 number(self.records[i].get(6).parse().ok()?)
             }
+            Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
+                // a triggered ability that wants X life as it resolves; only the life says how much
+                let next = self.records[self.until..].iter();
+                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player))?;
+                number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
+            }
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
@@ -635,6 +641,10 @@ impl Follower {
                     None => {
                         let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                         let on_stack = self.records[i].fields.get(11..)?.to_vec();
+                        if self.without_mode(g, d.source) {
+                            self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+                            return None;
+                        }
                         let offered = |m: &String| d.choices.contains(&Choice::Mode(m.clone()));
                         on_stack.into_iter().filter(offered).collect()
                     }
@@ -645,6 +655,10 @@ impl Follower {
                 picked.collect()
             }
             Question::Target { part, chosen, .. } => {
+                if self.without_mode(g, d.source) {
+                    self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+                    return None;
+                }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 // some are chosen one at a time
@@ -1040,10 +1054,22 @@ impl Follower {
         };
         // abilities from keywords have Forge's reminder text, which is not here
         let same_cost = || {
-            d.choices.iter().position(|c| {
+            let activated = &g.card(card).rules.activated;
+            let fits = |c: &Choice| {
                 matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && r.get(5) != "mana" && *id == card
-                    && !r.get(6).is_empty() && g.card(card).rules.activated[*n].cost_text == r.get(6))
-            })
+                    && !r.get(6).is_empty() && activated[*n].cost_text == r.get(6))
+            };
+            // a card can have several that cost the same, such as Swampcycling and Islandcycling
+            let words = |text: &str| -> BTreeSet<String> {
+                text.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect()
+            };
+            let java = words(r.get(4));
+            let alike = |c: &Choice| match c {
+                Choice::Activate(_, n) => words(&activated[*n].text).intersection(&java).count(),
+                _ => 0,
+            };
+            let fitting = d.choices.iter().enumerate().filter(|(_, c)| fits(c));
+            fitting.rev().max_by_key(|(_, c)| alike(c)).map(|(i, _)| i)
         };
         let picked = picked.or_else(same_cost);
         if picked.is_none() && self.dying_blocker(g, d.player, r) {
@@ -1056,6 +1082,16 @@ impl Follower {
         }
         let picked = picked.or_else(any);
         let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
+        // `StaticAbilityCantBeCast` needs `Card.getCastFrom`, which is only known once the spell is on the
+        // stack; `AiController.canPlaySa` sets it before it asks, other places that ask do not
+        if answer.is_none() && r.get(2) == "cast" && g.barred_from_zone(d.player, card) {
+            self.fail(format!("{AI_ODDITY}it cast a spell from a zone that nothing can be cast from"));
+            return None;
+        }
+        if answer.is_none() && r.get(2) == "cast" && self.explores_sole_permanent(g, d.player, card) {
+            self.fail(format!("{AI_ODDITY}it cast a spell with a target that the spell cannot have"));
+            return None;
+        }
         if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
             self.fail(format!("{AI_ODDITY}{OTHER_X}"));
             return None;
@@ -1591,6 +1627,34 @@ impl Follower {
         }
     }
 
+    /// `ExploreAi.canPlay` takes `ComputerUtilCard.getBestCreatureAI` of all permanents it controls, which is the
+    /// only one there is, whether or not that is a creature.
+    fn explores_sole_permanent(&self, g: &Game, p: PlayerId, card: CardId) -> bool {
+        let own: Vec<_> = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p).collect();
+        let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
+        let target = next.and_then(|i| self.target(self.records[i].get(6)));
+        let explores = g.card(card).rules.spell.as_ref().is_some_and(|e| format!("{:?}", e.op).contains("Explore"));
+        let Some(t @ Target::Card(o)) = target else { return false };
+        explores && own == [o.id] && !g.could_target(p, card, t)
+    }
+
+    /// Whether the spell that goes on the stack next has none of the modes that it needs.
+    fn without_mode(&self, g: &Game, card: Option<CardId>) -> bool {
+        let Some(card) = card else { return false };
+        let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
+        next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.
+    fn modeless(&self, g: &Game, card: CardId, stack: &[String]) -> bool {
+        let spell = &g.card(card).rules.spell;
+        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { min, .. } if min > 0));
+        let source = self.java(card);
+        let said = self.records[self.at..self.until].iter().any(|r| r.kind() == "modes" && Some(r.id(1)) == source);
+        let modes = stack.get(11..).unwrap_or_default();
+        modal && !said && !modes.is_empty() && modes.iter().all(String::is_empty)
+    }
+
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
     fn skip_failed_actions(&mut self, g: &Game, p: PlayerId) -> bool {
         self.acting = Some(p);
@@ -2056,12 +2120,7 @@ impl Agent for Seat {
         if chosen.is_some() && f.other_x.is_none() {
             f.other_x = Some(format!("{}, {x} instead of {}", top.ctx.source.rules.name, top.ctx.x));
         }
-        // `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing
-        let spell = &g.card(top.ctx.source.obj.id).rules.spell;
-        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { min, .. } if min > 0));
-        let source = r[2].parse::<JavaId>().unwrap_or_default();
-        let said = f.records[f.at..f.until].iter().any(|r| r.kind() == "modes" && r.id(1) == source);
-        if modal && !said && r[1] == "spell" && r.get(11..).is_some_and(|m| m.iter().all(String::is_empty)) {
+        if r[1] == "spell" && f.modeless(g, top.ctx.source.obj.id, &r) {
             f.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
             return None;
         }
@@ -2280,9 +2339,22 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
+    // effects of cards that are still in a hand
+    let from_hands: Vec<(JavaId, JavaId)> = records[..first]
+        .iter()
+        .filter(|r| r.kind() == "move" && r.get(3) == "Command")
+        .filter_map(|made| {
+            let called = |r: &&Record| matches!(r.kind(), "named" | "effect") && r.id(1) == made.id(1);
+            let name = records.iter().find(called)?.get(2);
+            Some((made.id(1), name.rsplit_once(" (")?.1.split_once(')')?.0.parse().ok()?))
+        })
+        .collect();
+    let from_hands: Vec<_> = from_hands.iter().filter_map(|(made, id)| Some((*made, *ids.get(id)?))).collect();
+    // what they did in the first upkeep can be on the stack already
+    let start = records[..first].iter().position(|r| r.kind() == "pending" || r.kind() == "stack").unwrap_or(first);
     let follower = Follower {
         records,
-        at: first,
+        at: if from_hands.is_empty() { first } else { start },
         until: first,
         ids,
         states: 0,
@@ -2297,7 +2369,13 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
-    let end = game.resume(&mut agents, 1000);
+    let mut opened = Ok(());
+    for (made, id) in from_hands {
+        opened = opened.and_then(|()| game.open_with(&mut agents, id));
+        let effect = game.cards_in(Zone::Command).into_iter().max();
+        follower.borrow_mut().ids.extend(effect.map(|effect| (made, effect)));
+    }
+    let end = opened.and_then(|()| game.resume(&mut agents, 1000));
 
     let f = follower.borrow();
     let left = f.records[f.at..].iter().filter(|r| r.kind() == "state").count();

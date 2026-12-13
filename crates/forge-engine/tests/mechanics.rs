@@ -723,12 +723,38 @@ fn a_card_without_a_mana_cost_can_be_spliced() {
 }
 
 #[test]
-fn a_shield_for_the_next_damage_is_gone_once_it_is_used() {
+fn a_shield_for_the_next_damage_is_used_up() {
     let mut p = Position::new();
-    p.field(ME, &["Forest", "Forest", "Barbed Wire"]);
-    p.moves(ME, &["respond", "use Barbed Wire"]);
+    p.field(YOU, &["Plains"]);
+    p.field(ME, &["Sami, Wildcat Captain"]);
+    p.hand(YOU, &["Healing Grace"]);
+    p.moves(ME, &["attack Sami, Wildcat Captain"]);
+    p.moves(YOU, &["main1", "cast Healing Grace", "you", "Sami, Wildcat Captain"]);
     p.run(1);
-    assert_eq!((p.life(ME), p.game.player(ME).command.len()), (20, 0), "{}", p.log());
+    // 3 life gained, and 3 of the 8 damage from its two strikes prevented
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn nothing_is_added_to_what_was_not_paid() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.hand(ME, &["Devouring Rage"]);
+    p.moves(ME, &["cast Devouring Rage", "0", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    // by its text it gets +3/+0 even without a Spirit, but Java stops at a list that is not there
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn spells_can_get_affinity_from_something_else() {
+    let mut p = Position::new();
+    p.field(ME, &["Sami, Wildcat Captain", "Barbed Wire", "Barbed Wire", "Forest"]);
+    let elf = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(elf), Zone::Battlefield, "{}", p.log());
 }
 
 #[test]

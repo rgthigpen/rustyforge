@@ -841,12 +841,6 @@ impl Game {
         self.is_current(o) && self.card(o.id).zone == Zone::Battlefield
     }
 
-    /// Where rules come from: permanents, and effects in the command zone. Other cards only have
-    /// rules about themselves.
-    pub(crate) fn rule_sources(&self) -> impl Iterator<Item = CardId> {
-        self.battlefield.iter().copied().chain(self.players.iter().flat_map(|p| p.command.iter().copied()))
-    }
-
     /// What is attached to this permanent.
     pub(crate) fn attached_to(&self, id: CardId) -> Vec<CardId> {
         self.battlefield.iter().copied().filter(|a| self.card(*a).attached_to == Some(id)).collect()

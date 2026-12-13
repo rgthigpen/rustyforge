@@ -168,6 +168,15 @@ pub enum Happened {
         card: Arc<Snap>,
         player: PlayerId,
     },
+    Ridden {
+        card: Arc<Snap>,
+        saddled: bool,
+        by: Vec<Arc<Snap>>,
+    },
+    Solved {
+        card: Arc<Snap>,
+        player: PlayerId,
+    },
 }
 
 impl Happened {
@@ -240,6 +249,8 @@ impl Event {
                 | (Self::TappedForMana { .. }, Happened::TappedForMana { .. })
                 | (Self::Expended { .. }, Happened::Expended { .. })
                 | (Self::Exerted { .. }, Happened::Exerted { .. })
+                | (Self::Ridden(_), Happened::Ridden { .. })
+                | (Self::Solved { .. }, Happened::Solved { .. })
         )
     }
 }
@@ -351,6 +362,21 @@ impl Game {
                 self.offer_madness(new.id);
             }
         }
+    }
+
+    /// Whether something keeps this card off the battlefield.
+    pub(crate) fn cant_enter(&self, id: CardId, face: Face, how: &Arrival) -> bool {
+        let old = self.snap(id);
+        let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+        let becomes = Snap { controller: you, zone: Zone::Battlefield, ..Snap::clone(&self.as_face(id, face)) };
+        let from = old.zone;
+        self.cant_happen(&Attempt {
+            what: What::Move { was: old, from, to: Zone::Battlefield, how: how.clone() },
+            affected: Target::Card(self.obj(id)),
+            card: Some(Arc::new(becomes)),
+            outcome: None,
+            counting: None,
+        })
     }
 
     /// The face that a card will show on the battlefield.
@@ -674,7 +700,11 @@ impl Game {
             (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
                 wanted == amount && player(f, *p)
             }
-            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p }) => {
+            (Event::Ridden(r), Happened::Ridden { card, saddled, by }) => {
+                self.ridden_matches(r, card, *saddled, by, ctx)
+            }
+            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p })
+            | (Event::Solved { card: f, player: by }, Happened::Solved { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
             (event, Happened::TappedForMana { card, player, made, attached }) => {

@@ -490,7 +490,12 @@ class RandomPlayer extends PlayerControllerAi {
 
     @Override
     public boolean playSaFromPlayEffect(SpellAbility sa) {
-        return isRandom() ? PlaySpellAbility.playSpellAbility(this, player, sa) : super.playSaFromPlayEffect(sa);
+        if (!isRandom()) {
+            return super.playSaFromPlayEffect(sa);
+        }
+        // mana that is not enough would not all be given back
+        sa.setActivatingPlayer(player);
+        return (sa.isLandAbility() || affordable(sa)) && PlaySpellAbility.playSpellAbility(this, player, sa);
     }
 
     // --- paying ---

@@ -1,4 +1,4 @@
-//! Permanents that become prepared. Java: `AlterAttributeEffect`.
+//! What permanents become: prepared, saddled, suspected, ... Java: `AlterAttributeEffect`.
 
 use std::sync::Arc;
 
@@ -6,27 +6,48 @@ use forge_cards::ApiType;
 use forge_cards::ability::Ability;
 
 use super::{Act, Io};
+use crate::crew::Attribute;
+use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Face, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
-struct Prepare {
+struct Alter {
     what: Defined,
+    attribute: Attribute,
     on: bool,
+    /// Asked first, with this text.
+    optional: Option<String>,
+    remember: bool,
 }
 
 pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::AlterAttribute {
         return Ok(None);
     }
-    let attributes = r.need("Attributes")?;
-    if attributes != "Prepared" {
-        return Err(r.bad("Attributes", attributes));
+    let attribute = match r.need("Attributes")? {
+        "Prepared" => Attribute::Prepared,
+        "Saddle" | "Saddled" => Attribute::Saddled,
+        "Suspect" | "Suspected" => Attribute::Suspected,
+        "Solve" | "Solved" => Attribute::Solved,
+        "Harnessed" => Attribute::Harnessed,
+        other => return Err(r.bad("Attributes", other)),
+    };
+    let text = r.get("SpellDescription").unwrap_or("change it");
+    let alter = Alter {
+        what: aim.who("Self")?,
+        attribute,
+        on: r.get("Activate").is_none() || r.flag("Activate")?,
+        optional: r.get("Optional").map(|_| text.to_owned()),
+        remember: r.flag("RememberAltered")?,
+    };
+    // nothing Java prepares is remembered
+    if alter.remember && attribute == Attribute::Prepared {
+        return Err(r.bad("RememberAltered", "True"));
     }
-    let on = r.get("Activate").is_none() || r.flag("Activate")?;
-    Ok(Some(Op::Act(Arc::new(Prepare { what: aim.who("Self")?, on }))))
+    Ok(Some(Op::Act(Arc::new(alter))))
 }
 
 /// Whether this says that something enters prepared.
@@ -35,16 +56,17 @@ pub(crate) fn is_enters_prepared(a: &Ability) -> bool {
     a.api == ApiType::AlterAttribute && params.eq([("DB", "AlterAttribute"), ("Attributes", "Prepared")])
 }
 
-impl Act for Prepare {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for o in g.defined_cards(&self.what, ctx, steps) {
-            if !g.on_battlefield(o) {
-                continue;
-            }
-            if self.on {
-                g.prepare(o.id, ctx.you);
-            } else {
-                g.unprepare(o.id);
+impl Act for Alter {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let cards = g.defined_cards(&self.what, ctx, steps);
+        if let Some(text) = &self.optional
+            && !g.ask_yes(io, ctx.you, Question::May(text.clone()), Some(ctx.source.obj.id))?
+        {
+            return Ok(());
+        }
+        for o in cards {
+            if g.on_battlefield(o) && g.set_attribute(o, self.attribute, self.on, ctx) && self.remember {
+                g.remember(ctx, [Target::Card(o)]);
             }
         }
         Ok(())

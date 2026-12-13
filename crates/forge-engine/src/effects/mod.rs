@@ -241,6 +241,9 @@ impl Game {
             }
         }
         let Some(cost) = &t.cost else { return Ok(true) };
+        if cost.asks_x() {
+            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
+        }
         let bill = Bill { ctx, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
         let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
         ctx.paid = receipt.cards;

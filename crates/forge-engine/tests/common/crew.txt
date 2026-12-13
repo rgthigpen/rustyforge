@@ -1,0 +1,61 @@
+Name:Giant Beaver
+ManaCost:3 G
+Types:Creature Beaver Mount
+PT:4/4
+K:Vigilance
+T:Mode$ Attacks | ValidCard$ Card.Self+IsSaddled | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever CARDNAME attacks while saddled, put a +1/+1 counter on target creature that saddled it this turn.
+SVar:TrigPutCounter:DB$ PutCounter | ValidTgts$ Creature.SaddledThisTurn | TgtPrompt$ Select target creature that saddled it this turn | CounterType$ P1P1
+K:Saddle:3
+
+Name:Hotshot Mechanic
+ManaCost:W
+Types:Artifact Creature Fox Pilot
+PT:2/1
+S:Mode$ TapPowerValue | ValidSA$ Activated.Crew+Vehicle | ValidCard$ Card.Self | Value$ 2 | Description$ CARDNAME crews Vehicles as though its power were 2 greater.
+
+Name:Mighty Servant of Leuk-o
+ManaCost:3
+Types:Artifact Vehicle
+PT:6/6
+K:Trample
+K:Ward:Discard<1/Card>
+T:Mode$ BecomesCrewed | ValidCard$ Card.Self | FirstTimeCrewed$ True | ValidCrewAmount$ 2 | Execute$ DBAnimate | TriggerDescription$ Whenever CARDNAME becomes crewed for the first time each turn, if it was crewed by exactly two creatures, it gains "Whenever this creature deals combat damage to a player, draw two cards" until end of turn.
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Duration$ UntilEndOfTurn | Triggers$ TrigCDPlayer | StackDescription$ None
+SVar:TrigCDPlayer:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | Execute$ DBDraw | CombatDamage$ True | TriggerZones$ Battlefield | TriggerDescription$ Whenever this creature deals combat damage to a player, draw two cards.
+SVar:DBDraw:DB$ Draw | NumCards$ 2
+K:Crew:4
+
+Name:Gearshift Ace
+ManaCost:1 W
+Types:Creature Dwarf Pilot
+PT:2/1
+K:First Strike
+T:Mode$ Crewed | ValidCrew$ Card.Self | Execute$ TrigPump | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME crews a Vehicle, that Vehicle gains first strike until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ TriggeredCardLKICopy | KW$ First Strike
+
+Name:Pinnacle Kill-Ship
+ManaCost:7
+Types:Artifact Spacecraft
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDamage | TriggerDescription$ When this Spacecraft enters, it deals 10 damage to up to one target creature.
+SVar:TrigDamage:DB$ DealDamage | ValidTgts$ Creature | TgtPrompt$ Select up to one target creature | TargetMin$ 0 | TargetMax$ 1 | NumDmg$ 10
+K:Station
+S:Mode$ Continuous | AffectedDefined$ Self | Station$ 7 | AddType$ Creature | SetPower$ 7 | SetToughness$ 7 | AddKeyword$ Flying | Description$ STATION 7+ Flying [7/7]
+
+Name:Rubblebelt Braggart
+ManaCost:4 R
+Types:Creature Lizard Warrior
+PT:5/5
+T:Mode$ Attacks | ValidCard$ Card.Self | IsPresent$ Card.Self+IsSuspected | PresentCompare$ EQ0 | TriggerZones$ Battlefield | Execute$ TrigSuspect | TriggerDescription$ Whenever CARDNAME attacks, if it's not suspected, you may suspect it. (A suspected creature has menace and can't block.)
+SVar:TrigSuspect:DB$ AlterAttribute | Defined$ Self | Attributes$ Suspected | Optional$ True
+SVar:HasAttackEffect:TRUE
+
+Name:Absolving Lammasu
+ManaCost:4 W
+Types:Creature Lammasu
+PT:4/3
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigAbsolve | TriggerDescription$ When CARDNAME enters, all suspected creatures are no longer suspected.
+SVar:TrigAbsolve:DB$ AlterAttribute | Defined$ Valid Creature.IsSuspected | Attributes$ Suspected | Activate$ False
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigGainLife | TriggerDescription$ When CARDNAME dies, you gain 3 life and suspect up to one target creature an opponent controls. (A suspected creature has menace and can't block.)
+SVar:TrigGainLife:DB$ GainLife | Defined$ TriggeredCardController | LifeAmount$ 3 | SubAbility$ DBSuspect
+SVar:DBSuspect:DB$ AlterAttribute | ValidTgts$ Creature.OppCtrl | TgtPrompt$ Select up to one target creature an opponent controls | TargetMin$ 0 | TargetMax$ 1 | Attributes$ Suspected

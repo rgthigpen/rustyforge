@@ -119,12 +119,12 @@ impl Lower<'_> {
                      | Defined$ Self | SorcerySpeed$ True",
                     field()
                 );
-                self.made_up(&text, &[], Tag::Plain, rules)?;
+                self.made_up(&text, &[], Tag::Saddle, rules)?;
             }
             K::Station => {
                 let text = "AB$ PutCounter | Cost$ tapXType<1/Creature.Other> | Defined$ Self | CounterType$ CHARGE \
                             | CounterNum$ StationX | SorcerySpeed$ True";
-                self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Plain, rules)?;
+                self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Station, rules)?;
             }
             K::Affinity => {
                 let what = field();
@@ -167,7 +167,8 @@ impl Lower<'_> {
                 let (what, cost) = (field().to_owned(), field().to_owned());
                 let text = format!(
                     "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
-                     | Destination$ Hand | ChangeType$ {what}"
+                     | Destination$ Hand | ChangeType$ {what} | SpellDescription$ Search your library for a {what} \
+                     card, reveal it, put it into your hand, then shuffle."
                 );
                 self.made_up(&text, &[], Tag::Cycling, rules)?;
             }
