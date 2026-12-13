@@ -937,7 +937,13 @@ impl Follower {
             let alone = (self.at..self.until).find(|i| {
                 let r = &self.records[*i];
                 let twin = self.records.get(i + 1).is_some_and(|p| p.kind() == "picks" && p.get(4) == r.get(4));
-                !r.used && r.kind() == "choose" && r.get(3) == "entity" && same(r) && !twin && !r.get(4).is_empty() && offered(r)
+                !r.used
+                    && r.kind() == "choose"
+                    && r.get(3) == "entity"
+                    && same(r)
+                    && !twin
+                    && !r.get(4).is_empty()
+                    && offered(r)
             });
             let Some(i) = self.find("picks", same).into_iter().chain(alone).min() else { break };
             self.done(i);
