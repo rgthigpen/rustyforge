@@ -7,6 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::lasting::Until;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::quirks::Quirk;
 use crate::rules::{Defined, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PhasedOut, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -16,6 +17,15 @@ use crate::turn::Stop;
 struct Phases {
     what: What,
     remember: bool,
+    /// What is phased out phases in instead.
+    both_ways: bool,
+    /// It only comes back when an effect says so.
+    stays: bool,
+    /// The player can leave some of them alone.
+    any_number: bool,
+    /// Remembers all of them, whatever happens to them.
+    remember_all: bool,
+    tapped: bool,
 }
 
 #[derive(Debug)]
@@ -32,25 +42,58 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(f) => What::All(aim.whose()?, l.filter_by_type(f)?),
         None => What::These(aim.defined_first("Self")?),
     };
-    Ok(Some(Op::Act(Arc::new(Phases { what, remember: r.flag("RememberAffected")? }))))
+    Ok(Some(Op::Act(Arc::new(Phases {
+        what,
+        remember: r.flag("RememberAffected")?,
+        both_ways: r.flag("PhaseInOrOut")?,
+        stays: r.flag("WontPhaseInNormal")?,
+        any_number: r.flag("AnyNumber")?,
+        remember_all: r.flag("RememberValids")?,
+        tapped: r.flag("Tapped")?,
+    }))))
 }
 
 impl Act for Phases {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let cards: Vec<Obj> = match &self.what {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut cards: Vec<Obj> = match &self.what {
             What::These(d) => g.defined_cards(d, ctx, steps),
             What::All(whose, f) => {
-                g.find_of(Zone::Battlefield, whose, f, ctx, steps).into_iter().map(|id| g.obj(id)).collect()
+                let mut zones = vec![Zone::Battlefield];
+                zones.extend(self.both_ways.then_some(Zone::PhasedOut));
+                let found = zones.iter().flat_map(|z| g.find_of(*z, whose, f, ctx, steps));
+                found.map(|id| g.obj(id)).collect()
             }
         };
-        for o in cards {
-            if !g.on_battlefield(o) {
+        if self.any_number {
+            let open: Vec<_> = cards.iter().copied().map(Target::Card).collect();
+            let picked = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (0, open.len()))?;
+            cards.retain(|o| picked.contains(&Target::Card(*o)));
+        }
+        // what may not is found out before any of them do
+        let away = |g: &Game, o: &Obj| g.card(o.id).zone == Zone::PhasedOut;
+        cards.retain(|o| {
+            let quirk = if away(g, o) { Quirk::CantPhaseIn } else { Quirk::CantPhaseOut };
+            !g.is_odd(quirk, Some(&g.snap(o.id)), None)
+        });
+        for o in &cards {
+            if self.both_ways && g.is_current(*o) && away(g, o) {
+                g.phase_in(o.id);
+                g.card_mut(o.id).tapped |= self.tapped;
+                continue;
+            }
+            if !g.on_battlefield(*o) {
                 continue;
             }
             g.phase_out(o.id, true);
-            if self.remember {
-                g.remember(ctx, [Target::Card(o)]);
+            if let Some(out) = g.phased.iter_mut().find(|p| p.card == o.id) {
+                out.stays = self.stays;
             }
+            if self.remember && !self.both_ways {
+                g.remember(ctx, [Target::Card(*o)]);
+            }
+        }
+        if self.remember_all {
+            g.remember(ctx, cards.into_iter().map(Target::Card));
         }
         Ok(())
     }
@@ -81,9 +124,12 @@ impl Game {
             combat.withdraw(o);
         }
         self.end(|u| *u == Until::PhasesOut(o));
-        self.phased.push(PhasedOut { card: id, by, direct, after });
+        self.phased.push(PhasedOut { card: id, by, direct, after, stays: false });
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
         for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {
+            if self.is_odd(Quirk::CantPhaseOut, Some(&self.snap(c)), None) {
+                continue;
+            }
             self.phase_out(c, false);
         }
     }
@@ -114,10 +160,13 @@ impl Game {
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.
     pub(crate) fn do_phasing(&mut self, p: PlayerId) {
-        let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
+        let mut back: Vec<_> =
+            self.phased.iter().filter(|c| c.by == p && c.direct && !c.stays).map(|c| c.card).collect();
+        back.retain(|id| !self.is_odd(Quirk::CantPhaseIn, Some(&self.snap(*id)), None));
         let phasing = |id: &CardId| self.card(*id).controller == p && self.has(*id, Kw::Phasing);
-        let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
-        for id in back.into_iter().filter(|id| !self.cant_phase_in(*id)).collect::<Vec<_>>() {
+        let mut away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
+        away.retain(|id| !self.is_odd(Quirk::CantPhaseOut, Some(&self.snap(*id)), None));
+        for id in back {
             self.phase_in(id);
         }
         // Java: `Card.cantBeAttachedMsg`, with the next state check

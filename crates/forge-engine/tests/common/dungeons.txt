@@ -550,3 +550,189 @@ Name:Still Maze
 ManaCost:1
 Types:Artifact
 A:AB$ RemoveFromCombat | Cost$ T | ValidTgts$ Creature.attacking | SpellDescription$ Remove target attacking creature from combat.
+
+Name:Odd Elephant
+ManaCost:1
+Types:Creature Elephant
+PT:0/0
+K:ETBReplacement:Other:RandomPower
+SVar:RandomPower:DB$ Animate | Defined$ Self | Power$ X | Toughness$ X | Duration$ Permanent | SpellDescription$ As CARDNAME enters, choose two numbers from 3 to 7 at random.
+SVar:X:Count$Random.3.7
+
+Name:Stern Proctor
+ManaCost:1
+Types:Creature Spirit
+PT:1/3
+T:Mode$ AbilityTriggered | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever a permanent entering causes a triggered ability to trigger, counter that ability unless its controller pays {2}.
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSpellAbility | UnlessCost$ 2 | UnlessPayer$ TriggeredSpellAbilityController
+
+Name:Welcome Bolt
+ManaCost:1
+Types:Creature Spirit
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDamage | TriggerDescription$ When CARDNAME enters, it deals 1 damage to target player.
+SVar:TrigDamage:DB$ DealDamage | ValidTgts$ Player | NumDmg$ 1
+
+Name:Echoing Fish
+ManaCost:1
+Types:Creature Fish
+PT:2/3
+T:Mode$ AbilityTriggered | TriggerZones$ Battlefield | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | Execute$ DBCopy | ValidSource$ Creature.YouCtrl | TriggeredOwnAbility$ True | TriggerDescription$ Whenever a creature entering under your control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new targets for the copy.
+SVar:DBCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Optional$ True | MayChooseTarget$ True
+
+Name:Final Page
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityTriggered | ValidMode$ CounterAdded | ValidSource$ Saga.YouCtrl | ValidSpellAbility$ Triggered.LastChapter | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever the final chapter of a Saga you control triggers, you gain 5 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 5
+
+Name:Short Saga
+ManaCost:1
+Types:Enchantment Saga
+K:Chapter:2:DBOne,DBOne
+SVar:DBOne:DB$ GainLife | Defined$ You | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Desert Maker
+ManaCost:1
+Types:Sorcery
+A:SP$ MakeCard | Amount$ 3 | Conjure$ True | Name$ Grizzly Bears | Defined$ You | Zone$ Library | LibraryPosition$ Count$Random.0.9
+
+Name:Grim Profaner
+ManaCost:1
+Types:Creature Snake
+PT:3/3
+K:Exploit
+T:Mode$ Exploited | ValidCard$ Creature | ValidSource$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigBounce | TriggerDescription$ When CARDNAME exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness.
+SVar:TrigBounce:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Hand | ChangeType$ Creature.toughnessLTX+OppCtrl | AbilityCount$ X
+SVar:X:TriggeredExploited$CardToughness
+
+Name:Grip of Doubt
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellAbilityCast | ValidSA$ SpellAbility.!ManaAbility | IsSingleTarget$ True | TriggerZones$ Battlefield | Execute$ TrigChangeTarget | TriggerDescription$ Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random.
+T:Mode$ SpellAbilityCopy | IsSingleTarget$ True | TriggerZones$ Battlefield | Execute$ TrigChangeTarget | Secondary$ True | TriggerDescription$ Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random.
+SVar:TrigChangeTarget:DB$ ChangeTargets | Defined$ TriggeredSpellAbility | RandomTarget$ True
+
+Name:Lightning Skite
+ManaCost:1
+Types:Artifact Creature Phyrexian Horror
+PT:0/9
+A:AB$ ChangeTargets | Cost$ 1 | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card,Emblem | DefinedMagnet$ Self | ChangeSingleTarget$ True | SpellDescription$ Change a target of target spell or ability to CARDNAME.
+
+Name:Second Staff
+ManaCost:1
+Types:Artifact
+R:Event$ CopySpell | ActiveZones$ Battlefield | ValidPlayer$ You | ValidSpell$ Spell | ReplaceWith$ AddOneMore | Description$ If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the additional copy.
+SVar:AddOneMore:DB$ ReplaceEffect | VarName$ Amount | VarValue$ X
+SVar:X:ReplaceCount$Amount/Plus.1
+
+Name:Library Homunculus
+ManaCost:1
+Types:Creature Homunculus
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DBGain | TriggerDescription$ When CARDNAME enters, you gain 1 life, or 3 if it enters from your library.
+SVar:DBGain:DB$ GainLife | LifeAmount$ Y
+SVar:Y:SVar$X/Plus.1
+SVar:X:TriggeredCardLKI$Valid Card.inZoneLibrary/Times.2
+
+Name:Open Library
+ManaCost:1
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Homunculus | ChangeNum$ 1 | SpellDescription$ Put a Homunculus onto the battlefield.
+
+Name:Late Ooze
+ManaCost:1
+Types:Creature Ooze
+PT:1/1
+K:etbCounter:P1P1:X:no Condition:CARDNAME enters with a +1/+1 counter on it for each other creature you control.
+SVar:X:Count$LastStateBattlefield Creature.YouCtrl+Other
+
+Name:Grave Tally
+ManaCost:1
+Types:Sorcery
+A:SP$ Mill | NumCards$ 2 | Defined$ You | SubAbility$ DBGain | SpellDescription$ Mill two cards. You gain 1 life for each card in your graveyard as you cast this spell.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$LastStateGraveyardWithFallback Card.YouOwn
+
+Name:Curious Inspector
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+S:Mode$ OptionalCost | EffectZone$ All | ValidCard$ Card.Self | ValidSA$ Spell | Cost$ CollectEvidence<2> | Description$ As an additional cost to cast this spell, you may collect evidence 2.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | CheckSVar$ Z | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, if evidence was collected, you gain 2 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 2
+SVar:Z:CastSA>Collected$Amount
+
+Name:Counter Shadow
+ManaCost:1
+Types:Sorcery
+A:SP$ RemoveCounter | ValidTgts$ Creature | CounterType$ Any | CounterNum$ Any | RememberAmount$ True | SubAbility$ DBGain | SpellDescription$ Remove any number of counters from target creature.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$RememberedNumber
+
+Name:Serene Monk
+ManaCost:1
+Types:Creature Human Monk
+PT:0/9
+T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ TrigExchangePower | TriggerDescription$ Whenever CARDNAME blocks, exchange its power and the power of target creature it's blocking until end of combat.
+SVar:TrigExchangePower:DB$ ExchangePower | ValidTgts$ Creature.blockedBySource | TgtPrompt$ Select target creature it's blocking | Defined$ Self | Duration$ UntilEndOfCombat
+
+Name:Deep Silence
+ManaCost:1
+Types:Instant
+A:SP$ Counter | Defined$ ValidStack Spell.OppCtrl,Activated.OppCtrl,Triggered.OppCtrl | SpellDescription$ Counter all spells and abilities your opponents control.
+
+Name:Random Dragon
+ManaCost:1
+Types:Creature Dragon
+PT:1/1
+A:AB$ ChooseColor | Cost$ 0 | Random$ True | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color chosen at random.
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | OverwriteColors$ True | Duration$ Permanent
+
+Name:Strict Judge
+ManaCost:1
+Types:Creature Spirit
+PT:1/3
+T:Mode$ AbilityTriggered | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Whenever a permanent entering causes a triggered ability to trigger, counter that ability.
+SVar:TrigCounter:DB$ Counter | Defined$ TriggeredSpellAbility
+
+Name:Copying Spawn
+ManaCost:1
+Types:Creature Fish
+PT:2/3
+T:Mode$ AbilityTriggered | TriggerZones$ Battlefield | ValidDestination$ Battlefield | ValidMode$ ChangesZone,ChangesZoneAll | Execute$ DBCopy | ValidSource$ Creature.OppCtrl | TriggeredOwnAbility$ True | TriggerDescription$ Whenever a creature entering under an opponent's control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new targets for the copy.
+SVar:DBCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True
+
+Name:Spell Catcher
+ManaCost:1
+Types:Creature Weird
+PT:1/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may change a target of target instant or sorcery spell with a single target to CARDNAME.
+SVar:TrigChange:DB$ ChangeTargets | TargetType$ Instant.singleTarget,Sorcery.singleTarget | ValidTgts$ Card | DefinedMagnet$ Self | ChangeSingleTarget$ True
+
+Name:Sand Harbinger
+ManaCost:1
+Types:Creature Elemental
+PT:2/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigConjure | TriggerDescription$ When CARDNAME enters, conjure two cards named Plains into the top five cards of each player's library at random.
+SVar:TrigConjure:DB$ MakeCard | Amount$ 2 | Conjure$ True | Name$ Plains | Defined$ Player | Zone$ Library | LibraryPosition$ Count$Random.0.5
+
+Name:Sleeper Agent
+ManaCost:1
+Types:Creature Rogue
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ R | Amount$ 3 | RestrictValid$ Static.isTurnFaceUp | SpellDescription$ Add {R}{R}{R}. Spend this mana only to turn permanents face up.
+
+Name:Door Agent
+ManaCost:1
+Types:Creature Rogue
+PT:1/1
+A:AB$ Mana | Cost$ T | Produced$ R | Amount$ 3 | RestrictValid$ Static.Unlock | SpellDescription$ Add {R}{R}{R}. Spend this mana only to unlock doors.
+
+Name:Restless Skite
+ManaCost:1
+Types:Creature Phyrexian Horror
+PT:0/9
+K:Flash
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, change a target of target spell or ability to CARDNAME.
+SVar:TrigChange:DB$ ChangeTargets | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card,Emblem | DefinedMagnet$ Self | ChangeSingleTarget$ True
