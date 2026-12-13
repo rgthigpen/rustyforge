@@ -130,6 +130,17 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
+"Matches Java completely" only speaks for what is compared. Types, colours, what a card remembers, phased-out
+cards and what is attached to a player are not in the recordings. Corrupt a line of a matching recording and
+replay it to see whether something is compared.
+
+Some rules rest on the Java source alone, because no recording can show them yet:
+
+- Attacks on several players trigger in the order of `Combat.getDefenders` (`PhaseHandler`), whoever was
+  declared first. A recording does not say which of several equal triggers is about which player, and a random
+  player puts its triggers on the stack in any order. So a game in which one player has such triggers for
+  several players at once can differ in `combat:` without anything being wrong here.
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.
