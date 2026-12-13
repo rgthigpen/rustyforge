@@ -230,8 +230,11 @@ impl Game {
             let looks_back = trigger.event.looks_back();
             // what arrived during the event does not look back at it, and what left only does that
             let arrived = now.zone == Zone::Battlefield && !w.before.is_empty() && then.is_none();
-            // nor does something in a graveyard notice what died together with it
-            let along = now.zone == Zone::Graveyard && w.before.iter().any(|s| s.obj.id == now.obj.id);
+            // nor does something in a graveyard notice what died together with it, unless it is about all of that at
+            // once. Java: `CardZoneTable.triggerChangesZoneAll` looks at what is there by then, and at how it was.
+            let along = now.zone == Zone::Graveyard
+                && !matches!(trigger.event, Event::Moves { .. })
+                && w.before.iter().any(|s| s.obj.id == now.obj.id);
             if looks_back && (arrived || along) || !looks_back && gone {
                 continue;
             }

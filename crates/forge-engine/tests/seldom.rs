@@ -1388,3 +1388,76 @@ fn a_mastery_gives_a_card_if_it_was_cheap() {
         assert_eq!(tapped(&p, ME), mana, "{}", p.log());
     }
 }
+
+// --- what fresh games showed ---
+
+/// `AbilityUtils.resolveSubAbilities` settles what triggered before the card is there.
+#[test]
+fn a_hammer_jammer_does_not_notice_its_own_die() {
+    let mut p = with_lands();
+    let goblin = p.hand(ME, &["Hammer Jammer"])[0];
+    p.moves(ME, &["cast Hammer Jammer"]);
+    p.run(1);
+    assert!(!p.game.card(goblin).counters.is_empty(), "{}", p.log());
+    assert!(!p.log().contains("Hammer Jammer triggers"), "{}", p.log());
+}
+
+/// `GameAction.setHoldCheckingStaticAbilities`
+#[test]
+fn how_things_are_is_not_looked_at_while_creatures_die() {
+    let mut p = with_lands();
+    let scarecrow = p.field(ME, &["Lurebound Scarecrow"])[0];
+    p.field(ME, &["Raging Goblin"]);
+    p.game.card_mut(scarecrow).chosen.colors = Some(forge_cards::mana::Colors::RED);
+    p.hand(ME, &["Anger of the Gods", "Shock"]);
+    p.moves(ME, &["cast Shock", "Lurebound Scarecrow", "main2", "cast Anger of the Gods"]);
+    p.run(1);
+    assert_eq!(p.zone(scarecrow), Zone::Exile, "{}", p.log());
+    assert!(!p.log().contains("Lurebound Scarecrow triggers"), "{}", p.log());
+}
+
+#[test]
+fn yes_man_pays_for_being_given_away() {
+    let mut p = with_lands();
+    let robot = p.field(ME, &["Yes Man, Personal Securitron"])[0];
+    p.moves(ME, &["use Yes Man, Personal Securitron"]);
+    p.run(1);
+    assert_eq!((p.game.card(robot).controller, p.game.player(ME).hand.len()), (YOU, 2), "{}", p.log());
+}
+
+/// `CardZoneTable.triggerChangesZoneAll`: once as it was, and once as it is in the graveyard.
+#[test]
+fn a_soul_shredder_that_dies_too_notices_twice() {
+    let mut p = with_lands();
+    p.field(ME, &["Soul Shredder", "Grizzly Bears", "Raging Goblin"]);
+    p.hand(ME, &["Wrath of God"]);
+    p.moves(ME, &["use Soul Shredder", "cast Wrath of God"]);
+    p.moves(ME, &[]);
+    p.run(1);
+    let times = p.log().matches("Soul Shredder triggers").count();
+    assert_eq!(times, if p.board(ME).contains(&"Soul Shredder") { 1 } else { 2 }, "{}", p.log());
+}
+
+#[test]
+fn what_a_necromantic_selection_returns_stays_a_zombie() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Necromantic Selection"]);
+    p.field(ME, &["Swamp"]);
+    p.moves(ME, &["cast Necromantic Selection", "Craw Wurm"]);
+    p.run(2);
+    let types = &p.game.card(wurm).rules.types;
+    assert!(p.game.card(wurm).controller == ME && types.has_subtype("Zombie"), "{}", p.log());
+}
+
+#[test]
+fn a_guiltfeeder_counts_for_a_planeswalker_too() {
+    let mut p = with_lands();
+    let jace = p.field(YOU, &["Jace Beleren"])[0];
+    p.game.card_mut(jace).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
+    p.put(YOU, Zone::Graveyard, &["Forest", "Forest", "Forest"]);
+    p.field(ME, &["Guiltfeeder"]);
+    p.moves(ME, &["attack Guiltfeeder at Jace Beleren"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}

@@ -199,6 +199,8 @@ pub struct Card {
     pub shield: Option<i32>,
     /// An effect is over for cards that no longer have one of these counters.
     pub needs_counter: Option<CounterKind>,
+    /// For an effect about what entered: it only remembers that as long as it stays.
+    pub about_entered: bool,
     /// How much it prevented the last time. Java keeps that in the SVar `PreventedDamage`.
     pub prevented: i32,
 }
@@ -224,12 +226,14 @@ pub struct Chosen {
     pub numbers: Vec<i32>,
 }
 
-/// A special way of reaching a graveyard, which some cards ask about.
+/// A special way of reaching a graveyard or exile, which some cards ask about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
     Discarded,
     Milled,
     Surveilled,
+    /// Exiled as a cost.
+    Paid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -759,6 +763,8 @@ pub struct Game {
     pub until_left: Vec<UntilLeft>,
     /// Auras whose rules are ignored this turn, with the creature that is enchanted.
     pub ignoring: Vec<(Obj, Obj)>,
+    /// State-based actions are being applied, and nothing looks at how things are until all have been.
+    pub settling: bool,
     /// Those of them that are about to.
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
@@ -824,6 +830,7 @@ impl Game {
             moves: Vec::new(),
             until_left: Vec::new(),
             ignoring: Vec::new(),
+            settling: false,
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
@@ -922,6 +929,7 @@ impl Game {
             made_during: None,
             shield: None,
             needs_counter: None,
+            about_entered: false,
             prevented: 0,
             marks: Marks::default(),
         });

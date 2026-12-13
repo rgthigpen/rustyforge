@@ -372,8 +372,11 @@ impl Landing {
                 g.remember(ctx, parts.into_iter().map(Target::Card));
             }
         }
-        if let Some(effect) = effect.filter(|e| g.card(*e).remembered.is_empty()) {
-            g.end_effect(effect);
+        if let Some(effect) = effect {
+            g.card_mut(effect).about_entered = true;
+            if g.card(effect).remembered.is_empty() {
+                g.end_effect(effect);
+            }
         }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();

@@ -375,9 +375,16 @@ impl Game {
                 break;
             }
             let steps = &all[..=i];
-            // what a replacement effect does is still part of the event it changes
-            if i > from && ctx.attempt.is_none() {
+            // Java: `AbilityUtils.resolveSubAbilities`. What a replacement effect does is still part of the event
+            // it changes, but what it triggered is settled before that event goes on.
+            if i > from && ctx.attempt.is_some() {
+                self.collect_triggers(true);
+            } else if i > from {
                 self.reset_triggers();
+            }
+            // what filters in this part mean by `ParentTarget`
+            if let Some(before) = all[..i].iter().rev().find(|s| s.effect.target.is_some()) {
+                ctx.parent.clone_from(&before.targets);
             }
             let effect = Arc::clone(&steps[i].effect);
             if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {

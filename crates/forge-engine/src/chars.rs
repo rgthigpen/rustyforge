@@ -163,12 +163,7 @@ impl Game {
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
-            Prop::DefenderControls => {
-                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                attacks
-                    .filter(|a| a.attacker.id == ctx.source.obj.id)
-                    .any(|a| a.defender == Target::Player(card.controller))
-            }
+            Prop::DefenderControls => self.defender_of(&ctx.source) == Some(card.controller),
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,

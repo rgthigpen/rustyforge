@@ -822,7 +822,13 @@ impl Game {
 
     fn exile_to_pay(&mut self, io: Io<'_, '_>, id: CardId, source: CardId) -> Result<(), Stop> {
         let exiled_with = Some(self.obj(source));
-        self.move_cards_with(io, &[id], Zone::Exile, &Arrival { exiled_with, ..Arrival::default() }).map(drop)
+        self.move_cards_with(
+            io,
+            &[id],
+            Zone::Exile,
+            &Arrival { exiled_with, how: Some(Moved::Paid), ..Arrival::default() },
+        )
+        .map(drop)
     }
 
     /// Asks which cards to pay with: `n` of them, or any number that are worth `n` together.
