@@ -393,6 +393,8 @@ pub enum What {
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Name(Arc<str>),
+    /// A word in its text became another one.
+    Words(Arc<crate::words::Reworded>),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
     Abilities(Arc<AbilityChange>),
@@ -603,6 +605,18 @@ impl Card {
         original.face(self.face).filter(|_| !closed).unwrap_or(original)
     }
 
+    /// The same with the words that were changed, which is nothing that a copy gets.
+    fn worded(&self) -> &Arc<CardRules> {
+        let base = self.base();
+        match &self.reworded {
+            Some((from, _, to)) if !self.face.is_down() && Arc::ptr_eq(from, self.original()) => {
+                let closed = Arc::ptr_eq(base, from) && self.face != from.face;
+                to.face(self.face).filter(|_| !closed).unwrap_or(to)
+            }
+            _ => base,
+        }
+    }
+
     /// Haste from the way it was cast or came back.
     fn is_quick(&self) -> bool {
         self.unearthed
@@ -644,7 +658,7 @@ impl Card {
     }
 
     fn changed_rules(&self) -> Arc<CardRules> {
-        let base = self.base();
+        let base = self.worded();
         let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
             What::Name(_) | What::Types(_) | What::Colors(_) => true,
@@ -705,7 +719,7 @@ impl Card {
     }
 
     fn apply_keywords(&mut self) {
-        let mut kws = self.base().kws;
+        let mut kws = self.worded().kws;
         let (mut cant_have, mut hidden) = (KwSet::EMPTY, KwSet::EMPTY);
         if self.changes.iter().any(|a| !a.cda && matches!(&a.what, What::Types(t) if t.clear.lands)) {
             kws = KwSet::EMPTY;
@@ -733,7 +747,7 @@ impl Card {
     }
 
     fn apply_size(&mut self) {
-        let base = self.base();
+        let base = self.worded();
         let (mut power, mut toughness) = (base.power, base.toughness);
         let (mut more, mut switched) = ((0, 0), false);
         let mut lone = power;
@@ -854,6 +868,12 @@ impl Game {
             }
         }
         self.lasting = lasting;
+        let said = |c: &Card| c.reworded.is_some() || c.changes.iter().any(|a| matches!(a.what, What::Words(_)));
+        for i in 0..self.cards.len() {
+            if said(&self.cards[i]) {
+                self.reword(CardId(i as u32));
+            }
+        }
         self.apply_counters();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
@@ -1517,7 +1537,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
-            Self::Name(_) => Layer::Names,
+            Self::Name(_) | Self::Words(_) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,

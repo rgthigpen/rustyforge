@@ -68,6 +68,7 @@ mod shield;
 mod small;
 mod stack;
 pub(crate) mod stickers;
+mod text;
 pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
@@ -163,6 +164,7 @@ const FAMILIES: &[Family] = &[
     set_state::lower,
     stack::lower,
     stickers::lower,
+    text::lower,
     tokens::lower,
     poison::lower,
     named::lower,

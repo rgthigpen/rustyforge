@@ -51,6 +51,7 @@ mod turn;
 mod ward;
 pub mod watched;
 mod ways;
+pub mod words;
 
 pub use decide::{Agent, Choice, Decision, Payment, Question, Wanted};
 pub use library::Library;

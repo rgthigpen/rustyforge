@@ -96,6 +96,8 @@ pub struct Card {
     pub rules: Arc<CardRules>,
     /// The changes that make it what it is now, worked out by [`Game::refresh`].
     pub changes: Vec<Applied>,
+    /// What it would say, the words that were changed, and what it says with them.
+    pub reworded: Option<(Arc<CardRules>, crate::words::Words, Arc<CardRules>)>,
     /// Whether it is changed although it is not on the battlefield.
     pub altered: bool,
     pub stickers: Vec<Stuck>,
@@ -1150,6 +1152,7 @@ impl Game {
             printed: Arc::clone(&rules),
             rules,
             changes: Vec::new(),
+            reworded: None,
             altered: false,
             stickers: Vec::new(),
             owner,

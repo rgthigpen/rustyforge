@@ -168,6 +168,7 @@ What is not yet as in Java, and what it would take to see it.
 |---|---|
 | Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
 | A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative), and the engine cannot play it yet: another one is picked. This shrinks with every card that becomes playable | `ChooseCardNameEffect` takes any face of any card, `CardDb.streamAllFaces` |
+| The text of a card stays as it is, and the log says so, if it cannot be translated with the changed words (Magical Hack and the like). That is so for 191 of 86,050 changes that were tried on all playable cards: colours, basic land types and the creature types of each card | `AbilityUtils.applyTextChangeEffects` writes whatever comes out into the parameters, see the next table |
 
 ## Suspected bugs in Java
 
@@ -184,6 +185,7 @@ its AI belong in [AI_BUGS.md](AI_BUGS.md).
 | A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
 | Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
 | Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
+| Replacing the creature type Bat also changes "Battlefield" in the scripts. Wingnut, Bat on the Belfry gets triggers that work in the zone "Elftlefield", which is none | `AbilityUtils.getReplacedText` only asks that a word begins there, not that it ends | Shown by calling `Card.addChangedTextTypeWord` in Java |
 
 ## Refused for a reason
 

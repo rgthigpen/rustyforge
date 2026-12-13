@@ -696,3 +696,45 @@ Name:Homeward Way
 ManaCost:1
 Types:Sorcery
 A:SP$ GainControlVariant | AllValid$ Creature | ChangeController$ CardOwner | SpellDescription$ Each player gains control of all creatures they own.
+
+Name:Other Colors
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeColorWord$ Choose Choose | Duration$ Permanent | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one color word with another.
+
+Name:Other Lands
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeTypeWord$ ChooseBasicLandType ChooseBasicLandType | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one basic land type with another until end of turn.
+
+Name:Other Creatures
+ManaCost:1
+Types:Instant
+A:SP$ ChangeText | ValidTgts$ Card | TgtZone$ Stack,Battlefield | ChangeTypeWord$ ChooseCreatureType ChooseCreatureType | ForbiddenNewTypes$ Wall | Duration$ Permanent | SpellDescription$ Change the text of target spell or permanent by replacing all instances of one creature type with another.
+
+Name:Elf Lord
+ManaCost:1
+Types:Creature Elf
+PT:2/2
+S:Mode$ Continuous | Affected$ Elf.Other | AddPower$ 1 | AddToughness$ 1 | Description$ Other Elves get +1/+1.
+
+Name:Goblin Printer
+ManaCost:1
+Types:Artifact
+A:AB$ Token | Cost$ 0 | TokenScript$ r_1_1_goblin | ActivationLimit$ 1 | SpellDescription$ Create a 1/1 red Goblin creature token.
+
+Name:Kill Green
+ManaCost:1
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Creature.Green | SpellDescription$ Destroy target green creature.
+
+Name:Copy It
+ManaCost:1
+Types:Sorcery
+A:SP$ CopyPermanent | ValidTgts$ Creature.YouCtrl | SpellDescription$ Create a token that's a copy of target creature you control.
+
+Name:Count Swamps
+ManaCost:1
+Types:Sorcery
+A:SP$ GainLife | LifeAmount$ X | SpellDescription$ You gain 1 life for each Swamp you control.
+SVar:X:Count$Valid Swamp.YouCtrl

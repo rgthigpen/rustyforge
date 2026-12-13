@@ -2665,6 +2665,8 @@ pub struct CardRules {
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
+    /// The script of a token. Cards are found by their name.
+    pub script: Option<Arc<str>>,
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,

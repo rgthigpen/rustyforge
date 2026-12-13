@@ -834,3 +834,83 @@ fn whose_cards_come_first_can_change_for_good() {
     p.run(2);
     assert_eq!(first(&p), YOU, "{}", p.log());
 }
+
+/// A position where the text of these cards can be changed, as their scripts are known.
+fn with_texts(field: &[&str], hand: &[&str], moves: &[&str]) -> Position {
+    let mut p = watched("Fights", field, hand, moves);
+    let names: Vec<_> = field.iter().chain(hand).copied().chain(["Forest", "Island"]).collect();
+    p.game.library = common::library(&names);
+    p
+}
+
+fn find(p: &Position, name: &str) -> forge_engine::state::CardId {
+    *p.game.battlefield.iter().find(|id| p.game.name(**id) == name).unwrap_or_else(|| panic!("{}", p.log()))
+}
+
+/// Java: `ChangeTextEffect`, which changes types and abilities. A copy has the words that the card came with.
+#[test]
+fn words_of_a_permanent_change_and_a_copy_has_the_old_ones() {
+    let moves = ["cast Other Creatures", "Elf Lord", "then Elf", "then Goblin", "main2", "cast Copy It", "Elf Lord"];
+    let mut p = with_texts(&["Elf Lord", "Goblin Piker", "Growing Elf"], &["Other Creatures", "Copy It"], &moves);
+    p.run(1);
+    let lord = find(&p, "Elf Lord");
+    let has = |id, t: &str| p.game.card(id).rules.types.has_subtype(t);
+    assert!(has(lord, "Goblin") && !has(lord, "Elf"), "{}", p.log());
+    assert_eq!(p.game.card(find(&p, "Goblin Piker")).now.power, 3, "{}", p.log());
+    let copy = *p.game.battlefield.iter().find(|id| p.game.card(**id).token).expect("there is one");
+    assert!(has(copy, "Elf") && !has(copy, "Goblin"), "{}", p.log());
+}
+
+/// Java: `WordChangedType` gives a land another type, and with that another kind of mana. It ends with the turn.
+#[test]
+fn a_land_becomes_another_one_for_a_turn() {
+    let moves = ["cast Other Lands", "Island", "then Island", "then Swamp", "main2", "cast Count Swamps"];
+    let mut p = with_texts(&[], &["Other Lands", "Count Swamps"], &moves);
+    let island = find(&p, "Island");
+    p.run(1);
+    // the one that was there and this one
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+    // only until the end of the turn
+    assert!(p.game.card(island).rules.types.has_subtype("Island"));
+}
+
+/// Java: `AbilityUtils.applyAbilityTextChangeEffects` asks the host of a spell each time.
+#[test]
+fn a_spell_that_is_changed_on_the_stack() {
+    for (change, dies) in [(true, false), (false, true)] {
+        let mut p = with_texts(&[], &["Kill Green"], &["cast Kill Green", "Grizzly Bears"]);
+        p.field(YOU, &["Grizzly Bears", "Island"]);
+        p.hand(YOU, &["Other Colors"]);
+        p.game.library = common::library(&["Kill Green", "Grizzly Bears"]);
+        if change {
+            p.moves(YOU, &["respond", "cast Other Colors", "Kill Green", "then green", "then red"]);
+        }
+        p.run(1);
+        assert_eq!(!p.board(YOU).contains(&"Grizzly Bears"), dies, "{}", p.log());
+    }
+}
+
+/// Java: `TokenInfo.protoTypeApplyTextChange`.
+#[test]
+fn tokens_go_by_the_words_of_what_makes_them() {
+    let moves = [
+        "cast Other Creatures",
+        "Goblin Printer",
+        "then Goblin",
+        "then Elf",
+        "main2",
+        "cast Other Colors",
+        "Goblin Printer",
+        "then red",
+        "then blue",
+        "main2",
+        "use Goblin Printer",
+    ];
+    let mut p = with_texts(&["Goblin Printer"], &["Other Creatures", "Other Colors"], &moves);
+    p.run(1);
+    let token = *p.game.battlefield.iter().find(|id| p.game.card(**id).token).expect("there is one");
+    let rules = &p.game.card(token).rules;
+    let blue = forge_cards::mana::Colors::from_name("blue").expect("a color");
+    assert_eq!((rules.name.as_str(), rules.colors), ("Elf Token", blue), "{}", p.log());
+    assert!(rules.types.has_subtype("Elf") && !rules.types.has_subtype("Goblin"));
+}

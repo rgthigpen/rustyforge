@@ -41,6 +41,8 @@ struct Make {
     triggers_of: Option<Defined>,
     /// What each of them remembers.
     remembers: Option<Defined>,
+    /// They are what the script says, even if the words of the source have changed.
+    locked: bool,
 }
 
 #[derive(Debug)]
@@ -127,6 +129,7 @@ pub(crate) fn one(token: CardRules) -> Op {
         chosen: [false; 2],
         triggers_of: None,
         remembers: None,
+        locked: false,
     }))
 }
 
@@ -142,8 +145,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who_of("TokenOwner", "You")?,
             };
-            // text changes are not a thing here, so there is nothing to lock
-            r.get("LockTokenScript");
             let attached_to = r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?;
             if attached_to.is_some() && tokens.iter().any(|t| t.enchant.is_none() && !t.types.has_subtype("Equipment"))
             {
@@ -194,6 +195,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     found
                 },
                 triggers_of: r.get("AddTriggersFrom").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                locked: r.get("LockTokenScript").is_some(),
                 remembers: r.get("TokenRemembered").map(|d| l.defined_with(d, aim.targets)).transpose()?,
             })
         }
@@ -352,6 +354,15 @@ impl Act for Make {
             let mut kinds: Vec<(Arc<CardRules>, Arrival, Option<PlayerId>)> = Vec::new();
             for token in &self.tokens {
                 let mut token = Arc::clone(token);
+                if let Some(words) = g.words_of(ctx.source.obj.id).filter(|_| !self.locked) {
+                    let mut new = g
+                        .library
+                        .reworded(&token, words)
+                        .map_or_else(|_| CardRules::clone(&token), |t| CardRules::clone(&t));
+                    words.token(Arc::make_mut(&mut token));
+                    (new.name, new.colors, new.types) = (token.name.clone(), token.colors, Arc::clone(&token.types));
+                    token = Arc::new(new);
+                }
                 if self.power.is_some() || self.toughness.is_some() {
                     let sized = Arc::make_mut(&mut token);
                     let size = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| g.amount(a, ctx, steps));
