@@ -345,6 +345,13 @@ pub trait Agent {
         false
     }
 
+    /// Whether what triggers while a static triggered ability of this player resolves does so before the next one
+    /// resolves. Java does that for people (`PlaySpellAbility.playAbility` ends with `unfreezeStack`), and only
+    /// its AI leaves it for later (`ComputerUtil.playNoStack`).
+    fn settles_triggers(&self, _game: &Game, _p: PlayerId) -> bool {
+        true
+    }
+
     /// A copy of a spell was made and is about to go on the stack.
     fn copied(&mut self, _game: &Game, _copy: CardId) {}
 
