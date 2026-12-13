@@ -353,11 +353,25 @@ impl Game {
 
     /// Changes the blocks of this player's creatures until the rules allow them, and says what was wrong.
     ///
+    /// Nothing is changed if it is enough to take back the blocks of creatures without the company they need. Java does
+    /// only that to what its AI declares, and not before costs are paid: the end of `declareBlockersTurnBasedAction`.
+    ///
     /// There can be nothing that Java allows, and a person cannot go on there. It happens to what has to block and
     /// cannot do so without two others, or has to block what attacks another player. Then anything goes that breaks no
     /// restriction.
     pub(crate) fn allow_blocks(&self, p: PlayerId, combat: &mut Combat) -> Option<Refusal> {
         let why = self.refuse_blocks(p, combat)?;
+        let mut kept = combat.clone();
+        self.keep_blockers_with_company(p, &mut kept);
+        if self.refuse_blocks(p, &kept).is_none() {
+            return Some(why);
+        }
+        let is_restricted = |combat: &Combat| {
+            let blocks = self.blocks(p, combat);
+            blocks.refuse_company(&blocks.blockers()).is_some()
+        };
+        let restricted = is_restricted(combat);
+        *combat = kept;
         if let Some(found) = self.nearest_blocks(p, combat) {
             *combat = found;
             return Some(why);
@@ -370,12 +384,11 @@ impl Game {
                 return Some(why);
             }
         }
-        let is_restricted = |combat: &Combat| {
-            let blocks = self.blocks(p, combat);
-            blocks.refuse_company(&blocks.blockers()).is_some()
-        };
-        if !is_restricted(combat) {
+        if !restricted {
             return None;
+        }
+        if !is_restricted(combat) {
+            return Some(why);
         }
         if is_restricted(&repaired) {
             let own = |b: &Obj| self.card(b.id).controller == p;

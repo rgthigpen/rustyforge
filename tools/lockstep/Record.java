@@ -1074,7 +1074,8 @@ public final class Record {
                     .map(x -> x.getId() + "<" + b.getId()));
             tryBlocks(defender, combat);
             super.declareBlockers(defender, combat);
-            out.line("block", Recorder.who(player), blocks(combat));
+            // Forge does not check what its AI declares, so whether a person could have
+            out.line("block", Recorder.who(player), blocks(combat), CombatUtil.validateBlocks(combat, defender) == null ? "legal" : "illegal");
         }
 
         @Override
