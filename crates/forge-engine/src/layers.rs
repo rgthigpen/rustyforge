@@ -527,6 +527,8 @@ impl CardRules {
     /// Adds every ability of another card.
     pub(crate) fn gain_all(&mut self, other: &Self) {
         let mut rest = other.clone();
+        // the same keyword twice is only there once, if that is how Java has it (`Keyword.isMultipleRedundant`)
+        rest.ways.retain(|w| w.alt != Alt::Mutate || !self.ways.iter().any(|o| o.alt == w.alt && o.cost == w.cost));
         Casting::take(&mut rest).add_to(self);
         self.kws = self.kws.union(rest.kws);
         self.named.extend(rest.named);
@@ -819,7 +821,7 @@ impl Game {
             }
         }
         for p in &mut self.players {
-            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
+            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
             p.untouchable = false;
             p.untap_limits.clear();
         }

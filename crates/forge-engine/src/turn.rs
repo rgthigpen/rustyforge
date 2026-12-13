@@ -34,8 +34,6 @@ pub enum Outcome {
     EndlessTurn,
 }
 
-const HAND_SIZE: usize = 7;
-
 /// More spells and abilities than any real turn has. CR 104.4b calls a loop nobody can stop a
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
 pub const LONGEST_TURN: u32 = 2000;
@@ -101,13 +99,14 @@ impl Game {
         self.say(|g| format!("{} goes first", g.player(g.active).name));
         for p in self.alive() {
             let mut mulligans = 0;
+            let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
             loop {
                 let hand = self.player(p).hand.clone();
                 self.move_cards(io, &hand, Zone::Library)?;
                 self.shuffle(io, p);
-                let top: Vec<_> = self.player(p).library.iter().take(HAND_SIZE).copied().collect();
+                let top: Vec<_> = self.player(p).library.iter().take(hand_size).copied().collect();
                 self.move_cards(io, &top, Zone::Hand)?;
-                if mulligans == HAND_SIZE || !self.ask_yes(io, p, Question::Mulligan, None)? {
+                if mulligans == hand_size || !self.ask_yes(io, p, Question::Mulligan, None)? {
                     break;
                 }
                 mulligans += 1;
