@@ -34,6 +34,14 @@ pub enum Rule {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
         defender: Option<Filter>,
+        /// The landwalk keyword this is from, if it is.
+        landwalk: Option<String>,
+    },
+    /// Creatures can be blocked as though they didn't have landwalk.
+    IgnoreLandwalk {
+        attacker: Option<Filter>,
+        blocker: Option<Filter>,
+        keyword: Option<String>,
     },
     MustAttack(Option<Filter>),
     /// It can attack despite defender.
@@ -177,9 +185,13 @@ impl Lower<'_> {
         };
         if let Some(land) = raw.strip_prefix("Landwalk:") {
             let land = land.split(':').next().unwrap_or_default();
-            return add(format!(
-                "Mode$ CantBlockBy | ValidAttacker$ Creature.Self | ValidDefender$ Player.controls{land}"
-            ));
+            add(format!("Mode$ CantBlockBy | ValidAttacker$ Creature.Self | ValidDefender$ Player.controls{land}"))?;
+            if let Some(Static::Law(Law { rule: Rule::CantBlockBy { landwalk, .. }, .. })) =
+                rules.statics.last_mut().map(Arc::make_mut)
+            {
+                *landwalk = Some(raw.to_owned());
+            }
+            return Ok(());
         }
         let fields: Vec<_> = raw.split(':').collect();
         // Java: Protection.getProtectionValid
@@ -256,8 +268,14 @@ impl Lower<'_> {
                         attacker: filter("ValidAttacker")?,
                         blocker: filter("ValidBlocker")?,
                         defender: filter("ValidDefender")?,
+                        landwalk: None,
                     }]
                 }
+                M::IgnoreLandwalk => vec![Rule::IgnoreLandwalk {
+                    attacker: filter("ValidAttacker")?,
+                    blocker: filter("ValidBlocker")?,
+                    keyword: r.get("ValidKeyword").map(str::to_owned),
+                }],
                 M::MustAttack => vec![Rule::MustAttack(filter("ValidCreature")?)],
                 M::CanAttackDefender => {
                     vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
@@ -446,8 +464,19 @@ impl Game {
     pub(crate) fn cant_block_by(&self, attacker: &Snap, blocker: &Snap) -> bool {
         attacker.now.kws.has(Kw::Unblockable)
             || self.any_law(None, |rule, ctx| match rule {
-                Rule::CantBlockBy { attacker: a, blocker: b, defender } => {
-                    self.fits(a, attacker, ctx)
+                Rule::CantBlockBy { attacker: a, blocker: b, defender, landwalk } => {
+                    let ignored = |walk: &String| {
+                        self.any_law(None, |rule, ctx| match rule {
+                            Rule::IgnoreLandwalk { attacker: a, blocker: b, keyword } => {
+                                self.fits(a, attacker, ctx)
+                                    && self.fits(b, blocker, ctx)
+                                    && keyword.as_ref().is_none_or(|k| k == walk)
+                            }
+                            _ => false,
+                        })
+                    };
+                    !landwalk.as_ref().is_some_and(ignored)
+                        && self.fits(a, attacker, ctx)
                         && self.fits(b, blocker, ctx)
                         && self.fits_player(defender, blocker.controller, ctx)
                 }

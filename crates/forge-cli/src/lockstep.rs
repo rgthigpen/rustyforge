@@ -55,6 +55,8 @@ struct Follower {
     ids: HashMap<JavaId, CardId>,
     states: usize,
     problem: Option<String>,
+    /// How high on the stack a triggered ability is for which Forge's AI chose X again.
+    other_x: Option<usize>,
 }
 
 fn player(text: &str) -> Option<PlayerId> {
@@ -178,6 +180,11 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
             return;
         }
+        if self.other_x.is_some() && !differences.is_empty() {
+            self.fail(format!("{AI_ODDITY}it chose X again for a triggered ability"));
+            return;
+        }
+        self.other_x = self.other_x.filter(|height| g.stack.len() >= *height);
         if differences.is_empty() {
             self.states += 1;
             self.at = end;
@@ -817,8 +824,7 @@ impl Agent for Seat {
         let x: i32 = r[4].parse().unwrap_or(0);
         let uses_x = || top.trigger.as_ref().is_some_and(|t| format!("{:?}", t.effect).contains("XPaid"));
         if r[1] == "trigger" && x != 0 && x != top.ctx.x && uses_x() {
-            f.fail(format!("{AI_ODDITY}it chose X again for a triggered ability"));
-            return;
+            f.other_x = Some(g.stack.len());
         }
         let mut differences = Vec::new();
         f.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
@@ -922,7 +928,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
-    let follower = Follower { records, at: first, until: first, ids, states: 0, problem: None };
+    let follower = Follower { records, at: first, until: first, ids, states: 0, problem: None, other_x: None };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);

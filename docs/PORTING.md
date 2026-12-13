@@ -38,6 +38,14 @@ else reads them.
 - Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
 - Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
 - If a group of keywords or statics needs more than a few lines, give it a file too.
+- Replacement effects are an `Occasion` (what a script waits for) and a `What` (what is about to
+  happen) in `replace.rs`. Whatever can be replaced has to ask `Game::replace` first, so anything that
+  moves cards, deals damage, changes life or puts counters takes `io` and returns a `Result`.
+- `CantX`, `MustX` and similar statics are `Rule` in `statics.rs`.
+- What a resolved spell leaves behind is a card in the command zone, made by `Game::add_effect`. How
+  long it lasts is a `Span` in `lasting.rs`.
+- Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
+  does it: see `triggers.rs`.
 - `Card::rules` is what a card is now; `Card::printed` is what it says. Anything that changes types,
   colours or abilities has to be applied in `Game::refresh`, which starts over from `printed`.
 - Game state is plain cloneable data. Every decision of a player is a pick from a list.
