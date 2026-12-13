@@ -126,6 +126,9 @@ pub enum Happened {
     TurnedUp {
         card: Arc<Snap>,
     },
+    Plotted {
+        card: Arc<Snap>,
+    },
     Mutated {
         card: Arc<Snap>,
     },
@@ -245,6 +248,7 @@ impl Event {
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
                 | (Self::Transformed { .. }, Happened::Transformed { .. })
                 | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
+                | (Self::Plotted { .. }, Happened::Plotted { .. })
                 | (Self::Mutated { .. }, Happened::Mutated { .. })
                 | (Self::Unlocked { .. }, Happened::Unlocked { .. })
                 | (Self::FullyUnlocked { .. }, Happened::FullyUnlocked { .. })
@@ -711,6 +715,7 @@ impl Game {
             }
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
+            | (Event::Plotted { card: f }, Happened::Plotted { card })
             | (Event::Mutated { card: f }, Happened::Mutated { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
@@ -821,6 +826,14 @@ impl Game {
         if card.rules.face == Face::Original {
             self.happen(Happened::FullyUnlocked { card, player }, cause);
         }
+    }
+
+    /// Java: `Card.setPlotted`.
+    pub(crate) fn make_plotted(&mut self, id: CardId) {
+        self.card_mut(id).plotted = true;
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(Happened::Plotted { card }, cause);
     }
 
     pub(crate) fn turned_up_event(&mut self, id: CardId) {

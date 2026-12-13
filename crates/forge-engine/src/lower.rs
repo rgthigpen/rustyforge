@@ -345,6 +345,12 @@ impl<'a> Lower<'a> {
                 note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
             }
         }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Paradigm)) {
+            match self.paradigm() {
+                Ok(last) => rules.spell = rules.spell.map(|spell| spell.then(&last)),
+                Err(m) => missing.push(m),
+            }
+        }
         rules.complete();
         if let Some((cost, kind)) = rules.mummy.take() {
             let ability = crate::ways::mummy(&rules, cost, kind);
@@ -1929,6 +1935,7 @@ impl<'a> Lower<'a> {
                 Event::ChangedSides { card: filter("ValidCard")?, from: filter("ValidOriginalController")? }
             }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
+            T::BecomesPlotted => Event::Plotted { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::UnlockDoor => Event::Unlocked {

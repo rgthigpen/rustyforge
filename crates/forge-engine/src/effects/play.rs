@@ -49,6 +49,8 @@ pub(crate) struct Terms {
 #[derive(Clone, Debug)]
 enum Cards {
     These(Defined),
+    /// Also if they have changed zones since.
+    Anywhere(Defined),
     Valid(Vec<Zone>, Filter),
 }
 
@@ -79,12 +81,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Ok(None);
     }
     let cards = match r.get("Valid") {
-        Some(f) if !aim.targets => {
+        // this comes before everything else that says which cards
+        Some(f) => {
+            aim.mark();
+            r.get("Defined");
             let zones = r.get("ValidZone").map_or(Ok(vec![Zone::Hand]), crate::lower::zones)?;
             Cards::Valid(zones, l.filter(f)?)
         }
-        Some(_) => return Err("param Play Valid with targets".to_owned()),
-        None => Cards::These(aim.who("Self")?),
+        None => {
+            r.get("ValidZone");
+            let who = aim.who("Self")?;
+            if r.flag("ZoneRegardless")? { Cards::Anywhere(who) } else { Cards::These(who) }
+        }
     };
     let price = match (r.flag("WithoutManaCost")?, r.get("PlayCost")) {
         (true, None) => Price::Free,
@@ -132,6 +140,13 @@ impl Act for Play {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let cards = match &self.cards {
             Cards::These(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Cards::Anywhere(d) => {
+                let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
+                    Target::Card(o) => Some(o.id),
+                    Target::Player(_) => None,
+                });
+                cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+            }
             Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };

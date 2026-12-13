@@ -70,10 +70,9 @@ impl Act for Plot {
             if !g.is_current(o) {
                 continue;
             }
-            let card = g.card_mut(o.id);
-            card.plotted = true;
+            g.make_plotted(o.id);
             // a card without plot can be cast like this as well
-            let rules = &card.rules;
+            let rules = &g.card(o.id).rules;
             if !rules.is(CoreType::Land) && !rules.ways.iter().any(|way| way.alt == Alt::Plotted) {
                 let casting = Casting { ways: vec![Arc::new(crate::ways::plotted())], ..Casting::default() };
                 let gain = Gained { casting, ..Gained::default() };

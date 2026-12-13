@@ -1001,3 +1001,40 @@ Types:Creature Beast
 Colors:black
 PT:1/1
 K:Flying
+
+Name:Chief Engineer
+ManaCost:1 U
+Types:Creature Vedalken Artificer
+PT:1/3
+S:Mode$ Continuous | Affected$ Card.Artifact+YouCtrl+wasCast | AffectedZone$ Stack | AddKeyword$ Convoke | Description$ Artifact spells you cast have convoke. (Your creatures can help cast those spells. Each creature you tap while casting an artifact spell pays for {1} or one mana of that creature's color.)
+
+Name:Mosswort Bridge
+ManaCost:no cost
+Types:Land
+K:Hideaway:4
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ G | SpellDescription$ Add {G}.
+A:AB$ Play | Cost$ G T | Defined$ ExiledWith | Amount$ All | Controller$ You | WithoutManaCost$ True | Optional$ True | ConditionCheckSVar$ X | ConditionSVarCompare$ GE10 | SpellDescription$ You may play the exiled card without paying its mana cost if creatures you control have total power 10 or greater.
+SVar:X:Count$Valid Creature.YouCtrl$CardPower
+
+Name:Decorum Dissertation
+ManaCost:3 B B
+Types:Sorcery Lesson
+A:SP$ Draw | NumCards$ 2 | ValidTgts$ Player | SubAbility$ DBLoseLife | SpellDescription$ Target player draws two cards and loses 2 life.
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 2 | Defined$ Targeted
+K:Paradigm
+
+Name:Aloe Alchemist
+ManaCost:1 G
+Types:Creature Plant Warlock
+PT:3/2
+K:Trample
+T:Mode$ BecomesPlotted | ValidCard$ Card.Self | TriggerZones$ Exile | Execute$ TrigPump | TriggerDescription$ When CARDNAME becomes plotted, target creature gets +3/+2 and gains trample until end of turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature | NumAtt$ +3 | NumDef$ +2 | KW$ Trample
+K:Plot:1 G
+
+Name:Dream Chisel
+ManaCost:2
+Types:Artifact
+S:Mode$ ReduceCost | ValidCard$ Creature | ValidSpell$ Spell.isCastFaceDown | Activator$ You | Amount$ 1 | Description$ Face-down creature spells you cast cost {1} less to cast.

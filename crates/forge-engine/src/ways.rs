@@ -15,7 +15,7 @@ use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
     Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Permitted, Phase, Prop, Special, SpendAs, Static,
-    TargetSpec, Trigger, What, Zone,
+    TargetSpec, Trigger, Viewer, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::turn::Stop;
@@ -59,8 +59,18 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     };
     let way = match keyword {
         Keyword::Flashback => {
-            let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
-            way(Alt::Flashback, cost()?, pays, Zone::Graveyard)
+            let mut fields = k.details.splitn(3, ':');
+            let (first, params) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
+            if params.is_empty() {
+                let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
+                let cost = if own_cost { Cost::default() } else { l.cost(&paid(first, keyword)?)? };
+                way(Alt::Flashback, cost, pays, Zone::Graveyard)
+            } else {
+                let n = params.strip_prefix("ReduceCost$ ").ok_or("keyword Flashback with parameters")?;
+                let mut cost = l.cost(&paid(first, keyword)?)?;
+                cost.less.push((l.amount(n)?, None));
+                way(Alt::Flashback, cost, Pays::WithExtras, Zone::Graveyard)
+            }
         }
         Keyword::BeamMeUp => {
             // what can stop it are static abilities of a kind that is refused
@@ -199,6 +209,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             }));
             return Ok(true);
         }
+        // added to the spell once that has been read
+        Keyword::Paradigm => return Ok(true),
         // it only does something for a card that starts outside of the game, and nothing can here
         Keyword::Companion => return Ok(true),
         Keyword::Emerge => {
@@ -318,6 +330,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     Ok(true)
 }
 
+fn paid(text: &str, keyword: Keyword) -> Lowered<ScriptCost> {
+    ScriptCost::parse(text).map_err(|_| format!("keyword {keyword} with parameters"))
+}
+
 /// Casting a plotted card on a later turn.
 pub(crate) fn plotted() -> AltCast {
     AltCast {
@@ -402,19 +418,20 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
     })))
 }
 
-/// Whether hidden cards are shown to everyone, or only to the controller of the ability.
-fn looker(r: &Reader<'_>) -> Lowered<Option<bool>> {
+/// Who is shown hidden cards.
+fn looker(r: &Reader<'_>) -> Lowered<Option<Viewer>> {
     match r.get("MayLookAt") {
         None => Ok(None),
-        Some("You" | "True") => Ok(Some(false)),
-        Some("Player") => Ok(Some(true)),
+        Some("You" | "True") => Ok(Some(Viewer::You)),
+        Some("Player") => Ok(Some(Viewer::Everyone)),
+        Some("EffectSourceController") => Ok(Some(Viewer::ControllerOfSource)),
         Some(who) => Err(r.bad("MayLookAt", who)),
     }
 }
 
 /// Permission to look at cards that would be hidden.
 pub(crate) fn may_look(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
-    if r.get("EffectZone").is_some_and(|z| z != "Battlefield") {
+    if r.get("EffectZone").is_some_and(|z| z != "Battlefield" && !(l.in_effect && z == "Command")) {
         return Err("param Continuous EffectZone".to_owned());
     }
     Ok(Static::Look {
@@ -425,7 +442,7 @@ pub(crate) fn may_look(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
             .split(',')
             .map(crate::lower::zone)
             .collect::<Lowered<_>>()?,
-        everyone: looker(r)?.unwrap_or(false),
+        to: looker(r)?.unwrap_or(Viewer::You),
         conditions,
     })
 }
@@ -672,16 +689,24 @@ impl Game {
         for source in self.static_sources() {
             let controller = self.card(source).controller;
             for s in &self.card(source).rules.statics {
-                let (affected, zones, everyone, conditions) = match &**s {
-                    Static::Look { affected, zones, everyone, conditions } => (affected, zones, *everyone, conditions),
+                let (affected, zones, to, conditions) = match &**s {
+                    Static::Look { affected, zones, to, conditions } => (affected, zones, *to, conditions),
                     Static::MayPlay(m) => match m.look {
-                        Some(everyone) => (&m.affected, &m.zones, everyone, &m.conditions),
+                        Some(to) => (&m.affected, &m.zones, to, &m.conditions),
                         None => continue,
                     },
                     _ => continue,
                 };
                 let ctx = self.ctx(source);
-                if (everyone || controller == p) && self.all_hold(conditions, &ctx) {
+                let sees = match to {
+                    Viewer::You => controller == p,
+                    Viewer::Everyone => true,
+                    Viewer::ControllerOfSource => {
+                        let from = self.card(source).effect_of.as_ref().map_or(source, |s| s.obj.id);
+                        self.card(from).controller == p
+                    }
+                };
+                if sees && self.all_hold(conditions, &ctx) {
                     out.extend(zones.iter().flat_map(|zone| self.find(*zone, affected, &ctx)));
                 }
             }
@@ -896,7 +921,10 @@ impl Game {
                 });
                 self.move_cards(io, &[id], Zone::Exile)?;
                 let card = self.card_mut(id);
-                (card.foretold, card.plotted) = (kind == Special::Foretell, kind == Special::Plot);
+                card.foretold = kind == Special::Foretell;
+                if kind == Special::Plot {
+                    self.make_plotted(id);
+                }
                 if kind == Special::Foretell {
                     // nothing that counts cards in exile knows what it is
                     self.show_face(id, Face::FaceDown);

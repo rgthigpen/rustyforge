@@ -1621,3 +1621,64 @@ fn mana_can_be_spent_as_though_it_had_another_color() {
         assert_eq!(p.life(YOU) == 18, cast, "{}", p.log());
     }
 }
+
+#[test]
+fn a_spell_can_be_convoked_if_it_will_have_convoke() {
+    let mut p = Position::new();
+    let helpers = p.field(ME, &["Chief Engineer", "Grizzly Bears"]);
+    let star = p.hand(ME, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["cast Vulshok Morningstar"]);
+    p.run(1);
+    assert_eq!(p.zone(star), Zone::Battlefield, "{}", p.log());
+    assert!(helpers.iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn face_down_creature_spells_can_cost_less() {
+    let mut p = Position::new();
+    p.field(ME, &["Dream Chisel", "Mountain", "Mountain"]);
+    let craghorn = p.hand(ME, &["Battering Craghorn"])[0];
+    p.moves(ME, &["cast Battering Craghorn with FaceDown"]);
+    p.run(1);
+    assert_eq!((p.zone(craghorn), p.game.card(craghorn).face), (Zone::Battlefield, Face::FaceDown), "{}", p.log());
+}
+
+#[test]
+fn a_card_sees_itself_become_plotted() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let aloe = p.hand(ME, &["Aloe Alchemist"])[0];
+    p.moves(ME, &["special Plot Aloe Alchemist", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(aloe), p.life(YOU)), (Zone::Exile, 15), "{}", p.log());
+}
+
+#[test]
+fn hideaway_keeps_a_card_for_later() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm", "Craw Wurm"]);
+    let angel = p.put(ME, Zone::Library, &["Serra Angel"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.rotate_right(1);
+    let bridge = p.hand(ME, &["Mosswort Bridge"])[0];
+    p.moves(ME, &["play Mosswort Bridge", "Serra Angel"]);
+    p.run(1);
+    assert_eq!((p.zone(angel), p.game.card(angel).face), (Zone::Exile, Face::FaceDown), "{}", p.log());
+    assert!(p.game.shown_to(ME).contains(&angel) && !p.game.shown_to(YOU).contains(&angel));
+    p.moves(ME, &["use Mosswort Bridge", "cast Serra Angel"]);
+    p.run(2);
+    assert_eq!(p.zone(angel), Zone::Battlefield, "{}", p.log());
+    assert!(p.game.card(bridge).tapped && !p.game.shown_to(ME).contains(&angel));
+}
+
+#[test]
+fn a_spell_with_paradigm_comes_back_every_turn() {
+    let mut p = with_lands();
+    let card = p.hand(ME, &["Decorum Dissertation"])[0];
+    p.moves(ME, &["cast Decorum Dissertation", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(card), p.life(YOU), p.life(ME)), (Zone::Exile, 18, 20), "{}", p.log());
+    p.moves(ME, &["yes", "cast Decorum Dissertation", "me"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.life(YOU), p.life(ME)), (Zone::Exile, 18, 18), "{}", p.log());
+}

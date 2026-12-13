@@ -14,7 +14,8 @@ use crate::events::{Arrival, By};
 use crate::mana::ManaUse;
 use crate::rules::{
     ALL_MODES, Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extras, Face,
-    Filter, Kw, Op, Pay, Pays, Permit, Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose, Zone,
+    Filter, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose,
+    Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
@@ -172,17 +173,19 @@ impl Game {
             Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
         };
         if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
-            let more = self.more_ways(&snap);
-            if !more.is_empty() {
-                Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).ways.extend(more);
+            let (more, pays_with) = self.more_ways(&snap);
+            if !more.is_empty() || pays_with != PaysWith::default() {
+                let rules = Arc::make_mut(&mut Arc::make_mut(&mut snap).rules);
+                rules.ways.extend(more);
+                rules.pays_with = rules.pays_with.and(pays_with);
             }
         }
         snap
     }
 
     /// Ways to cast a card that it only has in combination, or only would have as a spell.
-    fn more_ways(&self, card: &Snap) -> Vec<Arc<AltCast>> {
-        let mut out = Vec::new();
+    fn more_ways(&self, card: &Snap) -> (Vec<Arc<AltCast>>, PaysWith) {
+        let (mut out, mut pays_with) = (Vec::new(), PaysWith::default());
         // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
         let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner };
         let mut spell = None;
@@ -203,10 +206,10 @@ impl Game {
                 else {
                     continue;
                 };
-                let ways =
-                    change.gain.casting.ways.iter().chain(change.gain.named.iter().flat_map(|n| &n.gain.casting.ways));
-                let ways: Vec<_> = ways.filter(|w| w.is_spell()).cloned().collect();
-                if ways.is_empty() || !zones.contains(&self.card(source).zone) {
+                let gains = || std::iter::once(&change.gain).chain(change.gain.named.iter().map(|n| &n.gain));
+                let ways: Vec<_> = gains().flat_map(|g| &g.casting.ways).filter(|w| w.is_spell()).cloned().collect();
+                let helps = gains().fold(PaysWith::default(), |all, g| all.and(g.casting.pays_with));
+                if ways.is_empty() && helps == PaysWith::default() || !zones.contains(&self.card(source).zone) {
                     continue;
                 }
                 let spell =
@@ -214,6 +217,7 @@ impl Game {
                 let ctx = self.ctx(source);
                 if self.all_hold(conditions, &ctx) && self.matches(f, spell, &ctx) {
                     out.extend(ways);
+                    pays_with = pays_with.and(helps);
                 }
             }
         }
@@ -230,7 +234,7 @@ impl Game {
                 out.extend(both);
             }
         }
-        out
+        (out, pays_with)
     }
 
     /// Whether the player can play one more land this turn.

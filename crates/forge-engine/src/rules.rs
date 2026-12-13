@@ -1519,6 +1519,9 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    Plotted {
+        card: Filter,
+    },
     Mutated {
         card: Filter,
     },
@@ -1686,11 +1689,11 @@ pub enum Static {
     /// Something that is forbidden, allowed or required.
     Law(Law),
     MayPlay(Box<MayPlay>),
-    /// Shows hidden cards to its controller, or to everyone.
+    /// Shows hidden cards.
     Look {
         affected: Filter,
         zones: Vec<Zone>,
-        everyone: bool,
+        to: Viewer,
         conditions: Vec<Condition>,
     },
     Continuous {
@@ -1796,6 +1799,26 @@ pub struct PaysWith {
     pub delve: bool,
     /// Another player can pay for generic mana.
     pub assist: bool,
+}
+
+impl PaysWith {
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            convoke: self.convoke || other.convoke,
+            improvise: self.improvise || other.improvise,
+            delve: self.delve || other.delve,
+            assist: self.assist || other.assist,
+        }
+    }
+
+    pub(crate) fn without(self, lost: Self) -> Self {
+        Self {
+            convoke: self.convoke && !lost.convoke,
+            improvise: self.improvise && !lost.improvise,
+            delve: self.delve && !lost.delve,
+            assist: self.assist && !lost.assist,
+        }
+    }
 }
 
 /// Which face of a card counts. Java: `CardStateName`.
@@ -1979,10 +2002,19 @@ pub struct MayPlay {
     /// What the spell has to be.
     pub spell: Option<Filter>,
     pub exile: bool,
-    /// Whether it also shows those cards, and if so whether to everyone.
-    pub look: Option<bool>,
+    /// Who may look at those cards as well.
+    pub look: Option<Viewer>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
+}
+
+/// Who gets to see hidden cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    You,
+    Everyone,
+    /// Whoever controls the permanent that made the effect.
+    ControllerOfSource,
 }
 
 /// Who may play cards because of a [`MayPlay`].
@@ -2158,6 +2190,7 @@ impl Event {
             },
             Self::Transformed { .. } => "Transformed",
             Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Plotted { .. } => "BecomesPlotted",
             Self::Mutated { .. } => "Mutates",
             Self::Unlocked { .. } => "UnlockDoor",
             Self::FullyUnlocked { .. } => "FullyUnlock",

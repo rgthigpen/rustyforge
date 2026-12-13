@@ -110,6 +110,16 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         K::Prismatic => "S:Mode$ ManaConvert | EffectZone$ Stack | ValidPlayer$ You | ValidCard$ Card.Self \
                          | ValidSA$ Spell | ManaConversion$ AnyType->AnyColor"
             .to_owned(),
+        K::Hideaway => format!(
+            "T:{ENTERS} | Execute$ KwEffect\n\
+             SVar:KwEffect:DB$ Dig | Defined$ You | DigNum$ {n} | DestinationZone$ Exile | ExileFaceDown$ True \
+             | RememberChanged$ True | RestRandomOrder$ True | SubAbility$ KwLook\n\
+             SVar:KwLook:DB$ Effect | StaticAbilities$ KwStatic | ForgetOnMoved$ Exile | RememberObjects$ Remembered \
+             | Duration$ Permanent | SubAbility$ KwCleanup\n\
+             SVar:KwStatic:Mode$ Continuous | Affected$ Card.IsRemembered | MayLookAt$ EffectSourceController \
+             | EffectZone$ Command | AffectedZone$ Exile\n\
+             SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True"
+        ),
         K::Impending => format!(
             "K:etbCounter:TIME:{n}:PresentDefined$ Self | IsPresent$ Card.impended\n\
              T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield \
@@ -264,6 +274,19 @@ impl Lower<'_> {
             Some(SVar::Ability(a)) => self.with_face(&face).effect(a),
             _ => Err("keyword without an effect".to_owned()),
         }
+    }
+
+    /// What an instant or sorcery with paradigm does after everything else.
+    pub(crate) fn paradigm(self) -> Lowered<Arc<Effect>> {
+        self.effect_of_lines(&format!(
+            "SVar:KwEffect:DB$ ChangeZone | Defined$ Self | Origin$ Stack | Destination$ Exile | SubAbility$ KwAgain\n\
+             SVar:KwAgain:DB$ Effect | Triggers$ KwTrigger | Duration$ Permanent | Unique$ True | Name$ {}' Paradigm\n\
+             SVar:KwTrigger:Mode$ Phase | Phase$ Main1 | ValidPlayer$ You | OptionalDecider$ You | Execute$ KwCopy \
+             | TriggerDescription$ Paradigm\n\
+             SVar:KwCopy:DB$ Play | Defined$ EffectSource | ValidSA$ Spell | ZoneRegardless$ True \
+             | WithoutManaCost$ True | Optional$ True | CopyCard$ True",
+            self.script().name
+        ))
     }
 
     /// What the card does as a spell, for keywords that come before it in the script.
