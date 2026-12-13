@@ -224,13 +224,15 @@ impl Agent for Simple {
                 answer if answer.len() < d.min => vec![0],
                 answer => answer,
             },
-            Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::Untap => vec![0],
+            Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::Untap | Question::DiscardInstead => {
+                vec![0]
+            }
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
-            Question::X => sorted(true, 1),
+            Question::X | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
-            Question::ScryBottom => Vec::new(),
+            Question::ScryBottom | Question::Surveil => Vec::new(),
             // the first amount offered is the usual one
             Question::CombatDamage(..) => vec![0],
             _ => (0..d.min.max(1).min(most)).collect(),

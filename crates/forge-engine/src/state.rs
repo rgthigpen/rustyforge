@@ -41,8 +41,6 @@ pub struct Chosen {
     pub kind: Option<String>,
     pub player: Option<PlayerId>,
     pub cards: Vec<Obj>,
-    /// Cards an effect is also about, besides what it remembers.
-    pub imprinted: Vec<Obj>,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -82,6 +80,13 @@ pub struct Card {
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     pub chosen: Chosen,
+    /// Cards its abilities have set aside to refer to later, apart from what it remembers.
+    pub imprinted: Vec<Target>,
+    /// What exiled it, for abilities about the cards exiled with something.
+    pub exiled_with: Option<Obj>,
+    /// The zone it came from when it last moved, and how.
+    pub came_from: Option<Zone>,
+    pub how: Option<Moved>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
@@ -99,6 +104,14 @@ impl Card {
     pub fn counters(&self, kind: &CounterKind) -> i32 {
         self.counters.iter().find(|(k, _)| k == kind).map_or(0, |(_, n)| *n)
     }
+}
+
+/// A special way of reaching a graveyard, which some cards ask about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    Discarded,
+    Milled,
+    Surveilled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +145,10 @@ pub struct Snap {
     pub kicked: bool,
     pub remembered: Vec<Target>,
     pub chosen: Chosen,
+    pub imprinted: Vec<Target>,
+    pub exiled_with: Option<Obj>,
+    pub came_from: Option<Zone>,
+    pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
 
@@ -159,6 +176,10 @@ impl Snap {
             kicked: false,
             remembered: Vec::new(),
             chosen: Chosen::default(),
+            imprinted: Vec::new(),
+            exiled_with: None,
+            came_from: None,
+            how: None,
             uses: Vec::new(),
         }
     }
@@ -186,11 +207,14 @@ pub struct Player {
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
+    /// Cards drawn this turn, those in the draw step, and those discarded.
+    pub drawn: i32,
+    pub drawn_in_step: i32,
+    pub surveilled: i32,
+    pub discarded: i32,
     pub drew_from_empty: bool,
     /// Damage dealt to this player this turn.
     pub damage_taken: i32,
-    /// Cards drawn in this draw step.
-    pub drawn_this_step: u32,
     pub lost: bool,
 }
 
@@ -239,6 +263,8 @@ pub struct Ctx {
     pub recalled_amount: i32,
     /// While a replacement effect is applied: the event it changes.
     pub attempt: Option<Box<Attempt>>,
+    /// Whether it counts cards as they were before the event that it changes.
+    pub before_event: bool,
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -246,6 +272,8 @@ pub struct Ctx {
 pub struct Step {
     pub effect: Arc<Effect>,
     pub targets: Vec<Target>,
+    /// Who controlled the targets that are cards when they were chosen.
+    pub controllers: Vec<(CardId, PlayerId)>,
     /// Shares of a divided effect, matching `targets`.
     pub shares: Vec<i32>,
 }
@@ -273,7 +301,10 @@ impl PendingTrigger {
     pub(crate) fn as_choice(&self) -> crate::Choice {
         let cause = self.ctx.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
-        let about = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
+        if about.is_empty() {
+            about.extend(cause.and_then(|c| c.player).map(Target::Player));
+        }
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
 }
@@ -286,6 +317,22 @@ pub struct Lasting {
     pub toughness: i32,
     pub kws: KwSet,
     pub until_end_of_turn: bool,
+}
+
+/// A card that changed zones this turn.
+#[derive(Clone, Debug)]
+pub struct MoveNote {
+    pub before: Arc<Snap>,
+    pub after: Arc<Snap>,
+    pub from: Zone,
+    pub to: Zone,
+}
+
+/// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
+#[derive(Clone, Debug)]
+pub struct UntilLeft {
+    pub host: Obj,
+    pub cards: Vec<(Obj, Zone)>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,12 +389,16 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
-    /// Who controlled the permanents that left the battlefield this turn.
-    pub left_this_turn: Vec<PlayerId>,
     /// Main phases of this turn that have begun.
     pub mains: u32,
     /// Spells cast this turn, as they were on the stack.
     pub cast_this_turn: Vec<Arc<Snap>>,
+    /// Cards that changed zones this turn.
+    pub moves: Vec<MoveNote>,
+    /// Cards that come back when something leaves the battlefield.
+    pub until_left: Vec<UntilLeft>,
+    /// Those of them that are about to.
+    pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -383,9 +434,11 @@ impl Game {
             applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
-            left_this_turn: Vec::new(),
             mains: 0,
             cast_this_turn: Vec::new(),
+            moves: Vec::new(),
+            until_left: Vec::new(),
+            returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
@@ -426,6 +479,10 @@ impl Game {
             kicked: false,
             remembered: Vec::new(),
             chosen: Chosen::default(),
+            imprinted: Vec::new(),
+            exiled_with: None,
+            came_from: None,
+            how: None,
             uses: Vec::new(),
             last: None,
             effect_of: None,
@@ -535,6 +592,10 @@ impl Game {
             kicked: c.kicked,
             remembered: c.remembered.clone(),
             chosen: c.chosen.clone(),
+            imprinted: c.imprinted.clone(),
+            exiled_with: c.exiled_with,
+            came_from: c.came_from,
+            how: c.how,
             uses: c.uses.clone(),
         })
     }
@@ -542,7 +603,10 @@ impl Game {
     /// Like [`Game::snap`], also working out the size of a card that sets its own, which counts in
     /// every zone. Counting cards uses plain snapshots, or such cards would count each other forever.
     pub(crate) fn sized_snap(&self, id: CardId) -> Arc<Snap> {
-        let snap = self.snap(id);
+        self.sized(self.snap(id))
+    }
+
+    pub(crate) fn sized(&self, snap: Arc<Snap>) -> Arc<Snap> {
         let size = if snap.zone == Zone::Battlefield { None } else { self.own_size(&snap) };
         let Some((power, toughness)) = size else { return snap };
         let mut sized = Snap::clone(&snap);
@@ -555,7 +619,9 @@ impl Game {
         if self.is_current(o) {
             return Some(self.snap(o.id));
         }
-        self.card(o.id).last.clone().filter(|s| s.obj == o)
+        let last = self.card(o.id).last.clone().filter(|s| s.obj == o);
+        // it can have moved more than once since
+        last.or_else(|| self.moves.iter().rev().find(|m| m.before.obj == o).map(|m| Arc::clone(&m.before)))
     }
 
     /// The zone list a card is kept in. The battlefield and stack are shared.
@@ -580,7 +646,13 @@ impl Game {
             Zone::Exile => from(|p| &p.exile),
             Zone::Command => from(|p| &p.command),
             Zone::Battlefield => self.battlefield.clone(),
-            Zone::Stack => self.stack.iter().filter_map(|s| s.spell).collect(),
+            // a spell stays there while it resolves
+            Zone::Stack => {
+                let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
+                let ids = (0..self.cards.len()).map(|i| CardId(i as u32));
+                let rest = ids.filter(|id| self.card(*id).zone == Zone::Stack && !listed.contains(id));
+                listed.iter().copied().chain(rest).collect()
+            }
             Zone::Nowhere => Vec::new(),
         }
     }

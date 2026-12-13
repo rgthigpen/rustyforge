@@ -14,7 +14,7 @@ use crate::effects::Io;
 use crate::events::Arrival;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Kw, Phase, Prop, Zone};
-use crate::state::{Card, CardId, Ctx, Game, PlayerId, Snap, Target};
+use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -468,7 +468,7 @@ impl Game {
                     && card(f)
                     && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
-                    && discarded.is_none_or(|d| how.discarded == d)
+                    && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
                     && (*there != Zone::Battlefield || r.only_for_itself() || !itself)
             }
             (Occasion::Destroyed { card: f, shield }, What::Destroy { regenerate }) => {
@@ -499,7 +499,7 @@ impl Game {
             }
             (Occasion::Draws { player: f, not_first }, What::Draw) => {
                 let Target::Player(p) = event.affected else { return false };
-                let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_this_step == 0;
+                let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
                 player(f) && !(*not_first && first)
             }
             (Occasion::GainsLife { player: f }, What::GainLife(n)) => *n > 0 && player(f),
@@ -572,7 +572,7 @@ impl Game {
         }
         self.say(|_| format!("{}: {}", host.rules.name, r.text));
         let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
-        let ctx = self.run_now(io, effect, ctx)?;
+        let ctx = self.run_now(io, effect, Ctx { before_event: true, ..ctx })?;
         if let Some(after) = ctx.attempt {
             *event = *after;
         }

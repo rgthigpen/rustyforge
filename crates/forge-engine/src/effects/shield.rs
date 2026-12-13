@@ -9,7 +9,9 @@ use super::{Act, Io, effect_rules};
 use crate::lasting::Span;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::replace::{Occasion, Outcome, Replacement, Split};
-use crate::rules::{Amount, CardRules, Condition, Count, Defined, Effect, Event, Filter, Op, Trigger, Zone};
+use crate::rules::{
+    Amount, CardRules, Condition, Count, Defined, Effect, Event, Filter, Group, Measure, Op, Trigger, Zone,
+};
 use crate::state::{Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -82,7 +84,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Regenerate => {
             let on = Occasion::Destroyed { card: Some(Filter::remembered()), shield: true };
             let none_left = Condition {
-                value: Amount::Count(Box::new(Count::Matching(Defined::Remembered, l.filter("Card")?))),
+                value: Amount::Count(Box::new(Count::Of(Group::Defined(Defined::Remembered), Measure::Cards))),
                 cmp: crate::rules::Cmp::Eq,
                 to: Amount::Fixed(0),
             };

@@ -103,7 +103,7 @@ impl Game {
             let n = mulligans.min(choices.len());
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
-                let how = crate::events::Arrival { bottom: true, ..Default::default() };
+                let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
         }
@@ -114,10 +114,13 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| (p.lands_played, p.damage_taken) = (0, 0));
+        for p in &mut self.players {
+            (p.lands_played, p.damage_taken) = (0, 0);
+            (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
+        }
         self.creature_died = false;
         self.cast_this_turn.clear();
-        self.left_this_turn.clear();
+        self.moves.clear();
         self.mains = 0;
         self.resolved = 0;
         for id in self.battlefield.clone() {
@@ -180,7 +183,7 @@ impl Game {
                     return Ok(());
                 }
                 self.reset_triggers();
-                self.players.iter_mut().for_each(|p| p.drawn_this_step = 0);
+                self.players.iter_mut().for_each(|p| p.drawn_in_step = 0);
                 self.draw(io, p, 1)?;
                 self.step(io, phase)?;
             }
@@ -375,6 +378,7 @@ impl Game {
         let mut changed = false;
         // an action that achieves nothing is not repeated forever
         for _ in 0..9 {
+            self.return_cards(io)?;
             self.reset_triggers();
             self.check_control();
             self.refresh();
@@ -561,6 +565,7 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
+            io[usize::from(player.0)].obvious(self, &decision);
             return Ok(answer);
         }
         let answer = io[usize::from(player.0)].decide(self, &decision);

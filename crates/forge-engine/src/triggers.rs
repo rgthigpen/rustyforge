@@ -111,7 +111,7 @@ impl Game {
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
             let fires = match w {
                 Some(w) => {
-                    ctx.cause = Some(Arc::clone(&w.cause));
+                    ctx.cause = Some(self.cause_for(&d.trigger.event, w, &ctx));
                     self.event_matches(&d.trigger.event, &w.event, &ctx)
                 }
                 None => d.trigger.event == Event::Reflexive,
@@ -175,7 +175,7 @@ impl Game {
             let source = then.filter(|_| looks_back).unwrap_or(now);
             let mut ctx = self.ctx_of(Arc::clone(source));
             ctx.kind = AbilityKind::Triggered;
-            ctx.cause = Some(Arc::clone(&w.cause));
+            ctx.cause = Some(self.cause_for(&trigger.event, w, &ctx));
             let ability = AbilityRef::Trigger(index);
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
             if self.event_matches(&trigger.event, &w.event, &ctx)
@@ -194,6 +194,15 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// What an ability knows about the event: only the cards it is about count for it.
+    fn cause_for(&self, event: &Event, w: &Waiting, ctx: &Ctx) -> Arc<Cause> {
+        let (Event::Did { card: Some(f), .. }, Happened::Did { cards, .. }) = (event, &w.event) else {
+            return Arc::clone(&w.cause);
+        };
+        let amount = cards.iter().filter(|c| self.matches(f, c, ctx)).count() as i32;
+        Arc::new(Cause { amount, ..Cause::clone(&w.cause) })
     }
 
     fn trigger_uses(&self, source: Obj, ability: AbilityRef) -> u32 {

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use forge_cards::db::{CardDb, Entry};
 
-use crate::lower::{Missing, lower};
+use crate::lower::{CARD, Missing, lower};
 use crate::rules::CardRules;
 
 /// Forge's cards and tokens.
@@ -56,11 +56,16 @@ impl Library {
         }
         // a token that makes copies of itself must not recurse forever
         self.lowered_tokens.borrow_mut().insert(name.to_owned(), Err(format!("token {name} refers to itself")));
-        let result = match self.tokens.get(name) {
+        let entry = match name.strip_prefix(CARD) {
+            Some(card) => self.cards.get(card),
+            None => self.tokens.get(name),
+        };
+        let result = match entry {
             None => Err(format!("token {name}")),
             Some(entry) => {
                 let rules = lower(&entry.card, &self.types, &|name| self.token(name));
-                rules.map(Arc::new).map_err(|m| format!("token with {}", m.join(", ")))
+                let kind = if name.starts_with(CARD) { "made card" } else { "token" };
+                rules.map(Arc::new).map_err(|m| format!("{kind} with {}", m.join(", ")))
             }
         };
         self.lowered_tokens.borrow_mut().insert(name.to_owned(), result.clone());

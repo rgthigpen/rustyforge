@@ -64,15 +64,10 @@ pub(crate) fn then_later(l: Lower<'_>, first: Op, cards: Defined, when: &str, de
             Op::Act(Arc::new(SacrificeAll { what: Which::Defined(them), whose }))
         }
         "Destroy" => Op::Destroy { what: them, regenerate: true },
-        "Exile" => Op::Move {
-            what: them,
-            from: vec![Zone::Battlefield],
-            to: Zone::Exile,
-            bottom: false,
-            tapped: false,
-            yours: None,
-            remember: false,
-        },
+        "Exile" => {
+            let text = "Origin$ Battlefield | Destination$ Exile | Defined$ DelayTriggerRememberedLKI";
+            l.recalling().scripted(ApiType::ChangeZone, text)?.op.clone()
+        }
         _ => return Err(format!("value AtEOT$ {when}")),
     };
     let event = Event::Phase {
@@ -114,7 +109,8 @@ impl Act for ThenLater {
         let cards: Vec<_> = g.defined_cards(&self.cards, ctx, steps).into_iter().map(Target::Card).collect();
         g.run(io, &self.first, ctx, steps)?;
         if !cards.is_empty() {
-            let from = Ctx { x: 0, recalled: cards, targets: Vec::new(), attempt: None, ..ctx.clone() };
+            let from =
+                Ctx { x: 0, recalled: cards, targets: Vec::new(), attempt: None, before_event: false, ..ctx.clone() };
             let trigger = Arc::clone(&self.trigger);
             g.delayed.push(Delayed { trigger, from, this_turn: false, next_turn: false });
         }

@@ -193,7 +193,7 @@ impl Act for MakeEffect {
             card.remembered.clone_from(&memory);
             card.chosen_number = number;
             card.chosen = chosen.clone();
-            card.chosen.imprinted.clone_from(&imprinted);
+            card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
             g.end_later(id, self.span, ctx, p);
         }
         Ok(())
@@ -241,6 +241,7 @@ impl Act for Later {
                 recalled_amount: amount,
                 targets: Vec::new(),
                 attempt: None,
+                before_event: false,
                 ..ctx.clone()
             };
             g.delayed.push(Delayed {

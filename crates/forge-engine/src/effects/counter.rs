@@ -15,7 +15,7 @@ use crate::turn::Stop;
 #[derive(Debug)]
 struct CounterTo {
     zone: Zone,
-    bottom: bool,
+    position: i32,
 }
 
 pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -26,20 +26,20 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Err("value Counter TargetType".to_owned());
     }
     aim.mark();
-    let (zone, bottom) = match r.need("Destination")? {
-        "Exile" => (Zone::Exile, false),
-        "Hand" => (Zone::Hand, false),
-        "Graveyard" => (Zone::Graveyard, false),
-        "TopOfLibrary" => (Zone::Library, false),
-        "BottomOfLibrary" => (Zone::Library, true),
+    let (zone, position) = match r.need("Destination")? {
+        "Exile" => (Zone::Exile, 0),
+        "Hand" => (Zone::Hand, 0),
+        "Graveyard" => (Zone::Graveyard, 0),
+        "TopOfLibrary" => (Zone::Library, 0),
+        "BottomOfLibrary" => (Zone::Library, -1),
         z => return Err(r.bad("Destination", z)),
     };
-    Ok(Some(Op::Act(Arc::new(CounterTo { zone, bottom }))))
+    Ok(Some(Op::Act(Arc::new(CounterTo { zone, position }))))
 }
 
 impl Act for CounterTo {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let how = Arrival { bottom: self.bottom, ..Arrival::default() };
+        let how = Arrival { position: self.position, ..Arrival::default() };
         for o in g.defined_cards(&Defined::Targets, ctx, steps) {
             g.counter_spell(io, o, self.zone, &how)?;
         }
