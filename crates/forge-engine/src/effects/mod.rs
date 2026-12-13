@@ -8,7 +8,7 @@ use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Amount, Deed, Defined, Op, Zone};
+use crate::rules::{AbilityChange, Amount, Deed, Defined, Effect, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -17,9 +17,11 @@ mod cards;
 mod change_zone;
 mod copy;
 mod dig;
+mod digital;
 mod fight;
 mod gain_control;
 mod make_card;
+mod memory;
 mod pump;
 mod reveal;
 
@@ -44,10 +46,12 @@ const FAMILIES: &[Family] = &[
     cards::lower,
     change_zone::lower,
     copy::lower,
+    digital::lower,
     dig::lower,
     fight::lower,
     gain_control::lower,
     make_card::lower,
+    memory::lower,
     pump::lower,
     reveal::lower,
 ];
@@ -118,6 +122,12 @@ impl Game {
             self.move_cards(&[id], Zone::Graveyard);
         }
         Ok(())
+    }
+
+    /// Does something at once that never was on the stack.
+    pub(crate) fn resolve_now(&mut self, io: Io<'_, '_>, effect: &Arc<Effect>, ctx: Ctx) -> Result<(), Stop> {
+        let Some(steps) = self.choose_steps(io, ctx.you, effect, &ctx)? else { return Ok(()) };
+        self.run_steps(io, &mut StackItem { spell: None, ctx, steps, trigger: None, text: String::new() })
     }
 
     fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {

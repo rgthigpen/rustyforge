@@ -313,6 +313,8 @@ pub enum Count {
     Kicked(Amount, Amount),
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
+    /// If you took the first turn of the game, or else.
+    Began(Amount, Amount),
     /// Something about several cards or players.
     Of(Group, Measure),
     /// Whether one amount compares to another chooses between two more.
@@ -357,6 +359,7 @@ pub enum PlayerTrait {
     Descended,
     /// How often commanders were cast from the command zone.
     CommanderCasts,
+    StartingLife,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -430,6 +433,7 @@ pub enum Trait {
     Symbols(Colors),
     /// How often it was cast from the command zone as a commander.
     CommanderCasts,
+    Intensity,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -900,6 +904,10 @@ pub struct CardRules {
     pub enters: Vec<Enters>,
     pub enchant: Option<Filter>,
     pub cant_be_countered: bool,
+    /// What can be done with it in an opening hand, and whether only by who does not begin.
+    pub opening: Option<(Arc<Effect>, bool)>,
+    /// What it begins with.
+    pub intensity: i32,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,

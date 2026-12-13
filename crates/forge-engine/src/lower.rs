@@ -247,6 +247,8 @@ impl<'a> Lower<'a> {
             enters: Vec::new(),
             enchant: None,
             cant_be_countered: false,
+            opening: None,
+            intensity: 0,
             works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
         }
@@ -302,6 +304,14 @@ impl<'a> Lower<'a> {
     /// The rules of any card, by name.
     pub(crate) fn card(self, name: &str) -> Lowered<Arc<CardRules>> {
         (self.tokens)(&format!("{CARD}{name}"))
+    }
+
+    /// The rules of a card, or of its rebalanced version if there is one.
+    pub(crate) fn balanced_card(self, name: &str) -> Lowered<Arc<CardRules>> {
+        match self.card(&format!("A-{name}")) {
+            Err(missing) if missing == format!("token {CARD}A-{name}") => self.card(name),
+            found => found,
+        }
     }
 
     // --- amounts and filters ---
@@ -374,6 +384,12 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(("StartingPlayer", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    count(Count::Began(self.amount(yes)?, self.amount(no)?))
+                } else if e.body.starts_with("DraftNotes") {
+                    // nobody takes notes in a draft that did not happen
+                    Amount::Fixed(0)
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {
@@ -573,11 +589,17 @@ impl<'a> Lower<'a> {
             "CommanderCastFromCommandZone" if rest.is_empty() => {
                 count(Count::Of(Group::Defined(Defined::Source), Measure::Each(Fold::Sum, Trait::CommanderCasts)))
             }
+            "YourStartingLife" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::StartingLife))
+            }
             "TopOfLibraryCMC" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::TopManaValue))
             }
             "RememberedSize" if rest.is_empty() => {
                 count(Count::Of(Group::Defined(Defined::Remembered), Measure::Count))
+            }
+            "Intensity" if rest.is_empty() => {
+                count(Count::Of(Group::Defined(Defined::Source), Measure::Each(Fold::Sum, Trait::Intensity)))
             }
             "ImprintedSize" if rest.is_empty() => count(Count::Of(Group::Defined(Defined::Imprinted), Measure::Count)),
             "InYourLibrary" if rest.is_empty() => own(Zone::Library),
@@ -1653,6 +1675,9 @@ impl<'a> Lower<'a> {
             }
             // only matters when a deck is put together
             (Keyword::Partner | Keyword::ChooseABackground | Keyword::DoctorsCompanion, _) => {}
+            (Keyword::StartingIntensity, _) => {
+                rules.intensity += k.details.parse::<i32>().map_err(|_| format!("keyword line {}", k.raw))?;
+            }
             (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
             (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
             (Keyword::Bandswith, _) => {
@@ -1708,6 +1733,18 @@ impl<'a> Lower<'a> {
             }
             // only matters when a deck is put together
             "CARDNAME can be your commander." | "A deck can have any number of cards named CARDNAME." | "DeckLimit" => {
+            }
+            "MayEffectFromOpeningHand" => {
+                let effect = self.sub(fields.next().unwrap_or_default())?;
+                let later = match fields.next() {
+                    None => false,
+                    Some("!PlayFirst") => true,
+                    Some(_) => return Err(format!("keyword line {raw}")),
+                };
+                if effect.chain().any(|e| e.target.is_some() || matches!(e.op, Op::Charm { .. })) {
+                    return Err("keyword line MayEffectFromOpeningHand with targets".to_owned());
+                }
+                rules.opening = Some((effect, later));
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
             name if prevention(name).is_some() => {

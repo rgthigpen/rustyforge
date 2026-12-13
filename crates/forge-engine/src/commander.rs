@@ -26,7 +26,7 @@ impl Game {
             player.commanders.push(id);
             // each goes in front of what is there
             player.command.insert(0, id);
-            player.life = LIFE;
+            (player.life, player.starting_life) = (LIFE, LIFE);
         }
     }
 

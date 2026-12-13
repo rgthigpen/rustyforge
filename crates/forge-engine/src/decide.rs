@@ -45,6 +45,10 @@ pub enum Question {
     Reveal,
     /// A card to make, by name.
     CardName,
+    /// A card to draft, by name.
+    Draft,
+    /// Cards in the opening hand to use, in this order.
+    OpeningHand,
     /// How many cards to draw, up to some number.
     DrawUpTo,
     /// Whether to discard one card of a certain kind instead of the usual number.
@@ -179,6 +183,11 @@ pub trait Agent {
 
     /// The card made at random out of these, or `None` to leave it to the engine.
     fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str]) -> Option<usize> {
+        None
+    }
+
+    /// The `n` of these cards that can be drafted, or `None` to leave it to the engine.
+    fn offered(&mut self, _game: &Game, _player: PlayerId, _names: &[&str], _n: usize) -> Option<Vec<usize>> {
         None
     }
 

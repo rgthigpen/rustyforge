@@ -48,6 +48,9 @@ impl Game {
     /// Plays on from a prepared position, beginning with the active player's next turn.
     pub fn resume(&mut self, io: Io<'_, '_>, max_turns: u32) -> Result<Outcome, Stop> {
         assert_eq!(io.len(), self.players.len(), "one agent per player");
+        if self.turn == 0 {
+            self.use_opening_hands(io)?;
+        }
         while self.turn < max_turns {
             match self.take_turn(io) {
                 Err(Stop::Endless) => return Ok(Outcome::EndlessTurn),
@@ -84,6 +87,32 @@ impl Game {
             for id in bottom {
                 let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(&[id], Zone::Library, how);
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 103.6: what can be done with cards in an opening hand. Java: `GameAction.runOpeningHandActions`.
+    fn use_opening_hands(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let first = self.active;
+        self.first = first;
+        for p in self.alive() {
+            let usable = |id: &CardId| {
+                let opening = self.card(*id).rules.opening.as_ref();
+                opening.is_some_and(|(_, later)| !later || p != first)
+            };
+            let open: Vec<_> = self.player(p).hand.iter().copied().filter(usable).collect();
+            if open.is_empty() {
+                continue;
+            }
+            let choices = open.iter().copied().map(Choice::Card).collect();
+            for id in self.ask_cards(io, p, Question::OpeningHand, None, choices, 0, open.len())? {
+                let Some((effect, _)) = self.card(id).rules.opening.clone() else { continue };
+                if self.card(id).zone == Zone::Hand {
+                    let ctx = Ctx { you: p, ..self.ctx(id) };
+                    self.say(|g| format!("{} uses {} in the opening hand", g.player(p).name, g.name(id)));
+                    self.resolve_now(io, &effect, ctx)?;
+                }
             }
         }
         Ok(())

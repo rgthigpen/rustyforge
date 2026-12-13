@@ -83,6 +83,8 @@ pub struct Card {
     pub commander_casts: i32,
     /// It has changed zones since its owner was last asked about the command zone.
     pub just_moved: bool,
+    /// How much more intense it has become. That stays wherever it goes.
+    pub intensity: i32,
     /// Since when it is a world permanent.
     pub world_since: Option<u64>,
     pub x_paid: i32,
@@ -155,6 +157,7 @@ pub struct Snap {
     pub attacking: bool,
     pub blocking: bool,
     pub entered_this_turn: bool,
+    pub intensity: i32,
     pub commander: bool,
     pub x_paid: i32,
     pub kicked: bool,
@@ -180,6 +183,7 @@ impl Snap {
 pub struct Player {
     pub name: String,
     pub life: i32,
+    pub starting_life: i32,
     /// Top card first, as in Forge.
     pub library: Vec<CardId>,
     pub hand: Vec<CardId>,
@@ -336,6 +340,8 @@ pub struct Game {
     pub stack: Vec<StackItem>,
     pub turn: u32,
     pub active: PlayerId,
+    /// Who took the first turn.
+    pub first: PlayerId,
     pub phase: Phase,
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
@@ -359,6 +365,9 @@ pub struct Game {
     pub log: Option<Vec<String>>,
 }
 
+/// What players start with.
+const LIFE: i32 = 20;
+
 impl Game {
     /// A game about to start. Each deck is a name and its cards.
     pub fn new(decks: Vec<(String, Vec<Arc<CardRules>>)>, seed: i64, keep_log: bool) -> Self {
@@ -369,6 +378,7 @@ impl Game {
             stack: Vec::new(),
             turn: 0,
             active: PlayerId(0),
+            first: PlayerId(0),
             phase: Phase::Untap,
             combat: None,
             lasting: Vec::new(),
@@ -389,7 +399,15 @@ impl Game {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
             let max_hand = Some(crate::layers::HAND_SIZE);
-            game.players.push(Player { name, life: 20, library, max_hand, land_plays: Some(1), ..Player::default() });
+            game.players.push(Player {
+                name,
+                life: LIFE,
+                starting_life: LIFE,
+                library,
+                max_hand,
+                land_plays: Some(1),
+                ..Player::default()
+            });
         }
         game
     }
@@ -423,6 +441,7 @@ impl Game {
             commander: false,
             commander_casts: 0,
             just_moved: false,
+            intensity: 0,
             world_since: None,
             x_paid: 0,
             kicked: false,
@@ -546,6 +565,7 @@ impl Game {
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
+            intensity: c.intensity,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,

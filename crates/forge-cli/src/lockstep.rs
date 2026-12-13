@@ -549,6 +549,15 @@ impl Follower {
                 let name = names.get(mask.trailing_zeros() as usize)?;
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
             }
+            Question::Draft => {
+                let name = self.next("draft", |r| player(r.get(1)) == Some(d.player))?.get(3).to_owned();
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Text(name.clone()))?])
+            }
+            Question::OpeningHand => {
+                let used = self.next("opening", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned();
+                let used = list(&used);
+                used.map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))).collect()
+            }
             Question::Keyword => {
                 let chosen =
                     Choice::Text(self.next("keyword", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned());
@@ -1012,6 +1021,12 @@ impl Agent for Seat {
         new.filter_map(|r| names.iter().position(|n| *n == r.get(4))).next()
     }
 
+    fn offered(&mut self, _: &Game, p: PlayerId, names: &[&str], _: usize) -> Option<Vec<usize>> {
+        let f = self.0.borrow();
+        let i = f.find("draft", |r| player(r.get(1)) == Some(p))?;
+        f.records[i].get(2).split('|').map(|name| names.iter().position(|n| *n == name)).collect()
+    }
+
     fn move_order(&mut self, _: &Game, cards: &[CardId]) -> Option<Vec<CardId>> {
         self.0.borrow().order_moved(cards)
     }
@@ -1066,6 +1081,8 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
+    // newer recordings say where each card was before the first turn
+    let placed = records.iter().any(|r| r.kind() == "card" && !r.get(4).is_empty());
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
@@ -1079,9 +1096,15 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
             }
         };
         let p = player(r.get(2)).ok_or("bad player")?;
-        ids.insert(r.id(1), game.create(rules, p, Zone::Nowhere, false));
+        let card = game.create(rules, p, Zone::Nowhere, false);
+        ids.insert(r.id(1), card);
+        if placed {
+            let zone = if r.get(4) == "Hand" { Zone::Hand } else { Zone::Library };
+            game.card_mut(card).zone = zone;
+            game.zone_list(p, zone).into_iter().for_each(|l| l.push(card));
+        }
     }
-    for r in records[first..].iter().take(3).filter(|r| r.kind() == "player") {
+    for r in records[first..].iter().take(3).filter(|r| r.kind() == "player" && !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
             for id in list(r.get(i)) {
@@ -1093,7 +1116,9 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
-    let follower = Follower { records, at: first, until: first, ids, states: 0, problem: None };
+    // what is done with opening hands comes before the first state
+    let at = records.iter().rposition(|r| r.kind() == "card").map_or(first, |i| i + 1).min(first);
+    let follower = Follower { records, at, until: first, ids, states: 0, problem: None };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);

@@ -360,6 +360,7 @@ impl CardRules {
         self.statics.clear();
         self.enters.clear();
         self.cant_be_countered = false;
+        self.intensity = 0;
         self.enchant = None;
     }
 

@@ -333,6 +333,7 @@ impl Game {
             }
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
+            Count::Began(yes, no) => self.amount(if self.first == ctx.you { yes } else { no }, ctx, steps),
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
             Count::Of(group, measure) => self.measure(group, measure, ctx, steps),
             Count::Compare(c, yes, no) => {
@@ -386,6 +387,7 @@ impl Game {
                 i32::try_from(count).unwrap_or(i32::MAX)
             }
             PlayerTrait::CommanderCasts => player.commanders.iter().map(|id| self.commander_casts(*id)).sum(),
+            PlayerTrait::StartingLife => player.starting_life,
             PlayerTrait::TopManaValue => player.library.first().map_or(0, |id| mana_value(&self.snap(*id))),
         }
     }
@@ -478,6 +480,7 @@ impl Game {
             Trait::CommanderCasts => self.commander_casts(c.obj.id),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
             Trait::X => c.x_paid,
+            Trait::Intensity => c.rules.intensity + c.intensity,
             Trait::Symbols(colors) => c
                 .rules
                 .mana_cost

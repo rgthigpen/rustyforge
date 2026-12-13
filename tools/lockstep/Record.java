@@ -245,18 +245,23 @@ public final class Record {
             return si.isSpell() ? "spell" : si.isTrigger() ? "trigger" : "ability";
         }
 
-        @Subscribe
-        public void priority(GameEventPlayerPriority e) {
+        /** Lists every card with its zone, once the opening hands are settled. */
+        void begin() {
             if (!started) {
                 started = true;
                 for (Player p : game.getPlayers()) {
                     for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
                         for (Card c : p.getCardsIn(z)) {
-                            line("card", c.getId(), who(p), c.getName());
+                            line("card", c.getId(), who(p), c.getName(), z);
                         }
                     }
                 }
             }
+        }
+
+        @Subscribe
+        public void priority(GameEventPlayerPriority e) {
+            begin();
             if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
                 game.setGameOver(GameEndReason.Draw);
             }
@@ -444,9 +449,22 @@ public final class Record {
         }
 
         @Override
+        public List<SpellAbility> chooseSaToActivateFromOpeningHand(List<SpellAbility> usable) {
+            out.begin();
+            List<SpellAbility> used = super.chooseSaToActivateFromOpeningHand(usable);
+            out.line("opening", Recorder.who(player), used.stream().map(sa -> String.valueOf(sa.getHostCard().getId())).collect(Collectors.joining(",")));
+            return used;
+        }
+
+        @Override
         public Card chooseSingleCardForZoneChange(ZoneType destination, List<ZoneType> origin, SpellAbility sa, CardCollection fetchList,
                 DelayedReveal delayedReveal, String selectPrompt, boolean isOptional, Player decider) {
             Card c = super.chooseSingleCardForZoneChange(destination, origin, sa, fetchList, delayedReveal, selectPrompt, isOptional, decider);
+            if (destination == ZoneType.None) {
+                // none of these cards is in the game yet
+                out.line("draft", Recorder.who(player), fetchList.stream().map(Card::getName).collect(Collectors.joining("|")), c.getName());
+                return c;
+            }
             if (!fetchList.isEmpty()) {
                 picks(sa, c == null && !isOptional ? "refused" : "one", c == null ? List.of() : List.of(c));
             }
