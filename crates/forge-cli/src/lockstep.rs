@@ -95,6 +95,12 @@ struct Follower {
     /// End of them: the next state.
     until: usize,
     ids: HashMap<JavaId, CardId>,
+    /// The counters that Java has put on each card since it moved, and up to where that is known. States
+    /// only have those of permanents.
+    counters_on: BTreeMap<JavaId, BTreeMap<String, i32>>,
+    counted: usize,
+    /// Older recordings do not say anything about them.
+    has_counters: bool,
     states: usize,
     /// Who made the last choice that was looked up.
     acting: Option<PlayerId>,
@@ -292,6 +298,7 @@ impl Follower {
                 differences.push(format!("dungeons: Java {java:?}, here {here:?}"));
             }
         }
+        self.compare_counters(g, start, &mut differences);
         self.compare_combat(g, start, end, &mut differences);
         self.compare_stack(g, start, end, &mut differences);
         if differences.len() == 1 && self.targeted_again(g, start, end) {
@@ -332,6 +339,46 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
+        }
+    }
+
+    /// Counters on cards that are not on the battlefield, such as the time counters of suspended ones.
+    fn compare_counters(&mut self, g: &Game, start: usize, differences: &mut Vec<String>) {
+        if !self.has_counters {
+            return;
+        }
+        for r in &self.records[self.counted.min(start)..start] {
+            match r.kind() {
+                // what enters with counters has them a little earlier
+                "move" => drop(self.counters_on.remove(&r.id(1))),
+                // how far somebody is in a dungeon is compared there
+                "counters" if r.get(2) != "LEVEL" => {
+                    let n = r.get(4).parse().unwrap_or(0);
+                    self.counters_on.entry(r.id(1)).or_default().insert(r.get(2).to_owned(), n);
+                }
+                _ => {}
+            }
+        }
+        self.counted = start;
+        let show = |counters: Vec<(&str, i32)>| {
+            let mut counters: Vec<_> = counters.into_iter().filter(|(_, n)| *n > 0).collect();
+            counters.sort_unstable();
+            counters.iter().map(|(kind, n)| format!("{kind}={n}")).collect::<Vec<_>>().join(",")
+        };
+        let mut ids: Vec<_> = self.ids.iter().collect();
+        ids.sort_unstable();
+        for (java, id) in ids {
+            let card = g.card(*id);
+            if matches!(card.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Nowhere) {
+                continue;
+            }
+            let on = self.counters_on.get(java).into_iter().flatten();
+            let java = show(on.map(|(kind, n)| (kind.as_str(), *n)).collect());
+            let here = show(card.counters.iter().map(|(kind, n)| (kind.name(), *n)).collect());
+            if java != here {
+                let zone = card.zone;
+                differences.push(format!("{} in {zone:?} counters: Java {java}, here {here}", g.name(*id)));
+            }
         }
     }
 
@@ -3532,11 +3579,14 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let start = records[..first].iter().position(|r| r.kind() == "pending" || r.kind() == "stack").unwrap_or(first);
     let follower = Follower {
         has_payments: records.iter().any(|r| r.kind() == "paying"),
+        has_counters: records.iter().any(|r| r.kind() == "counters"),
         records,
         offers,
         at: if from_hands.is_empty() { at } else { start },
         until: first,
         ids,
+        counters_on: BTreeMap::new(),
+        counted: 0,
         states: 0,
         problem: None,
         paying: None,
