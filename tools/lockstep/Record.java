@@ -47,6 +47,7 @@ import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
+import forge.game.card.CardLists;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
@@ -108,6 +109,8 @@ public final class Record {
     private static final int MAX_SECONDS = 30;
     /** Whether to write down what could be done each time. It makes recordings several times as large. */
     private static final boolean OFFERS = Boolean.getBoolean("offers");
+    /** How many attacks and blocks to try out each time, to write down whether they would be allowed. */
+    private static final int TRIES = 8;
     /** How many cards players start with and can keep, if not 7. With more of them more is compared. */
     private static final int HAND = Integer.getInteger("hand", 0);
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
@@ -957,24 +960,86 @@ public final class Record {
         public void declareAttackers(Player attacker, Combat combat) {
             fights("mayattack", CombatUtil.getPossibleAttackers(attacker), c -> combat.getDefenders().stream()
                     .filter(d -> CombatUtil.canAttack(c, d)).map(d -> c.getId() + ">" + Recorder.target(d)));
+            tryAttacks(attacker, combat);
             super.declareAttackers(attacker, combat);
             // the second list has the bands of more than one
-            out.line("attack", Recorder.who(player), combat.getAttackers().stream()
-                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")),
+            out.line("attack", Recorder.who(player), attacks(combat),
                     combat.getAttackingBands().stream().filter(b -> b.getAttackers().size() > 1)
                     .map(b -> Recorder.ids(b.getAttackers()).replace(',', '+')).collect(Collectors.joining(",")));
+        }
+
+        private static String attacks(Combat combat) {
+            return combat.getAttackers().stream().map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a)))
+                    .collect(Collectors.joining(","));
+        }
+
+        private static String blocks(Combat combat) {
+            return combat.getAttackers().stream()
+                    .map(a -> a.getId() + "<" + combat.getBlockers(a).stream().map(b -> String.valueOf(b.getId())).collect(Collectors.joining("+")))
+                    .collect(Collectors.joining(","));
+        }
+
+        /**
+         * Some attacks, and whether a person could declare them ({@code InputAttack.onOk}). The first is none at all, the
+         * second everything that can attack.
+         */
+        private void tryAttacks(Player attacker, Combat combat) {
+            if (!OFFERS || !combat.getAttackers().isEmpty()) {
+                return;
+            }
+            // not the one that decides, so that the game is the same without this
+            Random other = new Random(getGame().getPhaseHandler().getTurn());
+            for (int i = 0; i < TRIES; i++) {
+                for (Card c : CombatUtil.getPossibleAttackers(attacker)) {
+                    List<GameEntity> open = combat.getDefenders().stream().filter(d -> CombatUtil.canAttack(c, d)).toList();
+                    if (!open.isEmpty() && (i == 1 || i > 1 && other.nextBoolean())) {
+                        combat.addAttacker(c, open.get(other.nextInt(open.size())));
+                    }
+                }
+                out.line("tryattack", Recorder.who(attacker), attacks(combat), CombatUtil.validateAttackers(combat) ? "yes" : "no");
+                for (Card c : new CardCollection(combat.getAttackers())) {
+                    combat.removeFromCombat(c);
+                }
+            }
+        }
+
+        /** The same for blocks ({@code InputBlock.onOk}), where each one is allowed by itself. */
+        private void tryBlocks(Player defender, Combat combat) {
+            if (!OFFERS || CardLists.filterControlledBy(combat.getAllBlockers(), defender).size() > 0) {
+                return;
+            }
+            Random other = new Random(getGame().getPhaseHandler().getTurn());
+            for (int i = 0; i < TRIES; i++) {
+                for (Card b : defender.getCreaturesInPlay()) {
+                    while (i == 1 || i > 1 && other.nextBoolean()) {
+                        List<Card> open = combat.getAttackers().stream().filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x))
+                                && !combat.getBlockers(x).contains(b) && CombatUtil.canBlock(b, combat)
+                                && CombatUtil.canBeBlocked(x, combat, defender) && CombatUtil.canBlock(x, b)
+                                && CombatUtil.canBlockMoreCreatures(b, combat.getAttackersBlockedBy(b))).toList();
+                        if (open.isEmpty()) {
+                            break;
+                        }
+                        combat.addBlocker(open.get(other.nextInt(open.size())), b);
+                    }
+                }
+                String refused = CombatUtil.validateBlocks(combat, defender);
+                out.line("tryblock", Recorder.who(defender), blocks(combat), refused == null ? "yes" : "no", refused == null ? "" : refused);
+                for (Card b : CardLists.filterControlledBy(combat.getAllBlockers(), defender)) {
+                    combat.undoBlockingAssignment(b);
+                }
+            }
         }
 
         @Override
         public void declareBlockers(Player defender, Combat combat) {
             fights("mayblock", defender.getCreaturesInPlay(), b -> combat.getAttackers().stream()
-                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(x, b, combat)
+                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(b, combat)
+                            && CombatUtil.canBeBlocked(x, combat, defender) && CombatUtil.canBlock(x, b)
                             && CombatUtil.canBlockMoreCreatures(b, combat.getAttackersBlockedBy(b)))
                     .map(x -> x.getId() + "<" + b.getId()));
+            tryBlocks(defender, combat);
             super.declareBlockers(defender, combat);
-            out.line("block", Recorder.who(player), combat.getAttackers().stream()
-                    .map(a -> a.getId() + "<" + combat.getBlockers(a).stream().map(b -> String.valueOf(b.getId())).collect(Collectors.joining("+")))
-                    .collect(Collectors.joining(",")));
+            out.line("block", Recorder.who(player), blocks(combat));
         }
 
         @Override
@@ -1221,7 +1286,8 @@ public final class Record {
 
         @Override
         public boolean payCostToPreventEffect(Cost cost, SpellAbility sa, boolean alreadyPaid, FCollectionView<Player> allPayers) {
-            return yes("unless " + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
+            // nobody is asked about one that has to be paid
+            return yes((cost.isMandatory() ? "must " : "unless ") + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
         }
 
         @Override

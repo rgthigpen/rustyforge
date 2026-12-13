@@ -133,9 +133,10 @@ Equal states and equal choices do not show what could have been chosen. With `OF
 block with in Java, and `forge lockstep` compares that both ways. "only Java can" is something that nobody can
 do here, "only here one can" something illegal that is allowed here. Both are bugs until the Java source shows
 otherwise, although they do not count as a difference of the game. `HAND=25` gives players more cards at once,
-so that each state compares more of them. Left out are mana abilities, requirements and limits that attackers
-or blockers have to meet together, and whether a person could pay where Forge's AI finds no mana: such a line
-says `mana`, and only whether the rest is allowed is compared.
+so that each state compares more of them. What attackers or blockers have to meet together is compared as well:
+the recorder tries out some attacks and blocks each time and writes down whether a person could declare them.
+Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
+says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
 ## Done
 

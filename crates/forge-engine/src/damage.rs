@@ -9,7 +9,7 @@ use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::quirks::Quirk;
-use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What};
+use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What, applied_as};
 use crate::rules::{CounterKind, Event, Kw, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -46,7 +46,7 @@ struct Candidate {
 
 impl Candidate {
     fn is(&self, (id, r): &Applied) -> bool {
-        self.host.obj.id == *id && Arc::ptr_eq(&self.effect, r)
+        applied_as(&self.host, &self.effect).0 == *id && Arc::ptr_eq(&self.effect, r)
     }
 }
 
@@ -394,7 +394,7 @@ impl Game {
             let picked = self.ask(io, decider, Question::Replacement, None, choices.collect(), 1, 1)?;
             let chosen = &lists[seat][picked.first().copied().unwrap_or(0)];
             let (host, r, mut mine) = (Arc::clone(&chosen.host), Arc::clone(&chosen.effect), chosen.blows.clone());
-            let key: Applied = (host.obj.id, Arc::clone(&r));
+            let key = applied_as(&host, &r);
             if !applied.iter().any(|a| a.is(&key)) {
                 applied.push(Candidate { host: Arc::clone(&host), effect: Arc::clone(&r), blows: Vec::new() });
             }
@@ -443,7 +443,7 @@ impl Game {
                         let seat = if target == new_target { Some(seat) } else { self.seat(&players, new_target) };
                         let mut found = self.candidates_for(&blows[b]);
                         found.retain(|(h, r)| {
-                            let again = (h.obj.id, Arc::clone(r));
+                            let again = applied_as(h, r);
                             !applied.iter().any(|a| a.is(&again) && a.blows.contains(&b))
                         });
                         if let Some(seat) = seat {
@@ -560,7 +560,7 @@ impl Game {
 
 fn offer(list: &mut Vec<Candidate>, found: Vec<(Arc<Snap>, Arc<Replacement>)>, blow: usize) {
     for (host, effect) in found {
-        let key = (host.obj.id, Arc::clone(&effect));
+        let key = applied_as(&host, &effect);
         match list.iter_mut().find(|c| c.is(&key)) {
             Some(c) => c.blows.push(blow),
             None => list.push(Candidate { host, effect, blows: vec![blow] }),

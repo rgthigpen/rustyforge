@@ -360,6 +360,20 @@ static PREVENTION: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
     })
 });
 
+/// A player with protection from everything is dealt no damage. Java has one card for each player that says so,
+/// so this counts once for a player, however many cards deal the damage.
+static UNTOUCHABLE: LazyLock<Arc<Replacement>> = LazyLock::new(|| {
+    let on = Occasion::Damaged { source: None, target: None, combat: None, amount: None, to: None };
+    let text = "Protection from everything".to_owned();
+    Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
+});
+
+/// What a replacement effect is known by once it had its chance.
+pub(crate) fn applied_as(host: &Snap, r: &Arc<Replacement>) -> Applied {
+    let host = if Arc::ptr_eq(r, &UNTOUCHABLE) { CardId(0) } else { host.obj.id };
+    (host, Arc::clone(r))
+}
+
 /// A replacement effect and the card it is on.
 type Replacer = (Arc<Snap>, Arc<Replacement>);
 
@@ -531,9 +545,9 @@ impl Game {
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
             && self.player(p).untouchable
-            && !self.applying.iter().any(|(id, a)| *id == source.obj.id && Arc::ptr_eq(a, &PREVENTION[1]))
+            && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
-            out.push((Arc::clone(source), Arc::clone(&PREVENTION[1])));
+            out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));
         }
         let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
         for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
