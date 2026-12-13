@@ -255,6 +255,31 @@ impl Decision {
 }
 
 /// Makes a player's decisions. Agents see the whole game; not peeking is up to them.
+/// Why an attack or a block is not allowed: what this creature would have to do, or may not do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    MustAttack(CardId, Target),
+    MayNotAttack(CardId),
+    MustBlock { blocker: CardId, attacker: CardId },
+    MayNotBlock { blocker: CardId, attacker: CardId },
+}
+
+impl Refusal {
+    /// For people to read.
+    pub fn text(&self, g: &Game) -> String {
+        match self {
+            Self::MustAttack(id, whom) => format!("{} has to attack {}", g.name(*id), g.target_name(*whom)),
+            Self::MayNotAttack(id) => format!("{} can't attack like this", g.name(*id)),
+            Self::MustBlock { blocker, attacker } => {
+                format!("{} has to block {}", g.name(*blocker), g.name(*attacker))
+            }
+            Self::MayNotBlock { blocker, attacker } => {
+                format!("{} can't block {} like this", g.name(*blocker), g.name(*attacker))
+            }
+        }
+    }
+}
+
 pub trait Agent {
     /// Returns indices into `decision.choices`. An answer that is not allowed ends the game
     /// with an error, so people should be asked again before this returns.
@@ -263,6 +288,12 @@ pub trait Agent {
     /// This player has priority. Called before any question about it, even if there is none.
     /// True if every other player has to pass again before anything resolves.
     fn has_priority(&mut self, _game: &Game, _player: PlayerId, _choices: &[Choice]) -> bool {
+        false
+    }
+
+    /// The rules do not allow the attack or the blocks that were just declared. True to be asked again, as a person
+    /// is in Java (`InputAttack.onOk`, `InputBlock.onOk`). Otherwise they are changed until they are allowed.
+    fn refused(&mut self, _game: &Game, _why: &Refusal) -> bool {
         false
     }
 

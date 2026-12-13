@@ -723,6 +723,29 @@ fn some_attack_because_others_do_or_because_somebody_has_to() {
     assert_eq!(p.life(YOU), 18, "{}", p.log());
 }
 
+/// Java: `InputAttack.onOk` and `InputBlock.onOk`, which accept nothing that is not allowed and say why.
+#[test]
+fn who_wants_to_is_asked_again_about_what_is_not_allowed() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.field(YOU, &["Seeker of Slaanesh"]);
+    p.told = Some(Default::default());
+    p.moves(ME, &["stay back", "attack Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), ["Grizzly Bears has to attack you"]);
+
+    let mut p = with_lands();
+    p.field(ME, &["Taunting Elf", "Craw Wurm"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.told = Some(Default::default());
+    p.moves(ME, &["attack Taunting Elf", "attack Craw Wurm"]);
+    p.moves(YOU, &["Grizzly Bears blocks Craw Wurm", "stay back", "Grizzly Bears blocks Taunting Elf"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), ["Grizzly Bears has to block Taunting Elf"; 2]);
+}
+
 #[test]
 fn phasing_in_triggers() {
     let mut p = with_lands();

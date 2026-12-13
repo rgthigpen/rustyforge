@@ -154,6 +154,9 @@ impl Lower<'_> {
                     return cards(Group::Attacked(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix("Devoured ") {
+                    // Java: `AbilityUtils.xCount` takes the text apart at each dot first, so what comes after one is
+                    // lost, and Voracious Dragon counts more than the Goblins of its text
+                    let filter = filter.split('.').next().unwrap_or(filter);
                     return cards(Group::Devoured(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix(LAST_STATE) {

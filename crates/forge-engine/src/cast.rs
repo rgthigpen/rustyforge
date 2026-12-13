@@ -944,7 +944,7 @@ impl Game {
         for zone in &spec.zones {
             out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
-        if spec.spells.is_some() {
+        if spec.spells.is_some() || spec.any_ability {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
@@ -1086,7 +1086,8 @@ impl Game {
             // Java: `SpellAbility.canTargetSpellAbility`
             Target::Ability(a) => {
                 let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
-                let Some(item) = item.filter(|_| a.item != ctx.item && spec.spells.is_some()) else { return false };
+                let open = a.item != ctx.item && (spec.spells.is_some() || spec.any_ability);
+                let Some(item) = item.filter(|_| open) else { return false };
                 if !self.is_wanted(item, spec, ctx) {
                     return false;
                 }

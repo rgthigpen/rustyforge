@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use forge_cards::CoreType;
-use forge_engine::decide::Paying;
+use forge_engine::decide::{Paying, Refusal};
 use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{CardId, PlayerId};
 use forge_engine::{Agent, Choice, Decision, Game, Question};
@@ -230,6 +230,11 @@ fn question(game: &Game, d: &Decision) -> String {
 }
 
 impl Agent for Human {
+    fn refused(&mut self, game: &Game, why: &Refusal) -> bool {
+        println!("{}. Declare again.", why.text(game));
+        true
+    }
+
     fn decide(&mut self, game: &Game, d: &Decision) -> Vec<usize> {
         Self::show_log(game, &mut self.logged);
         if d.question == Question::Priority {

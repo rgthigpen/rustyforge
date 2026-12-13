@@ -51,7 +51,15 @@ pub(super) enum On {
 impl On {
     pub(super) fn cards(&self, zones: &[Zone], g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<Obj> {
         match self {
-            Self::These(what) => g.defined_cards(what, ctx, steps),
+            Self::These(what) => {
+                let mut cards = g.defined_cards(what, ctx, steps);
+                if *what == Defined::Targets {
+                    // Java: `getCardsfromTargets` has the cards of abilities too
+                    let of = |t: Target| if let Target::Ability(a) = t { Some(a.source) } else { None };
+                    cards.extend(g.defined(what, ctx, steps).into_iter().filter_map(of).filter(|o| g.is_current(*o)));
+                }
+                cards
+            }
             Self::All(whose, filter) => {
                 let found = zones.iter().flat_map(|z| g.find_of(*z, whose, filter, ctx, steps));
                 found.map(|id| g.obj(id)).collect()

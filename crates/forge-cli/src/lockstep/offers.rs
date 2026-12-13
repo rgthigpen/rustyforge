@@ -27,6 +27,9 @@ pub(super) struct Offers {
     pub unpaid: usize,
     /// How many attacks and blocks both would allow.
     pub fought: usize,
+    /// Of how many whole declarations both say the same, and how many of those are refused.
+    pub declared: usize,
+    pub refused: usize,
     pub different: BTreeMap<String, (usize, String)>,
 }
 
@@ -39,7 +42,7 @@ pub(super) fn take(records: &mut Vec<Record>) -> Offers {
         match r.kind() {
             "offers" => drop(java.insert(left.len(), Vec::new())),
             "offer" => java.entry(left.len()).or_default().push(r),
-            "mayattack" | "mayblock" => fights.push((left.len(), r)),
+            "mayattack" | "mayblock" | "tryattack" | "tryblock" => fights.push((left.len(), r)),
             _ => left.push(r),
         }
     }
@@ -92,6 +95,7 @@ impl Offers {
             Question::Block(id) => ("mayblock", Some(id)),
             _ => return,
         };
+        self.declare(g, d.player, ids, (at, until), &place);
         let here = |(i, r): &&mut (usize, Record)| {
             (at..=until).contains(i) && r.kind() == kind && r.get(1) == format!("p{}", d.player.0)
         };
@@ -127,11 +131,67 @@ impl Offers {
         }
     }
 
+    /// Compares which whole declarations are allowed. Java tried some of them.
+    fn declare(
+        &mut self,
+        g: &Game,
+        p: PlayerId,
+        ids: &HashMap<JavaId, CardId>,
+        (at, until): (usize, usize),
+        place: &str,
+    ) {
+        let kind = if g.combat.is_some() { "tryblock" } else { "tryattack" };
+        let who = format!("p{}", p.0);
+        let this = |(i, r): &(usize, Record)| (at..=until).contains(i) && r.kind() == kind && r.get(1) == who;
+        let (now, later) = std::mem::take(&mut self.fights).into_iter().partition(this);
+        self.fights = later;
+        let tries: Vec<(usize, Record)> = now;
+        let card = |id: &str| ids.get(&id.parse::<JavaId>().ok()?).copied();
+        for (_, r) in tries {
+            let parts = r.get(2).split(',').filter(|f| !f.is_empty());
+            let refusal = if kind == "tryattack" {
+                let attack = |f: &str| {
+                    let (a, whom) = f.split_once('>')?;
+                    let whom = match whom.strip_prefix('p') {
+                        Some(n) => Target::Player(PlayerId(n.parse().ok()?)),
+                        None => Target::Card(g.obj(card(whom)?)),
+                    };
+                    Some((card(a)?, whom))
+                };
+                let Some(attacks) = parts.map(attack).collect::<Option<Vec<_>>>() else { continue };
+                g.allowed_attack(p, &attacks).1
+            } else {
+                let blocks = parts.filter_map(|f| f.split_once('<')).flat_map(|(a, all)| {
+                    all.split('+').filter(|b| !b.is_empty()).map(move |b| Some((card(b)?, card(a)?)))
+                });
+                let Some(mut blocks) = blocks.collect::<Option<Vec<_>>>() else { continue };
+                blocks.retain(|(b, _)| g.card(*b).controller == p);
+                g.refuses_blocks(p, &blocks)
+            };
+            if (r.get(3) == "yes") == refusal.is_none() {
+                self.declared += 1;
+                self.refused += usize::from(refusal.is_some());
+                continue;
+            }
+            let what = r.get(2).split(',').filter(|f| !f.is_empty() && !f.ends_with('<'));
+            let each = |f: &str| match f.split_once('<') {
+                Some((a, all)) => all.split('+').map(|b| fought(g, ids, &format!("{a}<{b}"))).collect(),
+                None => vec![fought(g, ids, f)],
+            };
+            let what = what.flat_map(each).collect::<Vec<_>>().join(", ");
+            match refusal {
+                Some(why) => self.note(format!("only Java accepts [{what}], here {}", why.text(g)), place),
+                None => self.note(format!("only here one can declare [{what}], Java says {}", r.get(4)), place),
+            }
+        }
+    }
+
     /// What Java allowed before this place and nobody was asked about here.
     fn unasked(&mut self, g: &Game, ids: &HashMap<JavaId, CardId>, at: usize) {
         let place = format!("turn {} {:?}", g.turn, g.phase);
         let before = self.fights.iter().position(|(i, _)| *i >= at).unwrap_or(self.fights.len());
-        for (_, line) in self.fights.drain(..before).collect::<Vec<_>>() {
+        let may = |(_, r): &(usize, Record)| r.kind().starts_with("may");
+        for (_, line) in self.fights.drain(..before).filter(may).collect::<Vec<_>>() {
             // nobody is asked about the only block that a creature has to make
             let forced = |f: &&str| {
                 let blocker = f.split_once('<').and_then(|(_, b)| ids.get(&b.parse::<JavaId>().ok()?));
@@ -273,6 +333,8 @@ pub(super) struct Total {
     same: usize,
     unpaid: usize,
     fought: usize,
+    declared: usize,
+    refused: usize,
     /// How often, in how many games, and the first place.
     different: BTreeMap<String, (usize, usize, String)>,
 }
@@ -283,6 +345,8 @@ impl Total {
         self.same += offers.same;
         self.unpaid += offers.unpaid;
         self.fought += offers.fought;
+        self.declared += offers.declared;
+        self.refused += offers.refused;
         for (what, (times, place)) in offers.different {
             let all = self.different.entry(what).or_insert_with(|| (0, 0, format!("game {game}, {place}")));
             all.0 += times;
@@ -302,11 +366,13 @@ impl Total {
         }
         println!(
             "in {} states both allow {} things, {} of them can be paid for although Forge's AI does not, \
-             and {} attacks and blocks; {} kinds differ",
+             and {} attacks and blocks; of {} whole declarations they refuse {}; {} kinds differ",
             self.states,
             self.same,
             self.unpaid,
             self.fought,
+            self.declared,
+            self.refused,
             self.different.len()
         );
     }

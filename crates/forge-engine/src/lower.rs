@@ -1888,6 +1888,7 @@ impl<'a> Lower<'a> {
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
             }));
         }
         // Java: `EarthbendEffect.buildSpellAbility`
@@ -1951,7 +1952,6 @@ impl<'a> Lower<'a> {
         }
         Ok(Some(TargetSpec {
             filter,
-            zones,
             min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
             max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
             unique: r.flag("TargetUnique")?,
@@ -1961,6 +1961,8 @@ impl<'a> Lower<'a> {
             radiance: r.peek("Radiance").is_some(),
             chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
             targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
+            any_ability: zones[..] == [Zone::Stack] && r.peek("TargetType").is_none(),
+            zones,
             spells: r
                 .get("TargetType")
                 .filter(|t| !moves && *t != "Spell")
@@ -3186,6 +3188,7 @@ impl CardRules {
             radiance: false,
             targeting: None,
             spells: None,
+            any_ability: false,
         };
         self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
         self.enchant = Some(filter);

@@ -187,6 +187,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
                 limits: Vec::new(),
             };
             let mutate =
@@ -312,6 +313,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,

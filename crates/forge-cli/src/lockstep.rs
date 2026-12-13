@@ -788,7 +788,16 @@ impl Follower {
             Question::Priority => self.act(g, d),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
-                let Some(i) = self.find("retarget", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
+                // what a copy targets is written down like this too, right before it goes on the stack
+                let of_a_copy = |i: usize| {
+                    let mut next = self.records[i + 1..].iter().filter(|r| r.kind() != "costs");
+                    next.next().is_some_and(|r| r.kind() == "stack" && Some(r.id(2)) == source)
+                };
+                let wanted = |i: &usize| {
+                    let r = &self.records[*i];
+                    !r.used && r.kind() == "retarget" && Some(r.id(2)) == source && !of_a_copy(*i)
+                };
+                let Some(i) = (self.at..self.until).find(wanted) else { return Some(Vec::new()) };
                 let targets = self.records[i].get(3).to_owned();
                 let Some(target) = targets.split(',').nth(*chosen).and_then(|t| self.target(t)) else {
                     self.records[i].used = true;
