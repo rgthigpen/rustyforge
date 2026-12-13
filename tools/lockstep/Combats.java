@@ -1,4 +1,5 @@
 import java.io.PrintStream;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.stream.Collectors;
 import forge.GuiDesktop;
 import forge.StaticData;
 import forge.ai.LobbyPlayerAi;
+import forge.ai.PlayerControllerAi;
 import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameEntity;
@@ -24,6 +26,7 @@ import forge.game.combat.Combat;
 import forge.game.combat.CombatUtil;
 import forge.game.keyword.Keyword;
 import forge.game.keyword.KeywordInterface;
+import forge.game.phase.PhaseHandler;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
@@ -129,7 +132,7 @@ public final class Combats {
         rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
         List<RegisteredPlayer> all = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            all.add(new RegisteredPlayer(new Deck()).setPlayer(new LobbyPlayerAi("p" + i, null)));
+            all.add(new RegisteredPlayer(new Deck()).setPlayer(new Declaring("p" + i)));
         }
         game = new Match(rules, all, "Combats").createGame();
         game.setNoGUIUser();
@@ -296,5 +299,48 @@ public final class Combats {
                 combat.undoBlockingAssignment(b);
             }
         }
+        byAi(combat);
+    }
+
+    /** What Forge's AI declares for everybody who is attacked, and what Forge leaves of that. */
+    private void byAi(Combat combat) {
+        try {
+            Method step = PhaseHandler.class.getDeclaredMethod("declareBlockersTurnBasedAction");
+            step.setAccessible(true);
+            step.invoke(game.getPhaseHandler());
+        } catch (ReflectiveOperationException e) {
+            Throwable why = e.getCause() == null ? e : e.getCause();
+            out.println("broken\t" + why.toString().replace('\n', ' '));
+            return;
+        }
+        for (Player p : players) {
+            out.println("ends\t" + who(p) + "\t" + pairs(combat, p));
+        }
+    }
+
+    /** Forge's AI, which also says what it blocks. */
+    private final class Declaring extends LobbyPlayerAi {
+        private Declaring(String name) {
+            super(name, null);
+        }
+
+        @Override
+        public Player createIngamePlayer(Game in, int id) {
+            Player p = new Player(getName(), in, id);
+            p.setFirstController(new PlayerControllerAi(in, p, this) {
+                @Override
+                public void declareBlockers(Player defender, Combat now) {
+                    super.declareBlockers(defender, now);
+                    out.println("aiblock\t" + who(defender) + "\t" + pairs(now, defender) + "\t"
+                            + (CombatUtil.validateBlocks(now, defender) == null ? "legal" : "illegal"));
+                }
+            });
+            return p;
+        }
+    }
+
+    private static String pairs(Combat combat, Player blocking) {
+        return combat.getAttackers().stream().flatMap(a -> combat.getBlockers(a).stream().filter(b -> blocking.equals(b.getController()))
+                .map(b -> a.getId() + "<" + b.getId())).collect(Collectors.joining(","));
     }
 }

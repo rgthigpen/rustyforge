@@ -29,11 +29,25 @@ struct Total {
     /// How often the answer would be another one if what a creature has to block came in the opposite order. Java
     /// has that order from a `HashMap` with timestamps. It is written down, so these are compared like the others.
     arbitrary: usize,
+    /// Declarations of Forge's AI that end the same: those that a person could make, and the others.
+    by_ai: [usize; 2],
+    /// What went wrong in Java.
+    broken: BTreeMap<String, usize>,
+    /// Those that were left out because something has to be paid.
+    paid: usize,
     /// Positions where Java refuses all blocks that were tried.
     stuck: usize,
     attacks: [usize; 2],
     blocks: [usize; 2],
     found: BTreeMap<&'static str, Vec<Found>>,
+}
+
+/// What Forge's AI declared for a player, whether a person could have, and what becomes of it here.
+struct Settled {
+    player: PlayerId,
+    declared: String,
+    legal: bool,
+    here: Vec<(CardId, CardId)>,
 }
 
 /// A position as it is read line by line.
@@ -44,6 +58,7 @@ struct Board {
     position: String,
     /// Who blocks.
     you: PlayerId,
+    settled: Vec<Settled>,
     /// Whether Java allows any of the blocks that were tried.
     possible: bool,
     /// Why nothing more of it is compared.
@@ -58,7 +73,16 @@ impl Board {
         let mut game = Game::new(decks, 1, false);
         (game.active, game.phase) = (ME, Phase::DeclareAttackers);
         let position = position.to_owned();
-        Self { game, ids: HashMap::new(), names: Vec::new(), position, you: PlayerId(1), possible: false, broken: None }
+        Self {
+            game,
+            ids: HashMap::new(),
+            names: Vec::new(),
+            position,
+            you: PlayerId(1),
+            settled: Vec::new(),
+            possible: false,
+            broken: None,
+        }
     }
 
     fn card(&self, id: &str) -> Option<CardId> {
@@ -221,6 +245,39 @@ impl Total {
                 }
                 self.judge(board, false, l, refusal);
             }
+            "broken" => *self.broken.entry(l[1].to_owned()).or_default() += 1,
+            "aiblock" => {
+                let (Some(Target::Player(p)), Some(blocks)) = (board.whom(l[1]), board.blocks(l[2])) else { return };
+                // these are paid for, or not
+                if blocks.iter().any(|(b, a)| board.game.costs_to_block(*b, *a)) {
+                    self.paid += 1;
+                    return;
+                }
+                let why = board.game.refuses_blocks(p, &blocks).map(|why| why.text(&board.game));
+                let legal = l[3] == "legal";
+                if legal == why.is_some() {
+                    let text = format!("{}: {}", board.told(l[2]), why.as_deref().unwrap_or("nothing wrong"));
+                    self.note("blocks of Forge's AI that are judged differently", board, text);
+                    return;
+                }
+                let mut here = board.game.blocks_after(p, &blocks, legal);
+                here.sort_unstable();
+                board.settled.push(Settled { player: p, declared: l[2].to_owned(), legal, here });
+            }
+            "ends" => {
+                let (Some(Target::Player(p)), Some(mut java)) = (board.whom(l[1]), board.blocks(l[2])) else { return };
+                let Some(i) = board.settled.iter().position(|s| s.player == p) else { return };
+                let Settled { declared, legal, here, .. } = board.settled.remove(i);
+                java.sort_unstable();
+                if java == here {
+                    self.by_ai[usize::from(!legal)] += 1;
+                    return;
+                }
+                let pair = |(b, a): &(CardId, CardId)| format!("{} < {}", board.game.name(*a), board.game.name(*b));
+                let here: Vec<_> = here.iter().map(pair).collect();
+                let text = format!("{} becomes {} in Java and {here:?} here", board.told(&declared), board.told(l[2]));
+                self.note("blocks of Forge's AI that end differently", board, text);
+            }
             _ => {}
         }
     }
@@ -316,6 +373,14 @@ pub fn run(res: &Path, files: &[&str], verbose: bool) -> io::Result<ExitCode> {
     if total.arbitrary > 0 {
         println!("{} groups of blocks where the arbitrary order of what has to be blocked decides", total.arbitrary);
     }
+    for (why, n) in &total.broken {
+        println!("{n} positions where Java gave up: {why}");
+    }
+    let ([fine, wrong], paid) = (total.by_ai, total.paid);
+    println!(
+        "{fine} declarations of Forge's AI end the same that a person could make, and {wrong} that a person could not; \
+         {paid} have costs and are left out"
+    );
     let different: usize = total.found.values().map(Vec::len).sum();
     let ([attacks, no_attacks], [blocks, no_blocks]) = (total.attacks, total.blocks);
     println!(
