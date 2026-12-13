@@ -237,3 +237,118 @@ fn unspent_mana_can_stay() {
         assert_eq!(p.game.player(ME).mana(), [0, 0, 0, 0, left, 0]);
     }
 }
+
+#[test]
+fn cards_that_pay_with_themselves() {
+    // Transmute finds another card with mana value 2
+    let mut p = with(&["Island", "Island", "Island"]);
+    let (mixture, bear) = (p.hand(ME, &["Muddle the Mixture"])[0], p.put(ME, Zone::Library, &["Grizzly Bears"])[0]);
+    p.moves(ME, &["use Muddle the Mixture", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(mixture), p.zone(bear)), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+
+    // Reinforce is paid by discarding, scavenge by exiling from the graveyard
+    let mut p = with(&["Forest", "Forest", "Forest", "Forest"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let triad = p.hand(ME, &["Hunting Triad"])[0];
+    let head = p.put(ME, Zone::Graveyard, &["Slitherhead"])[0];
+    p.moves(ME, &["use Hunting Triad", "use Slitherhead"]);
+    p.run(1);
+    assert_eq!((p.zone(triad), p.zone(head)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
+    assert_eq!(p.game.snap(bear).counters(&CounterKind::P1P1), 4, "{}", p.log());
+}
+
+#[test]
+fn each_mode_beyond_the_first_costs_more() {
+    let alliance = |lands: &[&str]| {
+        let mut p = with(lands);
+        p.field(ME, &["Grizzly Bears"]);
+        p.hand(ME, &["Blessed Alliance"]);
+        p.moves(
+            ME,
+            &["cast Blessed Alliance", "Target player gains 4 life.", "Untap up to two target creatures.", "me"],
+        );
+        p.run(1);
+        (p.life(ME), tapped(&p, ME))
+    };
+    assert_eq!(alliance(&["Plains"; 4]), (24, 4));
+    // it is taken back if the second mode turns out to be too expensive
+    assert_eq!(alliance(&["Plains"; 3]).0, 20);
+}
+
+#[test]
+fn counters_can_come_from_any_permanent() {
+    let mut p = with(&["Power Conduit", "Dreadship Reef"]);
+    let reef = p.game.battlefield[1];
+    let storage = CounterKind::Named("STORAGE".into());
+    p.game.card_mut(reef).counters.push((storage.clone(), 2));
+    p.moves(ME, &["use Power Conduit"]);
+    p.run(1);
+    assert_eq!(p.game.snap(reef).counters(&storage), 1, "{}", p.log());
+}
+
+#[test]
+fn one_of_several_additional_costs() {
+    // without a Dragon only the mana is left
+    for (lands, dead) in [(&["Swamp"][..], false), (&["Swamp", "Swamp"][..], true)] {
+        let mut p = with(lands);
+        let bear = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Caustic Exhale"]);
+        if dead {
+            p.moves(ME, &["cast Caustic Exhale"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(bear) == Zone::Graveyard, dead, "{}", p.log());
+    }
+}
+
+#[test]
+fn mana_abilities_with_other_costs() {
+    // the Ironworks sacrifices artifacts, itself included, as often as necessary
+    let mut p = with(&["Krark-Clan Ironworks", "Lotus Petal", "Gruul Signet"]);
+    p.hand(ME, &["Frogmite", "Krark-Clan Ironworks"]);
+    p.moves(ME, &["cast Krark-Clan Ironworks"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Krark-Clan Ironworks"), "{}", p.log());
+
+    // Bog Witch needs {B} and a card to discard
+    let mut p = with(&["Swamp", "Swamp"]);
+    p.field(ME, &["Bog Witch"]);
+    p.hand(ME, &["Murderous Cut", "Forest"]);
+    p.put(ME, Zone::Graveyard, &["Forest"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Murderous Cut", "Grizzly Bears", "Forest"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn storage_lands_make_as_much_as_chosen() {
+    let mut p = with(&["Dreadship Reef", "Swamp", "Island"]);
+    let reef = p.game.battlefield[0];
+    let storage = CounterKind::Named("STORAGE".into());
+    p.game.card_mut(reef).counters.push((storage.clone(), 4));
+    p.hand(ME, &["Illusionary Forces"]);
+    p.moves(ME, &["cast Illusionary Forces"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Illusionary Forces"), "{}", p.log());
+    assert!(p.game.snap(reef).counters(&storage) < 4, "{}", p.log());
+}
+
+#[test]
+fn mana_like_that_of_other_cards() {
+    // the Pool can make {R} because the Mountain can, so that two can be cast
+    let mut p = with(&["Reflecting Pool", "Mountain"]);
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+
+    // the Grafstone makes {G} because of the Bears and nothing else
+    let mut p = with(&["Corrupted Grafstone"]);
+    p.put(ME, Zone::Graveyard, &["Grizzly Bears"]);
+    let hand = p.hand(ME, &["Pouncing Jaguar", "Shock"]);
+    p.moves(ME, &["cast Pouncing Jaguar"]);
+    p.run(1);
+    assert_eq!((p.zone(hand[0]), p.zone(hand[1])), (Zone::Battlefield, Zone::Hand), "{}", p.log());
+}

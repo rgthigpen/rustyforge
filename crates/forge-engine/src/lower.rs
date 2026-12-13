@@ -320,9 +320,10 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
-                } else if let Some(("OptionalGenericCostPaid", rest)) = e.body.split_once('.') {
+                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    let paid = Amount::Count(Box::new(Count::Extra(Extra::Generic)));
+                    let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
+                    let paid = Amount::Count(Box::new(Count::Extra(extra)));
                     count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)

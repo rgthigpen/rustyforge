@@ -13,8 +13,7 @@ use forge_engine::rules::{CardRules, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nFrog\nFood\n";
+const TYPES: &str = "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nFrog\nFood\nDragon\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: &str = concat!(include_str!("cards.txt"), "\n\n", include_str!("costs.txt"));

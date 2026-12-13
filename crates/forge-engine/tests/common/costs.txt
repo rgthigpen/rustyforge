@@ -147,3 +147,82 @@ Name:Upwelling
 ManaCost:3 G
 Types:Enchantment
 S:Mode$ UnspentMana | Description$ Players don't lose unspent mana as steps and phases end.
+
+Name:Muddle the Mixture
+ManaCost:U U
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | TgtPrompt$ Select target instant or sorcery spell | ValidTgts$ Instant,Sorcery | SpellDescription$ Counter target instant or sorcery spell.
+K:Transmute:1 U U
+
+Name:Hunting Triad
+ManaCost:3 G
+Types:Kindred Sorcery Elf
+A:SP$ Token | TokenAmount$ 3 | TokenScript$ g_3_3_beast | TokenOwner$ You | SpellDescription$ Create three 1/1 green Elf Warrior creature tokens.
+K:Reinforce:3:3 G
+
+Name:Slitherhead
+ManaCost:BG
+Types:Creature Plant Zombie
+PT:1/1
+K:Scavenge:0
+
+Name:Blessed Alliance
+ManaCost:1 W
+Types:Instant
+K:Escalate:2
+A:SP$ Charm | MinCharmNum$ 1 | CharmNum$ 3 | Choices$ DBGainLife,DBUntap,DBSacrifice
+SVar:DBGainLife:DB$ GainLife | ValidTgts$ Player | TgtPrompt$ Select target player (to gain 4 life) | LifeAmount$ 4 | SpellDescription$ Target player gains 4 life.
+SVar:DBUntap:DB$ Untap | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2 | SpellDescription$ Untap up to two target creatures.
+SVar:DBSacrifice:DB$ Sacrifice | ValidTgts$ Opponent | TgtPrompt$ Select target player (to sacrifice an attacking creature) | SacValid$ Creature.attacking | SacMessage$ Creature | SpellDescription$ Target opponent sacrifices an attacking creature.
+
+Name:Power Conduit
+ManaCost:2
+Types:Artifact
+A:AB$ Charm | Cost$ T RemoveAnyCounter<1/Any/Permanent> | Choices$ ConduitCharge,ConduitP1P1
+SVar:ConduitCharge:DB$ PutCounter | ValidTgts$ Artifact | CounterType$ CHARGE | CounterNum$ 1 | SpellDescription$ Put a charge counter on target artifact.
+SVar:ConduitP1P1:DB$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on target creature.
+SVar:AIRemoveCounterCostPriority:ANY
+
+Name:Caustic Exhale
+ManaCost:B
+Types:Instant
+K:AlternateAdditionalCost:Behold<1/Dragon>:1
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ -3 | NumDef$ -3 | IsCurse$ True | SpellDescription$ Target creature gets -3/-3 until end of turn.
+
+Name:Krark-Clan Ironworks
+ManaCost:4
+Types:Artifact
+A:AB$ Mana | Cost$ Sac<1/Artifact> | Produced$ C | Amount$ 2 | SpellDescription$ Add {C}{C}.
+
+Name:Bog Witch
+ManaCost:2 B
+Types:Creature Human Spellshaper
+PT:1/1
+A:AB$ Mana | Cost$ B T Discard<1/Card> | Produced$ B | Amount$ 3 | SpellDescription$ Add {B}{B}{B}.
+
+Name:Corrupted Grafstone
+ManaCost:2
+Types:Artifact
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ ManaReflected | Cost$ T | ColorOrType$ Color | Valid$ Defined.ValidGraveyard Card.YouOwn | ReflectProperty$ Is | SpellDescription$ Choose a color of a card in your graveyard. Add one mana of that color.
+
+Name:Dreadship Reef
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ PutCounter | Cost$ 1 T | CounterType$ STORAGE | CounterNum$ 1 | SpellDescription$ Put a storage counter on CARDNAME.
+A:AB$ Mana | Cost$ 1 SubCounter<X/STORAGE> | Produced$ Combo U B | Amount$ X | CostDesc$ {1}, Remove X storage counters from CARDNAME: | SpellDescription$ Add X mana in any combination of {U} and/or {B}.
+SVar:X:Count$xPaid
+
+Name:Boseiju, Who Shelters All
+ManaCost:no cost
+Types:Legendary Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T PayLife<2> | Produced$ C | AddsNoCounter$ !Permanent | SpellDescription$ Add {C}. If that mana is spent on an instant or sorcery spell, that spell can't be countered.
+
+Name:Reflecting Pool
+ManaCost:no cost
+Types:Land
+A:AB$ ManaReflected | Cost$ T | ColorOrType$ Type | Valid$ Land.YouCtrl | ReflectProperty$ Produce | SpellDescription$ Add one mana of any type that a land you control could produce.
