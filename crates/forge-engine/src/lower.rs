@@ -1292,10 +1292,16 @@ impl<'a> Lower<'a> {
                     out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
                 }
             }
+            if let Some(phases) = r.get("ActivationPhases") {
+                out.push(during(phases)?);
+            }
             if let Some(name) = r.get("Activation") {
                 out.push(reached(milestone(name).ok_or_else(|| format!("activation {name}"))?));
             }
         } else {
+            if let Some(phases) = r.get("ConditionPhases") {
+                out.push(during(phases)?);
+            }
             out.extend(r.get("ConditionPlayerTurn").map(|v| your_turn(v != "False")));
             // with two players, whose turn it is if it is not yours
             out.extend(r.get("ConditionOpponentTurn").map(|_| your_turn(false)));
@@ -1791,6 +1797,42 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Revolt" => Milestone::Revolt,
         _ => return None,
     })
+}
+
+/// `Upkeep`, `Main1,Main2`, `BeginCombat->EndCombat`, ... Java: `PhaseType.parseRange`.
+fn during(text: &str) -> Lowered<Condition> {
+    let order = [
+        ("Untap", Phase::Untap),
+        ("Upkeep", Phase::Upkeep),
+        ("Draw", Phase::Draw),
+        ("Main1", Phase::Main1),
+        ("BeginCombat", Phase::BeginCombat),
+        ("Declare Attackers", Phase::DeclareAttackers),
+        ("Declare Blockers", Phase::DeclareBlockers),
+        ("Combat Damage", Phase::CombatDamage),
+        ("EndCombat", Phase::EndCombat),
+        ("Main2", Phase::Main2),
+        ("End of Turn", Phase::End),
+        ("Cleanup", Phase::Cleanup),
+    ];
+    let find = |name: &str| {
+        order.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| format!("phase {name}"))
+    };
+    let mut phases = Vec::new();
+    for part in text.split(',') {
+        let (from, to) = match part.split_once("->") {
+            Some((from, "")) => (find(from)?, order.len() - 1),
+            Some((from, to)) => (find(from)?, find(to)?),
+            None if part == "Main" => {
+                phases.extend([Phase::Main1, Phase::Main2]);
+                continue;
+            }
+            None => (find(part)?, find(part)?),
+        };
+        phases.extend(order.iter().skip(from).take((to + 1).saturating_sub(from)).map(|(_, p)| *p));
+    }
+    let value = Amount::Count(Box::new(Count::During(phases)));
+    Ok(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) })
 }
 
 fn your_turn(yes: bool) -> Condition {

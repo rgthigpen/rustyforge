@@ -239,7 +239,7 @@ impl Landing {
             tapped: self.tapped,
             position,
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
-            exiled_with: (to == Zone::Exile).then_some(ctx.source.obj),
+            exiled_with: g.exiling(ctx, to),
             ..Arrival::default()
         };
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
@@ -898,6 +898,14 @@ impl Game {
 
     fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
         ids.iter().copied().filter(|id| self.matches(filter, &self.sized_snap(*id), ctx)).collect()
+    }
+
+    /// What cards count as exiled with, if they go to exile now. Forge does not note that for
+    /// something that is not there any more.
+    pub(super) fn exiling(&self, ctx: &Ctx, to: Zone) -> Option<Obj> {
+        let o = ctx.source.obj;
+        let here = self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+        (to == Zone::Exile && here).then_some(o)
     }
 
     /// Whether an Aura or Equipment can be attached to something.

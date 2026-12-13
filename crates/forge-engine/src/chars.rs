@@ -460,6 +460,7 @@ impl Game {
             }
             Count::Reached(m) => i32::from(self.has_reached(ctx.you, *m)),
             Count::Players(d) => len(&players(d)),
+            Count::During(phases) => i32::from(phases.contains(&self.phase)),
         }
     }
 

@@ -306,10 +306,10 @@ impl Act for Dig {
                 taken = g.in_owners_order(io, &taken, source)?;
             }
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
-            let with = ctx.source.obj;
+            let with = g.exiling(ctx, Zone::Exile);
             let exiled = |zone: Zone| {
                 let counters = self.exile_counters.iter().filter(|_| zone == Zone::Exile).map(|k| (k.clone(), 1));
-                (counters.collect::<Vec<_>>(), (zone == Zone::Exile).then_some(with))
+                (counters.collect::<Vec<_>>(), with.filter(|_| zone == Zone::Exile))
             };
             let (exile_counters, exiled_with) = exiled(self.to.0);
             let how = Arrival {
@@ -377,7 +377,8 @@ impl Act for DigMultiple {
                 let question = Question::Find(format!("cards to put into {:?}", self.to.0));
                 taken.extend(g.ask_cards(io, p, question, source, choices, needed, max)?);
             }
-            let exiled = |zone| (zone == Zone::Exile).then_some(ctx.source.obj);
+            let exiling = g.exiling(ctx, Zone::Exile);
+            let exiled = |zone| exiling.filter(|_| zone == Zone::Exile);
             let how = Arrival {
                 tapped: self.tapped && self.to.0 == Zone::Battlefield,
                 position: self.to.1,
@@ -484,7 +485,7 @@ impl DigUntil {
                     controller: self.control.then_some(ctx.you),
                     tapped: self.tapped && to == Zone::Battlefield,
                     position,
-                    exiled_with: (to == Zone::Exile).then_some(ctx.source.obj),
+                    exiled_with: g.exiling(ctx, to),
                     ..Arrival::default()
                 };
                 for o in g.arrive(io, &[id], to, how)? {
@@ -513,7 +514,7 @@ impl DigUntil {
                 Zone::Graveyard => revealed = g.in_graveyard_order(io, &revealed),
                 _ => {}
             }
-            let exiled_with = (to == Zone::Exile).then_some(ctx.source.obj);
+            let exiled_with = g.exiling(ctx, to);
             g.arrive(io, &revealed, to, Arrival { position, exiled_with, ..Arrival::default() })?;
         }
         if shuffle {

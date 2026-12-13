@@ -297,6 +297,8 @@ pub enum Count {
     /// What a player has done or reached: cards of that kind in a zone, at least so many.
     Reached(Milestone),
     Players(Defined),
+    /// 1 during one of these phases, otherwise 0.
+    During(Vec<Phase>),
 }
 
 /// How the numbers of several players make one. Without any player it is always 0.
