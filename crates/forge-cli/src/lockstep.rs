@@ -3337,17 +3337,16 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
         files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())));
     }
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
-    // a library translates cards when they are first needed, so every thread has its own
+    let library = &Library::load(res)?;
     let threads = std::thread::available_parallelism().map_or(1, Into::into).min(files.len().div_ceil(50)).max(1);
     let next = AtomicUsize::new(0);
     let work = || -> io::Result<Vec<_>> {
-        let library = Library::load(res)?;
         let mut done = Vec::new();
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(at) else { break };
             let text = fs::read_to_string(file)?;
-            let (states, problem) = match replay(&library, &text) {
+            let (states, problem) = match replay(library, &text) {
                 Ok(r) => (r.states, r.problem),
                 Err(e) => (0, Some(e)),
             };
