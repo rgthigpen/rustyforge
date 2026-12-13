@@ -1202,6 +1202,8 @@ pub struct ManaSpec {
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
+    /// It counts as made by whatever something has to be paid with. No card makes any; see `Game::allowed`.
+    pub from_anything: bool,
 }
 
 /// A filter for spells and abilities (Java: `SpellAbility.isValid`).

@@ -214,22 +214,26 @@ impl Game {
         {
             combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| b.id != last));
         }
-        for id in self.battlefield.clone() {
-            let others = blocking(combat).into_iter().filter(|b| *b != id).count();
-            if self.card(id).controller == p && others < limit {
-                self.require_own_blocks(id, combat);
-                self.require_block(id, combat);
+        // once more for what has to block and lost its block because it was alone
+        for _ in 0..2 {
+            for id in self.battlefield.clone() {
+                let others = blocking(combat).into_iter().filter(|b| *b != id).count();
+                if self.card(id).controller == p && others < limit {
+                    self.require_own_blocks(id, combat);
+                    self.require_block(id, combat);
+                    self.find_company(id, limit, combat);
+                }
             }
-        }
-        for a in &mut combat.attacks {
-            // such as a lone block on a creature with menace, unless the others were not paid for
-            let (min, max) = self.blocker_limits(a.attacker.id);
-            let own = self.defending_player(a.defender) == Some(p);
-            if own && !a.blockers.is_empty() && !(min..=max).contains(&a.blockers.len()) {
-                a.blockers.clear();
+            for a in &mut combat.attacks {
+                // such as a lone block on a creature with menace, unless the others were not paid for
+                let (min, max) = self.blocker_limits(a.attacker.id);
+                let own = self.defending_player(a.defender) == Some(p);
+                if own && !a.blockers.is_empty() && !(min..=max).contains(&a.blockers.len()) {
+                    a.blockers.clear();
+                }
             }
+            self.keep_blockers_with_company(p, combat);
         }
-        self.keep_blockers_with_company(p, combat);
         let after = blocks(combat);
         let missing = after.iter().find(|b| !before.contains(b));
         let missing = missing.map(|(blocker, attacker)| Refusal::MustBlock { blocker: *blocker, attacker: *attacker });
@@ -510,6 +514,50 @@ impl Game {
         if now.blocks_any { usize::MAX } else { 1 + usize::try_from(now.more_blocks).unwrap_or(0) }
     }
 
+    /// What this creature has to block can need more than one blocker, such as something with menace. Then others
+    /// that do not block yet have to help, as a block that is not possible alone has to be made if it is possible with
+    /// them. Java: `CombatUtil.validateBlocks` with `freeBlockers`.
+    fn find_company(&self, id: CardId, limit: usize, combat: &mut Combat) {
+        let (p, o) = (self.card(id).controller, self.obj(id));
+        for i in 0..combat.attacks.len() {
+            let a = &combat.attacks[i];
+            let has_to = self.must_block(id, a.attacker)
+                || self.has_to_block(&self.snap(id))
+                || self.has(a.attacker.id, Kw::Lure)
+                || self.has(a.attacker.id, Kw::MustBeBlocked);
+            let (min, _) = self.blocker_limits(a.attacker.id);
+            if !a.blockers.contains(&o) || !has_to || a.blockers.len() >= min {
+                continue;
+            }
+            let all: BTreeSet<_> = combat.attacks.iter().flat_map(|a| &a.blockers).map(|b| b.id).collect();
+            let own = all.iter().filter(|b| self.card(**b).controller == p).count();
+            let mut free = self.free_blockers(p, a.attacker.id, combat, None);
+            free.truncate(min - a.blockers.len());
+            if a.blockers.len() + free.len() >= min && own + free.len() <= limit {
+                combat.attacks[i].blockers.extend(free);
+            }
+        }
+    }
+
+    /// What does not block yet and could block this attacker for nothing, without one of them.
+    fn free_blockers(&self, p: PlayerId, attacker: CardId, combat: &Combat, but: Option<CardId>) -> Vec<Obj> {
+        let busy = |id: CardId| combat.attacks.iter().flat_map(|a| &a.blockers).any(|b| b.id == id);
+        let free = |id: &CardId| {
+            self.card(*id).controller == p
+                && Some(*id) != but
+                && !busy(*id)
+                && self.can_block(*id, attacker)
+                && self.block_cost(*id, attacker).is_none()
+        };
+        self.battlefield.iter().copied().filter(free).map(|id| self.obj(id)).collect()
+    }
+
+    /// Whether this player may block with one more creature.
+    pub fn may_block_more(&self, p: PlayerId) -> bool {
+        let all = self.combat.iter().flat_map(|c| &c.attacks).flat_map(|a| &a.blockers).map(|b| b.id);
+        all.filter(|b| self.card(*b).controller == p).collect::<BTreeSet<_>>().len() < self.block_limit(p)
+    }
+
     /// Makes a creature block what an effect says that it has to, or anything at all if it has to block each combat.
     fn require_own_blocks(&self, id: CardId, combat: &mut Combat) {
         let (p, o) = (self.card(id).controller, self.obj(id));
@@ -530,7 +578,12 @@ impl Game {
             }
             Some(*i)
         } else if !has_one && self.has_to_block(&self.snap(id)) {
-            let able = |a: &Attack| open(a) && self.can_be_made_to_block(id, a.attacker.id);
+            // another one will do if there is nobody to help with the first
+            let enough = |a: &Attack| {
+                let (min, _) = self.blocker_limits(a.attacker.id);
+                a.blockers.len() + 1 + self.free_blockers(p, a.attacker.id, combat, Some(id)).len() >= min
+            };
+            let able = |a: &Attack| open(a) && self.can_be_made_to_block(id, a.attacker.id) && enough(a);
             combat.attacks.iter().position(able)
         } else {
             None

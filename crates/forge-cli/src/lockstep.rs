@@ -288,6 +288,7 @@ impl Follower {
                 differences.push(format!("dungeons: Java {java:?}, here {here:?}"));
             }
         }
+        self.compare_combat(g, start, end, &mut differences);
         self.compare_stack(g, start, end, &mut differences);
         if differences.len() == 1 && self.targeted_again(g, start, end) {
             self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
@@ -327,6 +328,45 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
+        }
+    }
+
+    /// Who attacks whom, and who blocks them.
+    fn compare_combat(&self, g: &Game, start: usize, end: usize, differences: &mut Vec<String>) {
+        let fight = |attacker: String, defender: String, mut blockers: Vec<String>| {
+            blockers.sort_unstable();
+            format!("{attacker} > {defender} < {}", blockers.join("+"))
+        };
+        let named = |id: CardId| self.java(id).map_or_else(|| g.name(id).to_owned(), |id| id.to_string());
+        let java = self.records[start..end].iter().filter(|r| r.kind() == "fight");
+        let mut java: Vec<_> = java
+            .map(|r| {
+                let blockers = r.get(3).split(',').filter(|b| !b.is_empty()).map(str::to_owned).collect();
+                fight(r.get(1).to_owned(), r.get(2).to_owned(), blockers)
+            })
+            .collect();
+        let attacks = g.combat.iter().flat_map(|c| &c.attacks).filter(|a| g.snap(a.attacker.id).obj == a.attacker);
+        let mut here: Vec<_> = attacks
+            .map(|a| {
+                let defender = match a.defender {
+                    Target::Player(p) => format!("p{}", p.0),
+                    // Java: `Combat.removeFromCombat` leaves a card that does not exist in its place, also
+                    // when it phases out
+                    Target::Card(o) if g.snap(o.id).obj != o || g.card(o.id).zone != Zone::Battlefield => {
+                        "-1".to_owned()
+                    }
+                    Target::Card(o) => named(o.id),
+                    Target::Ability(_) => String::new(),
+                };
+                let blockers = a.blockers.iter().filter(|b| g.snap(b.id).obj == **b).map(|b| named(b.id));
+                fight(named(a.attacker.id), defender, blockers.collect())
+            })
+            .collect();
+        java.sort_unstable();
+        here.sort_unstable();
+        if java != here {
+            java.retain(|f| here.iter().position(|h| h == f).map(|i| here.remove(i)).is_none());
+            differences.push(format!("combat: Java {java:?}, here {here:?}"));
         }
     }
 

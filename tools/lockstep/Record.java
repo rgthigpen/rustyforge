@@ -320,7 +320,8 @@ public final class Record {
                 String first = names.next();
                 if (first.equals("forge.game.ability.AbilityUtils")) {
                     String caller = first;
-                    while (caller.equals(first) && names.hasNext()) {
+                    // the size of a token is asked for by `TokenInfo`, on behalf of an effect or of the AI
+                    while ((caller.equals(first) || caller.equals("forge.game.card.token.TokenInfo")) && names.hasNext()) {
                         caller = names.next();
                     }
                     return caller.startsWith("forge.game.ability.effects.") ? "Count" : null;
