@@ -575,6 +575,12 @@ impl Game {
             if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
                 walkers.push(id);
             }
+            if self.card(id).rules.is(CoreType::Battle) {
+                changed |= self.protect_battle(io, id)?;
+                if self.battle_is_over(id) {
+                    walkers.push(id);
+                }
+            }
             if self.saga_is_over(id) {
                 sagas.push(id);
             }

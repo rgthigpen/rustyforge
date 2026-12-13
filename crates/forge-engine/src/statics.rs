@@ -615,11 +615,13 @@ impl Game {
         if card.now.kws.has(Kw::Defender) && !despite() {
             return true;
         }
+        // that is always about a player: whose planeswalker it is, or who protects the battle
+        let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
             Rule::CantAttack { card: c, whom, unless } => {
                 self.fits(c, &card, ctx)
                     && self.fits_target(whom, defender, ctx)
-                    && !(unless.is_some() && self.fits_target(unless, defender, ctx))
+                    && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }
             _ => false,
         })
@@ -833,7 +835,7 @@ impl Game {
             return false;
         }
         // Java has already put it on the stack when it asks
-        let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p };
+        let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p, copied: false };
         let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
         self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {

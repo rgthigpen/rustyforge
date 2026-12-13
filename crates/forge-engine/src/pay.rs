@@ -217,6 +217,10 @@ impl Game {
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
             Pay::SacrificeThis(id) => field().filter(|c| c == id).collect(),
+            Pay::UnattachThis(id) => {
+                let there = |c: &CardId| c == id && self.card(*c).attached_to.is_some();
+                self.battlefield.iter().copied().filter(there).collect()
+            }
             Pay::TapThis(id) => field().filter(|c| c == id && !self.card(*c).tapped).collect(),
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
             Pay::Sacrifice(What::Cards(f))
@@ -666,6 +670,12 @@ impl Game {
                 for id in &cards {
                     self.tap(*id);
                 }
+            }
+            Pay::UnattachThis(_) => {
+                for id in self.payable_with(part, bill) {
+                    self.unattach(id);
+                }
+                self.refresh();
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
