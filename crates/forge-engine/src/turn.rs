@@ -102,10 +102,14 @@ impl Game {
         self.refresh();
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
-                self.untap(id);
+                if !self.has(id, Kw::StaysTapped) {
+                    self.untap(id);
+                }
                 self.card_mut(id).settled = true;
             }
         }
+
+        self.untapped(p);
 
         self.step(io, Phase::Upkeep)?;
         // the whole first draw step of a two-player game is skipped
@@ -301,7 +305,7 @@ impl Game {
             self.remove_losers();
         }
 
-        let (mut dying, mut destroyed, mut fallen) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
         for id in self.battlefield.clone() {
             let c = self.card(id);
             if c.rules.is(CoreType::Creature) {
@@ -313,18 +317,9 @@ impl Game {
                     destroyed.push(id);
                 }
             }
-            if let Some(enchant) = &c.rules.enchant {
-                let legal = c.attached_to.is_some_and(|to| {
-                    self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
-                });
-                if !legal {
-                    fallen.push(id);
-                }
-            } else if c.attached_to.is_some_and(|to| !self.card(to).rules.is(CoreType::Creature)) {
-                self.card_mut(id).attached_to = None;
-                changed = true;
-            }
         }
+        let (fallen, loose) = self.loose_attachments();
+        changed |= loose;
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }

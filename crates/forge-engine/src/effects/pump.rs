@@ -26,10 +26,23 @@ struct Pump {
     remember: bool,
 }
 
+/// What an effect changes: certain cards, or all that match in certain zones.
 #[derive(Debug)]
-enum On {
+pub(super) enum On {
     These(Defined),
     All(Option<Defined>, Filter),
+}
+
+impl On {
+    pub(super) fn cards(&self, zones: &[Zone], g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<Obj> {
+        match self {
+            Self::These(what) => g.defined_cards(what, ctx, steps),
+            Self::All(whose, filter) => {
+                let found = zones.iter().flat_map(|z| g.find_of(*z, whose, filter, ctx, steps));
+                found.map(|id| g.obj(id)).collect()
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -97,13 +110,7 @@ impl Act for Pump {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
         let time = g.tick();
-        let affected: Vec<Obj> = match &self.on {
-            On::These(what) => g.defined_cards(what, ctx, steps),
-            On::All(whose, filter) => {
-                let found = self.zones.iter().flat_map(|z| g.find_of(*z, whose, filter, ctx, steps));
-                found.map(|id| g.obj(id)).collect()
-            }
-        };
+        let affected = self.on.cards(&self.zones, g, ctx, steps);
         let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
         let size = |s: &Size, own: i32| match s {
             Size::By(n) => g.amount(n, ctx, steps),

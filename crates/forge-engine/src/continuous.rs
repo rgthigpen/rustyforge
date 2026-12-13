@@ -101,7 +101,6 @@ impl<'a> Lower<'a> {
             },
             lose_kws: r.get("RemoveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
             cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
-            hidden: KwSet::EMPTY,
             gain: granted.gain,
         };
         let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(" & "));
@@ -195,7 +194,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Trigger(t)) => {
-                gain.triggers.push(Arc::new(self.giving().trigger(t)?));
+                gain.triggers.push(Arc::new(self.giving()?.trigger(t)?));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -205,7 +204,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_static(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Static(s)) => {
-                gain.statics.push(Arc::new(self.giving().static_ability(s)?));
+                gain.statics.push(Arc::new(self.giving()?.static_ability(s)?));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -215,7 +214,7 @@ impl<'a> Lower<'a> {
     /// What something would add to a card that has nothing yet.
     fn gained(self, add: impl FnOnce(Self, &mut CardRules) -> Lowered<()>) -> Lowered<Gained> {
         let mut rules = self.blank();
-        add(self.giving(), &mut rules)?;
+        add(self.giving()?, &mut rules)?;
         let CardRules { kws, named, spell, extra_cost, kicker, activated, triggers, statics, enters, enchant, .. } =
             rules;
         if spell.is_some()
@@ -313,7 +312,7 @@ pub(crate) fn plain_keywords(text: &str) -> Lowered<KwSet> {
 }
 
 /// Rules that Java keeps as text which is not a keyword.
-fn hidden_keywords(text: &str) -> Lowered<KwSet> {
+pub(crate) fn hidden_keywords(text: &str) -> Lowered<KwSet> {
     text.split(" & ").try_fold(KwSet::EMPTY, |set, name| {
         Ok(set.union(special_flags(name).ok_or_else(|| format!("granted keyword HIDDEN {name}"))?))
     })

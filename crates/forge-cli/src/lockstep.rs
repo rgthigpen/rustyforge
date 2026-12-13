@@ -401,12 +401,12 @@ impl Follower {
                     return Some(Vec::new());
                 };
                 let blocker = self.java(*blocker)?.to_string();
-                let attacker = self.records[i].get(2).split(',').find_map(|a| {
+                let blocks = self.records[i].get(2).split(',').filter_map(|a| {
                     let (attacker, blockers) = a.split_once('<')?;
-                    blockers.split('+').any(|b| b == blocker).then(|| attacker.parse::<JavaId>().ok())?
+                    let attacker = self.ids.get(&attacker.parse().ok()?)?;
+                    blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
-                let Some(attacker) = attacker.and_then(|a| self.ids.get(&a)) else { return Some(Vec::new()) };
-                Some(vec![d.choices.iter().position(|c| *c == Choice::Card(*attacker))?])
+                blocks.map(|a| d.choices.iter().position(|c| *c == Choice::Card(a))).collect()
             }
             Question::CombatDamage(a, b) => {
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());
@@ -486,7 +486,17 @@ impl Follower {
         });
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
-        let answer = picked.or_else(any).map(|i| vec![i]);
+        // keyword abilities have other texts here, but the same cost
+        let same_cost = || {
+            d.choices.iter().position(|c| match c {
+                Choice::Activate(id, n) if r.get(2) == "use" && *id == card => {
+                    let cost = &g.card(card).rules.activated[*n].cost_text;
+                    !cost.is_empty() && cost == r.get(6)
+                }
+                _ => false,
+            })
+        };
+        let answer = picked.or_else(same_cost).or_else(any).map(|i| vec![i]);
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
@@ -607,9 +617,9 @@ fn plain(t: Target) -> Target {
     }
 }
 
-/// Forge writes `CARDNAME` where the engine already has the name.
+/// Forge writes `CARDNAME` where the engine has the name, except in what other cards give.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
-    here == java.replace("CARDNAME", g.name(card))
+    here == java || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
 
 fn counter_name(k: &CounterKind) -> String {
@@ -666,19 +676,19 @@ impl Agent for Seat {
     }
 
     /// Forge's AI drops triggers it sees no use for.
-    fn leaves_out(&mut self, _: &Game, source: CardId, _: &str) -> bool {
+    fn leaves_out(&mut self, g: &Game, card: CardId, text: &str) -> bool {
         let mut f = self.0.borrow_mut();
-        let Some(source) = f.java(source) else { return false };
-        let count = |f: &Follower, kind: &str, field: usize| {
-            let window = f.records[f.at..f.until].iter();
-            window
-                .filter(|r| {
-                    !r.used && r.kind() == kind && r.id(field) == source && (kind != "stack" || r.get(1) == "trigger")
-                })
-                .count()
-        };
-        if count(&f, "pending", 2) > count(&f, "stack", 2) {
-            f.next("pending", |r| r.id(2) == source);
+        let Some(source) = f.java(card) else { return false };
+        let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source;
+        let goes_on = |r: &Record| !r.used && r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
+        // a card can have several; the text says which one is meant if Java has the same text
+        let named = f.records[f.at..f.until].iter().any(|r| waits(r) && same_text(g, card, text, r.get(3)));
+        let this = |java: &str| !named || same_text(g, card, text, java);
+        let window = || f.records[f.at..f.until].iter();
+        let waiting = window().filter(|r| waits(r) && this(r.get(3))).count();
+        if waiting > window().filter(|r| goes_on(r) && this(r.get(7))).count() {
+            let left = f.find("pending", |r| waits(r) && this(r.get(3)));
+            left.into_iter().for_each(|i| f.records[i].used = true);
             return true;
         }
         false
@@ -830,7 +840,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();
-        format!("{p}\n  after:\n{}", recent.join("\n"))
+        format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
     Ok(Replayed { states: f.states, problem })
 }

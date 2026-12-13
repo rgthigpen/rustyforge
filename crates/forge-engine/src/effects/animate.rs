@@ -1,0 +1,123 @@
+//! Turning permanents into something else: types, colours, size and abilities.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+use forge_cards::types::TypeChange;
+
+use super::pump::On;
+use super::{Act, Io};
+use crate::continuous::{colors, hidden_keywords, plain_keywords};
+use crate::decide::Question;
+use crate::layers::What;
+use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::rules::{AbilityChange, Amount, ColorChange, Duration, KwSet, Losing, Op, Zone};
+use crate::state::{Ctx, Game, Step, Target};
+use crate::turn::Stop;
+
+#[derive(Debug)]
+struct Animate {
+    on: On,
+    /// Where to look for what matches.
+    zones: Vec<Zone>,
+    power: Option<Amount>,
+    toughness: Option<Amount>,
+    types: Option<Arc<TypeChange>>,
+    colors: Option<ColorChange>,
+    abilities: Option<Arc<AbilityChange>>,
+    hidden: KwSet,
+    duration: Duration,
+    /// What to ask its controller first, if this is optional.
+    ask: Option<String>,
+    remember: bool,
+}
+
+/// Java: `AnimateEffect`, `AnimateAllEffect` and `AnimateEffectBase`.
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let (on, zones) = match api {
+        ApiType::Animate => (On::These(aim.who("Self")?), Vec::new()),
+        ApiType::AnimateAll => {
+            let zones = r.get("Zone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
+            (On::All(aim.whose()?, l.filter(r.need("ValidCards")?)?), zones)
+        }
+        _ => return Ok(None),
+    };
+    let granted = l.granted(r.get("Keywords").unwrap_or_default())?;
+    let mut change = AbilityChange {
+        lose: match (r.flag("RemoveAllAbilities")?, r.flag("RemoveNonManaAbilities")?) {
+            (true, _) => Losing::All,
+            (false, true) => Losing::NonMana,
+            (false, false) => Losing::Nothing,
+        },
+        lose_kws: r.get("RemoveKeywords").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
+        cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
+        gain: granted.gain,
+    };
+    let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(',')).map(str::trim);
+    for name in names("Abilities") {
+        l.gain_ability(name, &mut change.gain)?;
+    }
+    for name in names("Triggers") {
+        l.gain_trigger(name, &mut change.gain)?;
+    }
+    for name in names("staticAbilities") {
+        l.gain_static(name, &mut change.gain)?;
+    }
+    // whatever uses them has been translated together with them
+    if let Some(name) = names("sVars").find(|name| l.svar(name).is_none()) {
+        return Err(format!("sub-ability {name}"));
+    }
+    let overwrite = r.flag("OverwriteColors")?;
+    let hidden = r.get("HiddenKeywords").map_or(Ok(KwSet::EMPTY), hidden_keywords)?;
+    let ask = api == ApiType::Animate && r.flag("Optional")?;
+    Ok(Some(Op::Act(Arc::new(Animate {
+        on,
+        zones,
+        power: r.get("Power").map(|n| l.amount(n)).transpose()?,
+        toughness: r.get("Toughness").map(|n| l.amount(n)).transpose()?,
+        types: l.type_change(r, "Types", "RemoveTypes", ",")?,
+        colors: match r.get("Colors") {
+            None => None,
+            Some(c) => Some(ColorChange { colors: colors(c, ",")?, add: !overwrite }),
+        },
+        abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
+        hidden: hidden.union(granted.hidden),
+        duration: l.duration(r)?,
+        ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
+        remember: r.flag("RememberAnimated")?,
+    }))))
+}
+
+impl Act for Animate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
+        let time = g.tick();
+        let amount = |n: &Option<Amount>| n.as_ref().map(|n| g.amount(n, ctx, steps));
+        let size = (amount(&self.power), amount(&self.toughness));
+        let cards = self.on.cards(&self.zones, g, ctx, steps);
+        if let Some(text) = &self.ask
+            && !g.ask_yes(io, ctx.you, Question::May(text.clone()), Some(ctx.source.obj.id))?
+        {
+            return Ok(());
+        }
+        let mut what = Vec::new();
+        what.extend(self.types.clone().map(What::Types));
+        what.extend(self.colors.map(What::Colors));
+        what.extend(self.abilities.clone().map(What::Abilities));
+        if size != (None, None) {
+            what.push(What::SetSize(size.0, size.1));
+        }
+        if self.hidden != KwSet::EMPTY {
+            what.push(What::Hidden(self.hidden));
+        }
+        if self.remember {
+            g.remember(ctx, cards.iter().copied().map(Target::Card));
+        }
+        g.alter_at(time, cards, what, until);
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        self.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+    }
+}

@@ -13,7 +13,7 @@ use forge_cards::types::{TypeChange, TypeLine};
 
 use crate::lower::{activated, simple};
 use crate::rules::{
-    Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, KwSet, Op,
+    Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, Kw, KwSet, Op,
     Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId};
@@ -60,8 +60,6 @@ pub struct AbilityChange {
     pub lose_kws: KwSet,
     /// It also does not get these from anything else.
     pub cant_have: KwSet,
-    /// Not abilities, so losing all abilities does not take them away. Java: hidden keywords.
-    pub hidden: KwSet,
     pub gain: Gained,
 }
 
@@ -158,6 +156,8 @@ pub enum What {
     Abilities(Arc<AbilityChange>),
     SetSize(Option<i32>, Option<i32>),
     Size(i32, i32),
+    /// Rules that are not abilities, so losing all abilities does not end them. Java: hidden
+    /// keywords.
     Hidden(KwSet),
     /// Power and toughness trade places.
     Switch,
@@ -271,10 +271,7 @@ impl CardRules {
         self.statics.clear();
         self.enters.clear();
         self.cant_be_countered = false;
-        if self.enchant.is_some() {
-            // an Aura that cannot enchant anything
-            self.enchant = Some(Filter(Vec::new()));
-        }
+        self.enchant = None;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
@@ -382,7 +379,6 @@ impl Card {
                     }
                     kws = kws.without(change.lose_kws).union(change.gain.kws);
                     cant_have = cant_have.union(change.cant_have);
-                    hidden = hidden.union(change.hidden);
                 }
                 What::Hidden(more) => hidden = hidden.union(*more),
                 What::Blocks(n) => self.now.more_blocks += n,
@@ -897,6 +893,52 @@ impl Game {
             .filter(|l| !l.until.iter().any(stale) && l.affected.iter().any(|o| self.is_current(*o)))
             .collect();
         self.lasting = lasting;
+    }
+
+    /// After a player's untap step: what kept their permanents tapped during it is over.
+    pub(crate) fn untapped(&mut self, p: PlayerId) {
+        let of_p: Vec<_> = self.battlefield.iter().filter(|id| self.card(**id).controller == p).copied().collect();
+        let stays = KwSet::EMPTY.with(Kw::StaysTapped);
+        let mut rest = Vec::new();
+        for l in &mut self.lasting {
+            let over = |w: &What| matches!(w, What::Hidden(k) if k.has(Kw::StaysTapped));
+            if l.what.iter().any(over) {
+                let (now, later) = l.affected.iter().partition(|o| of_p.contains(&o.id));
+                rest.push(Lasting { affected: later, ..l.clone() });
+                l.affected = now;
+                for w in &mut l.what {
+                    if let What::Hidden(k) = w {
+                        *k = k.without(stays);
+                    }
+                }
+            }
+        }
+        self.lasting.extend(rest);
+    }
+
+    /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
+    pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
+        let rules = &self.card(id).rules;
+        // only worth trying if something could take abilities away
+        let takes = |s: &Arc<Static>| match &**s {
+            Static::Continuous { modifiers: m, .. } => {
+                m.types.as_ref().is_some_and(|t| t.clear.lands)
+                    || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+            }
+            _ => false,
+        };
+        if rules.enters.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
+            return Arc::clone(rules);
+        }
+        let mut ahead = self.clone();
+        ahead.combat = None;
+        let time = ahead.tick();
+        let card = ahead.card_mut(id);
+        (card.zone, card.timestamp) = (Zone::Battlefield, time);
+        (card.controller, card.own_controller, card.side) = (controller, controller, controller);
+        ahead.battlefield.push(id);
+        ahead.refresh();
+        Arc::clone(&ahead.card(id).rules)
     }
 
     /// The only way to untap something; changes can last as long as it stays tapped.

@@ -36,7 +36,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None, giving: false }.face()
+    Lower { face, types, tokens, trigger: None, giving: 0 }.face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -156,13 +156,19 @@ pub(crate) struct Lower<'a> {
     tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
     trigger: Option<TriggerType>,
-    /// Whether this is translated for other cards to have, so that its text is not about this one.
-    giving: bool,
+    /// How many abilities give the one that is being translated. With any, it is for other cards,
+    /// so its text is not about this one.
+    giving: u8,
 }
 
 impl<'a> Lower<'a> {
-    pub(crate) fn giving(self) -> Self {
-        Self { giving: true, ..self }
+    /// For an ability that another one gives. One that ends up giving itself again cannot be
+    /// written out in full.
+    pub(crate) fn giving(self) -> Lowered<Self> {
+        if self.giving >= 6 {
+            return Err("ability that gives itself".to_owned());
+        }
+        Ok(Self { giving: self.giving + 1, ..self })
     }
 
     pub(crate) fn svar(self, name: &str) -> Option<&'a SVar> {
@@ -172,7 +178,7 @@ impl<'a> Lower<'a> {
     /// `CARDNAME` stays in the text of an ability that other cards get.
     fn text(self, text: Option<&str>) -> String {
         let text = text.unwrap_or_default();
-        if self.giving { text.to_owned() } else { text.replace("CARDNAME", &self.face.name) }
+        if self.giving > 0 { text.to_owned() } else { text.replace("CARDNAME", &self.face.name) }
     }
 
     /// The card without any abilities.
@@ -1114,7 +1120,8 @@ impl<'a> Lower<'a> {
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
-                rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
+                let cost_text = k.details.clone();
+                rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..equip }));
             }
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
@@ -1252,6 +1259,9 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack." => &[Kw::CantAttack],
         "CARDNAME can't attack or block." => &[Kw::CantAttack, Kw::CantBlock],
         "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => &[Kw::MustAttack],
+        "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
+        "All creatures able to block CARDNAME do so." => &[Kw::Lure],
+        "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))

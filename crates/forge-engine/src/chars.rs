@@ -344,7 +344,9 @@ impl Game {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
             }
-            Defined::TriggerTarget => cause.and_then(|c| c.target).into_iter().collect(),
+            Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
+                c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
+            }),
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
@@ -355,7 +357,9 @@ impl Game {
                 let cards: Vec<_> = match &**d {
                     // these are judged as they were when it happened
                     Defined::TriggerCard => cause.and_then(|c| c.card.clone()).into_iter().collect(),
-                    Defined::TriggerTarget => cause.and_then(|c| c.target_snap.clone()).into_iter().collect(),
+                    Defined::TriggerTarget => {
+                        cause.map_or_else(Vec::new, |c| c.target_snap.iter().chain(&c.more_targets).cloned().collect())
+                    }
                     d => self.defined(d, ctx, steps).iter().filter_map(snap).collect(),
                 };
                 let controller = matches!(d_kind, Defined::ControllerOf(_));

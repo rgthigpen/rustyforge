@@ -171,6 +171,8 @@ pub struct Cause {
     pub moved: Option<Obj>,
     pub target: Option<Target>,
     pub target_snap: Option<Arc<Snap>>,
+    /// The rest, if the event has several such objects.
+    pub more_targets: Vec<Arc<Snap>>,
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,

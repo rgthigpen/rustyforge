@@ -21,7 +21,7 @@ pub(crate) struct Arrival {
 enum Happened<'a> {
     Moved { from: Zone, to: Zone, card: &'a Snap },
     Attacks { card: &'a Snap, alone: bool },
-    Blocks { blocker: &'a Snap, attacker: &'a Snap },
+    Blocks { blocker: &'a Snap, attackers: &'a [Arc<Snap>] },
     Blocked { attacker: &'a Snap },
     Phase { phase: Phase, player: PlayerId },
     Cast { card: &'a Snap, player: PlayerId },
@@ -79,7 +79,8 @@ impl Game {
         if to == Zone::Battlefield {
             let mut ctx = self.ctx_of(Arc::clone(old));
             ctx.you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { owner });
-            for e in &old.rules.enters {
+            let rules = self.rules_on_arrival(id, ctx.you);
+            for e in &rules.enters {
                 match e {
                     Enters::Tapped(conditions) => tapped |= self.all_hold(conditions, &ctx),
                     Enters::Counters(kind, n, conditions) => {
@@ -224,8 +225,8 @@ impl Game {
             (Event::Attacks { card: f, alone }, Happened::Attacks { card, alone: is_alone }) => {
                 (!alone || *is_alone) && self.matches(f, card, ctx)
             }
-            (Event::Blocks { card: f, attacker: a }, Happened::Blocks { blocker, attacker }) => {
-                self.matches(f, blocker, ctx) && card(a, attacker)
+            (Event::Blocks { card: f, attacker: a }, Happened::Blocks { blocker, attackers }) => {
+                self.matches(f, blocker, ctx) && attackers.iter().any(|c| card(a, c))
             }
             (Event::Blocked { card: f }, Happened::Blocked { attacker }) => self.matches(f, attacker, ctx),
             (Event::Phase { phase, player: f }, Happened::Phase { phase: now, player }) => {
@@ -285,15 +286,17 @@ impl Game {
         self.happen(&Happened::Attacks { card: &card, alone }, &cause);
     }
 
-    pub(crate) fn block_event(&mut self, blocker: CardId, attacker: CardId) {
-        let (blocker, attacker) = (self.snap(blocker), self.snap(attacker));
+    pub(crate) fn block_event(&mut self, blocker: CardId, attackers: &[CardId]) {
+        let blocker = self.snap(blocker);
+        let attackers: Vec<_> = attackers.iter().map(|id| self.snap(*id)).collect();
         let cause = Cause {
             card: Some(Arc::clone(&blocker)),
-            target: Some(Target::Card(attacker.obj)),
-            target_snap: Some(Arc::clone(&attacker)),
+            target: attackers.first().map(|a| Target::Card(a.obj)),
+            target_snap: attackers.first().cloned(),
+            more_targets: attackers.iter().skip(1).cloned().collect(),
             ..Cause::default()
         };
-        self.happen(&Happened::Blocks { blocker: &blocker, attacker: &attacker }, &cause);
+        self.happen(&Happened::Blocks { blocker: &blocker, attackers: &attackers }, &cause);
     }
 
     pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: PlayerId) {

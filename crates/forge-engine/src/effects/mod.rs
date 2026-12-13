@@ -12,6 +12,7 @@ use crate::rules::{AbilityChange, Amount, Defined, DiscardMode, Filter, Op, Zone
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
+mod animate;
 mod fight;
 mod pump;
 
@@ -31,7 +32,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, pump::lower];
+const FAMILIES: &[Family] = &[animate::lower, fight::lower, pump::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -386,7 +387,8 @@ impl Game {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && host != ctx.source.obj.id
+                    && self.can_attach(ctx.source.obj.id, host)
+                    && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     let time = self.tick();
                     let card = self.card_mut(ctx.source.obj.id);

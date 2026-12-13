@@ -53,6 +53,9 @@ evergreen! {
     CantAttack = "can't attack",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
+    MustBeBlocked = "must be blocked if able",
+    Lure = "all creatures able to block it do so",
+    StaysTapped = "doesn't untap during your next untap step",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
