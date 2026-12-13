@@ -560,6 +560,9 @@ impl Follower {
             }
             // only the next state tells
             Question::UntapSome => {
+                if let Some(answer) = self.picked(d) {
+                    return answer;
+                }
                 let next = self.records[self.until..].iter().skip(1).take_while(|r| r.kind() != "state");
                 let untapped: Vec<_> =
                     next.filter(|r| r.kind() == "permanent" && r.get(5) == "untapped").map(|r| r.id(1)).collect();
@@ -615,8 +618,19 @@ impl Follower {
         let mut out = Vec::new();
         let mut found = false;
         while out.len() < d.max {
-            let same = |r: &Record| player(r.get(1)) == Some(d.player) && (r.get(2) == "-" || Some(r.id(2)) == source);
-            let Some(r) = self.next("picks", same) else { break };
+            // what was picked for something else that the same card does is left for that
+            let fits = |r: &Record| {
+                let mut ids = r.get(4).split(',').filter(|id| !id.is_empty()).peekable();
+                let nothing = ids.peek().is_none() && d.min > 0 && r.get(3) == "one";
+                let offered = |id| self.target(id).is_some_and(|t| d.choices.iter().any(|c| is_choice(c, t)));
+                player(r.get(1)) == Some(d.player)
+                    && (r.get(2) == "-" || Some(r.id(2)) == source)
+                    && !nothing
+                    && ids.all(offered)
+            };
+            let Some(i) = self.find("picks", fits) else { break };
+            self.records[i].used = true;
+            let r = &self.records[i];
             found = true;
             let (how, ids) = (r.get(3).to_owned(), r.get(4).to_owned());
             if how == "refused" && d.min > 0 {
@@ -630,6 +644,20 @@ impl Follower {
             if how != "one" || ids.is_empty() {
                 break;
             }
+        }
+        // Forge's AI can get a list together one by one, and then the list is recorded as well
+        let whole = |r: &Record| {
+            let picked: Option<Vec<_>> = list(r.get(4)).map(|id| self.ids.get(&id).copied()).collect();
+            let same = |ids: &Vec<CardId>| {
+                let chosen = |i: &usize| matches!(d.choices[*i], Choice::Card(id) if ids.contains(&id));
+                ids.len() == out.len() && out.iter().all(chosen)
+            };
+            r.get(3) == "all" && Some(r.id(2)) == source && picked.as_ref().is_some_and(same)
+        };
+        if out.len() > 1
+            && let Some(i) = self.find("picks", whole)
+        {
+            self.records[i].used = true;
         }
         found.then_some(Some(out))
     }
@@ -1050,7 +1078,7 @@ impl Agent for Seat {
             Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
                 f.picked(d);
             }
-            Question::Player | Question::DamageSource | Question::Source => {
+            Question::Player | Question::DamageSource | Question::Source | Question::UntapSome => {
                 f.picked(d);
             }
             Question::AttachTo => {
