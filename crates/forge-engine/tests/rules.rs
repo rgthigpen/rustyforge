@@ -2324,3 +2324,12 @@ fn a_spell_can_be_given_casualty() {
     assert!(p.zone(token) != Zone::Battlefield, "{}", p.log());
     assert_eq!(p.log().matches("copies Shock").count(), 1, "{}", p.log());
 }
+
+#[test]
+fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
+    let mut p = with_lands();
+    p.hand(ME, &["The Duke of Midrange"]);
+    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "cast Lightning Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
