@@ -426,6 +426,51 @@ fn life_totals_change_places_only_in_the_upkeep() {
     assert_eq!((p.life(ME), p.life(YOU)), (20, 3), "{}", p.log());
 }
 
+#[test]
+fn a_tied_vote_has_an_outcome_of_its_own() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Tyrant's Choice"]);
+    p.moves(ME, &["cast Tyrant's Choice", "Death"]);
+    p.moves(YOU, &["Torture"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear)), (16, Zone::Battlefield), "{}", p.log());
+
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Tyrant's Choice"]);
+    p.moves(ME, &["cast Tyrant's Choice", "Death"]);
+    p.moves(YOU, &["Death"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear)), (20, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn an_opponent_makes_two_piles() {
+    let mut p = with_lands();
+    p.hand(ME, &["Fact or Fiction"]);
+    p.put(ME, Zone::Library, &["Shock", "Murder"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["cast Fact or Fiction"]);
+    p.moves(YOU, &["Shock"]);
+    p.run(1);
+    // with nothing said, I take the first pile, which is Shock alone
+    let names =
+        |list: &[forge_engine::state::CardId]| list.iter().map(|id| p.game.name(*id).to_owned()).collect::<Vec<_>>();
+    let me = p.game.player(ME);
+    assert!(names(&me.hand).contains(&"Shock".to_owned()), "{}", p.log());
+    assert_eq!(names(&me.graveyard).len(), 5, "four cards and the spell\n{}", p.log());
+}
+
+#[test]
+fn a_state_triggers_once_until_it_resolves() {
+    let mut p = with_lands();
+    let centurion = p.field(ME, &["Synod Centurion"])[0];
+    p.run(1);
+    assert_eq!(p.zone(centurion), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.log().matches("Synod Centurion triggers").count(), 1, "{}", p.log());
+}
+
 // --- triggers ---
 
 #[test]
