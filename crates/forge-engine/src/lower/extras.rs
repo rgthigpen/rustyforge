@@ -61,7 +61,7 @@ impl Lower<'_> {
                     [("Creature.Self", CounterKind::P1P1), ("Card.Self+nonCreature", counter_kind("CHARGE")?)]
                 {
                     let colors = Amount::Count(Box::new(Count::SpentToCast(Spent::Colors)));
-                    let put = simple(Op::Act(crate::effects::enters_with(kind, colors)));
+                    let put = simple(Op::Act(crate::effects::enters_with(vec![kind], colors)));
                     let entering = Replacement::entering(self.filter(what)?, put, Vec::new(), "Sunburst".to_owned());
                     rules.replacements.push(Arc::new(entering));
                 }

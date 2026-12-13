@@ -62,7 +62,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::LosePerpetual => Plain::LoseThis,
         ApiType::GameDrawn => Plain::Draw,
         ApiType::DrainMana => Plain::LoseMana {
-            who: aim.who("You")?,
+            who: aim.targets_first("You")?,
             to_you: r.flag("DrainMana")?,
             remember: r.flag("RememberDrainedMana")?,
         },

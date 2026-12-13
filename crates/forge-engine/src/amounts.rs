@@ -248,7 +248,7 @@ impl Lower<'_> {
                 if let Some(rest) = what.strip_prefix("Valid") {
                     let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
                     let zones = if zones.is_empty() { "Battlefield" } else { zones };
-                    let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
+                    let zones = crate::lower::zones(zones)?;
                     return cards(Group::In(zones, self.filter(filter)?), measure);
                 }
                 if let Some(rest) = what.strip_prefix("CountersAddedThisTurn ") {
@@ -452,6 +452,7 @@ impl Lower<'_> {
                 "POISON" => Ok(CounterKind::Named("POISON".into())),
                 "ENERGY" => Ok(CounterKind::Named("ENERGY".into())),
                 "EXPERIENCE" => Ok(CounterKind::Named("EXPERIENCE".into())),
+                "RAD" => Ok(CounterKind::Named("RAD".into())),
                 kind => Err(format!("counter {kind}")),
             }
             .map(PlayerStat::Counters)
@@ -546,8 +547,10 @@ impl Game {
             Measured::Spells(d, f) => self.count_spells(d, f, ctx, steps) as i32,
             Measured::DamageTimes(from, to) => {
                 let by = |o: &crate::state::Obj| self.known(*o).is_some_and(|s| self.matches(from, &s, ctx));
+                // Java: `Game.getDamageDoneThisTurn` has one number for each source, however often that dealt damage
                 let hits = self.damage_this_turn.iter();
-                hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx)).count() as i32
+                let hits = hits.filter(|(s, t, _)| by(s) && self.target_matches(to, *t, ctx));
+                hits.map(|(s, ..)| s).collect::<std::collections::HashSet<_>>().len() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
             Measured::CountersAdded { kind, by, on } => {

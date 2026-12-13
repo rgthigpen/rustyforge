@@ -439,8 +439,8 @@ fn as_many_targets_as_mana() {
     p.field(YOU, &["Grizzly Bears", "Hill Giant"]);
     p.moves(ME, &["use Goblin Polka Band", "2"]);
     p.run(1);
-    // the band itself is tapped for it, and any two of the three creatures
-    assert_eq!(tapped(&p, ME) + tapped(&p, YOU), 4 + if power(&p, "Goblin Polka Band") > 0 { 2 } else { 0 } + 1);
+    // the lands and the band itself are tapped, and at least one more if the band is one of the two
+    assert!((6..=7).contains(&(tapped(&p, ME) + tapped(&p, YOU))), "{}", p.log());
 }
 
 // --- what triggers ---

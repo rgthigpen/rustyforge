@@ -13,6 +13,9 @@ use crate::rules::{AbilityChange, Duration, Op, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
 
+/// In the order of [`forge_cards::mana::Colors`].
+pub(super) const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
+
 /// Java: `ProtectEffect` and `ProtectAllEffect`.
 #[derive(Debug)]
 struct Protect {
@@ -20,6 +23,8 @@ struct Protect {
     gain: Vec<(String, Arc<AbilityChange>)>,
     /// Only one of them.
     choice: bool,
+    /// Those of the colours that were chosen before.
+    chosen: bool,
     /// The controller of the first creature chooses.
     theirs: bool,
     duration: Duration,
@@ -35,7 +40,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let choice = gains == "Choice";
     let list = if choice { r.need("Choices")? } else { gains };
     let names = list.split(',').flat_map(|name| match name {
-        "AnyColor" => vec!["white", "blue", "black", "red", "green"],
+        "AnyColor" | "ChosenColor" => COLORS.to_vec(),
         name => vec![name],
     });
     let each = |name: &str| {
@@ -49,6 +54,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         on,
         gain: names.map(each).collect::<Lowered<_>>()?,
         choice,
+        chosen: gains == "ChosenColor",
         theirs: match r.get("Choser") {
             None => false,
             Some("Controller") if api == ApiType::Protection => true,
@@ -62,6 +68,11 @@ impl Act for Protect {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut cards = self.on.cards(&[Zone::Battlefield], g, ctx, steps);
         let mut gain: Vec<_> = self.gain.iter().map(|(_, g)| Arc::clone(g)).collect();
+        if self.chosen {
+            let colors = g.chosen(ctx).colors.unwrap_or_default();
+            let of = |i: &usize| colors.0 & 1 << i != 0;
+            gain = (0..gain.len()).filter(of).map(|i| Arc::clone(&gain[i])).collect();
+        }
         if self.choice {
             let first = cards.first().filter(|_| self.theirs);
             let chooser = first.map_or(ctx.you, |o| g.card(o.id).controller);

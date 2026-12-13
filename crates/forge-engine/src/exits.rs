@@ -4,14 +4,14 @@
 //! their turn with those of other cards, and whoever controls the spell chooses which comes first.
 //! Java: the replacement effects with `ValidStackSa$`, such as `CardFactoryUtil.setupAdventureAbility`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::effects::{Act, Io};
 use crate::events::Arrival;
 use crate::lower::simple;
-use crate::replace::{Occasion, Replacement};
-use crate::rules::{Alt, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Step};
+use crate::replace::{Attempt, Occasion, Replacement, What};
+use crate::rules::{Alt, CounterKind, Op, Zone};
+use crate::state::{Card, CardId, Ctx, Game, Snap, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +47,88 @@ impl Act for Exit {
         }
         Ok(())
     }
+}
+
+/// Something is exiled instead of wherever else it would go.
+#[derive(Debug)]
+struct Exiled;
+
+impl Act for Exiled {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let Some(Attempt { affected: Target::Card(o), what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref()
+        else {
+            return Ok(());
+        };
+        // a card with madness is still discarded
+        let (o, how) = (*o, Arrival { how: how.how, ..Arrival::default() });
+        if g.is_current(o) {
+            g.move_cards_with(io, &[o.id], Zone::Exile, &how)?;
+        }
+        Ok(())
+    }
+}
+
+/// What cards do about where they go themselves without saying so in their scripts.
+struct Own {
+    finality: Arc<Replacement>,
+    madness: Arc<Replacement>,
+    unearthed: Arc<Replacement>,
+}
+
+static OWN: LazyLock<Own> = LazyLock::new(|| {
+    let exile = |from: Zone, to: Option<Zone>, discarded: Option<bool>, text: &str| {
+        let on = Occasion::Moved {
+            card: None,
+            was: None,
+            from: Some(vec![from]),
+            to: to.map(|z| vec![z]),
+            not_to: to.is_none().then(|| vec![Zone::Exile]),
+            fizzled: None,
+            discarded,
+            cycled: None,
+            by: None,
+        };
+        let effect = Some(simple(Op::Act(Arc::new(Exiled))));
+        Arc::new(Replacement { effect, ..Replacement::new(on, text.to_owned()) })
+    };
+    Own {
+        // Java: `Card.updateReplacementEffects`
+        finality: exile(Zone::Battlefield, Some(Zone::Graveyard), None, "If CARDNAME would die, exile it instead."),
+        // `CardFactoryUtil.addReplacementEffect`
+        madness: exile(Zone::Hand, None, Some(true), "Madness"),
+        // `ChangeZoneEffect`, where an effect in the command zone has it
+        unearthed: exile(
+            Zone::Battlefield,
+            None,
+            None,
+            "If Creature would leave the battlefield,  exile it instead of putting it anywhere else.",
+        ),
+    }
+});
+
+impl Game {
+    /// Whether a card has something of its own to do about moving.
+    pub(crate) fn minds_moving(&self, c: &Card) -> bool {
+        match c.zone {
+            Zone::Battlefield => c.unearthed || c.counters(&finality()) > 0,
+            Zone::Hand => c.rules.madness.is_some(),
+            _ => false,
+        }
+    }
+
+    /// What a card that is about to move does about it. `then` is the permanent as it was before.
+    pub(crate) fn own_replacements(&self, then: &Snap) -> Vec<Arc<Replacement>> {
+        let own = [
+            (then.zone == Zone::Battlefield && then.counters(&finality()) > 0, &OWN.finality),
+            (then.zone == Zone::Battlefield && self.card(then.obj.id).unearthed, &OWN.unearthed),
+            (then.zone == Zone::Hand && then.rules.madness.is_some(), &OWN.madness),
+        ];
+        own.into_iter().filter(|(has, _)| *has).map(|(_, r)| Arc::clone(r)).collect()
+    }
+}
+
+fn finality() -> CounterKind {
+    CounterKind::Named("FINALITY".into())
 }
 
 impl Exit {

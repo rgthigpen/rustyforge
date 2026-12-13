@@ -65,6 +65,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 combat: None,
                 amount: None,
                 to: None,
+                cause: None,
+                like_source: None,
             };
             let inside = Lower { in_effect: true, trigger: None, replacing: Some(ReplacementType::DamageDone), ..l };
             let after = r.get("PreventionSubAbility").map(|name| inside.sub(name)).transpose()?;
@@ -98,7 +100,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::Fog => {
-            let on = Occasion::Damaged { source: None, target: None, combat: Some(true), amount: None, to: None };
+            let on = Occasion::Damaged {
+                source: None,
+                target: None,
+                combat: Some(true),
+                amount: None,
+                to: None,
+                cause: None,
+                like_source: None,
+            };
             let mut rules = effect_rules(name("Effect"));
             rules.colors = l.face.colors;
             rules.replacements.push(Arc::new(Replacement {
@@ -117,6 +127,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 to: Amount::Fixed(0),
             };
             let end = Effect { conditions: vec![none_left], ..Effect::clone(&simple(Op::Act(Arc::new(End)))) };
+            let inside = Lower { in_effect: true, trigger: None, replacing: Some(ReplacementType::Destroy), ..l };
+            let then = r.get("RegenerationAbility").map(|name| inside.sub(name)).transpose()?;
+            if then.as_ref().is_some_and(|e| e.chain().any(|e| e.target.is_some())) {
+                return Err("value Regenerate RegenerationAbility with targets".to_owned());
+            }
+            let end = Effect { next: then, ..end };
             let regenerate = Op::Act(Arc::new(Regeneration { what: Defined::Replaced }));
             let mut rules = effect_rules(name("Regeneration"));
             rules.colors = l.face.colors;
@@ -200,7 +216,7 @@ impl Act for Prevent {
         // Java: `getDefinedEntities` has the players in the order they sit in, whoever's turn it is
         if !self.divided && whom.len() > 1 {
             let mut players: Vec<_> = whom.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();
-            players.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+            players.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
             let places = whom.iter_mut().filter(|t| matches!(t, Target::Player(_)));
             places.zip(players).for_each(|(place, p)| *place = p);
         }

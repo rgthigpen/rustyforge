@@ -12,8 +12,10 @@ use crate::at_end::{self, AtEnd};
 use crate::continuous::{adds_chosen_type, color_change, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
-use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
-use crate::rules::{AbilityChange, Activated, Amount, ColorChange, Cost, Duration, KwSet, Losing, Op, Tag, Zone};
+use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple};
+use crate::rules::{
+    AbilityChange, Activated, Amount, ColorChange, Cost, Defined, Duration, KwSet, Losing, Op, Tag, Zone,
+};
 use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
 
@@ -49,7 +51,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let (on, zones) = match api {
         ApiType::Animate => (On::These(aim.who("Self")?), Vec::new()),
         ApiType::AnimateAll => {
-            let zones = r.get("Zone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
+            let zones = crate::lower::zones(r.get("Zone").unwrap_or("Battlefield"))?;
             (On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?), zones)
         }
         _ => return Ok(None),
@@ -157,7 +159,11 @@ impl Act for Animate {
         let time = g.tick();
         let amount = |n: &Option<Amount>| n.as_ref().map(|n| g.amount(n, ctx, steps));
         let size = (amount(&self.power), amount(&self.toughness));
-        let cards = self.on.cards(&self.zones, g, ctx, steps);
+        let mut cards = self.on.cards(&self.zones, g, ctx, steps);
+        // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since
+        if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) {
+            cards.clear();
+        }
         if let Some(text) = &self.ask
             && !g.ask_yes(io, ctx.you, Question::May(text.clone()), Some(ctx.source.obj.id))?
         {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 use forge_cards::mana::Colors;
 
+use super::protect::COLORS;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::fits_player;
@@ -29,6 +30,8 @@ struct Pump {
     random: Option<(Amount, Vec<Arc<AbilityChange>>)>,
     /// Landwalk for the land types of these cards, with what that is for each type.
     walks: Option<(Defined, Vec<(String, Gained)>)>,
+    /// The one for the colour that was chosen before instead, and without one nothing at all happens.
+    by_color: Vec<Arc<AbilityChange>>,
     /// These too, if certain cards have them now.
     shared: Option<SharedKeywords>,
     /// Also whatever else can be a target and shares a colour with one.
@@ -122,8 +125,19 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Some((l.defined_with(d, aim.targets)?, each.collect::<Lowered<_>>()?))
         }
     };
-    let all = r.get("KW").filter(|_| shared.is_none() && random.is_none());
-    let granted = l.granted(all.unwrap_or_default())?;
+    let keywords = r.get("KW").filter(|_| shared.is_none() && random.is_none()).unwrap_or_default();
+    let by_color = match r.get("DefinedKW") {
+        None => Vec::new(),
+        Some("ChosenColor") if api == ApiType::Pump => {
+            let of = |color: &&str| {
+                let gain = l.granted(&keywords.replace("ChosenColor", color).replace("chosenColor", color))?.gain;
+                Ok(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
+            };
+            COLORS.iter().map(of).collect::<Lowered<_>>()?
+        }
+        Some(d) => return Err(r.bad("DefinedKW", d)),
+    };
+    let granted = l.granted(if by_color.is_empty() { keywords } else { "" })?;
     let mut choice = Vec::new();
     if r.get("KW").is_none() && api == ApiType::Pump {
         for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
@@ -131,7 +145,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             choice.push((name.to_owned(), Arc::new(AbilityChange { gain, ..AbilityChange::default() })));
         }
     }
-    let zones = r.get("PumpZone").unwrap_or("Battlefield").split(',').map(crate::lower::zone);
+    let zones = crate::lower::zones(r.get("PumpZone").unwrap_or("Battlefield"));
     let pump = Pump {
         on,
         power: size("NumAtt")?,
@@ -140,6 +154,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         choice,
         random,
         walks,
+        by_color,
         shared,
         radiance: r.flag("Radiance")?,
         hidden: granted.hidden,
@@ -150,7 +165,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             r.get("CanBlockAmount").map(|n| l.amount(n)).transpose()?.map(Blocks::More)
         },
         duration: l.duration(r)?,
-        zones: zones.collect::<Lowered<_>>()?,
+        zones: zones?,
         remember: r.flag("RememberPumped")?,
         at_end: at_end::lower(r)?,
         optional: {
@@ -166,7 +181,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         On::All(..) => false,
     };
     if for_player
-        && (!fits_player(&pump.gain) || !pump.choice.is_empty() || pump.hidden != KwSet::EMPTY || pump.switches > 0)
+        && (!fits_player(&pump.gain)
+            || !pump.choice.is_empty()
+            || !pump.by_color.is_empty()
+            || pump.hidden != KwSet::EMPTY
+            || pump.switches > 0)
     {
         return Err(format!("value {api} KW$ for a player"));
     }
@@ -184,6 +203,7 @@ impl Pump {
         let Gained { kws, .. } = self.gain.gain;
         let plain = AbilityChange::keywords(kws) == *self.gain
             && self.choice.is_empty()
+            && self.by_color.is_empty()
             && self.shared.is_none()
             && self.random.is_none()
             && self.walks.is_none()
@@ -224,6 +244,12 @@ impl Game {
 impl Act for Pump {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
+        // Java: `getChosenColor` is the first of them
+        let color = g.chosen(ctx).colors.map(|c| c.0.trailing_zeros() as usize);
+        let by_color = color.and_then(|i| self.by_color.get(i));
+        if !self.by_color.is_empty() && by_color.is_none() {
+            return Ok(());
+        }
         let time = g.tick();
         let affected = self.on.cards(&self.zones, g, ctx, steps);
         let question = || {
@@ -264,7 +290,7 @@ impl Act for Pump {
             }
         }
         let more = more.map(Arc::new);
-        let mut gain = more.as_ref().or(with_shared.as_ref()).unwrap_or(&self.gain);
+        let mut gain = more.as_ref().or(with_shared.as_ref()).or(by_color).unwrap_or(&self.gain);
         if !self.choice.is_empty() && !affected.is_empty() {
             let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
             let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;
