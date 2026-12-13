@@ -65,6 +65,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         false
     }
 
+    /// What is divided among its targets, if anything is.
+    fn divided(&self) -> Option<&Amount> {
+        None
+    }
+
     /// For effects that change damage: how much of it at most.
     fn shield(&self) -> Option<Amount> {
         None

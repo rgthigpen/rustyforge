@@ -625,6 +625,8 @@ pub struct Game {
     pub later: Vec<crate::effects::play::Later>,
     /// Main phases of this turn that have begun.
     pub mains: u32,
+    /// Combat phases that are over.
+    pub combats_over: i32,
     /// Spells cast this turn, as they were on the stack.
     pub cast_this_turn: Vec<Arc<Snap>>,
     /// Cards that changed zones this turn.
@@ -635,8 +637,6 @@ pub struct Game {
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
-    /// Combat phases this turn, the current one included.
-    pub combats: u32,
     pub rng: JavaRandom,
     pub timestamp: u64,
     pub winner: Option<Winner>,
@@ -680,13 +680,13 @@ impl Game {
             departed: Vec::new(),
             creature_died: false,
             mains: 0,
+            combats_over: 0,
             cast_this_turn: Vec::new(),
             later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
             returning: Vec::new(),
             resolved: 0,
-            combats: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
             winner: None,

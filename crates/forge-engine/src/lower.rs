@@ -279,6 +279,7 @@ impl<'a> Lower<'a> {
             kws: KwSet::EMPTY,
             named: Vec::new(),
             spell: None,
+            cast_only: Vec::new(),
             extra_cost: Cost::default(),
             optional: Vec::new(),
             one_of: Vec::new(),
@@ -1690,6 +1691,17 @@ impl<'a> Lower<'a> {
                     cost.more.append(&mut rules.extra_cost.more);
                     rules.extra_cost = cost;
                 }
+                let mut only = self.conditions(&r, "")?;
+                for (key, yes) in [("PlayerTurn", true), ("OpponentTurn", false)] {
+                    if r.flag(key)? {
+                        only.push(your_turn(yes));
+                    }
+                }
+                if r.flag("ActivationFirstCombat")? {
+                    let value = Amount::Count(Box::new(Count::CombatsOver));
+                    only.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+                }
+                rules.cast_only = only;
                 r.finish()?;
                 rules.spell = Some(effect);
             }

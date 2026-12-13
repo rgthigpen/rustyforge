@@ -93,6 +93,7 @@ it afterwards.
 |---|---|---|
 | Equip resolves, but its target is tapped by now and will not untap. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was. It can be tapped in response (Team Pennant, with Chill of the Grave), but the AI also does it to itself, by tapping and exerting the target for the mana that equip costs (Gorgon Flail on Oasis Ritualist) | `AttachAi.isUsefulAttachAction`, called from `AttachEffect`, asks `ComputerUtilCard.isUselessCreature` | Read in Java |
 | Told to return, find or choose a permanent or card, it does nothing because it likes none of them: Aviary Mechanic, Ambrosia Whiteheart | the AI returns `null` from a choice that is not optional | Read in recordings |
+| Casts a modal spell without choosing any of its modes, so the spell does nothing | `PlayerControllerAi.chooseModeForAbility` can return no mode at all, and `CharmEffect.makeChoices` only gives up on that for triggered abilities | Read in Java |
 
 **In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
 bad choice has to be made.

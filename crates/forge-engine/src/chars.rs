@@ -417,6 +417,7 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
             Count::TimesKicked => ctx.extras.times_kicked(),

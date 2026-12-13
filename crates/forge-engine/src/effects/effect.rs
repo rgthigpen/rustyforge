@@ -74,6 +74,9 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
     let boon = r.get("Boon").is_some();
     let usual = if boon { "CARDNAME's Boon" } else { "CARDNAME's Effect" };
     let name = r.get("Name").unwrap_or(usual).to_owned();
+    // only Forge's AI looks at the first of these, and nothing at the second
+    r.get("Stackable");
+    r.get("Defined");
     let mut rules = effect_rules(name);
     rules.colors = if rules.name.starts_with("Emblem") { rules.colors } else { l.face.colors };
     let here = || Some(vec![Zone::Command]);

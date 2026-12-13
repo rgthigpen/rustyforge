@@ -166,6 +166,10 @@ impl Game {
 }
 
 impl Act for Prevent {
+    fn divided(&self) -> Option<&Amount> {
+        self.divided.then_some(&self.amount)
+    }
+
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let (n, p) = (g.amount(&self.amount, ctx, steps), g.source_controller(ctx));
         // Java only remembers the last of several

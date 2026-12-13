@@ -51,7 +51,8 @@ else reads them.
   moves cards, deals damage, changes life or puts counters takes `io` and returns a `Result`.
 - `CantX`, `MustX` and similar statics are `Rule` in `statics.rs`.
 - What a resolved spell leaves behind is a card in the command zone, made by `Game::add_effect`. How
-  long it lasts is a `Span` in `lasting.rs`.
+  long that and any other change lasts is a `Duration`, and `Game::until` in `lasting.rs` says what
+  ends it.
 - Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
   does it: see `triggers.rs`.
 - `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever

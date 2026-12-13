@@ -10,8 +10,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{
-    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Phase, Produced, Static,
-    What, Zone,
+    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, Static, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
@@ -138,11 +137,6 @@ impl Mana {
 }
 
 impl Game {
-    fn combat_phase(&self) -> bool {
-        use Phase as P;
-        matches!(self.phase, P::BeginCombat | P::DeclareAttackers | P::DeclareBlockers | P::CombatDamage | P::EndCombat)
-    }
-
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
         mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
@@ -423,7 +417,7 @@ impl Game {
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p
-            || a.first_combat && self.combats > u32::from(self.combat_phase())
+            || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
             || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)
         {

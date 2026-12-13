@@ -412,6 +412,8 @@ pub enum Count {
     Outgrown,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
+    /// How many combat phases of this turn are over.
+    CombatsOver,
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
@@ -1861,6 +1863,8 @@ pub struct CardRules {
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
+    /// When it can be cast at all. Java: `SpellAbilityRestriction`.
+    pub cast_only: Vec<Condition>,
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
     /// What can be paid for while casting it.
@@ -1999,6 +2003,17 @@ impl Event {
                     || has(to, Zone::Hand)
             }
             _ => false,
+        }
+    }
+}
+
+impl Op {
+    /// What is divided among the targets, if anything is.
+    pub(crate) fn divided(&self) -> Option<&Amount> {
+        match self {
+            Self::Damage { amount, divided: true, .. } => Some(amount),
+            Self::Act(act) => act.divided(),
+            _ => None,
         }
     }
 }

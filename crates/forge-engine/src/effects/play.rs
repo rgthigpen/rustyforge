@@ -234,6 +234,7 @@ impl Play {
                 }
             }
         }
+        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way))));
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
             let snap = Snap {
