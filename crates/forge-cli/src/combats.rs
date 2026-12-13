@@ -26,6 +26,8 @@ struct Total {
     /// Those that cannot be set up here, or look different already.
     skipped: BTreeMap<String, usize>,
     single: usize,
+    /// Positions where Java refuses all blocks that were tried.
+    stuck: usize,
     attacks: [usize; 2],
     blocks: [usize; 2],
     found: BTreeMap<&'static str, Vec<Found>>,
@@ -37,12 +39,15 @@ struct Board {
     ids: HashMap<String, CardId>,
     names: Vec<String>,
     position: String,
+    /// Who blocks.
+    you: PlayerId,
+    /// Whether Java allows any of the blocks that were tried.
+    possible: bool,
     /// Why nothing more of it is compared.
     broken: Option<String>,
 }
 
 const ME: PlayerId = PlayerId(0);
-const YOU: PlayerId = PlayerId(1);
 
 impl Board {
     fn new(position: &str, players: usize) -> Self {
@@ -50,7 +55,7 @@ impl Board {
         let mut game = Game::new(decks, 1, false);
         (game.active, game.phase) = (ME, Phase::DeclareAttackers);
         let position = position.to_owned();
-        Self { game, ids: HashMap::new(), names: Vec::new(), position, broken: None }
+        Self { game, ids: HashMap::new(), names: Vec::new(), position, you: PlayerId(1), possible: false, broken: None }
     }
 
     fn card(&self, id: &str) -> Option<CardId> {
@@ -111,6 +116,7 @@ impl Total {
     }
 
     fn line(&mut self, board: &mut Board, l: &[&str]) {
+        let you = board.you;
         match l[0] {
             "mayattack" => {
                 let mut here: Vec<_> = board.game.may_attack(ME);
@@ -133,7 +139,11 @@ impl Total {
             }
             "attack" => {
                 let Some(attacks) = board.attacks(l[1]) else { return };
-                let refusal = board.game.allowed_attack(ME, &attacks).1;
+                let (allowed, refusal) = board.game.allowed_attack(ME, &attacks);
+                if let Some(why) = board.game.allowed_attack(ME, &allowed).1 {
+                    let text = format!("{}: {}", board.told(l[1]), why.text(&board.game));
+                    self.note("an attack that is still wrong after we changed it", board, text);
+                }
                 self.judge(board, true, l, refusal);
             }
             "fight" => {
@@ -149,6 +159,9 @@ impl Total {
                 for id in l[2].split(',').filter_map(|id| board.card(id)).collect::<Vec<_>>() {
                     board.game.card_mut(id).tapped = true;
                 }
+                if let Some(Target::Player(p)) = board.whom(l[3]) {
+                    board.you = p;
+                }
                 board.game.combat = Some(Combat { attacks, ..Combat::default() });
                 board.game.phase = Phase::DeclareBlockers;
                 board.game.refresh();
@@ -160,8 +173,9 @@ impl Total {
             }
             "mayblock" => {
                 let game = &board.game;
-                let own = game.battlefield.iter().copied().filter(|id| game.card(*id).controller == YOU);
-                let attacked = game.combat.iter().flat_map(|c| &c.attacks).filter(|a| game.defends(YOU, a.defender));
+                let own = game.battlefield.iter().copied().filter(|id| game.card(*id).controller == you);
+                let all = game.combat.iter().flat_map(|c| c.attacks.iter().map(move |a| (c, a)));
+                let attacked = all.filter(|(c, a)| game.defends(you, c, a)).map(|(_, a)| a);
                 let attackers: Vec<_> = attacked.map(|a| a.attacker.id).collect();
                 let both = own.flat_map(|b| attackers.iter().map(move |a| (b, *a)));
                 let mut here: Vec<_> = both.filter(|(b, a)| game.can_block(*b, *a)).collect();
@@ -184,7 +198,12 @@ impl Total {
             }
             "block" => {
                 let Some(blocks) = board.blocks(l[1]) else { return };
-                let refusal = board.game.refuses_blocks(YOU, &blocks);
+                let refusal = board.game.refuses_blocks(you, &blocks);
+                let changed = board.game.changes_blocks(you, &blocks);
+                let fine = if refusal.is_some() { matches!(changed, Some((_, true))) } else { changed.is_none() };
+                if board.possible && !fine {
+                    self.note("blocks that we change to wrong ones", board, board.told(l[1]));
+                }
                 self.judge(board, false, l, refusal);
             }
             _ => {}
@@ -237,6 +256,10 @@ impl Total {
             return;
         }
         self.positions += 1;
+        let mut blocks = lines.iter().filter(|l| l[0] == "block").peekable();
+        let any = blocks.peek().is_some();
+        board.possible = blocks.any(|l| l[2] == "yes");
+        self.stuck += usize::from(any && !board.possible);
         for l in lines {
             self.line(&mut board, l);
         }
@@ -271,6 +294,9 @@ pub fn run(res: &Path, files: &[&str], verbose: bool) -> io::Result<ExitCode> {
         why.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
         println!("{skipped} positions look different already:");
         why.iter().take(shown).for_each(|(why, n)| println!("  {n} times {why}"));
+    }
+    if total.stuck > 0 {
+        println!("{} positions where Java refuses whatever was tried, also no block at all", total.stuck);
     }
     let different: usize = total.found.values().map(Vec::len).sum();
     let ([attacks, no_attacks], [blocks, no_blocks]) = (total.attacks, total.blocks);

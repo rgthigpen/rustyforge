@@ -46,6 +46,7 @@ Usage: forge [--res DIR] COMMAND
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
+  combats FILE... [-v]      compare which attacks and blocks are allowed on boards from tools/combats.sh
   --commander, --players N  for stress and decks: give everybody commanders; how many players there are
 
   exercised [--used|--random|--only-ai|--unused] DIR...

@@ -40,7 +40,7 @@ import forge.model.FModel;
  * limit or tax them. No game is played.
  *
  * <p>Usage: Combats NAMES POSITIONS SEED OUT. NAMES is a list of playable cards, from {@code forge playable --names}.
- * Run it like Record. The reader is crates/forge-cli/src/combats.rs.
+ * tools/combats.sh runs it. The reader is crates/forge-cli/src/combats.rs.
  */
 public final class Combats {
     /** How many declarations to try in a position, each for attacks and blocks. All of them, if there are fewer. */
@@ -162,6 +162,9 @@ public final class Combats {
         for (int i = random.nextInt(3); i > 0; i--) {
             put(any(players), any(others));
         }
+        if (random.nextInt(4) == 0) {
+            put(any(players.subList(1, players.size())), StaticData.instance().getCommonCards().getCard("Jace Beleren"));
+        }
         game.getPhaseHandler().devModeSet(PhaseType.COMBAT_DECLARE_ATTACKERS, players.get(0), false, 5);
         game.getAction().checkStaticAbilities();
         for (int i = random.nextInt(3); i > 0; i--) {
@@ -248,8 +251,10 @@ public final class Combats {
             }
         }
         game.getAction().checkStaticAbilities();
-        out.println("fight\t" + attack + "\t" + combat.getAttackers().stream().filter(Card::isTapped).map(c -> "" + c.getId()).collect(Collectors.joining(",")));
-        Player defending = players.get(1);
+        // nobody else is asked
+        Player defending = any(players.stream().filter(combat::isPlayerAttacked).toList());
+        out.println("fight\t" + attack + "\t" + combat.getAttackers().stream().filter(Card::isTapped).map(c -> "" + c.getId())
+                .collect(Collectors.joining(",")) + "\t" + who(defending));
         List<Card> own = new ArrayList<>(defending.getCreaturesInPlay());
         if (own.isEmpty()) {
             return;
@@ -263,7 +268,7 @@ public final class Combats {
         List<Card[]> open = new ArrayList<>();
         for (Card b : own) {
             for (Card a : combat.getAttackers()) {
-                if (defending.equals(combat.getDefenderPlayerByAttacker(a)) && CombatUtil.canBlock(b, combat)
+                if (CombatUtil.canBlock(b, combat)
                         && CombatUtil.canBeBlocked(a, combat, defending) && CombatUtil.canBlock(a, b)) {
                     open.add(new Card[] {a, b});
                 }
