@@ -143,6 +143,14 @@ declarations on random boards full of cards that have rules about it, without pl
 decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
 with those first. The boards have no bands, no battles and at most three players.
 
+## Known differences
+
+What is not yet as in Java, and what it would take to see it.
+
+| What happens here | What Java does |
+|---|---|
+| Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+
 ## Suspected bugs in Java
 
 Rulings that are copied as they are, because Java is the spec, but that look like mistakes in it. Mistakes of
