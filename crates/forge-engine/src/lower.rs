@@ -1418,6 +1418,7 @@ impl<'a> Lower<'a> {
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
             }
+            "OriginalHost" => Defined::Giver,
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
             "TriggeredCardLKICopy" => Defined::TriggerCard,

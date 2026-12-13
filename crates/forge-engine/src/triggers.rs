@@ -244,6 +244,9 @@ impl Game {
             ctx.x = cause.x.unwrap_or(ctx.x);
             ctx.cause = Some(cause);
             ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
+            if !source.printed_trigger(trigger) {
+                ctx.giver = self.giver(source.obj.id, |gain| gain.triggers.iter().any(|t| Arc::ptr_eq(t, trigger)));
+            }
             // triggers that do the same thing share the limit
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
             let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));

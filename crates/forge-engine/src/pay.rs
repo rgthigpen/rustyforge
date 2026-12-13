@@ -11,7 +11,7 @@ use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
 use crate::rules::{Amount, Cost, CounterKind, Deed, Gained, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, Target};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Obj, Paid, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -161,7 +161,7 @@ impl Game {
             | Pay::Discard(What::Source)
             | Pay::Return(What::Source)
             | Pay::Reveal(_, What::Source)
-            | Pay::Exile { what: What::Source, .. }
+            | Pay::Exile { what: What::Source | What::Giver, .. }
             | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
             _ => self.payable_with(part, bill).len() >= count,
         }
@@ -180,13 +180,8 @@ impl Game {
         counters_of(&self.snap(id), kind)
     }
 
-    /// The permanent that gives an ability to its source, such as an Equipment. Java: `getOriginalHost`.
-    fn giver(&self, bill: &Bill<'_>) -> Option<CardId> {
-        let gives = |gain: &Gained| match (bill.of, &bill.ctx.root) {
-            (Of::Ability(a), _) => gain.activated.iter().any(|g| std::ptr::eq(&raw const **g, a)),
-            (_, Some(Root::Trigger(t))) => gain.triggers.iter().any(|g| Arc::ptr_eq(g, t)),
-            _ => false,
-        };
+    /// The permanent that gives an ability to a card, such as an Equipment. Java: `getOriginalHost`.
+    pub(crate) fn giver(&self, to: CardId, gives: impl Fn(&Gained) -> bool) -> Option<Obj> {
         let has = |id: &CardId| {
             self.card(*id).rules.statics.iter().any(|s| match &**s {
                 Static::Continuous { modifiers, .. } => modifiers.abilities.as_ref().is_some_and(|a| gives(&a.gain)),
@@ -194,9 +189,20 @@ impl Game {
             })
         };
         // several can give the same ability, and then each gives its own
-        let on_it = |id: &CardId| self.card(*id).attached_to == Some(bill.source());
+        let on_it = |id: &CardId| self.card(*id).attached_to == Some(to);
         let all = || self.battlefield.iter().copied().filter(has);
-        all().find(on_it).or_else(|| all().next())
+        all().find(on_it).or_else(|| all().next()).map(|id| self.obj(id))
+    }
+
+    /// The same for what a cost is about.
+    fn giver_in(&self, bill: &Bill<'_>) -> Option<CardId> {
+        let current = |o: Obj| self.is_current(o).then_some(o.id);
+        if let Some(o) = bill.ctx.giver {
+            return current(o);
+        }
+        let Of::Ability(a) = bill.of else { return None };
+        let gives = |gain: &Gained| gain.activated.iter().any(|g| std::ptr::eq(&raw const **g, a));
+        self.giver(bill.source(), gives).and_then(current)
     }
 
     /// The cards a part of a cost can be paid with.
@@ -224,9 +230,9 @@ impl Game {
                 let all = self.battlefield.iter().copied();
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
-            Pay::Sacrifice(What::Giver) => field().filter(|id| self.giver(bill) == Some(*id)).collect(),
+            Pay::Sacrifice(What::Giver) => field().filter(|id| self.giver_in(bill) == Some(*id)).collect(),
             Pay::Unattach(what) => {
-                let what = if *what == What::Giver { self.giver(bill) } else { Some(source) };
+                let what = if *what == What::Giver { self.giver_in(bill) } else { Some(source) };
                 let on = |id: &CardId| self.card(*id).attached_to.is_some() && self.card(*id).zone == Zone::Battlefield;
                 what.filter(on).into_iter().collect()
             }
@@ -259,6 +265,7 @@ impl Game {
                     _ => self.cards_in(*z),
                 });
                 match what {
+                    What::Giver => all.filter(|id| self.giver_in(bill) == Some(*id)).collect(),
                     What::Source => all.filter(|id| *id == source).collect(),
                     // only ever the top cards, whatever they are
                     What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
@@ -371,7 +378,7 @@ impl Game {
                     Pay::Sacrifice(What::Source | What::Giver)
                     | Pay::Discard(What::Source)
                     | Pay::Return(What::Source)
-                    | Pay::Exile { what: What::Source, .. }
+                    | Pay::Exile { what: What::Source | What::Giver, .. }
                     | Pay::ToLibrary { what: What::Source, .. } => 1,
                     _ => usize::try_from(n).unwrap_or(0),
                 };
@@ -764,7 +771,7 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] {
                     cards.truncate(count);
-                } else if *what != What::Source {
+                } else if !matches!(what, What::Source | What::Giver) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
                 }

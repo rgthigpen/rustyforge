@@ -28,6 +28,7 @@ impl Game {
             you: source.controller,
             x: source.x_paid,
             x_is_own: false,
+            giver: None,
             extras: source.extras,
             source,
             cause: None,
@@ -990,6 +991,7 @@ impl Game {
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
             }),
+            Defined::Giver => vec![Target::Card(ctx.giver.unwrap_or(ctx.source.obj))],
             Defined::PaidWith(how) => {
                 ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
             }

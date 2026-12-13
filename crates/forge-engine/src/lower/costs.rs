@@ -212,7 +212,9 @@ impl Lower<'_> {
             let text = part.arg(type_at).unwrap_or("CARDNAME");
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
-                "OriginalHost" if matches!(part.kind, CostKind::Sacrifice | CostKind::Unattach) => What::Giver,
+                "OriginalHost" if matches!(part.kind, CostKind::Sacrifice | CostKind::Unattach | CostKind::Exile) => {
+                    What::Giver
+                }
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }

@@ -508,6 +508,7 @@ impl Game {
         let used = AbilityRef::activated(&self.card(id).rules, index);
         let mut ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         ctx.root = Some(Root::Activated(Arc::clone(&ability)));
+        ctx.giver = self.giver(id, |gain| gain.activated.iter().any(|a| Arc::ptr_eq(a, &ability)));
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, Of::Ability(&ability), &ctx)?;
         self.frozen = true;

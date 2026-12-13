@@ -808,6 +808,8 @@ pub enum Defined {
     EnchantedPlayer,
     /// Who gets its gift.
     Promised,
+    /// What gives the source this ability, such as an Equipment, or else the source itself.
+    Giver,
     TriggerCard,
     /// The same, even if it has entered the battlefield since then. In Java it is still the same object.
     TriggerNewCard,

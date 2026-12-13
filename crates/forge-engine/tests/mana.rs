@@ -470,3 +470,21 @@ fn the_x_of_a_triggered_ability_is_known_to_what_it_leads_to() {
     p.run(1);
     assert_eq!(p.game.snap(preserver).now.power, 4, "{}", p.log());
 }
+
+#[test]
+fn an_ability_knows_what_gave_it() {
+    // it deals the damage, and then returns to the hand
+    let mut p = with(&["Razor Boomerang", "Grizzly Bears"]);
+    let (boomerang, _) = attach(&mut p, "Razor Boomerang", "Grizzly Bears");
+    p.moves(ME, &["use Grizzly Bears", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(boomerang)), (19, Zone::Hand), "{}", p.log());
+
+    // it is gone by then
+    let mut p = with(&["Mountain", "Ninja's Kunai", "Grizzly Bears"]);
+    let (kunai, _) = attach(&mut p, "Ninja's Kunai", "Grizzly Bears");
+    p.moves(ME, &["use Grizzly Bears", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(kunai)), (17, Zone::Graveyard), "{}", p.log());
+    assert!(p.log().contains("Ninja's Kunai deals 3 damage"), "{}", p.log());
+}

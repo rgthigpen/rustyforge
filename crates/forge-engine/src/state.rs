@@ -308,6 +308,11 @@ pub struct Fight {
 }
 
 impl Snap {
+    /// Whether the card has this ability itself, and nothing else gave it to it.
+    pub(crate) fn printed_trigger(&self, trigger: &Arc<Trigger>) -> bool {
+        self.base.triggers.iter().any(|t| Arc::ptr_eq(t, trigger))
+    }
+
     /// A token that could be made.
     pub(crate) fn imagined(rules: &Arc<CardRules>, controller: PlayerId) -> Self {
         Self {
@@ -492,6 +497,8 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
+    /// The permanent that gives the source this ability.
+    pub giver: Option<Obj>,
     /// That X was chosen for this triggered ability itself, and is not the one of its source.
     pub x_is_own: bool,
     pub extras: Extras,
