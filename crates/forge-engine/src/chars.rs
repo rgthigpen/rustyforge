@@ -196,7 +196,14 @@ impl Game {
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
             Prop::YouDontOwn => card.owner != ctx.you,
-            Prop::IsYou | Prop::IsOpponent => false,
+            Prop::IsYou
+            | Prop::IsOpponent
+            | Prop::IsActive
+            | Prop::ControlsHost
+            | Prop::OwnsSource
+            | Prop::ControlsSource
+            | Prop::Controls(..)
+            | Prop::LifeTotal(..) => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
             Prop::EffectSource => {
@@ -246,6 +253,19 @@ impl Game {
                     Prop::IsYou => p == ctx.you,
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
+                    Prop::IsActive => self.active == p,
+                    Prop::OwnsSource => ctx.source.owner == p,
+                    Prop::ControlsSource => ctx.source.controller == p,
+                    Prop::ControlsHost => {
+                        let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                        source.attached_to.is_some_and(|id| self.card(id).controller == p)
+                    }
+                    Prop::Controls(f, cmp, n) => {
+                        let mut own = self.find(Zone::Battlefield, f, ctx);
+                        own.retain(|id| self.card(*id).controller == p);
+                        cmp.test(len(&own), self.amount(n, ctx, &[]))
+                    }
+                    Prop::LifeTotal(cmp, n) => cmp.test(self.player(p).life, self.amount(n, ctx, &[])),
                     _ => false,
                 };
                 holds != *negated

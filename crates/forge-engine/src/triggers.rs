@@ -178,7 +178,19 @@ impl Game {
                 && self.all_hold(&trigger.conditions, &ctx)
                 && !used_up()
             {
-                out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx, index: Some(index) });
+                // what happens at once is not a triggered ability
+                let more = if trigger.immediate {
+                    Some(0)
+                } else {
+                    self.trigger_count(trigger, source, &w.event, &w.before)
+                };
+                let Some(more) = more else { continue };
+                // each time counts against a limit, and an ability about to reach it does not trigger again
+                let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
+                let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
+                for _ in 0..times {
+                    out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx: ctx.clone(), index: Some(index) });
+                }
             }
         }
     }

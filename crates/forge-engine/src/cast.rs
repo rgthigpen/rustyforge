@@ -163,6 +163,7 @@ impl Game {
         io[usize::from(p.0)].stacked(self, p);
         self.refresh();
         self.reset_triggers();
+        self.cast_this_turn.push(self.snap(id));
         self.cast_event(id, p);
         self.unfreeze(io)?;
         Ok(true)

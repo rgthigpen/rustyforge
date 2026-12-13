@@ -116,6 +116,7 @@ impl Game {
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         self.players.iter_mut().for_each(|p| p.lands_played = 0);
         self.creature_died = false;
+        self.cast_this_turn.clear();
         self.resolved = 0;
         self.gone_uses.clear();
         for card in &mut self.cards {
@@ -221,6 +222,11 @@ impl Game {
         let able: Vec<_> = own.iter().copied().filter(|id| self.can_untap(*id, Some(p))).collect();
         for id in able {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                self.untap(id, Some(p));
+            }
+        }
+        for id in self.battlefield.clone() {
+            if self.card(id).controller != p && self.card(id).tapped && self.untaps_with(id, p) {
                 self.untap(id, Some(p));
             }
         }

@@ -185,6 +185,14 @@ pub enum Prop {
     YouDontOwn,
     IsYou,
     IsOpponent,
+    /// For players: it is their turn.
+    IsActive,
+    /// For players: they control what the source is attached to.
+    ControlsHost,
+    OwnsSource,
+    ControlsSource,
+    Controls(Filter, Cmp, Amount),
+    LifeTotal(Cmp, Amount),
     Remembered,
     /// What a delayed trigger remembers.
     Recalled,
@@ -727,6 +735,25 @@ impl CardRules {
 }
 
 impl Event {
+    /// What scripts call this kind of event.
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Self::ZoneChange { .. } | Self::RememberedLeft { .. } => "ChangesZone",
+            Self::Attacks { .. } => "Attacks",
+            Self::Blocks { .. } => "Blocks",
+            Self::Blocked { .. } => "AttackerBlocked",
+            Self::Phase { .. } => "Phase",
+            Self::SpellCast { .. } => "SpellCast",
+            Self::Damage { .. } => "DamageDone",
+            Self::LifeGained { .. } => "LifeGained",
+            Self::Drawn { .. } => "Drawn",
+            Self::Sacrificed { .. } => "Sacrificed",
+            Self::Tapped { .. } => "Taps",
+            Self::Discarded { .. } => "Discarded",
+            Self::Reflexive => "Immediate",
+        }
+    }
+
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {

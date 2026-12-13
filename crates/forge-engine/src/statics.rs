@@ -1,10 +1,13 @@
 //! Static abilities that forbid, allow or require something. They are asked each time it matters.
 //! Java: the `staticability/StaticAbilityCant...` classes and their neighbours.
 
+use std::sync::Arc;
+
 use forge_cards::StaticMode;
 
+use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones};
-use crate::rules::{Amount, Condition, Filter, Kw, Static, Zone};
+use crate::rules::{Amount, Condition, Filter, Kw, Static, Trigger, Zone};
 use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +52,8 @@ pub enum Rule {
         who: Option<Filter>,
         /// Only when they could not cast a sorcery.
         unless_sorcery_time: bool,
+        /// Only once they have cast this many such spells this turn.
+        after: Option<usize>,
     },
     CantPlayLand {
         card: Option<Filter>,
@@ -67,6 +72,21 @@ pub enum Rule {
         zones: Option<Vec<Zone>>,
         kind: Option<AbilityFilter>,
     },
+    /// Abilities of these cards trigger once more.
+    TriggersAgain(AboutTriggers),
+    /// Abilities do not trigger.
+    NoTriggers(AboutTriggers),
+    /// Permanents that also untap in the untap steps of these players.
+    UntapsWithOthers {
+        card: Option<Filter>,
+        who: Option<Filter>,
+    },
+    /// It can assign combat damage as though it weren't blocked, or always does.
+    AsUnblocked {
+        card: Option<Filter>,
+        optional: bool,
+    },
+    MustBlock(Option<Filter>),
     CantGainLife(Option<Filter>),
     CantLoseLife(Option<Filter>),
     CantPayLife(Option<Filter>),
@@ -76,6 +96,17 @@ pub enum Rule {
         to: Option<Filter>,
         combat: Option<bool>,
     },
+}
+
+/// Which triggered abilities something is about, and what they trigger on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AboutTriggers {
+    pub card: Option<Filter>,
+    /// Kinds of events by their script names.
+    pub modes: Option<Vec<String>>,
+    pub cause: Option<Filter>,
+    pub from: Option<Vec<Zone>>,
+    pub to: Option<Vec<Zone>>,
 }
 
 /// Which spells and abilities something is about.
@@ -171,7 +202,29 @@ impl Lower<'_> {
                     card: filter("ValidCard")?,
                     who: filter("Caster")?,
                     unless_sorcery_time: r.get("OnlySorcerySpeed").is_some(),
+                    after: match r.get("NumLimitEachTurn") {
+                        None => None,
+                        Some(n) => Some(n.parse().map_err(|_| r.bad("NumLimitEachTurn", n))?),
+                    },
                 }],
+                M::Panharmonicon | M::DisableTriggers => {
+                    let modes = r.get("ValidMode").map(|m| m.split(',').map(str::to_owned).collect::<Vec<_>>());
+                    let about = AboutTriggers {
+                        card: filter("ValidCard")?,
+                        cause: filter("ValidCause")?,
+                        from: zones("Origin")?,
+                        to: zones("Destination")?,
+                        modes,
+                    };
+                    vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
+                }
+                M::UntapOtherPlayer => {
+                    vec![Rule::UntapsWithOthers { card: filter("ValidCard")?, who: filter("ValidPlayer")? }]
+                }
+                M::AssignCombatDamageAsUnblocked => {
+                    vec![Rule::AsUnblocked { card: filter("ValidCard")?, optional: r.get("Optional").is_some() }]
+                }
+                M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CantPlayLand => {
                     vec![Rule::CantPlayLand { card: filter("ValidCard")?, who: filter("Player")? }]
                 }
@@ -342,14 +395,101 @@ impl Game {
         }
     }
 
+    /// Whether a creature assigns its damage as though it weren't blocked: always, or if its
+    /// controller likes.
+    pub(crate) fn as_unblocked(&self, card: &Snap) -> (bool, bool) {
+        let rule = |wanted: bool| {
+            self.any_law(None, |rule, ctx| {
+                matches!(rule, Rule::AsUnblocked { card: c, optional } if *optional == wanted && self.fits(c, card, ctx))
+            })
+        };
+        (rule(false), rule(true))
+    }
+
+    pub(crate) fn must_block(&self, blocker: &Snap) -> bool {
+        self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
+    }
+
+    pub(crate) fn untaps_with(&self, id: CardId, p: PlayerId) -> bool {
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::UntapsWithOthers { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
+            _ => false,
+        })
+    }
+
+    // --- triggers ---
+
+    /// How many more times an ability triggers, or `None` if it does not at all. `before` is the
+    /// battlefield for abilities that look back in time.
+    ///
+    /// Java has special cases for some kinds of events that are not here yet, such as
+    /// `ChangesZoneAll`; they have to be added to `concerns` together with those events.
+    pub(crate) fn trigger_count(
+        &self,
+        trigger: &Trigger,
+        source: &Arc<Snap>,
+        event: &Happened,
+        before: &[Arc<Snap>],
+    ) -> Option<usize> {
+        let concerns = |about: &AboutTriggers, ctx: &Ctx| {
+            let mode = trigger.event.mode();
+            let cause = |c: &Arc<Snap>| self.fits(&about.cause, c, ctx);
+            self.fits(&about.card, source, ctx)
+                && about.modes.as_ref().is_none_or(|m| m.iter().any(|m| m == mode))
+                && match event {
+                    Happened::Moved { from, to, card } => {
+                        cause(card)
+                            && about.from.as_ref().is_none_or(|z| z.contains(from))
+                            && about.to.as_ref().is_none_or(|z| z.contains(to))
+                    }
+                    Happened::Attacks { card, .. } | Happened::Cast { card, .. } => cause(card),
+                    _ => true,
+                }
+        };
+        let (mut silent, mut more) = (false, 0);
+        let mut look = |host: &Arc<Snap>| {
+            for s in &host.rules.statics {
+                let Static::Law(law) = &**s else { continue };
+                if !law.works_in(host.zone) {
+                    continue;
+                }
+                let ctx = self.ctx_of(Arc::clone(host));
+                match &law.rule {
+                    Rule::NoTriggers(about) => silent |= concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx),
+                    // Java: ValidZone is the battlefield unless it says otherwise
+                    Rule::TriggersAgain(about) if source.zone == Zone::Battlefield => {
+                        more += usize::from(concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx));
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let back = trigger.event.looks_back() && !before.is_empty();
+        if back {
+            before.iter().for_each(&mut look);
+        }
+        for (i, c) in self.cards.iter().enumerate() {
+            let here = matches!(c.zone, Zone::Battlefield | Zone::Command | Zone::Graveyard | Zone::Exile | Zone::Stack);
+            if here && !c.rules.statics.is_empty() && !(back && c.zone == Zone::Battlefield) {
+                look(&self.snap(CardId(i as u32)));
+            }
+        }
+        (!silent).then_some(more)
+    }
+
     // --- spells and abilities ---
 
     pub(crate) fn cant_cast(&self, p: PlayerId, id: CardId, sorcery_time: bool) -> bool {
         // Java has already put it on the stack when it asks
         let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(&self.snap(id)) };
         self.any_law(Some(id), |rule, ctx| match rule {
-            Rule::CantBeCast { card: c, who, unless_sorcery_time } => {
-                self.fits(c, &card, ctx) && self.fits_player(who, p, ctx) && !(*unless_sorcery_time && sorcery_time)
+            Rule::CantBeCast { card: c, who, unless_sorcery_time, after } => {
+                let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
+                self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+                    && !(*unless_sorcery_time && sorcery_time)
+                    && after.is_none_or(|n| cast() >= n)
             }
             _ => false,
         })

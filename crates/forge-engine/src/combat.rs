@@ -105,7 +105,9 @@ impl Game {
                     continue;
                 }
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
-                let picked = self.ask(io, p, Question::Block(id), None, choices, 0, 1)?;
+                let alone = |i: &usize| self.blocker_limits(combat.attacks[*i].attacker.id).0 <= 1;
+                let min = usize::from(self.must_block(&self.snap(id)) && open.iter().any(alone));
+                let picked = self.ask(io, p, Question::Block(id), None, choices, min, 1)?;
                 if let Some(i) = picked.first() {
                     combat.attacks[open[*i]].blockers.push(self.obj(id));
                     // let the next decision see this block
@@ -185,6 +187,11 @@ impl Game {
         let player = Target::Player(a.defender);
         if left <= 0 {
             return Ok(Vec::new());
+        }
+        let (always, may) = self.as_unblocked(&source);
+        let question = || Question::May(format!("{} deals damage as though it weren't blocked", source.rules.name));
+        if a.blocked && (always || may && self.ask_yes(io, source.controller, question(), Some(source.obj.id))?) {
+            return Ok(vec![(source, player, left)]);
         }
         if !a.blocked || blockers.is_empty() {
             return Ok(if !a.blocked || trample { vec![(source, player, left)] } else { Vec::new() });

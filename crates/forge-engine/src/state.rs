@@ -312,6 +312,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// Spells cast this turn, as they were on the stack.
+    pub cast_this_turn: Vec<Arc<Snap>>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -347,6 +349,7 @@ impl Game {
             applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            cast_this_turn: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,

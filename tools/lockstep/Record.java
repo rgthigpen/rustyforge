@@ -447,6 +447,11 @@ public final class Record {
         }
 
         @Override
+        public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
+            return yes("static " + host.getId(), super.confirmStaticApplication(host, mode, message, logic));
+        }
+
+        @Override
         public boolean confirmReplacementEffect(ReplacementEffect re, SpellAbility sa, GameEntity affected, String question) {
             return yes("replacement " + re.getHostCard().getId(), super.confirmReplacementEffect(re, sa, affected, question));
         }

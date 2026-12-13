@@ -438,7 +438,7 @@ impl<'a> Lower<'a> {
         };
         let player = matches!(base, Base::Player | Base::You | Base::Opponent);
         let props = a.props.iter().map(|p| {
-            let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
+            let (negated, prop) = if player { (false, self.player_prop(&p.name)?) } else { self.prop(&p.name)? };
             Ok((negated != p.negated, prop))
         });
         Ok(Alternative { negated: a.negated, base, props: props.collect::<Lowered<_>>()? })
@@ -506,6 +506,27 @@ impl<'a> Lower<'a> {
             return no(p);
         }
         Err(format!("filter {}", name.split(' ').next().unwrap_or(name)))
+    }
+
+    fn player_prop(self, name: &str) -> Lowered<Prop> {
+        if let Some(what) = name.strip_prefix("controls") {
+            let (filter, compare) = what.split_once('_').unwrap_or((what, "GE1"));
+            let (cmp, n) = self.compare(compare)?;
+            return Ok(Prop::Controls(self.filter(filter)?, cmp, n));
+        }
+        if let Some((cmp, n)) = name.strip_prefix("life").and_then(|c| self.compare(c).ok()) {
+            return Ok(Prop::LifeTotal(cmp, n));
+        }
+        Ok(match name {
+            "You" => Prop::IsYou,
+            "Opponent" | "Other" => Prop::IsOpponent,
+            "IsRemembered" => Prop::Remembered,
+            "Active" => Prop::IsActive,
+            "EnchantedController" => Prop::ControlsHost,
+            "CardOwner" => Prop::OwnsSource,
+            "Activator" => Prop::ControlsSource,
+            _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
+        })
     }
 
     pub(crate) fn type_or_color(self, name: &str) -> Option<Prop> {
@@ -973,7 +994,12 @@ impl<'a> Lower<'a> {
         } else if let Some(filter) = r.get(names[0]) {
             let zone = r.get(names[2]).map_or(Ok(Zone::Battlefield), zone)?;
             let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
-            out.push(Condition { value: Amount::Count(Box::new(Count::Cards(zone, self.filter(filter)?))), cmp, to });
+            let filter = self.filter(filter)?;
+            let value = match r.get("PresentDefined").filter(|_| prefix.is_empty()) {
+                Some(d) => Count::Matching(self.defined(d)?, filter),
+                None => Count::Cards(zone, filter),
+            };
+            out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
         }
         if let Some(value) = r.get(names[3]) {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
@@ -984,6 +1010,15 @@ impl<'a> Lower<'a> {
             out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         if prefix.is_empty() {
+            if let Some(who) = r.get("LifeTotal") {
+                let who = match who {
+                    "You" => Defined::You,
+                    "OpponentGreatest" => Defined::Opponents,
+                    who => return Err(r.bad("LifeTotal", who)),
+                };
+                let (cmp, to) = self.compare(r.get("LifeAmount").unwrap_or("GE1"))?;
+                out.push(Condition { value: Amount::Count(Box::new(Count::Life(who))), cmp, to });
+            }
             for name in ["Threshold", "Hellbent", "Metalcraft", "Delirium", "FatefulHour"] {
                 if r.flag(name)? {
                     out.push(self.named_condition(name)?);
@@ -1380,15 +1415,6 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
 
 pub(crate) fn alternative(base: Base) -> Alternative {
     Alternative { negated: false, base, props: Vec::new() }
-}
-
-pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
-    match name {
-        "You" => Ok(Prop::IsYou),
-        "Opponent" | "Other" => Ok(Prop::IsOpponent),
-        "IsRemembered" => Ok(Prop::Remembered),
-        _ => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
-    }
 }
 
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
