@@ -7,7 +7,7 @@ use forge_cards::mana::ManaSymbol;
 
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -27,7 +27,7 @@ impl Game {
         for &id in &player.hand {
             let rules = &self.card(id).rules;
             if rules.is(CoreType::Land) {
-                if self.sorcery_time(p) && player.lands_played == 0 {
+                if self.sorcery_time(p) && player.lands_played == 0 && !self.cant_play_land(p, id) {
                     out.push(Choice::PlayLand(id));
                 }
             } else if self.can_cast(p, id) {
@@ -61,7 +61,10 @@ impl Game {
         if rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
             return false;
         }
-        let ctx = self.ctx(id);
+        if self.cant_cast(p, id, self.sorcery_time(p)) {
+            return false;
+        }
+        let ctx = Ctx { kind: AbilityKind::Spell, ..self.ctx(id) };
         // paying the kicker can change how many targets are needed, and X which
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
             let cost = self.spell_cost(id, kicked);
@@ -86,10 +89,11 @@ impl Game {
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.per_turn.is_some_and(|n| used >= n)
+            || self.cant_activate(p, id, matches!(a.effect.op, Op::Mana(_)))
         {
             return false;
         }
-        let ctx = self.ctx(id);
+        let ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         self.all_hold(&a.conditions, &ctx) && self.can_start(p, &a.cost, Some(&a.effect), &ctx)
     }
 
@@ -131,7 +135,7 @@ impl Game {
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
     pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId) -> Result<bool, Stop> {
         let rules = Arc::clone(&self.card(id).rules);
-        let mut ctx = self.ctx(id);
+        let mut ctx = Ctx { kind: AbilityKind::Spell, ..self.ctx(id) };
         if rules.kicker.is_some() && self.can_pay(&self.spell_cost(id, true), 0, p, &ctx) {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
@@ -166,7 +170,7 @@ impl Game {
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
         let ability = Arc::clone(&self.card(id).rules.activated[index]);
-        let mut ctx = self.ctx(id);
+        let mut ctx = Ctx { kind: AbilityKind::Activated, ..self.ctx(id) };
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
         self.frozen = true;
@@ -248,7 +252,9 @@ impl Game {
             return false;
         }
         match t {
-            Target::Player(p) => !self.player(p).lost && self.player_matches(&spec.filter, p, ctx),
+            Target::Player(p) => {
+                !self.player(p).lost && self.player_matches(&spec.filter, p, ctx) && !self.cant_target(t, None, ctx)
+            }
             Target::Card(o) => {
                 if !self.is_current(o) || self.card(o.id).zone != spec.zone {
                     return false;
@@ -259,7 +265,7 @@ impl Game {
                 }
                 let protected = card.zone == Zone::Battlefield
                     && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
-                !protected && self.matches(&spec.filter, &card, ctx)
+                !protected && self.matches(&spec.filter, &card, ctx) && !self.cant_target(t, Some(&card), ctx)
             }
         }
     }

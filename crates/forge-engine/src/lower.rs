@@ -216,7 +216,7 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
         }
         for s in &f.statics {
-            note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
+            note(self.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
         }
         for r in &f.replacements {
             note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
@@ -1057,21 +1057,26 @@ impl<'a> Lower<'a> {
         Ok(trigger)
     }
 
-    pub(crate) fn static_ability(self, s: &StaticAbility) -> Lowered<Static> {
-        let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
-        let r = Reader::new(mode.name(), &s.params);
+    /// One for each of its modes.
+    pub(crate) fn static_ability(self, s: &StaticAbility) -> Lowered<Vec<Static>> {
+        let names: Vec<_> = s.modes.iter().map(|m| m.name()).collect();
+        let r = Reader::new(names.join(","), &s.params);
         r.get("Mode");
-        let rule = |rule: Kw, affected: Filter, conditions| Static::Rule { rule, affected, conditions };
         let mut conditions = self.conditions(&r, "")?;
         match r.get("Condition") {
             None => {}
-            Some("PlayerTurn") => conditions.push(Condition {
+            Some(c @ ("PlayerTurn" | "NotPlayerTurn")) => conditions.push(Condition {
                 value: Amount::Count(Box::new(Count::YourTurn)),
                 cmp: Cmp::Eq,
-                to: Amount::Fixed(1),
+                to: Amount::Fixed(i32::from(c == "PlayerTurn")),
             }),
             Some(c) => return Err(format!("condition {c}")),
         }
+        if let Some(laws) = self.laws(&s.modes, &r, &conditions)? {
+            r.finish()?;
+            return Ok(laws);
+        }
+        let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let out = match mode {
             StaticMode::Continuous => {
                 let characteristic = r.flag("CharacteristicDefining")?;
@@ -1109,20 +1114,10 @@ impl<'a> Lower<'a> {
                 };
                 Static::Continuous { affected, modifiers, conditions }
             }
-            StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
-            StaticMode::CantAttack => rule(Kw::CantAttack, self.filter(r.need("ValidCard")?)?, conditions),
-            StaticMode::MustAttack => rule(Kw::MustAttack, self.filter(r.need("ValidCreature")?)?, conditions),
-            StaticMode::CantBlockBy => {
-                let attacker = self.filter(r.need("ValidAttacker")?)?;
-                match r.get("ValidBlocker") {
-                    None => rule(Kw::Unblockable, attacker, conditions),
-                    Some(b) => Static::CantBlockBy { attacker, blocker: self.filter(b)?, conditions },
-                }
-            }
             m => return Err(format!("static {m}")),
         };
         r.finish()?;
-        Ok(out)
+        Ok(vec![out])
     }
 
     pub(crate) fn keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {

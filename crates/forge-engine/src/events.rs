@@ -363,7 +363,7 @@ impl Game {
     // --- life, damage and cards ---
 
     pub(crate) fn gain_life(&mut self, _io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
-        if n > 0 && !self.player(p).lost {
+        if n > 0 && !self.player(p).lost && !self.cant_gain_life(p) {
             self.player_mut(p).life += n;
             self.say(|g| format!("{} gains {n} life ({})", g.player(p).name, g.player(p).life));
             self.happen(Happened::LifeGained { player: p }, Cause { player: Some(p), amount: n, ..Cause::default() });
@@ -372,7 +372,7 @@ impl Game {
     }
 
     pub(crate) fn lose_life(&mut self, _io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
-        if n > 0 {
+        if n > 0 && !self.cant_lose_life(p) {
             self.player_mut(p).life -= n;
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
         }

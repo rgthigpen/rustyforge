@@ -13,14 +13,13 @@ use crate::turn::Stop;
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
 impl Game {
+    /// Whether it can attack at all. Rules can still forbid it to attack certain players.
     pub(crate) fn can_attack(&self, id: CardId) -> bool {
         let c = self.card(id);
         c.zone == Zone::Battlefield
             && c.rules.is(CoreType::Creature)
             && !c.tapped
             && (c.settled || self.has(id, Kw::Haste))
-            && !self.has(id, Kw::Defender)
-            && !self.is_under(id, Kw::CantAttack)
     }
 
     /// Whether these rules allow the block, leaving aside how many blockers menace needs.
@@ -30,15 +29,14 @@ impl Game {
         let artifact = b.types().is(CoreType::Artifact);
         b.types().is(CoreType::Creature)
             && !b.tapped
-            && !self.is_under(blocker, Kw::CantBlock)
-            && !self.is_under(attacker, Kw::Unblockable)
+            && !self.cant_block(&b)
             && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
             && has(Kw::Shadow) == can(Kw::Shadow)
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
             && (!has(Kw::Intimidate) || artifact || b.rules.colors.intersects(a.rules.colors))
             && (!has(Kw::Skulk) || b.now.power <= a.now.power)
-            && !self.block_forbidden(&a, &b)
+            && !self.cant_block_by(&a, &b)
     }
 
     pub(crate) fn declare_attackers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -50,8 +48,11 @@ impl Game {
             .filter(|id| self.card(*id).controller == p && self.can_attack(*id))
             .collect();
         let defenders = self.opponents(p);
-        let Some(&first) = defenders.first() else { return Ok(()) };
-        let options: Vec<_> = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d))).collect();
+        if defenders.is_empty() {
+            return Ok(());
+        }
+        let mut options: Vec<_> = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d))).collect();
+        options.retain(|(id, d)| !self.cant_attack(*id, *d));
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
@@ -63,8 +64,8 @@ impl Game {
             }
         }
         for id in able {
-            if self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
-                attacks.push((id, first));
+            if self.must_attack(id) && attacks.iter().all(|(a, _)| *a != id) {
+                attacks.extend(options.iter().find(|(a, _)| *a == id));
             }
         }
         let alone = attacks.len() == 1;
@@ -113,8 +114,9 @@ impl Game {
             }
         }
         for a in &mut combat.attacks {
-            // CR 702.111: a lone block on a creature with menace is not allowed
-            if a.blockers.len() == 1 && self.has(a.attacker.id, Kw::Menace) {
+            // such as a lone block on a creature with menace
+            let (min, max) = self.blocker_limits(a.attacker.id);
+            if !a.blockers.is_empty() && !(min..=max).contains(&a.blockers.len()) {
                 a.blockers.clear();
             }
             a.blocked = !a.blockers.is_empty();
@@ -149,13 +151,13 @@ impl Game {
         let (mut hits, mut assigned) = (Vec::new(), false);
         for a in combat.attacks.iter().filter(|a| deals(self, a.attacker)) {
             let blockers: Vec<_> = a.blockers.iter().copied().filter(|b| self.on_battlefield(*b)).collect();
-            assigned |= self.card(a.attacker.id).now.power > 0;
+            assigned |= self.combat_power(&self.snap(a.attacker.id)) > 0;
             hits.extend(self.attacker_damage(io, a, &blockers)?);
         }
         for a in combat.attacks.iter().filter(|a| self.on_battlefield(a.attacker)) {
             for b in a.blockers.iter().filter(|b| deals(self, **b)) {
                 let snap = self.snap(b.id);
-                let power = snap.now.power;
+                let power = self.combat_power(&snap);
                 assigned = true;
                 hits.push((snap, Target::Card(a.attacker), power));
             }
@@ -178,7 +180,7 @@ impl Game {
         blockers: &[Obj],
     ) -> Result<Vec<(Arc<Snap>, Target, i32)>, Stop> {
         let source = self.snap(a.attacker.id);
-        let mut left = source.now.power;
+        let mut left = self.combat_power(&source);
         let trample = source.now.kws.has(Kw::Trample);
         let player = Target::Player(a.defender);
         if left <= 0 {

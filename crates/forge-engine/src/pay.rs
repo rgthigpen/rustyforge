@@ -54,7 +54,7 @@ impl Game {
                 continue;
             }
             let creature = c.rules.is(CoreType::Creature);
-            if creature && !c.settled && !self.has(id, Kw::Haste) {
+            if creature && !c.settled && !self.has(id, Kw::Haste) || self.cant_activate(p, id, true) {
                 continue;
             }
             let ctx = self.ctx(id);
@@ -165,7 +165,8 @@ impl Game {
             return false;
         }
         if let Some(life) = &cost.life
-            && self.player(p).life < self.amount(life, ctx, &[])
+            && let n = self.amount(life, ctx, &[])
+            && (self.player(p).life < n || n > 0 && self.cant_pay_life(p))
         {
             return false;
         }

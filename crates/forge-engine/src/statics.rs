@@ -1,0 +1,427 @@
+//! Static abilities that forbid, allow or require something. They are asked each time it matters.
+//! Java: the `staticability/StaticAbilityCant...` classes and their neighbours.
+
+use forge_cards::StaticMode;
+
+use crate::lower::{Lower, Lowered, Reader, any_zones};
+use crate::rules::{Amount, Condition, Filter, Kw, Static, Zone};
+use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Law {
+    pub rule: Rule,
+    pub conditions: Vec<Condition>,
+    /// Where its card has to be. `None` is the battlefield.
+    pub zones: Option<Vec<Zone>>,
+}
+
+/// Filters that are left out match everything.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rule {
+    CantAttack {
+        card: Option<Filter>,
+        whom: Option<Filter>,
+        /// Not if this describes the defending player.
+        unless: Option<Filter>,
+    },
+    CantBlock(Option<Filter>),
+    CantBlockBy {
+        attacker: Option<Filter>,
+        blocker: Option<Filter>,
+        defender: Option<Filter>,
+    },
+    MustAttack(Option<Filter>),
+    /// It can attack despite defender.
+    CanAttack {
+        card: Option<Filter>,
+        whom: Option<Filter>,
+    },
+    MinMaxBlockers {
+        card: Option<Filter>,
+        min: Option<Amount>,
+        max: Option<Amount>,
+    },
+    NoCombatDamage(Option<Filter>),
+    /// Creatures that assign damage equal to their toughness.
+    DamageByToughness(Option<Filter>),
+    CantBeCast {
+        card: Option<Filter>,
+        who: Option<Filter>,
+        /// Only when they could not cast a sorcery.
+        unless_sorcery_time: bool,
+    },
+    CantPlayLand {
+        card: Option<Filter>,
+        who: Option<Filter>,
+    },
+    CantActivate {
+        card: Option<Filter>,
+        who: Option<Filter>,
+        zones: Option<Vec<Zone>>,
+        kind: Option<AbilityFilter>,
+    },
+    CantTarget {
+        what: Option<Filter>,
+        source: Option<Filter>,
+        who: Option<Filter>,
+        zones: Option<Vec<Zone>>,
+        kind: Option<AbilityFilter>,
+    },
+    CantGainLife(Option<Filter>),
+    CantLoseLife(Option<Filter>),
+    CantPayLife(Option<Filter>),
+    CantRegenerate(Option<Filter>),
+    CantPreventDamage {
+        source: Option<Filter>,
+        to: Option<Filter>,
+        combat: Option<bool>,
+    },
+}
+
+/// Which spells and abilities something is about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AbilityFilter {
+    pub spells: bool,
+    pub activated: bool,
+    pub triggered: bool,
+    pub mana_abilities: bool,
+}
+
+impl AbilityFilter {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut out = Self { spells: false, activated: false, triggered: false, mana_abilities: true };
+        for part in text.split(',') {
+            match part.trim() {
+                "Spell" => out.spells = true,
+                "Activated" => out.activated = true,
+                "Triggered" => out.triggered = true,
+                "SpellAbility" => (out.spells, out.activated, out.triggered) = (true, true, true),
+                "Activated.!ManaAbility" if !text.contains(',') => (out.activated, out.mana_abilities) = (true, false),
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    fn matches(&self, kind: AbilityKind, mana: bool) -> bool {
+        let right = match kind {
+            AbilityKind::Spell => self.spells,
+            AbilityKind::Activated => self.activated,
+            AbilityKind::Triggered => self.triggered,
+            AbilityKind::None => false,
+        };
+        right && (self.mana_abilities || !mana)
+    }
+}
+
+impl Lower<'_> {
+    /// The rules in a static ability, or `None` if one of its modes is something else.
+    pub(crate) fn laws(
+        self,
+        modes: &[StaticMode],
+        r: &Reader<'_>,
+        conditions: &[Condition],
+    ) -> Lowered<Option<Vec<Static>>> {
+        use StaticMode as M;
+        let filter = |key: &str| r.get(key).map(|f| self.filter(f)).transpose();
+        let amount = |key: &str| r.get(key).map(|n| self.amount(n)).transpose();
+        let zones = |key: &str| r.get(key).map(any_zones).transpose();
+        let kind = || match r.get("ValidSA") {
+            None => Ok(None),
+            Some(text) => AbilityFilter::parse(text).map(Some).ok_or_else(|| format!("filter ability {text}")),
+        };
+        let at = match r.get("EffectZone") {
+            Some("All") => Some(Vec::new()),
+            z => z.map(any_zones).transpose()?,
+        };
+        let mut out = Vec::new();
+        for mode in modes {
+            let rules = match mode {
+                M::CantAttack => vec![Rule::CantAttack {
+                    card: filter("ValidCard")?,
+                    whom: filter("Target")?,
+                    unless: r.get("UnlessDefender").map(|p| self.filter(&format!("Player.{p}"))).transpose()?,
+                }],
+                M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
+                M::CantBlockBy => {
+                    // these parts of a filter can be overruled by other abilities
+                    let blocker = r.get("ValidBlocker").unwrap_or_default();
+                    if blocker.contains("withoutShadow") {
+                        return Err("value CantBlockBy ValidBlocker$ withoutShadow".to_owned());
+                    }
+                    vec![Rule::CantBlockBy {
+                        attacker: filter("ValidAttacker")?,
+                        blocker: filter("ValidBlocker")?,
+                        defender: filter("ValidDefender")?,
+                    }]
+                }
+                M::MustAttack => vec![Rule::MustAttack(filter("ValidCreature")?)],
+                M::CanAttackDefender => {
+                    vec![Rule::CanAttack { card: filter("ValidCard")?, whom: filter("ValidAttacked")? }]
+                }
+                M::MinMaxBlocker => {
+                    if r.get("Min") == Some("All") {
+                        return Err("value MinMaxBlocker Min$ All".to_owned());
+                    }
+                    vec![Rule::MinMaxBlockers { card: filter("ValidCard")?, min: amount("Min")?, max: amount("Max")? }]
+                }
+                M::AssignNoCombatDamage => vec![Rule::NoCombatDamage(filter("ValidCard")?)],
+                M::CombatDamageToughness => vec![Rule::DamageByToughness(filter("ValidCard")?)],
+                M::CantBeCast => vec![Rule::CantBeCast {
+                    card: filter("ValidCard")?,
+                    who: filter("Caster")?,
+                    unless_sorcery_time: r.get("OnlySorcerySpeed").is_some(),
+                }],
+                M::CantPlayLand => {
+                    vec![Rule::CantPlayLand { card: filter("ValidCard")?, who: filter("Player")? }]
+                }
+                M::CantBeActivated => vec![Rule::CantActivate {
+                    card: filter("ValidCard")?,
+                    who: filter("Activator")?,
+                    zones: zones("AffectedZone")?,
+                    kind: kind()?,
+                }],
+                M::CantTarget => vec![Rule::CantTarget {
+                    what: filter("ValidTarget")?,
+                    source: filter("ValidSource")?,
+                    who: filter("Activator")?,
+                    zones: zones("AffectedZone")?,
+                    kind: kind()?,
+                }],
+                M::CantGainLife => vec![Rule::CantGainLife(filter("ValidPlayer")?)],
+                M::CantLoseLife => {
+                    vec![Rule::CantLoseLife(filter("ValidPlayer")?), Rule::CantPayLife(filter("ValidPlayer")?)]
+                }
+                M::CantChangeLife => vec![
+                    Rule::CantGainLife(filter("ValidPlayer")?),
+                    Rule::CantLoseLife(filter("ValidPlayer")?),
+                    Rule::CantPayLife(filter("ValidPlayer")?),
+                ],
+                M::CantRegenerate => vec![Rule::CantRegenerate(filter("ValidCard")?)],
+                M::CantPreventDamage => vec![Rule::CantPreventDamage {
+                    source: filter("ValidSource")?,
+                    to: filter("Affected")?,
+                    combat: r.get("IsCombat").map(|v| v == "True"),
+                }],
+                _ => return Ok(None),
+            };
+            out.extend(rules);
+        }
+        let law = |rule| Static::Law(Law { rule, conditions: conditions.to_vec(), zones: at.clone() });
+        Ok(Some(out.into_iter().map(law).collect()))
+    }
+}
+
+impl Law {
+    fn works_in(&self, zone: Zone) -> bool {
+        match &self.zones {
+            None => zone == Zone::Battlefield,
+            // an empty list is everywhere
+            Some(z) => z.is_empty() || z.contains(&zone),
+        }
+    }
+}
+
+impl Game {
+    /// Whether any rule that is in effect right now passes the test. `also` is a card whose own rules
+    /// count wherever it is.
+    fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
+        self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
+    }
+
+    fn laws<T>(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> Option<T>) -> Option<T> {
+        for (i, c) in self.cards.iter().enumerate() {
+            if c.rules.statics.is_empty() || c.zone == Zone::Nowhere {
+                continue;
+            }
+            let id = CardId(i as u32);
+            if matches!(c.zone, Zone::Library | Zone::Hand) && also != Some(id) {
+                continue;
+            }
+            for s in &c.rules.statics {
+                let Static::Law(law) = &**s else { continue };
+                if !law.works_in(c.zone) {
+                    continue;
+                }
+                let ctx = self.ctx(id);
+                if let Some(found) = test(&law.rule, &ctx)
+                    && self.all_hold(&law.conditions, &ctx)
+                {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    fn fits(&self, f: &Option<Filter>, card: &Snap, ctx: &Ctx) -> bool {
+        f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
+    }
+
+    fn fits_player(&self, f: &Option<Filter>, p: PlayerId, ctx: &Ctx) -> bool {
+        f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
+    }
+
+    // --- combat ---
+
+    pub(crate) fn cant_attack(&self, id: CardId, defender: PlayerId) -> bool {
+        let card = self.snap(id);
+        if card.now.kws.has(Kw::CantAttack) {
+            return true;
+        }
+        let despite = || {
+            self.any_law(None, |rule, ctx| match rule {
+                Rule::CanAttack { card: c, whom } => {
+                    self.fits(c, &card, ctx) && self.fits_player(whom, defender, ctx)
+                }
+                _ => false,
+            })
+        };
+        if card.now.kws.has(Kw::Defender) && !despite() {
+            return true;
+        }
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantAttack { card: c, whom, unless } => {
+                self.fits(c, &card, ctx)
+                    && self.fits_player(whom, defender, ctx)
+                    && !unless.as_ref().is_some_and(|f| self.player_matches(f, defender, ctx))
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn must_attack(&self, id: CardId) -> bool {
+        let card = self.snap(id);
+        let wanted = |rule: &Rule, ctx: &Ctx| matches!(rule, Rule::MustAttack(c) if self.fits(c, &card, ctx));
+        card.now.kws.has(Kw::MustAttack) || self.any_law(None, wanted)
+    }
+
+    pub(crate) fn cant_block(&self, blocker: &Snap) -> bool {
+        let forbidden = |rule: &Rule, ctx: &Ctx| matches!(rule, Rule::CantBlock(c) if self.fits(c, blocker, ctx));
+        blocker.now.kws.has(Kw::CantBlock) || self.any_law(None, forbidden)
+    }
+
+    /// Whether a static ability stops `blocker` from blocking `attacker`.
+    pub(crate) fn cant_block_by(&self, attacker: &Snap, blocker: &Snap) -> bool {
+        attacker.now.kws.has(Kw::Unblockable)
+            || self.any_law(None, |rule, ctx| match rule {
+                Rule::CantBlockBy { attacker: a, blocker: b, defender } => {
+                    self.fits(a, attacker, ctx)
+                        && self.fits(b, blocker, ctx)
+                        && self.fits_player(defender, blocker.controller, ctx)
+                }
+                _ => false,
+            })
+    }
+
+    /// How many creatures have to block an attacker if any does, and how many can.
+    pub(crate) fn blocker_limits(&self, attacker: CardId) -> (usize, usize) {
+        let card = self.snap(attacker);
+        let mut limits = (if card.now.kws.has(Kw::Menace) { 2 } else { 1 }, usize::MAX);
+        let found = std::cell::RefCell::new(&mut limits);
+        let size = |n: i32| usize::try_from(n).unwrap_or(0);
+        self.any_law(None, |rule, ctx| {
+            if let Rule::MinMaxBlockers { card: c, min, max } = rule
+                && self.fits(c, &card, ctx)
+            {
+                let mut limits = found.borrow_mut();
+                min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
+                max.iter().for_each(|n| limits.1 = size(self.amount(n, ctx, &[])));
+            }
+            false
+        });
+        limits
+    }
+
+    /// How much combat damage a creature assigns.
+    pub(crate) fn combat_power(&self, card: &Snap) -> i32 {
+        if self.any_law(None, |r, ctx| matches!(r, Rule::NoCombatDamage(c) if self.fits(c, card, ctx))) {
+            0
+        } else if self.any_law(None, |r, ctx| matches!(r, Rule::DamageByToughness(c) if self.fits(c, card, ctx))) {
+            card.now.toughness
+        } else {
+            card.now.power
+        }
+    }
+
+    // --- spells and abilities ---
+
+    pub(crate) fn cant_cast(&self, p: PlayerId, id: CardId, sorcery_time: bool) -> bool {
+        // Java has already put it on the stack when it asks
+        let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(&self.snap(id)) };
+        self.any_law(Some(id), |rule, ctx| match rule {
+            Rule::CantBeCast { card: c, who, unless_sorcery_time } => {
+                self.fits(c, &card, ctx) && self.fits_player(who, p, ctx) && !(*unless_sorcery_time && sorcery_time)
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_play_land(&self, p: PlayerId, id: CardId) -> bool {
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantPlayLand { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_activate(&self, p: PlayerId, id: CardId, mana: bool) -> bool {
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantActivate { card: c, who, zones, kind } => {
+                self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+                    && zones.as_ref().is_none_or(|z| z.contains(&card.zone))
+                    && kind.as_ref().is_none_or(|k| k.matches(AbilityKind::Activated, mana))
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_target(&self, t: Target, card: Option<&Snap>, by: &Ctx) -> bool {
+        self.any_law(None, |rule, ctx| {
+            let Rule::CantTarget { what, source, who, zones, kind } = rule else { return false };
+            let affected = match (t, card) {
+                (Target::Player(p), _) => zones.is_none() && self.fits_player(what, p, ctx),
+                (Target::Card(_), Some(card)) => {
+                    let there = zones.as_ref().map_or(card.zone == Zone::Battlefield, |z| z.contains(&card.zone));
+                    there && self.fits(what, card, ctx)
+                }
+                (Target::Card(_), None) => false,
+            };
+            affected
+                && self.fits(source, &by.source, ctx)
+                && self.fits_player(who, by.you, ctx)
+                && kind.as_ref().is_none_or(|k| k.matches(by.kind, false))
+        })
+    }
+
+    // --- players and damage ---
+
+    pub(crate) fn cant_gain_life(&self, p: PlayerId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantGainLife(f) if self.fits_player(f, p, ctx)))
+    }
+
+    pub(crate) fn cant_lose_life(&self, p: PlayerId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantLoseLife(f) if self.fits_player(f, p, ctx)))
+    }
+
+    pub(crate) fn cant_pay_life(&self, p: PlayerId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantPayLife(f) if self.fits_player(f, p, ctx)))
+    }
+
+    pub(crate) fn cant_regenerate(&self, card: &Snap) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantRegenerate(f) if self.fits(f, card, ctx)))
+    }
+
+    pub(crate) fn cant_prevent_damage(&self, from: &Snap, to: Target, combat: bool) -> bool {
+        self.any_law(Some(from.obj.id), |rule, ctx| {
+            let Rule::CantPreventDamage { source, to: whom, combat: c } = rule else { return false };
+            let hit = || match to {
+                Target::Player(p) => self.fits_player(whom, p, ctx),
+                Target::Card(o) => self.fits(whom, &self.snap(o.id), ctx),
+            };
+            c.is_none_or(|c| c == combat) && self.fits(source, from, ctx) && hit()
+        })
+    }
+}

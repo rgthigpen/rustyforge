@@ -145,9 +145,20 @@ pub struct Cause {
     pub amount: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AbilityKind {
+    /// Rules text outside any spell or ability.
+    #[default]
+    None,
+    Spell,
+    Activated,
+    Triggered,
+}
+
 /// Who and what an effect, filter or amount is evaluated for.
 #[derive(Clone, Debug)]
 pub struct Ctx {
+    pub kind: AbilityKind,
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,

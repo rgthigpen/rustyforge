@@ -11,6 +11,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
 use crate::replace::Replacement;
+use crate::statics::Law;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -633,20 +634,11 @@ pub struct Modifiers {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
-    /// Something creatures must or can't do.
-    Rule {
-        rule: Kw,
-        affected: Filter,
-        conditions: Vec<Condition>,
-    },
+    /// Something that is forbidden, allowed or required.
+    Law(Law),
     Continuous {
         affected: Affected,
         modifiers: Modifiers,
-        conditions: Vec<Condition>,
-    },
-    CantBlockBy {
-        attacker: Filter,
-        blocker: Filter,
         conditions: Vec<Condition>,
     },
 }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Snap};
+use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Snap};
 use crate::turn::Stop;
 
 /// Something that happened and whose triggers are not in line for the stack yet.
@@ -101,6 +101,7 @@ impl Game {
     fn run_delayed(&mut self, w: Option<&Waiting>) {
         for d in self.delayed.clone() {
             let mut ctx = d.from.clone();
+            ctx.kind = AbilityKind::Triggered;
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
             let fires = match w {
                 Some(w) => {
@@ -155,6 +156,7 @@ impl Game {
             }
             let source = then.filter(|_| looks_back).unwrap_or(now);
             let mut ctx = self.ctx_of(Arc::clone(source));
+            ctx.kind = AbilityKind::Triggered;
             ctx.cause = Some(Arc::clone(&w.cause));
             let ability = AbilityRef::Trigger(index);
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);

@@ -9,7 +9,7 @@ use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
 };
-use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -19,6 +19,7 @@ impl Game {
 
     pub(crate) fn ctx_of(&self, source: Arc<Snap>) -> Ctx {
         Ctx {
+            kind: AbilityKind::None,
             you: source.controller,
             x: source.x_paid,
             kicked: source.kicked,
@@ -44,7 +45,8 @@ impl Game {
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
-        for &id in &ids {
+        // effects in the command zone work too, but nothing affects them
+        for &id in ids.iter().chain(&self.cards_in(Zone::Command)) {
             let c = self.card(id);
             statics.extend(c.rules.statics.iter().map(|s| (c.timestamp, id, Arc::clone(s))));
         }
@@ -153,34 +155,6 @@ impl Game {
                 self.battlefield.iter().copied().filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
             }
         }
-    }
-
-    /// Statics that forbid or require something are asked each time, not applied like abilities.
-    pub(crate) fn is_under(&self, id: CardId, rule: Kw) -> bool {
-        let statics = || {
-            self.battlefield.iter().flat_map(|s| self.card(*s).rules.statics.iter().map(move |static_| (*s, static_)))
-        };
-        self.has(id, rule)
-            || statics().any(|(source, s)| match &**s {
-                Static::Rule { rule: r, affected, conditions } if *r == rule => {
-                    let ctx = self.ctx(source);
-                    self.matches(affected, &self.snap(id), &ctx) && self.all_hold(conditions, &ctx)
-                }
-                _ => false,
-            })
-    }
-
-    /// Whether a static on the battlefield stops `blocker` from blocking `attacker`.
-    pub(crate) fn block_forbidden(&self, attacker: &Snap, blocker: &Snap) -> bool {
-        self.battlefield.iter().any(|id| {
-            self.card(*id).rules.statics.iter().any(|s| match &**s {
-                Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
-                    let ctx = self.ctx(*id);
-                    self.matches(a, attacker, &ctx) && self.matches(b, blocker, &ctx) && self.all_hold(conditions, &ctx)
-                }
-                _ => false,
-            })
-        })
     }
 
     // --- filters ---

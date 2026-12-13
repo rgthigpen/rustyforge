@@ -14,6 +14,7 @@ pub mod replace;
 pub mod rng;
 pub mod rules;
 pub mod state;
+pub mod statics;
 pub mod triggers;
 mod turn;
 
