@@ -26,7 +26,7 @@ use forge_engine::rules::{
     Way, What, Zone,
 };
 use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
-use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wanted};
+use forge_engine::{Agent, Choice, Decision, Game, Library, Outcome, Payment, Question, Wanted};
 
 type JavaId = u32;
 
@@ -58,6 +58,9 @@ const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
 const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign lethal damage to what any damage destroys";
+
+/// Somebody has priority here after that. With the result, as [`other_result`] has it.
+const ALREADY_OVER: &str = "Java's game was already over";
 
 const REFUSED: &str = "it chose nothing although it was told that it had to";
 
@@ -207,7 +210,8 @@ impl Follower {
             return;
         }
         let Some(start) = (self.at..self.records.len()).find(|i| self.records[*i].kind() == "state") else {
-            self.fail("Java's game was already over".to_owned());
+            let result = self.records.iter().find(|r| r.kind() == "over").map_or("no result", |r| r.get(1));
+            self.fail(format!("{ALREADY_OVER}: {result}"));
             return;
         };
         let mut end = start + 1;
@@ -3557,6 +3561,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let left = f.records[f.at..].iter().filter(|r| r.kind() == "state").count();
     let problem = f.problem.clone().or_else(|| match end {
         Ok(_) if left > 0 && !cut_short => Some(format!("the game ended here, {left} states before Java's")),
+        // after the last state there is only the result left to compare
+        Ok(end) if !cut_short => other_result(&f.records, end),
         Ok(_) => None,
         Err(stop) => Some(format!("{stop:?}")),
     });
@@ -3568,7 +3574,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let gave_up = cut_short
             && p.starts_with("only passing is possible here")
             && f.records.iter().rfind(|r| r.kind() == "paid").is_some_and(|r| r.get(3) == "no");
-        p.starts_with("Java's game was already over")
+        // `Record.priority` ends a game after so many turns
+        stopped && p.starts_with(ALREADY_OVER)
             || half_done
             || gave_up
             || stopped && asked.iter().any(|s| p.starts_with(s))
@@ -3580,6 +3587,17 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
     Ok(Replayed { states: f.states, offers: f.offers.clone(), problem, other_x: f.other_x.clone() })
+}
+
+/// How the game ended, if that was different in Java.
+fn other_result(records: &[Record], end: Outcome) -> Option<String> {
+    let java = records.iter().find(|r| r.kind() == "over")?.get(1);
+    let here = match end {
+        Outcome::Finished(Some(p)) => format!("p{}", p.0),
+        Outcome::Finished(None) => "draw".to_owned(),
+        other => format!("{other:?}"),
+    };
+    (java != here).then(|| format!("result: Java {java}, here {here}"))
 }
 
 /// The names of cards that were cast, activated or on the battlefield, and of those that a player who
