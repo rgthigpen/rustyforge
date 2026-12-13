@@ -8,12 +8,14 @@ use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{ApiType, CoreType, Keyword};
 
+use crate::cost::{Bill, Of};
 use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, What,
+    Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::turn::Stop;
@@ -86,7 +88,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::JumpStart | Keyword::Retrace => {
             let (alt, what) =
                 if keyword == Keyword::Retrace { (Alt::Retrace, "Land") } else { (Alt::JumpStart, "Card") };
-            let discard = Cost { discard: Some((1, l.filter(what)?)), ..Cost::default() };
+            let discard = Cost::default().with(Pay::Discard(What::Cards(l.filter(what)?)), 1);
             way(alt, discard, Pays::Adds, Zone::Graveyard)
         }
         Keyword::Embalm | Keyword::Eternalize | Keyword::Encore => {
@@ -99,14 +101,14 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             return Ok(true);
         }
         Keyword::Ninjutsu => {
-            let cost = Cost { returns: Some((1, l.filter("Creature.attacking+unblocked")?)), ..cost()? };
+            let cost = cost()?.with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
             let ninjutsu = activated(cost, effect, format!("Ninjutsu {}", k.details));
             rules.activated.push(Arc::new(Activated { zone: Zone::Hand, ..ninjutsu }));
             return Ok(true);
         }
         Keyword::Sneak => {
-            let cost = Cost { returns: Some((1, l.filter("Creature.attacking+unblocked")?)), ..cost()? };
+            let cost = cost()?.with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             way(Alt::Sneak, cost, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Miracle => {
@@ -126,7 +128,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Surge => way(Alt::Surge, cost()?, Pays::Only, Zone::Hand),
         Keyword::Mayhem if !k.details.is_empty() => way(Alt::Mayhem, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::WebSlinging => {
-            let cost = Cost { returns: Some((1, l.filter("Creature.tapped")?)), ..cost()? };
+            let cost = cost()?.with(Pay::Return(What::Cards(l.filter("Creature.tapped")?)), 1);
             way(Alt::WebSlinging, cost, Pays::WithExtras, Zone::Hand)
         }
         Keyword::MoreThanMeetsTheEye => {
@@ -148,7 +150,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 return Err("keyword Craft with X".to_owned());
             }
             let back = simple(Op::Act(Arc::new(crate::effects::set_state::Craft)));
-            let craft = activated(Cost { exile_source: true, ..cost }, back, "Craft".to_owned());
+            let craft = activated(cost.with(Pay::exile_source(Zone::Battlefield), 1), back, "Craft".to_owned());
             rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..craft }));
             return Ok(true);
         }
@@ -187,7 +189,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 amount: Amount::Count(Box::new(Count::SourcePower)),
             };
             let effect = Arc::new(Effect { target: Some(target), ..Effect::clone(&simple(counters)) });
-            let cost = Cost { exile_from_grave: true, ..cost()? };
+            let cost = cost()?.with(Pay::exile_source(Zone::Graveyard), 1);
             let scavenge = activated(cost, effect, format!("Scavenge {}", k.details));
             rules.activated.push(Arc::new(Activated { zone: Zone::Graveyard, sorcery_speed: true, ..scavenge }));
             return Ok(true);
@@ -304,8 +306,8 @@ pub(crate) fn may_look(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
 /// Permission to play cards of some kind.
 pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
-        // cards are never played from the other places some scripts list
-        let names = text.split(',').filter(|z| !matches!(*z, "Command" | "Sideboard"));
+        // cards are never played from the other place some scripts list
+        let names = text.split(',').filter(|z| *z != "Sideboard");
         names.map(crate::lower::zone).collect()
     };
     let affected_in = zones(r.need("AffectedZone")?)?;
@@ -390,8 +392,7 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
     let mut cost = left.extra_cost.clone();
     let simple = right.extra_cost == Cost::default();
     for mana in [&left.mana_cost, &right.mana_cost].into_iter().flatten() {
-        cost.mana.generic += mana.generic;
-        cost.mana.symbols.extend(&mana.symbols);
+        cost.add(&Cost { mana: mana.clone(), ..Cost::default() }, true);
     }
     simple.then_some(AltCast {
         alt: Alt::Fuse,
@@ -426,7 +427,7 @@ pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
         };
         Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false }
     };
-    let cost = Cost { exile_from_grave: true, ..cost };
+    let cost = cost.with(Pay::exile_source(Zone::Graveyard), 1);
     let ability = activated(cost, simple(effect), format!("{kind:?}"));
     Activated { zone: Zone::Graveyard, sorcery_speed: true, ..ability }
 }
@@ -496,7 +497,7 @@ impl Game {
     /// Cards in hidden zones that `p` gets to see because of a static ability.
     pub fn shown_to(&self, p: PlayerId) -> Vec<CardId> {
         let mut out = Vec::new();
-        for &source in &self.battlefield {
+        for source in self.static_sources() {
             let controller = self.card(source).controller;
             for s in &self.card(source).rules.statics {
                 let (affected, zones, everyone, conditions) = match &**s {
@@ -516,6 +517,12 @@ impl Game {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The permanents, and the effects in the command zone. Commanders wait there without doing anything.
+    pub(crate) fn static_sources(&self) -> impl Iterator<Item = CardId> {
+        let command = self.players.iter().flat_map(|p| p.command.iter().copied());
+        self.battlefield.iter().copied().chain(command.filter(|id| !self.card(*id).commander))
     }
 
     /// The static ability behind a permit.
@@ -543,7 +550,7 @@ impl Game {
     pub(crate) fn permits(&self, p: PlayerId, card: &Arc<Snap>, allowed: bool) -> Vec<Permit> {
         let mut out = Vec::new();
         let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
-        for source in self.battlefield.iter().copied().chain(own) {
+        for source in self.static_sources().chain(own) {
             let s = self.card(source);
             if s.controller != p {
                 continue;
@@ -649,7 +656,9 @@ impl Game {
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
-            self.special_cost(id, kind).is_some_and(|cost| self.can_pay(&cost, 0, p, &Ctx { you: p, ..self.ctx(id) }))
+            let ctx = Ctx { you: p, ..self.ctx(id) };
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: None };
+            self.special_cost(id, kind).is_some_and(|cost| self.can_pay(&cost, &bill))
         };
         down.chain(rooms).chain(hand).filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind)).collect()
     }
@@ -663,8 +672,9 @@ impl Game {
     ) -> Result<bool, Stop> {
         let Some(cost) = self.special_cost(id, kind) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
-        ctx.x = self.choose_x(io, p, &cost, &ctx)?;
-        if !self.pay(io, &cost, ctx.x, p, &ctx)? {
+        ctx.x = self.choose_x(io, p, &cost, Of::Special, &ctx)?;
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: Some(&[]) };
+        if self.pay(io, &cost, &bill, None)?.is_none() {
             return Ok(false);
         }
         match kind {

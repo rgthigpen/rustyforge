@@ -147,7 +147,7 @@ impl Game {
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
-            (p.lands_played, p.damage_taken, p.life_lost) = (0, 0, 0);
+            (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
         }
         self.creature_died = false;
@@ -279,7 +279,17 @@ impl Game {
                 self.combats_over += 1;
             }
             Phase::Cleanup => self.cleanup(io)?,
-            Phase::Upkeep | Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,
+            Phase::Upkeep => {
+                self.step(io, phase)?;
+                for id in self.battlefield.clone() {
+                    let turn = self.turn;
+                    let card = self.card_mut(id);
+                    if card.controller == p && card.entered_turn < turn {
+                        card.new_since_upkeep = false;
+                    }
+                }
+            }
+            Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,
         }
         Ok(())
     }
@@ -288,7 +298,8 @@ impl Game {
     fn untap_step(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
         let own: Vec<_> = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect();
         // decided for all of them before any untaps
-        let able: Vec<_> = own.iter().copied().filter(|id| self.can_untap(*id, Some(p))).collect();
+        let able = |id: &CardId| !self.card(*id).exerted_by.contains(&p) && self.can_untap(*id, Some(p));
+        let able: Vec<_> = own.iter().copied().filter(able).collect();
         for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
                 self.untap(id, Some(p));
@@ -300,6 +311,9 @@ impl Game {
             }
         }
         self.untapped(p);
+        for id in self.battlefield.clone() {
+            self.card_mut(id).exerted_by.retain(|by| *by != p);
+        }
         Ok(())
     }
 
@@ -373,6 +387,7 @@ impl Game {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (if kept { card.damage } else { 0 }, false);
                 card.marks.must_block.clear();
+                (card.marks.crewed, card.marks.saddled) = Default::default();
             }
             self.end_of_turn();
             let mut quiet = !self.state_actions(io)?;
@@ -391,10 +406,6 @@ impl Game {
             self.turn_over = false;
         }
         Ok(())
-    }
-
-    fn empty_pools(&mut self) {
-        self.players.iter_mut().for_each(|p| p.pool = [0; 6]);
     }
 
     /// CR 117: players act until all of them pass with an empty stack.

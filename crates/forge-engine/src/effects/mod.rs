@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::{ApiType, CoreType};
 
+use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::{Arrival, By};
 use crate::layers::What;
@@ -47,6 +48,7 @@ pub(crate) mod set_state;
 mod shield;
 mod turns;
 mod untap;
+pub(crate) mod upkeep;
 
 pub(crate) use choose::forget_chosen;
 pub(crate) use dying::then_dying;
@@ -193,10 +195,14 @@ impl Game {
                     return Ok(false);
                 }
             }
-            if let Some(cost) = &t.cost
-                && !self.pay(io, cost, 0, item.ctx.you, &item.ctx)?
-            {
-                return Ok(false);
+            if let Some(cost) = &t.cost {
+                if cost.asks_x() {
+                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
+                }
+                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
+                if self.pay(io, cost, &bill, None)?.is_none() {
+                    return Ok(false);
+                }
             }
         }
 
@@ -258,7 +264,8 @@ impl Game {
         Ok(ctx)
     }
 
-    fn run_steps(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step], text: &str) -> Result<(), Stop> {
+    pub(crate) fn run_steps(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step], text: &str) -> Result<(), Stop> {
+        let mut skipped: Vec<Arc<Effect>> = Vec::new();
         for i in 0..steps.len() {
             if self.winner.is_some() {
                 break;
@@ -269,17 +276,26 @@ impl Game {
                 self.reset_triggers();
             }
             let effect = Arc::clone(&steps[i].effect);
+            if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
+                continue;
+            }
             if !self.all_hold_in(&effect.conditions, ctx, steps) {
                 continue;
             }
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
                 for p in self.defined_players(&unless.payer, ctx, steps) {
-                    if !paid && self.can_pay(&unless.cost, ctx.x, p, ctx) {
+                    let own = ctx.clone();
+                    let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
+                    if !paid && self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless(text.to_owned());
                         paid = self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
-                            && self.pay(io, &unless.cost, ctx.x, p, ctx)?;
+                            && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
+                }
+                if unless.then.is_some_and(|then| then != paid) {
+                    let after = std::iter::successors(effect.next.clone(), |e| e.next.clone());
+                    skipped.extend(after);
                 }
                 if paid {
                     self.collect_triggers(ctx.attempt.is_some());
@@ -472,14 +488,19 @@ impl Game {
                     (card.attached_to, card.timestamp) = (Some(host), time);
                 }
             }
+            Op::Energy { who, amount: n } => {
+                let n = amount(self, n);
+                for p in self.defined_players(who, ctx, steps) {
+                    self.add_player_counters(p, &crate::poison::energy(), n);
+                }
+            }
             Op::Mana(made) => {
-                let n = amount(self, &made.amount);
-                let kinds: Vec<_> = (0..6).filter(|k| made.kinds & (1 << k) != 0).collect();
-                let names = ["white", "blue", "black", "red", "green", "colorless"];
-                let choices = kinds.iter().map(|k| Choice::Text(names[*k].to_owned())).collect();
-                let picked = self.ask(io, ctx.you, Question::ManaColor, source, choices, 1, 1)?;
-                if let Some(kind) = picked.first().map(|i| kinds[*i]) {
-                    self.player_mut(ctx.you).pool[kind] += n;
+                let mut kinds = 0;
+                for p in self.defined_players(&made.who, ctx, steps) {
+                    kinds |= self.add_mana(io, made, p, ctx, steps)?;
+                }
+                if ctx.tapped_for_mana && kinds != 0 {
+                    self.tapped_for_mana(io, ctx, kinds)?;
                 }
             }
         }
@@ -515,7 +536,8 @@ impl Game {
             outcome: None,
             counting: None,
         };
-        if !self.cant_happen(&event) {
+        // the mana spent on a spell can keep it from being countered too
+        if !self.cant_happen(&event) && !self.card(o.id).cant_be_countered {
             self.say(|g| format!("{} is countered", g.name(o.id)));
             self.stack.retain(|s| s.spell != Some(o.id));
             self.leave_stack(io, o.id, to, true, how)?;

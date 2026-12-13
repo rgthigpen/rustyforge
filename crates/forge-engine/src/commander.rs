@@ -74,10 +74,10 @@ impl Game {
         self.card(id).commander_casts
     }
 
-    /// CR 903.8: what casting it from where it is costs on top.
+    /// CR 903.8: what casting it from the command zone costs on top.
     pub(crate) fn commander_tax(&self, id: CardId) -> i32 {
         let c = self.card(id);
-        if c.commander && c.zone == Zone::Command { 2 * c.commander_casts } else { 0 }
+        if c.commander { 2 * c.commander_casts } else { 0 }
     }
 
     /// CR 903.10a

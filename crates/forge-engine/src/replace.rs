@@ -202,6 +202,11 @@ impl Replacement {
         Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
     }
 
+    /// Whether it can have something to do with a card that enters the battlefield.
+    pub(crate) fn is_about_entering(&self) -> bool {
+        matches!(&self.on, Occasion::Moved { to, .. } if to.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
+    }
+
     fn only_for_itself(&self) -> bool {
         let Occasion::Moved { card: Some(f), .. } = &self.on else { return false };
         f.0.first().is_some_and(|a| a.props.first().is_some_and(|p| p.1 == Prop::SelfCard))

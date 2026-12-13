@@ -13,8 +13,8 @@ use crate::continuous::{colors, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
-use crate::rules::{AbilityChange, Activated, Amount, ColorChange, Cost, Duration, KwSet, Losing, Op, Zone};
-use crate::state::{Ctx, Game, Root, Step, Target};
+use crate::rules::{AbilityChange, Activated, Amount, ColorChange, Cost, Duration, KwSet, Losing, Op, Tag, Zone};
+use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -181,7 +181,11 @@ impl Act for Animate {
         if !cards.is_empty() {
             g.at_end(&self.at_end, &cards, ctx);
         }
-        g.alter_at(time, cards, what, until);
+        g.alter_at(time, cards.clone(), what, until);
+        if matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Crew) {
+            let by: Vec<_> = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| c.clone()).collect();
+            cards.iter().for_each(|o| g.ridden(o.id, false, by.clone()));
+        }
         Ok(())
     }
 

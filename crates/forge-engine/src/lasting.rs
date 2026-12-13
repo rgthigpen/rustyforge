@@ -34,6 +34,8 @@ pub enum Until {
     ControlOf(Obj),
     Untaps(Obj),
     Unattached(Obj, CardId),
+    /// It stops being suspected.
+    Absolved(Obj),
     /// Nothing, not even a move to another zone.
     Never,
 }

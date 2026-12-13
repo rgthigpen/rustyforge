@@ -219,3 +219,27 @@ fn a_commander_need_not_go_to_a_hand() {
         assert_eq!(p.zone(dog), zone, "{}", p.log());
     }
 }
+
+#[test]
+fn a_commander_that_waits_does_nothing() {
+    let mut p = Position::new();
+    p.game.add_commanders(YOU, vec![rules("Baird, Steward of Argive")]);
+    p.field(ME, &["Grizzly Bears"]);
+    // nothing has to be paid for attacking
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 38, "{}", p.log());
+}
+
+#[test]
+fn what_enters_is_judged_by_what_it_will_be() {
+    let mut p = Position::new();
+    p.field(YOU, &["Kismet"]);
+    p.field(ME, &["Island"; 7]);
+    p.hand(ME, &["Thassa, God of the Sea", "Coral Merfolk"]);
+    p.moves(ME, &["cast Thassa, God of the Sea", "cast Coral Merfolk"]);
+    p.run(1);
+    let tapped = |name| p.game.battlefield.iter().any(|id| p.game.name(*id) == name && p.game.card(*id).tapped);
+    // one is no creature as long as there is little devotion
+    assert_eq!((tapped("Thassa, God of the Sea"), tapped("Coral Merfolk")), (false, true), "{}", p.log());
+}

@@ -42,8 +42,10 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 |---|---|---|
 | Sacrifices a permanent for mana, and the same one again for the cost: a Treasure for Shrapnel Blast | `AiCostDecision.visit(CostSacrifice)` | Read in Java |
 | Taps a creature for mana to pay what attacking costs, then taps it again to enlist it | `CostEnlist.doPayment` does not mind that it is tapped | Read in Java |
-| Pays two parts of one cost with the same cards, for example exiling the same ones twice. The second time nothing moves | `payComputerCosts`, in "unless" costs | Traced |
-| Taps something for mana after it was sacrificed for other mana | mana payment | Traced |
+| Pays two parts of one cost with the same cards. The second time nothing moves: the cumulative upkeep of Jötun Grunt, where the cards for every age counter are chosen before any of them has moved | `CostPayment.payComputerCosts` decides every part before it pays any | Read in Java |
+| Taps something for mana after it was sacrificed for other mana: Blightsoil Druid or Centaur Nurturer, sacrificed to Phyrexian Tower | mana payment | Traced |
+| Taps an artifact for mana and counts the same one for "tap another artifact": Network Terminal with a Talisman | mana payment | Traced |
+| Exiles a card from its graveyard for mana, and the same one again for the cost that the mana is for: Molt Tender with Great Arashin City | mana payment | Traced |
 
 **In Rust:** choose and pay one part at a time, or take what is already chosen out of every later
 choice, mana included.
@@ -53,10 +55,10 @@ choice, mana included.
 | What happens | Java | Status |
 |---|---|---|
 | Taps its lands or makes mana, finds that the rest of the cost cannot be paid, and takes it all back | `ComputerUtil.handlePlayingSpellAbility`, "AI failed to play" and `abandonCast` | Read in Java |
-| When it takes back a payment, it also gets back mana that an earlier use of the same ability had spent | `abandonCast`, `CostPayment.refundPayment` | Traced |
+| When it takes back a payment, it also gets back mana that an earlier use of the same ability had spent | `ComputerUtil.abandonCast`, `CostPayment.refundPayment` and `ManaRefundService.refundManaPaid`, which returns whatever `getPayingMana` still holds | The method is read in Java. That it still holds the mana of an earlier use is traced |
 | Discards fewer cards than a cost asks for, if it has fewer | `AiController.chooseCardsToDiscard` returns whatever there is | Read in Java |
-| Removes fewer counters than a cost asks for: only those it does not mind losing | `AiCostDecision.visit(CostRemoveAnyCounter)` | Traced |
-| Pays less for X than the card allows (`XMin`) | | Traced |
+| Removes fewer counters than a cost asks for: only those it does not mind losing. Lieutenant Commander Data | `AiCostDecision.visit(CostRemoveAnyCounter)` returns whatever it has collected, unless that is nothing | Read in Java |
+| Pays less for X than the card allows (`XMin`): Mind Grind | `PlayerControllerAi.payManaCost` pays `new Cost(toPay, effect)`, which has lost the `CostPartMana` with the `XMin`. So the check in `ComputerUtilMana.calculateManaCost` never applies to a real payment | Read in Java |
 
 **In Rust:** whether a cost can be paid is a question for the engine (`Game::can_pay`), before
 anything is tapped.
@@ -65,7 +67,8 @@ anything is tapped.
 
 | What happens | Java | Status |
 |---|---|---|
-| With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn, or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
+| With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn or ever (the exhaust ability of Trackhand Trainer), or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
+| Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -74,7 +77,8 @@ and worth keeping.
 
 | What happens | Java | Status |
 |---|---|---|
-| Chooses a target "with power X" or "with mana value X" for one X and pays another | X and targets are chosen separately | Traced |
+| Chooses a target "with mana value X" without ever choosing X, which is then paid as 0: Chthonian Nightmare, in all 13 games with it | `ChangeZoneAi.doSacAndReturnFromGraveLogic` takes the best creature card in the graveyard | Read in Java |
+| Chooses a target "with power X" or "with mana value X" for one X and pays another, with other cards | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |
 | Targets something protected from spells with a certain mana value before X counts towards that | `AiController.canPlaySa` has the targets chosen (`canPlayWithSubs`) while the card is still in the hand, where `Card.getCMC` leaves X out. `ComputerUtil.handlePlayingSpellAbility` then checks them once more, also before the card is on the stack | Read in Java |
 | Chooses one target for several modes that each need a different one | the check is `SpellAbility.canTarget` | Traced |
@@ -88,8 +92,9 @@ it afterwards.
 
 | What happens | Java | Status |
 |---|---|---|
-| Equip resolves, but its target was tapped in response. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was | `AttachAi.isUsefulAttachAction`, called from `AttachEffect` | Read in Java |
+| Equip resolves, but its target is tapped by now and will not untap. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was. It can be tapped in response (Team Pennant, with Chill of the Grave), but the AI also does it to itself, by tapping and exerting the target for the mana that equip costs (Gorgon Flail on Oasis Ritualist) | `AttachAi.isUsefulAttachAction`, called from `AttachEffect`, asks `ComputerUtilCard.isUselessCreature` | Read in Java |
 | Told to return, find or choose a permanent or card, it does nothing because it likes none of them: Aviary Mechanic, Ambrosia Whiteheart | the AI returns `null` from a choice that is not optional | Read in recordings |
+| Casts a modal spell without choosing any of its modes, so the spell does nothing | `PlayerControllerAi.chooseModeForAbility` can return no mode at all, and `CharmEffect.makeChoices` only gives up on that for triggered abilities | Read in Java |
 
 **In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
 bad choice has to be made.

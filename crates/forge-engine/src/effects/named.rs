@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lasting::Until;
@@ -53,9 +54,11 @@ impl Act for Extort {
         let cost = crate::rules::Cost { mana, ..Default::default() };
         let you = ctx.you;
         let question = Question::PayTrigger("Extort: each opponent loses 1 life and you gain that much".to_owned());
-        let answers = if g.can_pay(&cost, 0, you, ctx) { vec![Choice::Yes, Choice::No] } else { vec![Choice::No] };
+        let own = ctx.clone();
+        let bill = Bill { ctx: &own, payer: you, of: Of::Effect, steps: Some(&[]) };
+        let answers = if g.can_pay(&cost, &bill) { vec![Choice::Yes, Choice::No] } else { vec![Choice::No] };
         let picked = g.ask(io, you, question, Some(ctx.source.obj.id), answers.clone(), 1, 1)?;
-        if answers[picked[0]] == Choice::No || !g.pay(io, &cost, 0, you, ctx)? {
+        if answers[picked[0]] == Choice::No || g.pay(io, &cost, &bill, None)?.is_none() {
             return Ok(());
         }
         let opponents = g.opponents(you);
@@ -418,6 +421,9 @@ impl Game {
     pub(crate) fn choose_entry(&mut self, io: Io<'_, '_>, ids: &[CardId], how: &mut Arrival) -> Result<(), Stop> {
         for &id in ids {
             let face = self.face_entering(id, how);
+            if self.cant_enter(id, face, how) {
+                continue;
+            }
             let card = self.card(id);
             let rules = Arc::clone(card.whole.face(face).unwrap_or(&card.printed));
             // what was chosen while it was cast stays with it

@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use forge_cards::CoreType;
+use forge_engine::decide::Paying;
 use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{CardId, PlayerId};
 use forge_engine::{Agent, Choice, Decision, Game, Question};
@@ -152,13 +153,18 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Bottom => "Put on the bottom of your library:".to_owned(),
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
+        Question::Extra(extra) => format!("Also pay for {extra:?}?"),
+        Question::Times(extra) => format!("How often to pay for {extra:?}?"),
+        Question::Exert => "Exert it as it attacks?".to_owned(),
+        Question::Assist => "Ask for help with paying?".to_owned(),
+        Question::Help => "How much mana to pay for this spell?".to_owned(),
+        Question::OneCost => "Pay which of these as well?".to_owned(),
         Question::Protection => "Protection from what?".to_owned(),
         Question::Splice => "Splice onto this spell:".to_owned(),
         Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
         Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
         Question::NewTarget(old) => format!("New target instead of {old}:"),
         Question::Gift => "Promise a gift?".to_owned(),
-        Question::Kick => "Pay the kicker cost?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
@@ -176,10 +182,25 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Keyword => "Which keyword?".to_owned(),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
-        Question::Exile => "Exile:".to_owned(),
+        Question::Pay(how) => match how {
+            Paying::Tap => "Tap to pay:",
+            Paying::Untap => "Untap to pay:",
+            Paying::Exile => "Exile to pay:",
+            Paying::Return => "Return to pay:",
+            Paying::Reveal => "Reveal to pay:",
+            Paying::Counters => "Remove a counter from:",
+            Paying::PutCounters => "Put counters on:",
+            Paying::ToLibrary => "Put into the library to pay:",
+            Paying::ToGraveyard => "Put into the graveyard to pay:",
+            Paying::Whose => "Whose cards?",
+            Paying::Forage => "How to forage?",
+            Paying::Exert => "Exert:",
+        }
+        .to_owned(),
+        Question::CounterKind => "Remove which counter?".to_owned(),
         Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
         Question::PlayAs => "Play it how?".to_owned(),
-        Question::Return => "Return to hand:".to_owned(),
+
         Question::Find(text) => format!("Choose {text}:"),
         Question::Reveal => "Reveal:".to_owned(),
         Question::CardName => "Make which card?".to_owned(),

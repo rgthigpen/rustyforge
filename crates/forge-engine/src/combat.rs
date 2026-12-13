@@ -7,7 +7,7 @@ use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{Kw, Static, Zone};
-use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
+use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// Who deals damage to whom, and how much.
@@ -72,6 +72,7 @@ impl Game {
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let mut attacks: Vec<(CardId, PlayerId)> = Vec::new();
+        let mut exerting = Vec::new();
         // if not everything is paid for and the rest cannot attack without it, all is declared again
         for _ in 0..DECLARATIONS {
             let picked = self.ask(io, p, Question::Attack, None, choices.clone(), 0, max)?;
@@ -97,11 +98,33 @@ impl Game {
                 }
             }
             self.keep_attackers_with_company(&mut attacks);
+            // chosen before anything is paid for the attack
+            exerting.clear();
+            for (id, _) in &attacks {
+                let statics = self.card(*id).rules.statics.clone();
+                for s in &statics {
+                    let Static::ExertToAttack { then, conditions } = &**s else { continue };
+                    if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                        exerting.push((*id, then.clone()));
+                    }
+                }
+            }
             if self.pay_for_attacks(io, p, &mut attacks)? {
                 break;
             }
             attacks.clear();
         }
+        let mut then = Vec::new();
+        for (id, effect) in exerting.into_iter().filter(|(id, _)| attacks.iter().any(|(a, _)| a == id)) {
+            self.exert(id, p);
+            then.extend(effect.map(|trigger| PendingTrigger {
+                trigger,
+                ctx: self.ctx(id),
+                ability: None,
+                ask_first: false,
+            }));
+        }
+        self.pending.extend(then);
         let alone = attacks.len() == 1;
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them

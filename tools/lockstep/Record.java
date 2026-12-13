@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,8 +43,12 @@ import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
+import forge.card.mana.ManaCost;
+import forge.card.mana.ManaCostShard;
 import forge.game.cost.Cost;
+import forge.game.cost.CostPartMana;
 import forge.game.event.GameEventCardChangeZone;
+import forge.game.event.GameEventCardCounters;
 import forge.game.event.GameEventCardTapped;
 import forge.game.event.EventValueChangeType;
 import forge.game.event.GameEventManaPool;
@@ -51,6 +56,8 @@ import forge.game.event.GameEventPlayerPriority;
 import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
+import forge.game.mana.Mana;
+import forge.game.mana.ManaConversionMatrix;
 import forge.game.phase.PhaseType;
 import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
@@ -213,6 +220,8 @@ public final class Record {
         final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
         volatile Game game;
         private boolean started;
+        /** Mana that was seen in a pool. Mana that is given back is the same object again. */
+        private final Set<Mana> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         void line(Object... fields) {
             lines.add(Arrays.stream(fields).map(String::valueOf).collect(Collectors.joining("\t")));
@@ -364,6 +373,7 @@ public final class Record {
             if (sa.isSpell() && sa.isGiftPromised()) {
                 line("gift", si.getSourceCard().getId(), who(sa.getHostCard().getPromisedGift()));
             }
+            line("costs", si.getSourceCard().getId(), paidCards(sa), options(sa), costParts(sa));
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
                     sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa), modes(sa));
         }
@@ -409,6 +419,37 @@ public final class Record {
             return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
 
+        /** What a cost was paid with: {@code Sacrificed=12,13;Tapped=7}. */
+        static String paidCards(SpellAbility sa) {
+            Map<String, String> paid = new TreeMap<>();
+            for (var cell : sa.getPaidHash().cellSet()) {
+                paid.merge(cell.getRowKey(), ids(cell.getValue()), (a, b) -> a + "," + b);
+            }
+            return paid.isEmpty() ? "-" : paid.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(";"));
+        }
+
+        /** The cost without its mana, as amounts and types: {@code 1/Creature/;2/Card/}. */
+        static String costParts(SpellAbility sa) {
+            if (sa.getPayCosts() == null) {
+                return "-";
+            }
+            return sa.getPayCosts().getCostParts().stream().filter(p -> !(p instanceof CostPartMana))
+                    .map(p -> p.getAmount() + "/" + p.getType() + "/" + (p.getTypeDescription() == null ? "" : p.getTypeDescription() + "/"))
+                    .collect(Collectors.joining(";"));
+        }
+
+        /** Optional costs that were paid: {@code Kicker1,Multikicker=2}. */
+        static String options(SpellAbility sa) {
+            List<String> out = new ArrayList<>();
+            sa.getOptionalCosts().forEach(c -> out.add(c.name()));
+            for (Keyword k : Keyword.values()) {
+                if (sa.hasOptionalKeywordAmount(k)) {
+                    out.add(k.name() + "=" + sa.getOptionalKeywordAmount(k));
+                }
+            }
+            return out.isEmpty() ? "-" : String.join(",", out);
+        }
+
         /** Every card and player in the event that triggered this. */
         static String causes(SpellAbility sa) {
             if (!sa.isTrigger()) {
@@ -431,9 +472,45 @@ public final class Record {
             }
         }
 
+        static int manaKind(Mana m) {
+            return forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor());
+        }
+
+        /** Mana as its kind and the card that made it. */
+        static String mana(Iterable<Mana> mana) {
+            return StreamSupport.stream(mana.spliterator(), false).map(m -> manaKind(m) + ":" + m.getSourceCard().getId()).collect(Collectors.joining(","));
+        }
+
+        /** Which ability made the mana that is new in this pool. */
+        private void made(Player p) {
+            Map<SpellAbility, List<String>> made = new LinkedHashMap<>();
+            Set<Mana> fresh = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (Mana m : p.getManaPool()) {
+                if (!seen.contains(m)) {
+                    fresh.add(m);
+                    SpellAbility sa = m.getManaAbility() == null ? null : m.getManaAbility().getSourceSA();
+                    made.computeIfAbsent(sa, k -> new ArrayList<>()).add(String.valueOf(manaKind(m)));
+                }
+            }
+            seen.addAll(fresh);
+            made.forEach((sa, kinds) -> {
+                SpellAbility root = sa == null ? null : sa.getRootAbility();
+                String how = root == null ? "-" : root.isTrigger() ? "trigger" : root.isSpell() ? "spell" : root.isActivatedAbility() ? "ability" : "other";
+                Integer x = root == null ? null : root.getXManaCostPaid();
+                line("made", who(p), root == null ? "-" : root.getHostCard().getId(), how, root == null ? "" : root.getParamOrDefault("Cost", ""),
+                        String.join(",", kinds), x == null ? 0 : x, root == null ? "-" : paidCards(root), root == null ? "" : text(root));
+            });
+        }
+
+        @Subscribe
+        public void counters(GameEventCardCounters e) {
+            line("counters", e.card().getId(), e.type(), e.oldValue(), e.newValue());
+        }
+
         @Subscribe
         public void mana(GameEventManaPool e) {
             if (e.mode() == EventValueChangeType.Added) {
+                made(game.getPlayer(e.player().getId()));
                 line("mana", game.getPlayer(e.player().getId()).getName(), e.colors().stream()
                         .map(c -> String.valueOf(forge.card.mana.ManaAtom.getIndexOfFirstManaType(forge.card.mana.ManaAtom.fromName(c.getName()))))
                         .collect(Collectors.joining(",")));
@@ -744,6 +821,45 @@ public final class Record {
         @Override
         public boolean payCostToPreventEffect(Cost cost, SpellAbility sa, boolean alreadyPaid, FCollectionView<Player> allPayers) {
             return yes("unless " + sa.getHostCard().getId(), super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers));
+        }
+
+        @Override
+        public List<Card> exertAttackers(List<Card> attackers) {
+            List<Card> exerted = super.exertAttackers(attackers);
+            out.line("exert", Recorder.who(player), Recorder.ids(exerted));
+            return exerted;
+        }
+
+        /** How deep in payments for mana abilities this is. Mana is also paid to find out whether that is possible. */
+        private int paying;
+
+        @Override
+        public boolean payManaCost(ManaCost toPay, CostPartMana part, SpellAbility sa, String prompt, ManaConversionMatrix matrix, boolean effect) {
+            out.line("paying", Recorder.who(player), sa.getHostCard().getId(), toPay);
+            paying++;
+            boolean paid = super.payManaCost(toPay, part, sa, prompt, matrix, effect);
+            paying--;
+            out.line("paid", Recorder.who(player), sa.getHostCard().getId(), paid ? "yes" : "no", Recorder.mana(sa.getPayingMana()));
+            return paid;
+        }
+
+        @Override
+        public Map<Card, ManaCostShard> chooseCardsForConvokeOrImprovise(SpellAbility sa, ManaCost cost, CardCollectionView untapped,
+                boolean artifacts, boolean creatures, Integer most) {
+            Map<Card, ManaCostShard> chosen = super.chooseCardsForConvokeOrImprovise(sa, cost, untapped, artifacts, creatures, most);
+            if (paying > 0) {
+                out.line("help", Recorder.who(player), chosen.entrySet().stream().map(e -> e.getKey().getId() + "=" + e.getValue()).collect(Collectors.joining(",")));
+            }
+            return chosen;
+        }
+
+        @Override
+        public CardCollectionView chooseCardsToDelve(int generic, CardCollection grave) {
+            CardCollectionView chosen = super.chooseCardsToDelve(generic, grave);
+            if (paying > 0) {
+                out.line("help", Recorder.who(player), StreamSupport.stream(chosen.spliterator(), false).map(c -> c.getId() + "=1").collect(Collectors.joining(",")));
+            }
+            return chosen;
         }
 
         @Override

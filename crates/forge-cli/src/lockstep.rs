@@ -13,10 +13,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
 use forge_cards::CoreType;
+use forge_cards::cost::Cost;
+use forge_cards::mana::ManaSymbol;
+use forge_engine::decide::Paying;
+use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
-use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Op, Permit, Phase, Prop, Way, Zone};
+use forge_engine::rules::{
+    Activated, Alt, Amount, Cmp, Count, CounterKind, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Way, What, Zone,
+};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
-use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
+use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question};
 
 type JavaId = u32;
 
@@ -46,6 +52,12 @@ const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
 const REFUSED: &str = "it chose nothing although it was told that it had to";
 
+const OTHER_X: &str = "it chose a target for another X than it paid";
+
+const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
+
+const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
+
 /// Lines that make up one state.
 const STATE: [&str; 8] = ["state", "player", "commander", "permanent", "waiting", "effect", "onstack", "fight"];
 
@@ -60,6 +72,12 @@ struct Follower {
     problem: Option<String>,
     /// The line that says whether an attack or block was paid for, while that is being done.
     paying: Option<usize>,
+    /// What mana abilities about to be used were paid with.
+    paid_with: Vec<(CardId, String)>,
+    /// Whether the current action is a mana ability.
+    acting_for_mana: bool,
+    /// Whether it only comes before what the AI does next, with no state in between.
+    floating: bool,
     /// Whether a triggered ability gets the X that Forge's AI chose again for it.
     take_x: bool,
     /// The first ability for which it did.
@@ -187,6 +205,16 @@ impl Follower {
             let here = g.cards_in(Zone::Command).into_iter().filter(|id| !g.card(*id).commander);
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
             here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
+            // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
+            for s in &g.stack {
+                let Some(card) = s.spell.map(|id| g.card(id)) else { continue };
+                let counters = card.spent.iter().filter(|m| m.spec.as_ref().is_some_and(|s| s.counters.is_some()));
+                let safe = card.spent.iter().filter(|m| m.spec.as_ref().is_some_and(|s| s.no_counter.is_some()));
+                let safe = safe.filter(|_| card.cant_be_countered);
+                for m in counters.take(card.enters_with.len()).chain(safe) {
+                    here.push(format!("{}'s Effect of p{}", m.source.rules.name, card.controller.0));
+                }
+            }
             java.sort_unstable();
             here.sort_unstable();
             if java != here {
@@ -216,9 +244,55 @@ impl Follower {
             self.at = end;
             self.until =
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
+        } else if self.paid_twice(self.at, start) {
+            self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
+        } else if self.too_few_counters(self.at, start) {
+            self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
+        } else if self.left_equipment(g, start, end) {
+            self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
         }
+    }
+
+    /// Forge's AI chooses the cards for every part of a cost before it pays any, and can choose the
+    /// same ones twice. The second time they do not go anywhere.
+    fn paid_twice(&self, from: usize, to: usize) -> bool {
+        let records = &self.records[from..to];
+        let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
+        records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+    }
+
+    /// `AiCostDecision.visit(CostRemoveAnyCounter)` goes on with the counters it did not mind losing,
+    /// however few they are.
+    fn too_few_counters(&self, from: usize, to: usize) -> bool {
+        let Some(act) = (from..to).find(|i| self.records[*i].kind() == "act") else { return false };
+        let source = self.records[act].id(3);
+        let cost = self.records[act].get(6).split_once("RemoveAnyCounter<").and_then(|(_, rest)| rest.split_once('/'));
+        let Some(wanted) = cost.and_then(|(n, _)| n.parse::<i32>().ok()) else { return false };
+        let Some(end) = (act..to).find(|i| self.records[*i].kind() == "costs" && self.records[*i].id(1) == source)
+        else {
+            return false;
+        };
+        let number = |r: &Record, i| r.get(i).parse::<i32>().unwrap_or(0);
+        let lost =
+            self.records[act..end].iter().filter(|r| r.kind() == "counters").map(|r| number(r, 3) - number(r, 4));
+        // what it lost for mana would only make this larger
+        lost.filter(|n| *n > 0).sum::<i32>() < wanted
+    }
+
+    /// `AttachAi.isUsefulAttachAction` refuses a tapped creature that will not untap, also when
+    /// equip has resolved and one has to be chosen.
+    fn left_equipment(&self, g: &Game, start: usize, end: usize) -> bool {
+        self.records[start..end].iter().filter(|r| r.kind() == "permanent" && r.get(10) == "-").any(|r| {
+            let Some(id) = self.ids.get(&r.id(1)).and_then(|id| g.card(*id).attached_to) else { return false };
+            let host = g.card(id);
+            let equipped = |r: &Record| r.kind() == "onstack" && r.get(1) == "ability";
+            let before = self.records[..start].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
+            host.tapped
+                && (!host.exerted_by.is_empty() || g.has(id, Kw::StaysTapped))
+                && self.records[before..start].iter().any(|s| equipped(s) && s.id(2) == r.id(1))
+        })
     }
 
     /// Pairs new tokens, which have no common id, by name and order.
@@ -320,10 +394,13 @@ impl Follower {
         };
         field("life", r.get(2).to_owned(), me.life.to_string());
         field("lands played", r.get(3).to_owned(), me.lands_played.to_string());
-        field("mana", r.get(4).to_owned(), me.pool.map(|n| n.to_string()).join(","));
-        let mut counters: Vec<_> = me.counters.iter().map(|(k, n)| format!("{}={n}", counter_name(k))).collect();
-        counters.sort_unstable();
-        field("counters", r.get(9).to_owned(), counters.join(","));
+        field("mana", r.get(4).to_owned(), me.mana().map(|n| n.to_string()).join(","));
+        // older recordings do not have them
+        if r.fields.len() > 9 {
+            let mut counters: Vec<_> = me.counters.iter().map(|(k, n)| format!("{}={n}", counter_name(k))).collect();
+            counters.sort_unstable();
+            field("counters", r.get(9).to_owned(), counters.join(","));
+        }
         for (i, name, here, ordered) in [
             (5, "library", &me.library, true),
             (6, "hand", &me.hand, false),
@@ -507,8 +584,9 @@ impl Follower {
             }
             Question::PayAttack(_) => {
                 let i = self.find("attackcost", |r| Some(r.id(2)) == source)?;
-                self.paying = Some(i);
-                yes_no(self.records[i].get(3) == "yes")
+                let paid = self.records[i].get(3) == "yes";
+                self.paying = paid.then_some(i);
+                yes_no(paid)
             }
             Question::Enlist(_) => {
                 // Forge's AI pays nothing for an attacker that it does not enlist for
@@ -532,18 +610,57 @@ impl Follower {
                         .collect(),
                 )
             }
-            Question::Kick => {
-                let i = self.find("stack", |r| Some(r.id(2)) == source)?;
-                yes_no(self.records[i].get(5) == "kicked")
+            Question::Extra(extra) | Question::Times(extra) => {
+                let n = match self.find("costs", |r| Some(r.id(1)) == source) {
+                    Some(i) => self.records[i].get(3).split(',').find_map(|o| {
+                        let (name, n) = o.split_once('=').unwrap_or((o, "1"));
+                        (name == extra.name()).then(|| n.parse().ok())?
+                    }),
+                    None => {
+                        let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                        (self.records[i].get(5) == "kicked").then_some(1)
+                    }
+                };
+                let n = n.unwrap_or(0);
+                if extra.repeats() { number(n) } else { yes_no(n > 0) }
+            }
+            Question::Exert => {
+                let i = self.find("exert", |r| player(r.get(1)) == Some(d.player));
+                yes_no(i.is_some_and(|i| list(self.records[i].get(2)).any(|id| Some(id) == source)))
+            }
+            // Forge's AI never asks for help
+            Question::Assist | Question::Help => Some(vec![0; d.min]),
+            Question::OneCost => {
+                let i = self.find("costs", |r| Some(r.id(1)) == source)?;
+                let java = self.records[i].get(4).to_owned();
+                let parts = |text: &str| Cost::parse(text).map_or_else(|_| Vec::new(), |c| c.parts);
+                let fits = |c: &Choice| {
+                    let Choice::Text(text) = c else { return false };
+                    let parts = parts(text);
+                    !parts.is_empty() && parts.iter().all(|p| java.contains(&format!("{}/", p.args.join("/"))))
+                };
+                // what is left is the one that only costs mana
+                let mana = |c: &Choice| matches!(c, Choice::Text(text) if parts(text).is_empty());
+                let found = d.choices.iter().position(fits).or_else(|| d.choices.iter().position(mana))?;
+                Some(vec![found])
+            }
+            Question::X if self.acting_for_mana => {
+                let i = self.find("made", |r| Some(r.id(2)) == source)?;
+                number(self.records[i].get(6).parse().ok()?)
+            }
+            Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
+                // a triggered ability that wants X life as it resolves; only the life says how much
+                let next = self.records[self.until..].iter();
+                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player))?;
+                number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
                 if let Some(Target::Card(o)) = self.target(self.records[i].get(6))
-                    && needs_power_x(g, d.source?)
-                    && g.card(o.id).now.power != x
+                    && wrong_x(g, d.source?, o.id, x)
                 {
-                    self.fail(format!("{AI_ODDITY}it chose a target for another X than it paid"));
+                    self.fail(format!("{AI_ODDITY}{OTHER_X}"));
                 }
                 number(x)
             }
@@ -554,6 +671,10 @@ impl Follower {
                     None => {
                         let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                         let on_stack = self.records[i].fields.get(11..)?.to_vec();
+                        if self.without_mode(g, d.source) {
+                            self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+                            return None;
+                        }
                         let offered = |m: &String| d.choices.contains(&Choice::Mode(m.clone()));
                         on_stack.into_iter().filter(offered).collect()
                     }
@@ -562,6 +683,10 @@ impl Follower {
                 picked.collect()
             }
             Question::Target { part, chosen, .. } => {
+                if self.without_mode(g, d.source) {
+                    self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+                    return None;
+                }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 // some are chosen one at a time
@@ -734,10 +859,15 @@ impl Follower {
             Question::Sacrifice if let Some(answer) = self.sacrificed(d) => Some(answer),
             Question::Discard | Question::Find(_) => match self.picked(d) {
                 Some(answer) => answer,
+                // recordings from before picks were written down; `DigEffect` moves what was picked
+                // in reverse
+                None if matches!(&d.question, Question::Find(what) if what.starts_with("looked-at")) => {
+                    self.moved(g, d).map(|picked| picked.into_iter().rev().collect())
+                }
                 None => self.moved(g, d),
             },
             Question::Reveal | Question::Who => self.picked(d)?,
-            Question::Sacrifice | Question::Exile | Question::Return | Question::KeepLegend => self.moved(g, d),
+            Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
             // `AiController.chooseSingleReplacementEffect` takes the first, and effects in the command zone
             // come before spells on the stack in `Game.forEachCardInGame`
             Question::ExileInstead => yes_no(true),
@@ -768,7 +898,14 @@ impl Follower {
             Question::AttachTo => {
                 let aura = self.java(d.source?)?;
                 let next = self.records[self.until..].iter();
-                let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura)?.id(10);
+                let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura).map(|r| r.id(10));
+                // if it is gone already, so is what it was on
+                let host = host.or_else(|| {
+                    let mut gone = self.records[self.at..self.until].iter().rev();
+                    let died = |r: &&Record| r.kind() == "move" && r.get(2) == "Battlefield" && r.get(3) == "Graveyard";
+                    gone.find(|r| died(r) && r.id(1) == aura)?;
+                    gone.find(died).map(|r| r.id(1))
+                })?;
                 Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(host, *id)))?])
             }
             Question::Arrange if let Some(order) = self.ordered(d) => Some(order),
@@ -784,6 +921,48 @@ impl Follower {
                     order.reverse();
                 }
                 order.iter().map(|id| cards.iter().position(|c| c == id)).collect()
+            }
+            Question::Pay(how) => match how {
+                Paying::Tap if !self.acting_for_mana => self.paid_with(d, "Tapped").or_else(|| self.taps(d)),
+                Paying::Tap => self.taps(d),
+                Paying::Untap => self.paid_with(d, "Untapped"),
+                Paying::ToLibrary if self.paid_twice(self.at, self.until) => {
+                    self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
+                    None
+                }
+                Paying::Exile | Paying::Return | Paying::ToLibrary | Paying::ToGraveyard => self.moved(g, d),
+                // without a line about it nobody can tell, and it does not matter
+                Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
+                Paying::Exert => self.paid_with(d, "Exerted"),
+                Paying::Forage => {
+                    let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
+                    let text = match for_mana {
+                        Some((_, text)) => text.as_str(),
+                        None => self.records[self.find("costs", |r| Some(r.id(1)) == source)?].get(2),
+                    };
+                    let lists = text.split(';');
+                    let n = lists.filter_map(|l| l.strip_prefix("Foraged=")).flat_map(list).count();
+                    let wanted = if n == 3 { "exile three cards" } else { "sacrifice a Food" };
+                    Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.to_owned()))?])
+                }
+                Paying::Counters | Paying::PutCounters => {
+                    let known = |f: &Self, r: &Record| {
+                        d.choices.iter().any(|c| matches!(c, Choice::Card(id) if f.is(r.id(1), *id)))
+                    };
+                    let i = self.counters(*how == Paying::PutCounters, known)?;
+                    let id = self.records[i].id(1);
+                    Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)))?])
+                }
+                Paying::Whose => {
+                    let i = self.find("move", |r| matches!(r.get(3), "Exile" | "Library"))?;
+                    let owner = g.card(*self.ids.get(&self.records[i].id(1))?).owner;
+                    Some(vec![d.choices.iter().position(|c| *c == Choice::Player(owner))?])
+                }
+            },
+            Question::CounterKind => {
+                let i = self.counters(false, |_, r| Some(r.id(1)) == source)?;
+                let kind = self.records[i].get(2).to_owned();
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Text(kind.clone()))?])
             }
             Question::Type => {
                 // a token that is only just entering is not known yet
@@ -860,49 +1039,92 @@ impl Follower {
     fn act(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let i = (self.at..self.until)
             .find(|i| matches!(self.records[*i].kind(), "act" | "pass") && !self.records[*i].used)?;
+        // some plans of the AI tap for mana first, without saying so
+        let loose = (self.at..i).find(|j| self.records[*j].kind() == "mana" && !self.records[*j].used);
+        if let Some(tap) = loose.and_then(|m| (self.at..m).rfind(|j| self.records[*j].kind() == "tap"))
+            && !self.records[tap].used
+        {
+            (self.acting_for_mana, self.records[tap].used, self.floating) = (true, true, true);
+            loose.into_iter().for_each(|m| self.records[m].used = true);
+            let card = *self.ids.get(&self.records[tap].id(1))?;
+            return Some(vec![d.choices.iter().position(|c| matches!(c, Choice::MakeMana(id, _) if *id == card))?]);
+        }
         self.records[i].used = true;
+        self.acting_for_mana = self.records[i].get(5) == "mana";
+        self.paid_with.clear();
+        if self.tapped_when_gone(i) {
+            self.fail(format!("{AI_ODDITY}it tapped something for mana that it had already sacrificed"));
+            return None;
+        }
+        if self.sacrificed_twice(i) {
+            self.fail(format!("{AI_ODDITY}it paid with something it had already given up for mana"));
+        }
         let r = &self.records[i];
         if r.kind() == "pass" {
             return Some(vec![0]);
         }
         let card = *self.ids.get(&r.id(3))?;
-        if self.sacrificed_twice(i) {
+        if self.sacrificed_too_often(i) {
             self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
             return None;
         }
         let r = &self.records[i];
+        // recordings from before ways to cast were written down have optional costs among what was paid
+        let extra = self.find("costs", |l| l.id(1) == r.id(3)).and_then(|i| {
+            let mut options = self.records[i].get(3).split(',');
+            options.find(|o| matches!(*o, "Buyback" | "Entwine")).map(str::to_owned)
+        });
         let picked = d.choices.iter().position(|c| match (r.get(2), c) {
             ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
-                *id == card && way_fits(g, r, &self.ids, card, Way::default())
+                *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, Way::default())
             }
             ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
-                *id == card && way_fits(g, r, &self.ids, card, *way)
+                *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, *way)
             }
             ("special", Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
-            ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
-            ("use", Choice::Activate(id, n)) if *id == card => {
+            ("use", Choice::Activate(id, n) | Choice::MakeMana(id, n))
+                if *id == card && (r.get(5) == "mana") == matches!(c, Choice::MakeMana(..)) =>
+            {
                 let a = &g.card(card).rules.activated[*n];
                 same_text(g, card, &a.text, r.get(4)) && (a.cost_text.is_empty() || a.cost_text == r.get(6))
             }
             _ => false,
         });
-        let any =
-            || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
-        // keyword abilities have other texts here, but the same cost
-        let same_cost = || {
+        let any = || {
             d.choices.iter().position(|c| match c {
-                Choice::Activate(id, n) if r.get(2) == "use" && *id == card => {
-                    let cost = &g.card(card).rules.activated[*n].cost_text;
-                    !cost.is_empty() && cost == r.get(6)
-                }
+                Choice::Activate(id, _) => r.get(2) == "use" && *id == card,
+                Choice::MakeMana(id, _) => r.get(5) == "mana" && *id == card,
                 _ => false,
             })
         };
-        let answer = picked.or_else(same_cost).or_else(any).map(|i| vec![i]);
-        if answer.is_none() {
-            self.check_doomed_blocker(g, i);
+        // abilities from keywords have Forge's reminder text, which is not here
+        let same_cost = || {
+            d.choices.iter().position(|c| {
+                matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && r.get(5) != "mana" && *id == card
+                    && !r.get(6).is_empty() && g.card(card).rules.activated[*n].cost_text == r.get(6))
+            })
+        };
+        let picked = picked.or_else(same_cost);
+        if picked.is_none() && self.dying_blocker(g, d.player, r) {
+            self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
+            return None;
         }
-        let r = &self.records[i];
+        if self.x_below_minimum(i) {
+            self.fail(format!("{AI_ODDITY}it paid less for X than the cost allows"));
+            return None;
+        }
+        let picked = picked.or_else(any);
+        let answer = picked.map(|i| self.by_payment(g, d, card, i)).map(|i| vec![i]);
+        // `StaticAbilityCantBeCast` needs `Card.getCastFrom`, which is only known once the spell is on the
+        // stack; `AiController.canPlaySa` sets it before it asks, other places that ask do not
+        if answer.is_none() && r.get(2) == "cast" && g.barred_from_zone(d.player, card) {
+            self.fail(format!("{AI_ODDITY}it cast a spell from a zone that nothing can be cast from"));
+            return None;
+        }
+        if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
+            self.fail(format!("{AI_ODDITY}{OTHER_X}"));
+            return None;
+        }
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
@@ -914,8 +1136,349 @@ impl Follower {
         answer
     }
 
-    /// Whether the action on this line needs more sacrifices than there were besides those for mana.
+    /// How Java paid the mana for this: everything between its `paying` and `paid` lines. Payments for
+    /// the mana abilities it used are in between and have lines of their own.
+    fn payment(&mut self, g: &Game, p: PlayerId, source: CardId) -> Option<Payment> {
+        let source = self.java(source)?;
+        // triggers pay nothing when they go on the stack
+        let about = |r: &Record| player(r.get(1)) == Some(p) && r.id(2) == source;
+        let start = self.find("paying", |r| about(r) && r.get(3) != "{0}").or_else(|| self.find("paying", about))?;
+        self.records[start].used = true;
+        if self.paid_with.iter().all(|(card, _)| self.java(*card) != Some(source)) {
+            self.paid_with.clear();
+        }
+        let (mut out, mut depth) = (Payment::default(), 0);
+        // what was tapped or exiled; Java also writes down who could help when it only wonders
+        let mut given_up = Vec::new();
+        for i in start + 1..self.until {
+            // an ability that was paid for, and then something else comes before it made any mana
+            if depth == 1 && self.records[i].kind() == "paid" && self.records[i].get(3) == "yes" {
+                let host = self.records[i].id(2);
+                let next =
+                    self.records[i + 1..self.until].iter().find(|r| matches!(r.kind(), "paying" | "paid" | "made"));
+                // triggers are paid for as well, but nothing is tapped for them
+                let mut before = self.records[start..i].iter().rev().skip_while(|r| r.kind() != "paying").skip(1);
+                let tapped = before
+                    .by_ref()
+                    .take_while(|r| !matches!(r.kind(), "paying" | "paid" | "made"))
+                    .any(|r| r.kind() == "tap" && r.id(1) == host);
+                if tapped
+                    && next.is_none_or(|r| r.kind() != "made" || r.id(2) != host)
+                    && let Some(card) = self.ids.get(&host).copied()
+                {
+                    out.uses.push(ManaUse { card, ability: makes_nothing(g, card), made: Vec::new(), x: 0 });
+                }
+            }
+            let r = &mut self.records[i];
+            match r.fields[0].as_str() {
+                "paying" => depth += 1,
+                "paid" if depth > 0 => depth -= 1,
+                "paid" => {
+                    let mana = r.get(4).split(',').filter_map(|m| m.split_once(':'));
+                    let spent = mana.filter_map(|(kind, id)| Some((kind.parse().ok()?, id.parse::<JavaId>().ok()?)));
+                    let spent: Vec<(usize, JavaId)> = spent.collect();
+                    let spent = spent.into_iter().map(|(kind, id)| Some((kind, *self.ids.get(&id)?)));
+                    out.spent = spent.collect();
+                    break;
+                }
+                "mana" => r.used = true,
+                "help" if depth == 0 => {
+                    let help: Vec<_> = helpers(r.get(2)).collect();
+                    for (id, s) in help.into_iter().filter_map(|(id, s)| Some((*self.ids.get(&id)?, s))) {
+                        out.helpers.retain(|(known, _)| *known != id);
+                        out.helpers.push((id, s));
+                    }
+                }
+                "tap" | "move" if depth == 0 => given_up.extend(self.ids.get(&r.id(1)).copied()),
+                "made" => {
+                    r.used = true;
+                    if depth == 0 {
+                        self.made(g, i, &mut out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (helpers, uses) = (&mut out.helpers, &out.uses);
+        helpers.retain(|(id, _)| given_up.contains(id) && uses.iter().all(|u| u.card != *id));
+        Some(out)
+    }
+
+    /// Adds the use of the mana ability that this line is about.
+    fn made(&mut self, g: &Game, i: usize, out: &mut Payment) {
+        let r = &self.records[i];
+        if r.get(3) == "trigger" {
+            if let Some(last) = out.uses.last_mut() {
+                last.made.extend(kinds(r.get(5)));
+            }
+            return;
+        }
+        let Some(card) = self.ids.get(&r.id(2)).copied() else { return };
+        // one ability can make mana several times
+        let mut since = self.records[self.at..i].iter().rev();
+        let again = since.find(|l| l.kind() == "made" || l.kind() == "paid" && l.id(2) == r.id(2));
+        if again.is_some_and(|l| l.kind() == "made" && l.id(2) == r.id(2)) {
+            if let Some(last) = out.uses.last_mut() {
+                last.made.extend(kinds(r.get(5)));
+            }
+            return;
+        }
+        // whatever was tapped since the last mana was made is part of the cost; what the line itself
+        // says includes earlier uses
+        let mut tapped = Vec::new();
+        for r in self.records[self.at..i].iter_mut().rev().take_while(|r| r.kind() != "made") {
+            if r.kind() == "tap" && !r.used {
+                r.used = true;
+                tapped.insert(0, r.get(1).to_owned());
+            }
+        }
+        // so are its own counters, if nobody has to be asked about them
+        let (host, cost) = (self.records[i].id(2), self.records[i].get(4).to_owned());
+        let own = |sign: &str| cost.split(' ').any(|p| p.starts_with(sign) && !p.to_uppercase().contains("/ANY"));
+        let (down, up) = (own("SubCounter<"), own("AddCounter<"));
+        for r in self.records[self.at..i].iter_mut().rev().take_while(|r| r.kind() != "made") {
+            let n = |i| r.get(i).parse::<i32>().unwrap_or(0);
+            if r.kind() == "counters" && r.id(1) == host && (down && n(4) < n(3) || up && n(4) > n(3)) {
+                r.used = true;
+            }
+        }
+        let r = &self.records[i];
+        let rest = r.get(7).split(';').filter(|l| !l.starts_with("Tapped")).map(str::to_owned);
+        let lines: Vec<_> = std::iter::once(format!("Tapped={}", tapped.join(","))).chain(rest).collect();
+        self.paid_with.push((card, lines.join(";")));
+        out.uses.push(ManaUse {
+            card,
+            ability: which_ability(g, card, r),
+            made: kinds(r.get(5)),
+            x: r.get(6).parse().unwrap_or(0),
+        });
+    }
+
+    /// Recordings from before payments were written down: whatever made mana right after being
+    /// tapped, and what the pool is in the next state.
+    fn payment_from_taps(&mut self, g: &Game, p: PlayerId, source: CardId) -> Payment {
+        // every attacker and blocker is paid for on its own
+        let paid = self.paying.take().filter(|i| *i >= self.at).unwrap_or(self.until);
+        let end = self.find("stack", |_| true).unwrap_or(self.until).min(paid);
+        let mut out = Payment::default();
+        let mut tapped = None;
+        for i in self.at..end {
+            if self.records[i].used {
+                continue;
+            }
+            match self.records[i].kind() {
+                "tap" => tapped = Some(i),
+                // a tap that makes no mana pays for something else
+                "mana" => {
+                    let Some(tap) = tapped.take() else { continue };
+                    let kind = self.records[i].get(2).split(',').next().and_then(|k| k.parse().ok());
+                    if let (Some(card), Some(kind)) = (self.ids.get(&self.records[tap].id(1)).copied(), kind) {
+                        let gone = |r: &Record| r.kind() == "move" && r.id(1) == self.records[tap].id(1);
+                        let sacrificed = self.records[tap..i].iter().any(gone);
+                        let abilities = &g.card(card).rules.activated;
+                        let ability = abilities.iter().position(|a| {
+                            a.is_mana
+                                && a.cost.uses_up_source() == sacrificed
+                                && makes(a, kind)
+                                && a.cost.has(&Pay::Tap)
+                        });
+                        let ability = ability.unwrap_or(usize::MAX);
+                        out.uses.push(ManaUse { card, ability, made: vec![kind], x: 0 });
+                    }
+                    self.records[tap].used = true;
+                    self.records[i].used = true;
+                }
+                _ => {}
+            }
+        }
+        // a mana ability used on its own is not paid for with itself
+        out.uses.retain(|u| !self.acting_for_mana || u.card != source);
+        let next = state_players(&self.records[self.until..]).find(|r| player(r.get(1)) == Some(p));
+        out.left = next.map(|r| {
+            let mut pool = [0; 6];
+            r.get(4).split(',').zip(&mut pool).for_each(|(n, slot)| *slot = n.parse().unwrap_or(0));
+            pool
+        });
+        out
+    }
+
+    /// The cards a part of a cost was paid with, out of those that were not used for another part.
+    fn paid_with(&mut self, d: &Decision, what: &str) -> Option<Vec<usize>> {
+        let source = d.source?;
+        let java = self.java(source)?;
+        // paying for a mana ability comes before paying for what needs the mana
+        let has = |text: &str| text.split(';').any(|l| l.split('=').next() == Some(what));
+        let while_paying = self.paid_with.iter().position(|(card, text)| *card == source && has(text));
+        let line = match while_paying {
+            Some(_) => None,
+            None if self.acting_for_mana => Some((self.find("made", |r| r.id(2) == java)?, 7)),
+            None => Some((self.find("costs", |r| r.id(1) == java)?, 2)),
+        };
+        let text = match (while_paying, line) {
+            (Some(i), _) => &mut self.paid_with[i].1,
+            (None, Some((i, field))) => &mut self.records[i].fields[field],
+            _ => return None,
+        };
+        let mut picked = Vec::new();
+        let mut lists: Vec<(String, Vec<JavaId>)> = text
+            .split(';')
+            .filter_map(|l| l.split_once('='))
+            .map(|(key, ids)| (key.to_owned(), list(ids).collect()))
+            .collect();
+        let last = while_paying.is_some();
+        for (_, ids) in lists.iter_mut().filter(|(key, _)| key == what) {
+            ids.retain(|id| {
+                let found = d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.ids.get(id) == Some(x)));
+                let take = found.filter(|f| picked.len() < d.max && !picked.contains(f));
+                picked.extend(take);
+                take.is_none()
+            });
+        }
+        let left = |(key, ids): &(String, Vec<JavaId>)| {
+            format!("{key}={}", ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(","))
+        };
+        // a mana ability has an entry for each time it is used
+        lists.retain(|(key, _)| !last || key != what);
+        *text = lists.iter().map(left).collect::<Vec<_>>().join(";");
+        Some(picked)
+    }
+
+    /// What was tapped next, without making mana.
+    fn taps(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let mut picked = Vec::new();
+        for r in self.records[self.at..self.until].iter_mut().filter(|r| r.kind() == "tap" && !r.used) {
+            let id = self.ids.get(&r.id(1));
+            let found = d.choices.iter().position(|c| matches!(c, Choice::Card(x) if Some(x) == id));
+            if let Some(found) = found.filter(|f| picked.len() < d.max && !picked.contains(f)) {
+                picked.push(found);
+                r.used = true;
+            }
+        }
+        Some(picked)
+    }
+
+    /// The next permanent that gained or lost counters. One line can be about several of them.
+    fn counters(&mut self, up: bool, fits: impl Fn(&Self, &Record) -> bool) -> Option<usize> {
+        let i = self.find("counters", |r| {
+            let n = |i| r.get(i).parse::<i32>().unwrap_or(0);
+            (n(4) > n(3)) == up && fits(self, r)
+        })?;
+        let left: i32 = self.records[i].get(3).parse::<i32>().ok()? - self.records[i].get(4).parse::<i32>().ok()?;
+        if left.abs() <= 1 {
+            self.records[i].used = true;
+        } else {
+            self.records[i].fields[3] =
+                (self.records[i].get(4).parse::<i32>().ok()? + left - left.signum()).to_string();
+        }
+        Some(i)
+    }
+
+    /// Whether X is less than the `XMin` of what is cast or used here, which `Cost` does not allow.
+    fn x_below_minimum(&self, act: usize) -> bool {
+        let least = self.records[act].get(6).split(' ').find_map(|part| part.strip_prefix("XMin"));
+        let Some(least) = least.and_then(|n| n.parse::<i32>().ok()) else { return false };
+        let source = self.records[act].id(3);
+        let stack = (act..self.until).find(|i| self.records[*i].kind() == "stack" && self.records[*i].id(2) == source);
+        stack.and_then(|i| self.records[i].get(4).parse::<i32>().ok()).is_some_and(|x| x < least)
+    }
+
+    /// Whether what this card's ability targets does not fit the X that was paid.
+    fn chose_for_other_x(&self, g: &Game, card: CardId) -> bool {
+        let Some(java) = self.java(card) else { return false };
+        let Some(i) = self.find("stack", |r| r.get(1) == "ability" && r.id(2) == java) else { return false };
+        let (Ok(x), Some(Target::Card(o))) = (self.records[i].get(4).parse(), self.target(self.records[i].get(6)))
+        else {
+            return false;
+        };
+        wrong_x(g, card, o.id, x)
+    }
+
+    /// Some abilities can be paid for in two ways, which Forge describes alike. Then what was paid
+    /// tells which it was.
+    fn by_payment(&self, g: &Game, d: &Decision, card: CardId, picked: usize) -> usize {
+        let ability = |c: &Choice| match c {
+            Choice::Activate(id, n) if *id == card => Some(&g.card(card).rules.activated[*n]),
+            _ => None,
+        };
+        let Some(first) = ability(&d.choices[picked]) else { return picked };
+        let same = |i: &usize| ability(&d.choices[*i]).is_some_and(|a| a.text == first.text && a.tag == first.tag);
+        let all: Vec<_> = (0..d.choices.len()).filter(same).collect();
+        let Some(java) = self.java(card) else { return picked };
+        let (Some(costs), true) = (self.find("costs", |r| r.id(1) == java), all.len() > 1) else { return picked };
+        let parts = self.records[costs].get(4);
+        let paying = self.find("paying", |r| r.id(2) == java && r.get(3) != "{0}");
+        let mana = paying.map_or("{0}", |i| self.records[i].get(3));
+        let fits = |i: &&usize| {
+            let Some(a) = ability(&d.choices[**i]) else { return false };
+            let Ok(cost) = Cost::parse(&a.cost_text) else { return false };
+            let mut own = cost.parts.iter().filter(|p| !p.args.is_empty());
+            own.all(|p| parts.contains(&format!("{}/", p.args.join("/"))))
+                && cost.mana.unwrap_or_default().mana_value() == mana_value(mana)
+        };
+        std::iter::once(&picked).chain(&all).find(fits).copied().unwrap_or(picked)
+    }
+
+    /// `choosePostBlockValueAbility` lets a creature that will die in combat use an ability without
+    /// asking `canPlay` whether it may be used now.
+    /// `AiCostDecision` then pays a discard with however many cards there are.
+    fn dying_blocker(&self, g: &Game, p: PlayerId, act: &Record) -> bool {
+        let Some(card) = self.ids.get(&act.id(3)).copied() else { return false };
+        let hand = g.player(p).hand.len() as i32;
+        let no_cards = |a: &Activated| {
+            let of = |p: &forge_engine::rules::Part| matches!(p.pay, Pay::Discard(What::Cards(_)));
+            a.cost.parts.iter().any(|p| of(p) && matches!(p.amount, Amount::Fixed(n) if n > hand))
+        };
+        let blocking = g.combat.iter().flat_map(|c| &c.attacks).flat_map(|a| &a.blockers).any(|b| b.id == card);
+        act.get(2) == "use"
+            && g.phase == Phase::DeclareBlockers
+            && blocking
+            && g.card(card)
+                .rules
+                .activated
+                .iter()
+                .enumerate()
+                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && (!g.usable_now(p, card, i, a) || no_cards(a)))
+    }
+
+    /// Whether something is tapped for mana after it was sacrificed for other mana.
+    fn tapped_when_gone(&self, act: usize) -> bool {
+        let end = (act..self.until).find(|i| self.records[*i].kind() == "stack").unwrap_or(self.until);
+        let left = |r: &Record| r.kind() == "move" && r.get(2) == "Battlefield" && r.get(3) == "Graveyard";
+        (act..end).filter(|i| left(&self.records[*i])).any(|i| {
+            let id = self.records[i].id(1);
+            let mut after = self.records[i..end].iter().skip_while(|r| !(r.kind() == "tap" && r.id(1) == id));
+            after.any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == id)
+        })
+    }
+
+    /// Whether what this action sacrifices or exiles had been used that way for mana before.
     fn sacrificed_twice(&self, act: usize) -> bool {
+        let source = self.records[act].id(3);
+        let Some(costs) = self.find("costs", |r| r.id(1) == source) else { return false };
+        let of = |i: &usize, kind: &str| self.records[*i].kind() == kind && self.records[*i].id(2) == source;
+        // a cost without mana pays nothing after everything else
+        let paying = (act..costs).find(|i| of(i, "paying") && self.records[*i].get(3) != "{0}");
+        let Some(paid) = paying.and_then(|start| (start..costs).find(|i| of(i, "paid"))) else { return false };
+        let lists = self.records[costs].get(2).split(';');
+        // what it tapped for mana cannot be tapped again
+        let between = || self.records[act..paid].iter();
+        let mut tapped = lists.clone().filter_map(|l| l.strip_prefix("Tapped=")).flat_map(list);
+        let for_mana = |id: JavaId| between().any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == id);
+        let times = |id: JavaId| self.records[act..costs].iter().filter(|r| r.kind() == "tap" && r.id(1) == id).count();
+        if tapped.any(|id| for_mana(id) && times(id) == 1) {
+            return true;
+        }
+        let lists: Vec<_> = lists
+            .flat_map(|l| l.strip_prefix("Sacrificed=").or_else(|| l.strip_prefix("Exiled=")))
+            .flat_map(list)
+            .collect();
+        self.records[act..paid]
+            .iter()
+            .any(|r| r.kind() == "move" && matches!(r.get(3), "Graveyard" | "Exile") && lists.contains(&r.id(1)))
+    }
+
+    /// Whether the action on this line needs more sacrifices than there were besides those for mana.
+    fn sacrificed_too_often(&self, act: usize) -> bool {
         let cost = self.records[act].get(6);
         let Some((n, what)) = cost.split_once("Sac<").and_then(|(_, rest)| rest.split_once('/')) else { return false };
         let (Ok(n), false) = (n.parse::<usize>(), what.starts_with("CARDNAME") || what.starts_with("NICKNAME")) else {
@@ -1091,32 +1654,31 @@ impl Follower {
         // enlisting it taps it too, but that makes no mana
         let before = &self.records[self.at..cost];
         let for_mana = |id: &JavaId| {
-            before
-                .windows(2)
-                .any(|r| r[0].kind() == "tap" && r[0].id(1) == *id && matches!(r[1].kind(), "mana" | "color"))
+            before.iter().any(|r| r.kind() == "made" && r.get(3) == "ability" && r.id(2) == *id)
+                || before
+                    .windows(2)
+                    .any(|r| r[0].kind() == "tap" && r[0].id(1) == *id && matches!(r[1].kind(), "mana" | "color"))
         };
         if enlisted.iter().any(for_mana) {
             self.fail(format!("{AI_ODDITY}it enlisted a creature already tapped for mana"));
         }
     }
 
-    /// `AiController.choosePostBlockValueAbility` uses abilities of a blocker that is about to die
-    /// without asking whether they can be used at all, as it does everywhere else.
-    fn check_doomed_blocker(&mut self, g: &Game, act: usize) {
-        let r = &self.records[act];
-        let Some(card) = self.ids.get(&r.id(3)).copied().filter(|_| r.get(2) == "use") else { return };
-        let blocks = g.combat.iter().flat_map(|c| &c.attacks).any(|a| a.blockers.iter().any(|b| b.id == card));
-        let limited = |a: &std::sync::Arc<forge_engine::rules::Activated>| {
-            // `AiCostDecision` then pays a discard with however many cards there are
-            let hand = g.player(g.card(card).controller).hand.len();
-            let no_cards = a.cost.discard.as_ref().is_some_and(|(n, _)| hand < *n);
-            same_text(g, card, &a.text, r.get(4)) && (!a.conditions.is_empty() || no_cards)
-        };
-        if g.phase == Phase::DeclareBlockers && blocks && g.card(card).rules.activated.iter().any(limited) {
-            self.fail(format!(
-                "{AI_ODDITY}it used an ability of a blocker that its conditions or its cost do not allow"
-            ));
-        }
+    /// Whether the spell that goes on the stack next has none of the modes that it needs.
+    fn without_mode(&self, g: &Game, card: Option<CardId>) -> bool {
+        let Some(card) = card else { return false };
+        let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
+        next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.
+    fn modeless(&self, g: &Game, card: CardId, stack: &[String]) -> bool {
+        let spell = &g.card(card).rules.spell;
+        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { min, .. } if min > 0));
+        let source = self.java(card);
+        let said = self.records[self.at..self.until].iter().any(|r| r.kind() == "modes" && Some(r.id(1)) == source);
+        let modes = stack.get(11..).unwrap_or_default();
+        modal && !said && !modes.is_empty() && modes.iter().all(String::is_empty)
     }
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
@@ -1127,10 +1689,26 @@ impl Follower {
             if self.records[i].get(2) == "special" {
                 return failed;
             }
+            let between = || self.records[i + 1..self.until].iter();
+            let has = |kind: &str| between().any(|r| r.kind() == kind);
+            if first_of(&self.records[self.at..self.until]) == Some(i - self.at)
+                && has("mana")
+                && !has("made")
+                && !has("paying")
+                && !has("stack")
+                && self.records[i].get(5) != "mana"
+                && self.records.iter().any(|r| r.kind() == "made")
+            {
+                // `abandonCast` refunds the mana that the last successful use of the same ability was
+                // paid with, because the ability still has it
+                self.fail(format!("{AI_ODDITY}it gave up and got back mana it had spent before"));
+                return failed;
+            }
             let acted = (i + 1..self.until)
                 .any(|i| matches!(self.records[i].kind(), "stack" | "move" | "tap" | "pass" | "confirm"));
             let first = (self.at..self.until).find(|i| matches!(self.records[*i].kind(), "act" | "pass"));
-            let paid = (i + 1..self.until).any(|i| matches!(self.records[i].kind(), "tap" | "move"));
+            let paid =
+                (i + 1..self.until).any(|i| matches!(self.records[i].kind(), "tap" | "move" | "made" | "counters"));
             let refunded = (i + 1..self.until).any(|i| self.records[i].kind() == "mana");
             if paid
                 && first == Some(i)
@@ -1294,11 +1872,79 @@ fn is_choice(c: &Choice, t: Target) -> bool {
     }
 }
 
-/// Whether an ability of this card targets something "with power X".
-fn needs_power_x(g: &Game, card: CardId) -> bool {
-    g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref()).any(|t| {
-        t.filter.0.iter().flat_map(|a| &a.props).any(|(_, p)| matches!(p, Prop::Power(Cmp::Eq, Amount::Count(_))))
+/// The first thing a player did.
+fn first_of(records: &[Record]) -> Option<usize> {
+    records.iter().position(|r| matches!(r.kind(), "act" | "pass") && !r.used)
+}
+
+/// Whether an ability can make this kind of mana.
+fn makes(a: &Activated, kind: usize) -> bool {
+    a.effect.chain().any(|e| match &e.op {
+        Op::Mana(m) => match &m.kinds {
+            Kinds::One(set) | Kinds::Each(set) | Kinds::Different(set) => set & (1 << kind) != 0,
+            Kinds::Fixed(list) => list.iter().any(|k| usize::from(*k) == kind),
+            Kinds::Like(_) => true,
+            Kinds::Identity => false,
+        },
+        _ => false,
     })
+}
+
+/// The ability of this card that can be used for mana without getting any, such as that of Arcane
+/// Signet without a commander.
+fn makes_nothing(g: &Game, card: CardId) -> usize {
+    let nothing = |a: &Activated| {
+        a.is_mana && a.effect.chain().any(|e| matches!(&e.op, Op::Mana(m) if m.kinds == Kinds::Identity))
+    };
+    let abilities = &g.card(card).rules.activated;
+    abilities.iter().position(|a| nothing(a)).or_else(|| abilities.iter().position(|a| a.is_mana)).unwrap_or(usize::MAX)
+}
+
+/// The mana ability of this card that a `made` line is about.
+fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
+    let wanted = kinds(r.get(5));
+    let fit = |a: &Activated| {
+        let cost = if a.cost_text.is_empty() { "T" } else { &a.cost_text };
+        let makes_all = wanted.iter().all(|k| makes(a, *k));
+        (a.is_mana, makes_all, cost == r.get(4), same_text(g, card, &a.text, r.get(8)))
+    };
+    let abilities = g.card(card).rules.activated.iter().enumerate();
+    abilities.max_by_key(|(i, a)| (fit(a), std::cmp::Reverse(*i))).map_or(usize::MAX, |(i, _)| i)
+}
+
+/// The mana value of a cost such as `{2}{W}`.
+fn mana_value(text: &str) -> i32 {
+    let spaced = text.replace(['{', '}'], " ");
+    forge_cards::mana::ManaCost::parse(&spaced).map_or(0, |m| m.mana_value())
+}
+
+/// Kinds of mana as the recording lists them.
+fn kinds(text: &str) -> Vec<usize> {
+    text.split(',').filter_map(|k| k.parse().ok()).collect()
+}
+
+/// `12=...,13=...`
+fn helpers(text: &str) -> impl Iterator<Item = (JavaId, Option<ManaSymbol>)> {
+    text.split(',').filter_map(|h| {
+        let (id, shard) = h.split_once('=')?;
+        let symbol = ManaSymbol::parse(shard.trim_matches(['{', '}'])).filter(|s| s.kinds() != 0);
+        Some((id.parse().ok()?, symbol))
+    })
+}
+
+/// Whether an ability of this card targets something "with power X" or "with mana value X", and
+/// this is not.
+fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
+    let target = g.card(target);
+    let wrong = |p: &Prop| match p {
+        Prop::Power(Cmp::Eq, Amount::Count(_)) => target.now.power != x,
+        Prop::ManaValue(Cmp::Eq, Amount::Count(c)) if **c == Count::XPaid => {
+            target.rules.mana_cost.as_ref().map_or(0, |m| m.mana_value()) != x
+        }
+        _ => false,
+    };
+    let targets = g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref());
+    targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
 }
 
 /// A bestowed card or a prototype is only changed in Java, not in another state.
@@ -1308,12 +1954,16 @@ fn java_face(face: Face) -> Face {
 
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
 /// in one way.
-fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, way: Way) -> bool {
+fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&str>, card: CardId, way: Way) -> bool {
     if r.fields.len() <= 7 {
-        return way == Way::default();
+        let alt = g.way_alt(card, way).map(|a| format!("{a:?}"));
+        return Way { alt: None, ..way } == Way::default() && alt.as_deref() == extra;
     }
+    // a commander that waits can be cast because of an effect that is only an object there
+    let usual = |java: JavaId| ids.get(&java).is_some_and(|id| g.name(*id) == "Commander Effect");
+    let host = if r.get(9).parse().is_ok_and(usual) { "-" } else { r.get(9) };
     // with several permissions, Java says which card gives it
-    let permitted = match (way.permit, r.get(9).parse::<JavaId>()) {
+    let permitted = match (way.permit, host.parse::<JavaId>()) {
         (Some(Permit::Static(id, _)), Ok(java)) => ids.get(&java) == Some(&id),
         (_, Ok(java)) => !ids.contains_key(&java),
         _ => true,
@@ -1336,7 +1986,7 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, card: CardId, w
         Face::FaceDown => Face::Original,
         face => java_face(face),
     };
-    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted
+    r.get(7) == format!("{face:?}") && r.get(8) == alt && (host != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.
@@ -1365,6 +2015,14 @@ fn guarded_by_x(g: &Game, target: Target, from: CardId) -> bool {
     let mut before = g.clone();
     before.card_mut(from).x_paid = 0;
     !before.is_guarded_from(o.id, from)
+}
+
+fn counter_kind(name: &str) -> CounterKind {
+    match name {
+        "P1P1" => CounterKind::P1P1,
+        "M1M1" => CounterKind::M1M1,
+        name => CounterKind::Named(name.into()),
+    }
 }
 
 fn counter_name(k: &CounterKind) -> String {
@@ -1401,6 +2059,9 @@ impl Agent for Seat {
 
     fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
         let mut f = self.0.borrow_mut();
+        if std::mem::take(&mut f.floating) {
+            return false;
+        }
         f.compare(g, p);
         let failed = f.skip_failed_actions(g, p);
         // the engine does not ask when passing is all it allows
@@ -1408,8 +2069,8 @@ impl Agent for Seat {
             match f.next("pass", |_| true) {
                 Some(_) => {}
                 None => {
-                    if let Some(act) = f.find("act", |_| true) {
-                        f.check_doomed_blocker(g, act);
+                    if f.find("act", |r| f.dying_blocker(g, p, r)).is_some() {
+                        f.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
                     }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
                     f.fail(format!("only passing is possible here, but Java did {act:?}"));
@@ -1469,14 +2130,6 @@ impl Agent for Seat {
         Some(order)
     }
 
-    fn mana_left(&mut self, _: &Game, p: PlayerId) -> Option<[i32; 6]> {
-        let f = self.0.borrow();
-        let next = state_players(&f.records[f.until..]).find(|r| player(r.get(1)) == Some(p))?;
-        let mut pool = [0; 6];
-        next.get(4).split(',').zip(&mut pool).for_each(|(n, slot)| *slot = n.parse().unwrap_or(0));
-        Some(pool)
-    }
-
     fn stacked(&mut self, g: &Game, p: PlayerId) -> Option<i32> {
         let mut f = self.0.borrow_mut();
         // the source can be an effect that has just been made
@@ -1494,12 +2147,7 @@ impl Agent for Seat {
         if chosen.is_some() && f.other_x.is_none() {
             f.other_x = Some(format!("{}, {x} instead of {}", top.ctx.source.rules.name, top.ctx.x));
         }
-        // `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing
-        let spell = &g.card(top.ctx.source.obj.id).rules.spell;
-        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { min, .. } if min > 0));
-        let source = r[2].parse::<JavaId>().unwrap_or_default();
-        let said = f.records[f.at..f.until].iter().any(|r| r.kind() == "modes" && r.id(1) == source);
-        if modal && !said && r[1] == "spell" && r.get(11..).is_some_and(|m| m.iter().all(String::is_empty)) {
+        if r[1] == "spell" && f.modeless(g, top.ctx.source.obj.id, &r) {
             f.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
             return None;
         }
@@ -1511,35 +2159,20 @@ impl Agent for Seat {
         chosen.filter(|_| f.take_x)
     }
 
-    fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<ManaSource>> {
+    fn payment(&mut self, g: &Game, p: PlayerId, source: CardId) -> Option<Payment> {
         let mut f = self.0.borrow_mut();
-        // every attacker and blocker is paid for on its own
-        let paid = f.paying.take().unwrap_or(f.until);
-        let end = f.find("stack", |_| true).unwrap_or(f.until).min(paid);
-        let mut out: Vec<ManaSource> = Vec::new();
-        let mut tapped = None;
-        for i in f.at..end {
-            if f.records[i].used {
-                continue;
-            }
-            match f.records[i].kind() {
-                "tap" => tapped = Some(i),
-                // a tap that makes no mana pays for something else
-                "mana" => {
-                    let Some(tap) = tapped.take() else { continue };
-                    let kind = f.records[i].get(2).split(',').next().and_then(|k| k.parse().ok());
-                    if let (Some(card), Some(kind)) = (f.ids.get(&f.records[tap].id(1)).copied(), kind) {
-                        let gone = |r: &Record| r.kind() == "move" && r.id(1) == f.records[tap].id(1);
-                        let sacrificed = f.records[tap..i].iter().any(gone);
-                        out.push(ManaSource { card, kind, sacrificed });
-                    }
-                    f.records[tap].used = true;
-                    f.records[i].used = true;
-                }
-                _ => {}
-            }
+        Some(f.payment(g, p, source).unwrap_or_else(|| f.payment_from_taps(g, p, source)))
+    }
+
+    fn mana_use(&mut self, _: &Game, _: PlayerId, u: &mut ManaUse) {
+        let mut f = self.0.borrow_mut();
+        let Some(source) = f.java(u.card) else { return };
+        while let Some(made) = f.next("made", |r| r.id(2) == source && r.get(3) != "trigger") {
+            u.made.extend(kinds(made.get(5)));
         }
-        Some(out)
+        // what triggers on it made more
+        let more = f.next("made", |r| r.get(3) == "trigger").map(|r| kinds(r.get(5)));
+        u.made.extend(more.unwrap_or_default());
     }
 
     fn random_cards(&mut self, g: &Game, _: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
@@ -1693,15 +2326,16 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let mut game = Game::new((0..players).map(|i| (format!("p{i}"), Vec::new())).collect(), 0, true);
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
+    let mut named = |name: &str| match names.get(name) {
+        Some(rules) => Ok(std::sync::Arc::clone(rules)),
+        None => {
+            let rules = library.find(name).map_err(|e| e.to_string())?;
+            names.insert(name.to_owned(), std::sync::Arc::clone(&rules));
+            Ok::<_, String>(rules)
+        }
+    };
     for r in records.iter().filter(|r| r.kind() == "card") {
-        let rules = match names.get(r.get(3)) {
-            Some(rules) => std::sync::Arc::clone(rules),
-            None => {
-                let rules = library.find(r.get(3)).map_err(|e| e.to_string())?;
-                names.insert(r.get(3).to_owned(), std::sync::Arc::clone(&rules));
-                rules
-            }
-        };
+        let rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;
         let start = match r.get(4) {
             // some are there from the start, put there from an opening hand
@@ -1723,6 +2357,28 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             }
         }
     }
+    // what opening hands did besides that is only in the lines before
+    for r in &records[..first] {
+        match (r.kind(), ids.get(&r.id(1)).copied()) {
+            ("counters", Some(card)) if game.card(card).zone == Zone::Battlefield => {
+                let n = r.get(4).parse().unwrap_or(0);
+                let counters = &mut game.card_mut(card).counters;
+                counters.retain(|(kind, _)| counter_name(kind) != r.get(2));
+                counters.push((counter_kind(r.get(2)), n));
+                counters.retain(|(_, n)| *n > 0);
+            }
+            ("move", None) if r.get(3) == "Exile" => {
+                let owned = |p: &&Record| p.kind() == "player" && list(p.get(8)).any(|id| id == r.id(1));
+                let Some(p) = state_players(&records[first..]).find(owned).and_then(|p| player(p.get(1))) else {
+                    continue;
+                };
+                let card = game.create(named(r.get(4))?, p, Zone::Exile, false);
+                game.zone_list(p, Zone::Exile).into_iter().for_each(|l| l.push(card));
+                ids.insert(r.id(1), card);
+            }
+            _ => {}
+        }
+    }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
@@ -1736,7 +2392,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
     // what is done with opening hands comes before the first state
+    // and so can something that triggers in the command zone
     let at = records.iter().rposition(|r| r.kind() == "card").map_or(first, |i| i + 1).min(first);
+    let at = records[..at].iter().position(|r| r.kind() == "pending").unwrap_or(at);
     let follower = Follower {
         records,
         at,
@@ -1745,6 +2403,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         states: 0,
         problem: None,
         paying: None,
+        paid_with: Vec::new(),
+        acting_for_mana: false,
+        floating: false,
         take_x,
         other_x: None,
         suspect: None,

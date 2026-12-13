@@ -18,7 +18,7 @@ Where to look, under `forge-game/src/main/java/forge/game`:
 | filters (`Creature.YouCtrl`) | `card/CardProperty.java`, `ForgeScript.java` |
 | triggers, replacements, statics | `trigger/`, `replacement/`, `staticability/` |
 | keywords | `keyword/`, `card/CardFactoryUtil.java` (most become ordinary triggers and abilities) |
-| costs and mana | `cost/`, `mana/`, `spellability/` |
+| costs and mana | `cost/`, `mana/`, `spellability/`; what Forge's AI does in `forge-ai`, `ComputerUtilMana.java` and `AiCostDecision.java` |
 | moving cards, state-based actions | `GameAction.java` |
 | turns, combat | `phase/PhaseHandler.java`, `combat/` |
 
@@ -36,6 +36,11 @@ else reads them.
   and what it does. `fight.rs` is the model. Related effects share a file. Add one line to
   `FAMILIES` in `effects/mod.rs`.
 - Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
+- A cost is a list of `Pay` parts in Forge's order, read in `lower/costs.rs` and paid in `pay.rs`.
+  `cost.rs` has what changes costs, `mana.rs` finds the mana. Pay through `Game::pay` with a `Bill`
+  that says what it is for; what was paid ends up in `Ctx::paid` and `Ctx::spent`.
+- A keyword that Forge turns into ordinary abilities in `CardFactoryUtil` can be read from the same
+  lines with `made_up` in `lower/extras.rs`.
 - Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
 - `Card::whole` is a card with all its faces and `Card::printed` the face that counts now; `faces.rs`
   turns them over. Other ways to cast a card are `AltCast`, read and offered in `ways.rs`. An effect

@@ -17,7 +17,8 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
 use crate::rules::{
-    Activated, Alt, CardRules, CounterKind, Effect, Face, KwSet, Phase, Trigger, UntapLimit, Way, Zone,
+    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Way,
+    Zone,
 };
 use crate::triggers::{Delayed, ExtraTurn, Waiting};
 
@@ -119,7 +120,19 @@ pub struct Card {
     /// Since when it is a world permanent.
     pub world_since: Option<u64>,
     pub x_paid: i32,
-    pub kicked: bool,
+    pub extras: Extras,
+    /// For echo: whether its controller has not had an upkeep with it yet.
+    pub new_since_upkeep: bool,
+    /// What it gets when it enters because of the mana spent on it: counters, and keywords that may
+    /// end with the turn.
+    pub enters_with: Vec<(CounterKind, i32)>,
+    pub gains: Vec<(KwSet, bool)>,
+    /// Because of the mana spent on it.
+    pub cant_be_countered: bool,
+    /// The mana it was cast with.
+    pub spent: Arc<Vec<Mana>>,
+    /// It does not untap in the next untap step of these players.
+    pub exerted_by: Vec<PlayerId>,
     /// What let it be cast wants it exiled instead of put into the graveyard.
     pub exile_after: bool,
     /// How it was cast, for a spell and the permanent it becomes.
@@ -156,6 +169,8 @@ pub struct Card {
     pub how: Option<Moved>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
+    /// Uses since it came here of abilities that have a limit per game.
+    pub uses_ever: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
     pub marks: Marks,
@@ -245,7 +260,9 @@ pub struct Snap {
     pub intensity: i32,
     pub commander: bool,
     pub x_paid: i32,
-    pub kicked: bool,
+    pub extras: Extras,
+    pub new_since_upkeep: bool,
+    pub spent: Arc<Vec<Mana>>,
     pub cast: Option<Cast>,
     pub transformed: u64,
     pub prepared: bool,
@@ -282,7 +299,9 @@ impl Snap {
             blocking: false,
             entered_this_turn: false,
             x_paid: 0,
-            kicked: false,
+            extras: Extras::default(),
+            new_since_upkeep: false,
+            spent: Arc::default(),
             original: Arc::clone(rules),
             unblocked: false,
             cast: None,
@@ -311,6 +330,25 @@ impl Snap {
     }
 }
 
+/// One mana in a pool.
+#[derive(Clone, Debug)]
+pub struct Mana {
+    /// 0 to 4 in WUBRG order, 5 for colorless.
+    pub kind: usize,
+    pub snow: bool,
+    /// What made it, as it was then.
+    pub source: Arc<Snap>,
+    /// What is special about it.
+    pub spec: Option<Arc<ManaSpec>>,
+}
+
+impl PartialEq for Mana {
+    fn eq(&self, other: &Self) -> bool {
+        let spec = |m: &Self| (m.kind, m.snow, m.source.obj, m.spec.as_ref().map(Arc::as_ptr));
+        spec(self) == spec(other)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     pub name: String,
@@ -328,9 +366,10 @@ pub struct Player {
     pub commander_damage: Vec<(CardId, i32)>,
     pub standing: Standing,
     pub counters: Vec<(CounterKind, i32)>,
-    /// White, blue, black, red, green, colorless.
-    pub pool: [i32; 6],
+    pub pool: Vec<Mana>,
     pub lands_played: u32,
+    /// Mana spent on spells this turn.
+    pub expended: i32,
     /// Life lost this turn, damage included.
     pub life_lost: i32,
     /// Cards drawn this turn, those in the draw step, and those discarded.
@@ -353,6 +392,15 @@ pub struct Player {
     pub untap_limits: Vec<UntapLimit>,
 }
 
+impl Player {
+    /// How much mana there is of each kind: white, blue, black, red, green, colorless.
+    pub fn mana(&self) -> [i32; 6] {
+        let mut out = [0; 6];
+        self.pool.iter().for_each(|m| out[m.kind] += 1);
+        out
+    }
+}
+
 /// What an ability remembers about the event that triggered it.
 #[derive(Clone, Debug, Default)]
 pub struct Cause {
@@ -366,6 +414,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// The kinds of mana that were made, as a set.
+    pub made: u8,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
     pub item: Option<u64>,
     /// What was resolving, as in [`Game::resolving`].
@@ -389,12 +439,22 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
-    pub kicked: bool,
+    pub extras: Extras,
     pub cause: Option<Arc<Cause>>,
     /// Life lost because of the last such effect of this spell or ability.
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What its cost was paid with.
+    pub paid: Vec<(Paid, Arc<Snap>)>,
+    /// The mana that was spent on it.
+    pub spent: Arc<Vec<Mana>>,
+    /// For a mana ability being used while paying: the kinds of mana to choose.
+    pub choose: Vec<usize>,
+    /// For a mana ability: whether its cost included tapping.
+    pub tapped_for_mana: bool,
+    /// What was attached to the source before a mana ability was paid for.
+    pub attached: Vec<CardId>,
     /// Damage that will be dealt at the same time by a later effect.
     pub gathered: Option<Vec<Hit>>,
     /// What a delayed trigger was told to remember.
@@ -408,6 +468,18 @@ pub struct Ctx {
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
     pub item: u64,
+}
+
+/// What happened to a card to pay a cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paid {
+    Sacrificed,
+    Discarded,
+    Exiled,
+    Returned,
+    Revealed,
+    Tapped,
+    Untapped,
 }
 
 #[derive(Clone, Debug)]
@@ -696,7 +768,13 @@ impl Game {
             intensity: 0,
             world_since: None,
             x_paid: 0,
-            kicked: false,
+            extras: Extras::default(),
+            new_since_upkeep: true,
+            enters_with: Vec::new(),
+            gains: Vec::new(),
+            cant_be_countered: false,
+            spent: Arc::default(),
+            exerted_by: Vec::new(),
             cast: None,
             adventurer: None,
             exile_after: false,
@@ -717,6 +795,7 @@ impl Game {
             came_from: None,
             how: None,
             uses: Vec::new(),
+            uses_ever: Vec::new(),
             last: None,
             effect_of: None,
             until: Vec::new(),
@@ -846,7 +925,9 @@ impl Game {
             intensity: c.intensity,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
-            kicked: c.kicked,
+            extras: c.extras,
+            new_since_upkeep: c.new_since_upkeep,
+            spent: Arc::clone(&c.spent),
             cast: c.cast,
             transformed: c.transformed,
             prepared: c.prepared.is_some(),
@@ -967,9 +1048,6 @@ impl Game {
             if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
                 return Err(format!("{} is attached to something that left", c.rules.name));
             }
-        }
-        if self.players.iter().any(|p| p.pool.iter().any(|n| *n < 0)) {
-            return Err("negative mana".to_owned());
         }
         Ok(())
     }

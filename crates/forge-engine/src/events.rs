@@ -8,7 +8,9 @@ use crate::decide::Question;
 use crate::effects::Io;
 use crate::lasting::Until;
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::{Alternative, CounterKind, Deed, Enters, Event, Face, Filter, Kw, Phase, Prop, Use, Zone};
+use crate::rules::{
+    AbilityChange, Alternative, CounterKind, Deed, Enters, Event, Extras, Face, Filter, Kw, Phase, Prop, Use, Zone,
+};
 use crate::state::{
     CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PlayerId, Snap, StackItem, Target, UntilLeft,
 };
@@ -151,6 +153,30 @@ pub enum Happened {
         explorer: Arc<Snap>,
         found: Option<Arc<Snap>>,
     },
+    /// `attached` was attached to it before that was paid for.
+    TappedForMana {
+        card: Arc<Snap>,
+        player: PlayerId,
+        made: u8,
+        attached: Vec<CardId>,
+    },
+    Expended {
+        player: PlayerId,
+        amount: i32,
+    },
+    Exerted {
+        card: Arc<Snap>,
+        player: PlayerId,
+    },
+    Ridden {
+        card: Arc<Snap>,
+        saddled: bool,
+        by: Vec<Arc<Snap>>,
+    },
+    Solved {
+        card: Arc<Snap>,
+        player: PlayerId,
+    },
 }
 
 impl Happened {
@@ -220,6 +246,11 @@ impl Event {
                 | (Self::Used { .. }, Happened::Used { .. })
                 | (Self::Did { .. }, Happened::Did { .. })
                 | (Self::Explored { .. }, Happened::Explored { .. })
+                | (Self::TappedForMana { .. }, Happened::TappedForMana { .. })
+                | (Self::Expended { .. }, Happened::Expended { .. })
+                | (Self::Exerted { .. }, Happened::Exerted { .. })
+                | (Self::Ridden(_), Happened::Ridden { .. })
+                | (Self::Solved { .. }, Happened::Solved { .. })
         )
     }
 }
@@ -333,6 +364,21 @@ impl Game {
         }
     }
 
+    /// Whether something keeps this card off the battlefield.
+    pub(crate) fn cant_enter(&self, id: CardId, face: Face, how: &Arrival) -> bool {
+        let old = self.snap(id);
+        let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
+        let becomes = Snap { controller: you, zone: Zone::Battlefield, ..Snap::clone(&self.as_face(id, face)) };
+        let from = old.zone;
+        self.cant_happen(&Attempt {
+            what: What::Move { was: old, from, to: Zone::Battlefield, how: how.clone() },
+            affected: Target::Card(self.obj(id)),
+            card: Some(Arc::new(becomes)),
+            outcome: None,
+            counting: None,
+        })
+    }
+
     /// The face that a card will show on the battlefield.
     pub(crate) fn face_entering(&self, id: CardId, how: &Arrival) -> Face {
         let card = self.card(id);
@@ -393,6 +439,10 @@ impl Game {
                 Arc::clone(self.card(id).base())
             };
             how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
+            if old.zone == Zone::Stack && to == Zone::Battlefield {
+                // because of the mana spent on it
+                how.counters.append(&mut self.card_mut(id).enters_with);
+            }
             let becomes = Snap {
                 controller,
                 now: Chars::of(&rules),
@@ -467,6 +517,7 @@ impl Game {
         card.attached_to = None;
         card.counters.clear();
         card.uses.clear();
+        card.uses_ever.clear();
         card.remembered.clear();
         card.chosen = how.chosen;
         card.imprinted.clear();
@@ -475,22 +526,33 @@ impl Game {
         card.came_from = Some(old.zone);
         card.how = how.how;
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
-        if !(from_stack && to == Zone::Battlefield) {
-            // a spell that goes on without its card still knows how it was cast
-            if !(from_stack && how.spell_goes_on) {
-                (card.x_paid, card.kicked, card.cast) = (0, false, None);
-            }
+        card.cant_be_countered = false;
+        card.exerted_by.clear();
+        card.enters_with.clear();
+        let gains = std::mem::take(&mut card.gains);
+        // a spell that goes on without its card still knows how it was cast
+        if !(from_stack && (to == Zone::Battlefield || how.spell_goes_on)) {
+            (card.x_paid, card.extras, card.cast) = (0, Extras::default(), None);
+            card.spent = Arc::default();
         }
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
         (card.must_attack, card.changed_sides) = (None, false);
-        card.entered_turn = turn;
+        (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {
             // CR 400.7a: what changed the spell changes the permanent that it becomes
             let now = self.obj(id);
             let affected = self.lasting.iter_mut().flat_map(|l| &mut l.affected);
             affected.filter(|o| **o == old.obj).for_each(|o| *o = now);
+            // CR 607.2q: what was exiled to pay for the spell is exiled with the permanent
+            for other in self.cards.iter_mut().filter(|c| c.exiled_with == Some(old.obj)) {
+                other.exiled_with = Some(now);
+            }
+            for (kws, until_end_of_turn) in gains {
+                let what = vec![crate::layers::What::Abilities(Arc::new(AbilityChange::keywords(kws)))];
+                self.alter(vec![now], what, if until_end_of_turn { vec![Until::EndOfTurn] } else { Vec::new() });
+            }
         }
         let card = self.card_mut(id);
         if to == Zone::Battlefield {
@@ -636,6 +698,25 @@ impl Game {
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
+            (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
+                wanted == amount && player(f, *p)
+            }
+            (Event::Ridden(r), Happened::Ridden { card, saddled, by }) => {
+                self.ridden_matches(r, card, *saddled, by, ctx)
+            }
+            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p })
+            | (Event::Solved { card: f, player: by }, Happened::Solved { card: c, player: p }) => {
+                card(f, c) && player(by, *p)
+            }
+            (event, Happened::TappedForMana { card, player, made, attached }) => {
+                // also if it is gone, sacrificed for the mana
+                if ctx.source.attached_to.is_none() && attached.contains(&ctx.source.obj.id) {
+                    let source = Snap { attached_to: Some(card.obj.id), ..Snap::clone(&ctx.source) };
+                    let ctx = Ctx { source: Arc::new(source), ..ctx.clone() };
+                    return self.tapped_for_mana_matches(event, card, *player, *made, &ctx);
+                }
+                self.tapped_for_mana_matches(event, card, *player, *made, ctx)
+            }
             _ => false,
         }
     }
@@ -669,6 +750,49 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(Happened::Tapped { card }, cause);
+    }
+
+    /// Java: `Player.addExpentThisTurn`.
+    pub(crate) fn expend(&mut self, player: PlayerId, n: i32) {
+        for _ in 0..n {
+            self.player_mut(player).expended += 1;
+            let amount = self.player(player).expended;
+            let cause = Cause { player: Some(player), amount, ..Cause::default() };
+            self.happen(Happened::Expended { player, amount }, cause);
+        }
+    }
+
+    pub(crate) fn exert(&mut self, id: CardId, player: PlayerId) {
+        self.card_mut(id).exerted_by.push(player);
+        let card = self.snap(id);
+        self.say(|g| format!("{} exerts {}", g.player(player).name, g.name(id)));
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.happen(Happened::Exerted { card, player }, cause);
+    }
+
+    pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
+        let Event::TappedForMana { card: f, player, made: wanted } = e else { return false };
+        wanted & made != 0
+            && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
+            && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
+    }
+
+    pub(crate) fn tapped_for_mana_cause(&self, card: &Arc<Snap>, player: PlayerId, made: u8) -> Cause {
+        Cause { card: Some(Arc::clone(card)), player: Some(player), made, ..Cause::default() }
+    }
+
+    /// Something was tapped for mana. What happens at once does so here, such as making more mana.
+    pub(crate) fn tapped_for_mana(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, made: u8) -> Result<(), Stop> {
+        let card = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let cause = self.tapped_for_mana_cause(&card, ctx.you, made);
+        let event = Happened::TappedForMana { card, player: ctx.you, made, attached: ctx.attached.clone() };
+        for mut t in self.triggers_at_once(&event, &cause) {
+            t.ctx.choose = std::mem::take(&mut ctx.choose);
+            let after = self.run_now(io, &t.trigger.effect, t.ctx)?;
+            ctx.choose = after.choose;
+        }
+        self.happen(event, cause);
+        Ok(())
     }
 
     pub(crate) fn unlocked_event(&mut self, id: CardId, player: PlayerId, door: Face) {
