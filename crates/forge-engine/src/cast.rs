@@ -127,7 +127,7 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits {
+                    if fits && alt.is_none_or(|i| self.is_time_for(p, rules.ways[i].alt)) {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
@@ -145,7 +145,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() {
+                if adventurer && alt.is_spell() && self.is_time_for(p, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -220,8 +220,6 @@ impl Game {
             }
         }
         let rules = Arc::clone(&ctx.source.rules);
-        let ahead = self.changes_spells().then(|| self.as_spell(p, id, self.face_cast(id, way), ctx.source.cast));
-        let then = ahead.as_ref().unwrap_or(self);
         // an extra payment or a promise can change how many targets are needed, and X which
         let mut promised = ctx.clone();
         Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
@@ -232,29 +230,9 @@ impl Game {
             let costs = spell_costs(&listed.rules, &rules, way, extras, terms.as_ref());
             promises.iter().any(|ctx| {
                 let ctx = Ctx { extras, ..ctx.clone() };
-                costs.iter().any(|cost| then.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx))
+                costs.iter().any(|cost| self.can_start(p, cost, Of::Spell, spell.as_deref(), &ctx))
             })
         })
-    }
-
-    /// Whether something gives abilities to spells, which can make them cheaper.
-    fn changes_spells(&self) -> bool {
-        use crate::rules::Static;
-        let gives = |s: &Arc<Static>| {
-            matches!(&**s, Static::Continuous { affected_zones, modifiers, .. }
-                if affected_zones.contains(&Zone::Stack) && modifiers.abilities.is_some())
-        };
-        self.static_sources().any(|id| self.card(id).rules.statics.iter().any(gives))
-    }
-
-    /// The game as it would be while this is cast.
-    fn as_spell(&self, p: PlayerId, id: CardId, face: Face, cast: Option<Cast>) -> Self {
-        let mut ahead = self.clone();
-        ahead.show_face(id, face);
-        let card = ahead.card_mut(id);
-        (card.zone, card.controller, card.cast) = (Zone::Stack, p, cast);
-        ahead.refresh();
-        ahead
     }
 
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
@@ -436,10 +414,8 @@ impl Game {
         card.cast = Some(cast);
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
-        if self.changes_spells() {
-            // what it gets can depend on who casts it
-            self.refresh();
-        }
+        // what something gives to spells can change the cost
+        self.refresh();
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
