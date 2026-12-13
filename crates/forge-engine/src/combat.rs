@@ -179,6 +179,16 @@ impl Game {
         (able, options)
     }
 
+    /// Every attack that is allowed by itself.
+    pub fn may_attack(&self, p: PlayerId) -> Vec<(CardId, Target)> {
+        self.attack_options(p).1
+    }
+
+    /// Whether this player is the one who can block what attacks this.
+    pub fn defends(&self, p: PlayerId, defender: Target) -> bool {
+        self.defending_player(defender) == Some(p)
+    }
+
     /// The nearest attack that the rules allow, and what is wrong with this one if that is another.
     ///
     /// Java: `CombatUtil.validateAttackers`.

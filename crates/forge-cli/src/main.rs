@@ -1,5 +1,6 @@
 //! Command-line tools for the card scripts.
 
+mod combats;
 mod coverage;
 mod dump;
 mod format;
@@ -132,6 +133,7 @@ fn main() -> ExitCode {
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
+        ["combats", ref files @ ..] if !files.is_empty() => combats::run(&res, files, verbose),
         ["offered"] => offered::run(&res, None),
         ["offered", name] => offered::run(&res, Some(name)),
         ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),
