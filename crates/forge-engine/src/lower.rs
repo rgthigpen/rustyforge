@@ -1343,7 +1343,9 @@ impl<'a> Lower<'a> {
             for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt"] {
                 if let Some(value) = r.get(name) {
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
-                    out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
+                    let none = name == "Revolt" && value.eq_ignore_ascii_case("None");
+                    let what = if none { Some(Milestone::SomeRevolt) } else { milestone(name) };
+                    out.extend(what.map(|m| Condition { cmp, ..reached(m) }));
                 }
             }
             if let Some(phases) = r.get("ActivationPhases") {

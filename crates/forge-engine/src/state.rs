@@ -663,7 +663,7 @@ impl Game {
             }
         }
         for (i, c) in self.cards.iter().enumerate() {
-            let expected = u32::from(c.zone != Zone::Nowhere);
+            let expected = u32::from(c.zone != Zone::Nowhere && (c.zone == Zone::Battlefield || !c.token));
             if seen[i] != expected {
                 return Err(format!("{} is in {} zones, not {expected}", c.rules.name, seen[i]));
             }

@@ -420,6 +420,7 @@ impl Game {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
                 self.moves.iter().any(|m| m.to == Zone::Battlefield && land(&m.after))
             }
+            Milestone::SomeRevolt => self.moves.iter().any(|m| m.from == Zone::Battlefield),
             Milestone::Revolt => self.moves.iter().any(|m| m.from == Zone::Battlefield && m.before.controller == p),
         }
     }

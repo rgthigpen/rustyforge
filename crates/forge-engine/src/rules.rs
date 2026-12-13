@@ -373,6 +373,8 @@ pub enum Milestone {
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
     Revolt,
+    /// The same for any player.
+    SomeRevolt,
 }
 
 /// Cards or players to be counted or measured.
