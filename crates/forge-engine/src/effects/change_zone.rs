@@ -12,6 +12,7 @@ use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
+use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
@@ -42,6 +43,7 @@ struct Landing {
     memory: Memory,
     /// Onto the battlefield face down.
     face_down: bool,
+    looks: Looks,
     hides: Hides,
 }
 
@@ -233,6 +235,7 @@ impl Landing {
                 }
                 face_down => face_down,
             },
+            looks: l.looks(r)?,
             hides: Hides::read(r)?,
         })
     }
@@ -302,6 +305,9 @@ impl Landing {
             },
             ..Arrival::default()
         };
+        if self.face_down {
+            ids.iter().for_each(|id| g.set_looks(*id, &self.looks));
+        }
         let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
         let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
@@ -383,8 +389,11 @@ impl Landing {
                 g.remember(ctx, parts.into_iter().map(Target::Card));
             }
         }
-        if let Some(effect) = effect.filter(|e| g.card(*e).remembered.is_empty()) {
-            g.end_effect(effect);
+        if let Some(effect) = effect {
+            g.card_mut(effect).about_entered = true;
+            if g.card(effect).remembered.is_empty() {
+                g.end_effect(effect);
+            }
         }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();

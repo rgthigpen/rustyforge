@@ -541,7 +541,7 @@ impl Act for Remove {
             return Ok(());
         }
         let n = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
-        let mut taken = 0;
+        let (mut taken, you) = (0, ctx.you);
         // Java: `CountersRemoveEffect`. If there are too few to choose from, nothing is chosen
         if let To::Choose { from, filter, min, optional: false, .. } = &self.from
             && (g.find(*from, filter, ctx).len() as i32) < g.amount(min, ctx, steps)
@@ -550,7 +550,7 @@ impl Act for Remove {
         }
         for t in g.counter_objects(io, &self.from, ctx, steps, |_| true)? {
             let take = |g: &mut Game, kind: &CounterKind, n: i32| match t {
-                Target::Card(o) => g.remove_counters(o.id, kind, n),
+                Target::Card(o) => g.remove_counters(o.id, kind, n, Some(you)),
                 Target::Player(p) => g.remove_player_counters(p, kind, n),
             };
             let has = g.counters_on(t).to_vec();
@@ -603,7 +603,7 @@ impl Act for RemoveAll {
         for id in g.find_of(self.from, &self.whose, &self.filter, ctx, steps) {
             for (kind, has) in g.card(id).counters.clone() {
                 if self.kind.as_ref().is_none_or(|k| *k == kind) {
-                    g.remove_counters(id, &kind, n.unwrap_or(has));
+                    g.remove_counters(id, &kind, n.unwrap_or(has), Some(ctx.you));
                 }
             }
         }
@@ -696,7 +696,7 @@ impl Move {
                     }
                     MoveAmount::Fixed(n) => g.amount(n, ctx, steps).min(most),
                 };
-                g.remove_counters(from.id, &kind, n);
+                g.remove_counters(from.id, &kind, n, Some(ctx.you));
                 puts.push((Target::Card(to), kind, n));
             }
         }
@@ -766,7 +766,7 @@ impl Act for Either {
                 if put {
                     puts.push((t, chosen, n));
                 } else {
-                    g.remove_counters(o.id, &chosen, n);
+                    g.remove_counters(o.id, &chosen, n, Some(p));
                     if self.remember {
                         g.remember(ctx, [t]);
                     }

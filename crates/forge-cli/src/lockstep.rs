@@ -272,6 +272,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it cast a spell with a target that the spell cannot have"));
         } else if let Some(odd) = self.paid_too_much(g, start, &differences) {
             self.fail(format!("{AI_ODDITY}{odd}"));
+        } else if self.milled_for_other_x(start, &differences) {
+            self.fail(format!("{AI_ODDITY}it chose another X for a trigger that has one"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -351,6 +353,21 @@ impl Follower {
         let records = &self.records[from..to];
         let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
         records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+    }
+
+    /// `MillAi.doTriggerNoCost` sets the X of any trigger that mills X cards to what could still be paid, also if
+    /// it is the X that was paid for the spell.
+    fn milled_for_other_x(&self, until: usize, differences: &[String]) -> bool {
+        let resolved = |id: JavaId| {
+            let mut now = self.records[self.at..until].iter();
+            now.any(|r| r.kind() == "paying" && r.id(2) == id)
+        };
+        let mills = |r: &&Record| {
+            let text = r.get(7);
+            r.kind() == "stack" && r.get(1) == "trigger" && text.contains("mill") && text.contains(" X cards")
+        };
+        differences.first().is_some_and(|d| d.contains(" library: Java "))
+            && self.records[..until].iter().rev().take(2000).find(mills).is_some_and(|r| resolved(r.id(2)))
     }
 
     /// The AI looks at every way to cast a card, and these do not leave each other alone. All copies of a
@@ -1153,7 +1170,13 @@ impl Follower {
                 }
             },
             Question::CounterKind => {
-                let i = self.counters(false, |_, r| Some(r.id(1)) == source)?;
+                let i = self.counters(false, |_, r| Some(r.id(1)) == source).or_else(|| {
+                    // which permanent it is has been found out from the same line
+                    (self.at..self.until).rfind(|i| {
+                        let r = &self.records[*i];
+                        r.kind() == "counters" && Some(r.id(1)) == source && r.get(4) != r.get(3)
+                    })
+                })?;
                 let kind = self.records[i].get(2).to_owned();
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text(kind.clone()))?])
             }
@@ -1192,6 +1215,23 @@ impl Follower {
                 Some((0..d.choices.len()).filter(|i| picked(&d.choices[*i])).take(d.max).collect())
             }
             Question::DamageSource | Question::Source => self.chosen_one(d),
+            // there is no line for it, but the next state says which doors are open
+            Question::Door(doors) => {
+                let next = self.records[self.until..].iter().take_while(|r| r.kind() != "act");
+                let then = next.filter(|r| r.kind() == "permanent").find(|r| Some(r.id(1)) == source)?.get(12);
+                let now = g.card(d.source?).face;
+                let open = |door: Face| now == Face::Original || now == door;
+                let after = |door: Face| {
+                    let is = |d: Face| open(d) != (d == door);
+                    match (is(Face::LeftSplit), is(Face::RightSplit)) {
+                        (true, true) => "Original",
+                        (true, false) => "LeftSplit",
+                        (false, true) => "RightSplit",
+                        (false, false) => "EmptyRoom",
+                    }
+                };
+                Some(vec![doors.iter().position(|door| after(*door) == then)?])
+            }
             Question::Protection => {
                 let r = self.next("protection", |r| player(r.get(1)) == Some(d.player))?;
                 let chosen = Choice::Text(r.get(2).to_owned());
@@ -1314,13 +1354,16 @@ impl Follower {
     fn act(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let i = (self.at..self.until)
             .find(|i| matches!(self.records[*i].kind(), "act" | "pass") && !self.records[*i].used)?;
-        // some plans of the AI tap for mana first, without saying so
-        let loose = (self.at..i).find(|j| self.records[*j].kind() == "mana" && !self.records[*j].used);
-        if let Some(tap) = loose.and_then(|m| (self.at..m).rfind(|j| self.records[*j].kind() == "tap"))
-            && !self.records[tap].used
-        {
+        // some plans of the AI tap for mana first, without saying so. Mana that it took out of the pool to think
+        // about it and put back has no tap before it.
+        let tapped = |m: usize| {
+            let tap = (self.at..m).rfind(|j| self.records[*j].kind() == "tap")?;
+            (!self.records[tap].used).then_some((m, tap))
+        };
+        let mut loose = (self.at..i).filter(|j| self.records[*j].kind() == "mana" && !self.records[*j].used);
+        if let Some((mana, tap)) = loose.find_map(tapped) {
             (self.acting_for_mana, self.records[tap].used, self.floating) = (true, true, true);
-            loose.into_iter().for_each(|m| self.records[m].used = true);
+            self.records[mana].used = true;
             let card = *self.ids.get(&self.records[tap].id(1))?;
             return Some(vec![d.choices.iter().position(|c| matches!(c, Choice::MakeMana(id, _) if *id == card))?]);
         }
@@ -1406,7 +1449,9 @@ impl Follower {
             let alike = |c: &Choice| match c {
                 Choice::Activate(_, n) => {
                     let targets = activated[*n].effect.chain().any(|e| e.target.is_some());
-                    (aimed == Some(targets), words(&activated[*n].text).intersection(&java).count())
+                    // how much of its text is in that, because a long text shares some words with any other
+                    let own = words(&activated[*n].text);
+                    (aimed == Some(targets), own.intersection(&java).count() * 100 / own.len().max(1))
                 }
                 _ => (false, 0),
             };
@@ -3085,7 +3130,14 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let unfinished = |p: &String| {
         let asked = ["question", "only passing is possible here, but Java did None"];
         let half_done = cut_short && p.starts_with("stack: ") && p.contains("went on it here but not in Java");
-        p.starts_with("Java's game was already over") || half_done || stopped && asked.iter().any(|s| p.starts_with(s))
+        // what it could not pay for changed nothing, which the state after it would have shown
+        let gave_up = cut_short
+            && p.starts_with("only passing is possible here")
+            && f.records.iter().rfind(|r| r.kind() == "paid").is_some_and(|r| r.get(3) == "no");
+        p.starts_with("Java's game was already over")
+            || half_done
+            || gave_up
+            || stopped && asked.iter().any(|s| p.starts_with(s))
     };
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {

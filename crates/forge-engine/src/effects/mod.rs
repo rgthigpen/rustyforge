@@ -55,6 +55,7 @@ mod pump;
 mod replacing;
 mod retarget;
 mod reveal;
+mod rooms;
 pub(crate) mod set_state;
 mod shield;
 mod stack;
@@ -147,6 +148,7 @@ const FAMILIES: &[Family] = &[
     phasing::lower,
     lessen::lower,
     retarget::lower,
+    |_, api, r, aim| rooms::lower(api, r, aim),
     protect::lower,
     earthbend::lower,
     crate::at_end::effect,
@@ -323,9 +325,9 @@ impl Game {
         ctx.paid = receipt.cards;
         ctx.spent = Arc::new(receipt.mana);
         ctx.counters_paid = receipt.counters;
-        // paying is an event of its own, so what it triggers is settled before the effect moves anything
-        self.collect_triggers(false);
         self.refresh();
+        // Java: `AbilityUtils.resolve`. What triggered because of the cost is settled before the effect
+        self.reset_triggers();
         Ok(true)
     }
 
@@ -401,9 +403,16 @@ impl Game {
                 break;
             }
             let steps = &all[..=i];
-            // what a replacement effect does is still part of the event it changes
-            if i > from && ctx.attempt.is_none() {
+            // Java: `AbilityUtils.resolveSubAbilities`. What a replacement effect does is still part of the event
+            // it changes, but what it triggered is settled before that event goes on.
+            if i > from && ctx.attempt.is_some() {
+                self.collect_triggers(true);
+            } else if i > from {
                 self.reset_triggers();
+            }
+            // what filters in this part mean by `ParentTarget`
+            if let Some(before) = all[..i].iter().rev().find(|s| s.effect.target.is_some()) {
+                ctx.parent.clone_from(&before.targets);
             }
             let effect = Arc::clone(&steps[i].effect);
             if skipped.iter().any(|s| Arc::ptr_eq(s, &effect)) {
@@ -446,6 +455,10 @@ impl Game {
                     skipped.extend(after);
                 }
                 if paid {
+                    // what was paid has moved as one event of its own. Java: `CostPartWithList.payAsDecided`
+                    if ctx.attempt.is_none() {
+                        self.moves_event();
+                    }
                     self.collect_triggers(ctx.attempt.is_some());
                 }
                 if paid != unless.switched {

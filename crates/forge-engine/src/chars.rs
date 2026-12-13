@@ -115,6 +115,7 @@ impl Game {
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
             Prop::Encoded => self.card(ctx.source.obj.id).encoded_on == Some(card.obj),
+            Prop::Cycles => card.rules.activated.iter().any(|a| a.tag == crate::rules::Tag::Cycling),
             Prop::ProtectedBy(who) => card.marks.protector.is_some_and(|p| match who {
                 None => self.opponents(ctx.you).contains(&p),
                 Some(d) => self.defined_players(d, ctx, &[]).contains(&p),
@@ -183,12 +184,7 @@ impl Game {
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
-            Prop::DefenderControls => {
-                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                attacks
-                    .filter(|a| a.attacker.id == ctx.source.obj.id)
-                    .any(|a| self.defending_player(a.defender) == Some(card.controller))
-            }
+            Prop::DefenderControls => self.defender_of(&ctx.source) == Some(card.controller),
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
@@ -509,7 +505,9 @@ impl Game {
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
             Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
             Count::Prevented => self.card(ctx.source.obj.id).prevented,
-            Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
+            Count::Shield(start) => {
+                self.card(ctx.source.obj.id).shield.unwrap_or_else(|| self.amount(start, ctx, steps))
+            }
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,

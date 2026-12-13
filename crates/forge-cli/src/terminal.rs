@@ -159,6 +159,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Assist => "Ask for help with paying?".to_owned(),
         Question::Help => "How much mana to pay for this spell?".to_owned(),
         Question::OneCost => "Pay which of these as well?".to_owned(),
+        Question::Door(_) => "Lock or unlock which door?".to_owned(),
         Question::Protection => "Protection from what?".to_owned(),
         Question::Splice => "Splice onto this spell:".to_owned(),
         Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),

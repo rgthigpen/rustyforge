@@ -91,6 +91,7 @@ pub(super) struct Play {
     /// Casts the back of it, as a battle that was defeated is cast.
     transformed: bool,
     remember: bool,
+    imprint: bool,
     forget: bool,
     forget_all: bool,
 }
@@ -168,6 +169,7 @@ fn lower_play(l: Lower<'_>, r: &Reader<'_>, cards: Cards) -> Lowered<Op> {
         copy: r.flag("CopyCard")?,
         transformed: r.flag("CastTransformed")?,
         remember: r.flag("RememberPlayed")?,
+        imprint: r.flag("ImprintPlayed")?,
         forget: r.flag("ForgetPlayed")?,
         forget_all: r.flag("ForgetRemembered")?,
     })))
@@ -201,6 +203,9 @@ impl Act for Play {
             let now = Target::Card(g.obj(played));
             if self.remember {
                 g.remember(ctx, [now]);
+            }
+            if self.imprint {
+                g.imprint(ctx, [g.obj(played)]);
             }
             if self.forget_all {
                 g.forget_all(ctx);
@@ -405,7 +410,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.remove_counters(o.id, &time(), 1);
+            g.remove_counters(o.id, &time(), 1, Some(ctx.you));
         }
         Ok(())
     }
@@ -456,6 +461,7 @@ impl Play {
             copy: false,
             transformed: false,
             remember: false,
+            imprint: false,
             forget: false,
             forget_all: false,
         }

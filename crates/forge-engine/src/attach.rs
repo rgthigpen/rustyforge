@@ -25,6 +25,17 @@ impl Game {
         self.can_attach_for(self.card(what).controller, what, None, host, stays)
     }
 
+    /// Attaches something to the first permanent that can have it, its controller's if there is one, while
+    /// setting up a position.
+    pub fn attach_somewhere(&mut self, what: CardId) {
+        let you = self.card(what).controller;
+        let mut hosts = self.battlefield.clone();
+        hosts.retain(|host| self.can_attach(what, *host, false));
+        hosts.sort_by_key(|host| self.card(*host).controller != you);
+        self.card_mut(what).attached_to = hosts.first().copied();
+        self.refresh();
+    }
+
     /// The same for something that `you` are about to control, showing this face if not the one it shows.
     pub(crate) fn can_attach_for(
         &self,
