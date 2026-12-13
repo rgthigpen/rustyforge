@@ -11,7 +11,7 @@ use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, lost_keywords};
 use crate::decide::Question;
 use crate::events::Arrival;
-use crate::layers::What;
+use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Gained, KwSet, Op, Static, Zone,
@@ -323,8 +323,16 @@ impl Act for Become {
         let cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
         for o in cards {
             g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
-            let remembered = std::mem::take(&mut g.card_mut(o.id).remembered);
-            g.alter_at(time, vec![o], vec![What::Copy(Arc::clone(&rules), remembered)], until.clone());
+            let card = g.card_mut(o.id);
+            let mut memory = Memory {
+                remembered: std::mem::take(&mut card.remembered),
+                imprinted: std::mem::take(&mut card.imprinted),
+            };
+            // Java forgets all of it for good if a card makes a copy of itself out of something
+            if o == ctx.source.obj {
+                memory = Memory::default();
+            }
+            g.alter_at(time, vec![o], vec![What::Copy(Arc::clone(&rules), memory)], until.clone());
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)
             {

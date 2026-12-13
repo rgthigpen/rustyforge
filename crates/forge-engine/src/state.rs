@@ -145,6 +145,8 @@ pub struct Snap {
     pub attached_to: Option<CardId>,
     /// Whether it is enchanted and whether it is equipped. `None` if that has to be looked up.
     pub attachments: Option<(bool, bool)>,
+    /// All that was attached to it, if `attachments` is known.
+    pub attached: Vec<CardId>,
     pub attacking: bool,
     pub blocking: bool,
     pub entered_this_turn: bool,
@@ -487,6 +489,11 @@ impl Game {
         self.is_current(o) && self.card(o.id).zone == Zone::Battlefield
     }
 
+    /// What is attached to this permanent.
+    pub(crate) fn attached_to(&self, id: CardId) -> Vec<CardId> {
+        self.battlefield.iter().copied().filter(|a| self.card(*a).attached_to == Some(id)).collect()
+    }
+
     /// Whether an attachment of this kind is on it.
     pub(crate) fn has_attached(&self, id: CardId, subtype: &str) -> bool {
         let attached = self.battlefield.iter().map(|b| self.card(*b)).filter(|b| b.attached_to == Some(id));
@@ -497,6 +504,7 @@ impl Game {
         let mut snap = self.look(id);
         if let Some(snap) = Arc::get_mut(&mut snap) {
             snap.attachments = Some((self.has_attached(id, "Aura"), self.has_attached(id, "Equipment")));
+            snap.attached = self.attached_to(id);
         }
         snap
     }
@@ -520,6 +528,7 @@ impl Game {
             counters: c.counters.clone(),
             attached_to: c.attached_to,
             attachments: None,
+            attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,

@@ -393,6 +393,15 @@ impl Game {
         self.happen(&Happened::Blocks { blocker: &blocker, attackers: &attackers }, &cause);
     }
 
+    /// Whom this card, or what it is attached to, is attacking.
+    ///
+    /// Java: `Combat.getDefendingPlayerRelatedTo`.
+    fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
+        let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+        let attacker = card.attached_to.unwrap_or(card.obj.id);
+        attacks.into_iter().find(|a| a.attacker.id == attacker).map(|a| a.defender)
+    }
+
     pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: PlayerId) {
         let attacker = self.snap(attacker);
         let cause = Cause { card: Some(Arc::clone(&attacker)), defender: Some(defender), ..Cause::default() };
@@ -474,6 +483,7 @@ impl Game {
                 target: Some(*target),
                 target_snap: snap.clone(),
                 player: Some(source.controller),
+                defender: self.defender_of(source),
                 amount: *n,
                 ..Cause::default()
             };

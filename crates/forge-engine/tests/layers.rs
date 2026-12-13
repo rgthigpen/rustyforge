@@ -338,3 +338,37 @@ fn only_the_newest_world_stays() {
     assert!(p.game.battlefield.iter().all(|id| p.game.name(*id) != "Mystic Decree"), "{}", p.log());
     assert!(p.game.has(dragon, Kw::Flying));
 }
+
+#[test]
+fn what_was_attached_to_something_that_is_gone_is_known() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Swamp"]);
+    let axe = p.field(YOU, &["Bonesplitter"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.game.card_mut(axe).attached_to = Some(bear);
+    p.hand(ME, &["Murderous Spoils"]);
+    p.moves(ME, &["cast Murderous Spoils", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), controller(&p, axe)), (Zone::Graveyard, ME), "{}", p.log());
+}
+
+#[test]
+fn a_card_that_returns_itself_is_still_the_source() {
+    let mut p = with_lands();
+    p.field(ME, &["Llanowar Elves"]);
+    let heroes = p.put(ME, Zone::Graveyard, &["Vladimir and Godfrey"])[0];
+    p.moves(ME, &["use Vladimir and Godfrey"]);
+    p.run(1);
+    assert_eq!((p.zone(heroes), size(&p, heroes)), (Zone::Battlefield, (4, 3)), "{}", p.log());
+}
+
+#[test]
+fn damage_in_combat_knows_the_defending_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Bonesplitter"]);
+    let axe = p.field(YOU, &["Bonesplitter"])[0];
+    p.hand(ME, &["Storm the Citadel"]);
+    p.moves(ME, &["cast Storm the Citadel", "attack Grizzly Bears", "Bonesplitter"]);
+    p.run(1);
+    assert_eq!(p.zone(axe), Zone::Graveyard, "{}", p.log());
+}

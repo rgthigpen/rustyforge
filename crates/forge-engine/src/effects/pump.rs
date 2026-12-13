@@ -186,8 +186,13 @@ impl Act for Pump {
             }
             g.alter_at(time, vec![*o], what, until.clone());
         }
-        if !affected.is_empty() {
-            g.at_end(&self.at_end, &affected, ctx);
+        // Java waits for the end even with cards that are somewhere else and get nothing
+        let meant = match &self.on {
+            On::These(d) => g.defined_cards(d, ctx, steps),
+            On::All(..) => affected.clone(),
+        };
+        if !meant.is_empty() {
+            g.at_end(&self.at_end, &meant, ctx);
         }
         if self.remember {
             g.remember(ctx, affected.into_iter().map(Target::Card));

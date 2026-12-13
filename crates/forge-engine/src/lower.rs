@@ -949,6 +949,12 @@ impl<'a> Lower<'a> {
                 };
                 Defined::Valid(place, self.filter(filter)?)
             }
+            // what comes after the dot is about the attachments
+            _ if text.starts_with("Attached") && text.contains('.') => {
+                let (of, rest) = text.split_once('.').unwrap_or_default();
+                let parts: Vec<_> = rest.split(',').map(|p| format!("Card.{p}")).collect();
+                Defined::Where(Box::new(self.defined_with(of, targets)?), self.filter(&parts.join(","))?)
+            }
             _ if text.starts_with("AttachedTo ") => {
                 Defined::AttachmentsOf(Box::new(self.defined(&text["AttachedTo ".len()..])?))
             }

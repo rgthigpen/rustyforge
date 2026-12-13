@@ -177,11 +177,18 @@ impl Modifiers {
     }
 }
 
+/// What a card had remembered and imprinted before it became a copy.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Memory {
+    pub remembered: Vec<Target>,
+    pub imprinted: Vec<Target>,
+}
+
 /// One change to one card.
 #[derive(Clone, Debug)]
 pub enum What {
     /// It is a copy of this. What it remembered comes back when that ends.
-    Copy(Arc<CardRules>, Vec<Target>),
+    Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
@@ -1001,8 +1008,10 @@ impl Game {
         for l in over {
             for o in l.affected.iter().filter(|o| self.card(o.id).stay == o.stay).copied().collect::<Vec<_>>() {
                 for w in &l.what {
-                    if let What::Copy(_, remembered) = w {
-                        self.card_mut(o.id).remembered.clone_from(remembered);
+                    if let What::Copy(_, memory) = w {
+                        let card = self.card_mut(o.id);
+                        card.remembered.clone_from(&memory.remembered);
+                        card.imprinted.clone_from(&memory.imprinted);
                     }
                 }
             }

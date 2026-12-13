@@ -425,6 +425,12 @@ impl Game {
         match group {
             Group::Defined(d) => {
                 let (mut cards, mut players) = (Vec::new(), Vec::new());
+                let source = ctx.source.obj;
+                let arrived = self.card(source.id).zone == Zone::Battlefield;
+                if *d == Defined::Source && !self.is_current(source) && !arrived {
+                    // Java looks at the card as it was, not at what it is in the zone it went to
+                    return (vec![Arc::clone(&ctx.source)], players);
+                }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
                         Target::Card(o) => cards.extend(self.known(o)),
@@ -590,7 +596,7 @@ impl Game {
                 let o = ctx.source.obj;
                 // CR 400.7: an ability can find its source after one move to a public zone
                 let moved = Obj { stay: o.stay + 1, ..o };
-                let public = matches!(self.card(o.id).zone, Zone::Graveyard | Zone::Exile);
+                let public = matches!(self.card(o.id).zone, Zone::Graveyard | Zone::Exile | Zone::Battlefield);
                 vec![Target::Card(if public && self.is_current(moved) { moved } else { o })]
             }
             Defined::You => vec![Target::Player(ctx.you)],
@@ -651,12 +657,18 @@ impl Game {
                 hosts.map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachmentsOf(d) => {
-                let hosts = self.defined(d, ctx, steps);
-                let on = |id: &&CardId| {
-                    let to = self.card(**id).attached_to;
-                    hosts.iter().any(|t| matches!(t, Target::Card(o) if Some(o.id) == to))
-                };
-                self.battlefield.iter().filter(on).map(|id| Target::Card(self.obj(*id))).collect()
+                let mut on = Vec::new();
+                for t in self.defined(d, ctx, steps) {
+                    let Target::Card(o) = t else { continue };
+                    if self.on_battlefield(o) {
+                        on.extend(self.attached_to(o.id));
+                    } else if let Some(last) = self.known(o).filter(|s| s.zone == Zone::Battlefield) {
+                        // what was attached to it when it left
+                        on.extend(last.attached.iter().copied());
+                    }
+                }
+                on.retain(|id| self.card(*id).zone == Zone::Battlefield);
+                unique(on).into_iter().map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
             Defined::TriggerCard => {

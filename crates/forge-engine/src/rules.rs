@@ -901,9 +901,11 @@ impl Event {
     /// than the battlefield. Such an ability works in that zone, not on the battlefield.
     pub fn follows_card(&self) -> bool {
         match self {
-            Self::ZoneChange { from, to: Some(to), card } => {
+            // "when this leaves your graveyard" is about every zone it can go to
+            Self::ZoneChange { from, to, card } => {
                 from.as_ref().is_none_or(|z| !z.contains(&Zone::Battlefield))
-                    && !to.contains(&Zone::Battlefield)
+                    && (from.is_some() || to.is_some())
+                    && to.as_ref().is_none_or(|z| !z.contains(&Zone::Battlefield))
                     && card.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
             }
             _ => false,
