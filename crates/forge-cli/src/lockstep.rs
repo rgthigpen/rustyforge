@@ -815,7 +815,8 @@ impl Agent for Seat {
         // DamageDealAi, for example, calls setXManaCostPaid while it thinks about a triggered ability that
         // uses the X of its spell, and so gets to choose X again without paying anything
         let x: i32 = r[4].parse().unwrap_or(0);
-        if r[1] == "trigger" && x != 0 && x != top.ctx.x {
+        let uses_x = || top.trigger.as_ref().is_some_and(|t| format!("{:?}", t.effect).contains("XPaid"));
+        if r[1] == "trigger" && x != 0 && x != top.ctx.x && uses_x() {
             f.fail(format!("{AI_ODDITY}it chose X again for a triggered ability"));
             return;
         }
