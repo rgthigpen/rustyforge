@@ -196,7 +196,7 @@ impl Game {
             card.attached_to = how.hosts.iter().find(|(c, _)| *c == id).map(|(_, host)| *host).or(how.attach_to);
         }
         // a token that leaves is nowhere to be found, although it is not gone yet. Java: `Zone.add`
-        let listed = to == Zone::Battlefield || !self.card(id).token;
+        let listed = matches!(to, Zone::Battlefield | Zone::PhasedOut) || !self.card(id).token;
         if let Some(list) = self.zone_list(owner, to).filter(|_| listed) {
             match usize::try_from(how.position) {
                 Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
