@@ -470,3 +470,8 @@ Types:Artifact Creature Construct
 PT:4/4
 T:Mode$ Always | TriggerZones$ Battlefield | IsPresent$ Artifact.Other+YouCtrl | PresentCompare$ EQ0 | Execute$ TrigSac | TriggerDescription$ When you control no other artifacts, sacrifice CARDNAME.
 SVar:TrigSac:DB$ Sacrifice
+
+Name:Wrath of Sod
+ManaCost:2 W G
+Types:Sorcery
+A:SP$ PutCounterAll | ValidCards$ Creature | CounterType$ MANABOND | CounterNum$ 1 | SpellDescription$ Put a manabond counter on all creatures. (They lose all other abilities and become lands with "{T}: Add one mana of this card's color.")

@@ -211,6 +211,7 @@ impl Game {
         card.targeted_by.clear();
         card.attacks_this_turn = 0;
         card.monstrous = false;
+        card.bonded = None;
         card.goaded.clear();
         card.detained.clear();
         card.got_counters.clear();

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
-use crate::counters::counter_keywords;
+use crate::counters::{counter_keywords, manabond};
 use crate::filters::Fact;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Filter, Fold, Group, Kw,
@@ -42,8 +42,16 @@ impl Game {
     pub(crate) fn refresh(&mut self) {
         let ids = self.battlefield.clone();
         for &id in &ids {
+            let has = self.count_on(Target::Card(self.obj(id)), &manabond()) > 0;
+            if has && self.card(id).bonded.is_none() {
+                self.bond(id);
+            }
             let c = self.card_mut(id);
             c.rules = Arc::clone(&c.printed);
+            c.bonded = c.bonded.filter(|_| has);
+            if c.bonded.is_some() {
+                c.rules = Arc::new(crate::counters::bonded(&c.printed));
+            }
             let kws = c.rules.kws.union(counter_keywords(&c.counters));
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws };
         }
@@ -62,11 +70,14 @@ impl Game {
         statics.sort_by_key(|(time, ..)| *time);
 
         // layer 6: abilities
-        for (_, id, s) in &statics {
+        for (time, id, s) in &statics {
             if let Static::Continuous { affected, modifiers, conditions } = &**s
                 && modifiers.kws != KwSet::EMPTY
             {
                 for target in self.affected(*id, affected, conditions) {
+                    if self.card(target).bonded.is_some_and(|since| *time < since) {
+                        continue;
+                    }
                     let now = &mut self.card_mut(target).now;
                     now.kws = now.kws.union(modifiers.kws);
                 }

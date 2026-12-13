@@ -471,6 +471,19 @@ fn a_state_triggers_once_until_it_resolves() {
     assert_eq!(p.log().matches("Synod Centurion triggers").count(), 1, "{}", p.log());
 }
 
+#[test]
+fn manabond_counters_make_lands_of_creatures() {
+    let mut p = with_lands();
+    let angel = p.field(YOU, &["Serra Angel"])[0];
+    p.hand(ME, &["Wrath of Sod"]);
+    p.moves(ME, &["cast Wrath of Sod"]);
+    p.run(1);
+    let angel = p.game.card(angel);
+    let types: Vec<_> = angel.rules.types.core.iter().map(|t| t.name()).collect();
+    assert_eq!((types, angel.now.kws), (vec!["Land"], forge_engine::rules::KwSet::EMPTY), "{}", p.log());
+    assert_eq!(angel.rules.activated.len(), 1, "it makes white mana");
+}
+
 // --- triggers ---
 
 #[test]

@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use forge_cards::TriggerType;
+use forge_cards::{CoreType, TriggerType};
 
 use crate::events::Happened;
-use crate::rules::{CounterKind, KwSet};
-use crate::state::{Batch, CardId, Cause, Game, PlayerId, Snap, Target};
+use crate::lower::activated;
+use crate::rules::{Amount, CardRules, Cost, CounterKind, Effect, KwSet, Op, Produced};
+use crate::state::{Batch, CardId, Cause, Game, Lasting, PlayerId, Snap, Target};
 use crate::triggers::{Flag, Key, Thing};
 
 /// Counters to be put on something, as one effect hands them out.
@@ -15,6 +16,30 @@ pub(crate) type Puts = Vec<(Target, CounterKind, i32)>;
 /// Abilities that counters give what they are on.
 pub(crate) fn counter_keywords(counters: &[(CounterKind, i32)]) -> KwSet {
     counters.iter().fold(KwSet::EMPTY, |set, (k, _)| if let CounterKind::Keyword(k) = k { set.with(*k) } else { set })
+}
+
+/// Makes a land without abilities of what it is on.
+pub(crate) fn manabond() -> CounterKind {
+    CounterKind::Named("MANABOND".into())
+}
+
+/// Java: `Card.createCounterStatic`.
+pub(crate) fn bonded(printed: &CardRules) -> CardRules {
+    let mut rules = printed.clone();
+    let types = Arc::make_mut(&mut rules.types);
+    types.core = vec![CoreType::Land];
+    types.subtypes.clear();
+    rules.kws = KwSet::EMPTY;
+    rules.triggers.clear();
+    rules.statics.clear();
+    rules.activated.clear();
+    if rules.colors.0 != 0 {
+        let mana = Op::Mana(Produced { kinds: rules.colors.0, amount: Amount::Fixed(1) });
+        let cost = Cost { tap: true, ..Cost::default() };
+        let text = "Add one mana of any of this card's colors.".to_owned();
+        rules.activated.push(Arc::new(activated(cost, Arc::new(Effect::new(mana)), text)));
+    }
+    rules
 }
 
 fn change(counters: &mut Vec<(CounterKind, i32)>, kind: &CounterKind, n: i32) {
@@ -26,6 +51,20 @@ fn change(counters: &mut Vec<(CounterKind, i32)>, kind: &CounterKind, n: i32) {
 }
 
 impl Game {
+    /// It loses the abilities it has been given so far. Those it gets from now on are its own.
+    pub(crate) fn bond(&mut self, id: CardId) {
+        let (o, time) = (self.obj(id), self.tick());
+        self.card_mut(id).bonded = Some(time);
+        let mut apart = Vec::new();
+        for l in &mut self.lasting {
+            if l.kws != KwSet::EMPTY && l.affected.contains(&o) {
+                l.affected.retain(|a| *a != o);
+                apart.push(Lasting { affected: vec![o], kws: KwSet::EMPTY, ..l.clone() });
+            }
+        }
+        self.lasting.extend(apart);
+    }
+
     /// Puts counters on a card without anything noticing.
     pub(crate) fn raise_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) {
         change(&mut self.card_mut(id).counters, kind, n);

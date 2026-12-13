@@ -72,6 +72,8 @@ pub struct Card {
     pub targeted_by: Vec<PlayerId>,
     pub attacks_this_turn: u32,
     pub monstrous: bool,
+    /// When it got the first of its manabond counters.
+    pub bonded: Option<u64>,
     /// Who goaded it, and whether that ends with their next turn.
     pub goaded: Vec<(PlayerId, bool)>,
     /// Who detained it. That ends with their next turn.
@@ -491,6 +493,7 @@ impl Game {
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
             monstrous: false,
+            bonded: None,
             goaded: Vec::new(),
             detained: Vec::new(),
             got_counters: Vec::new(),

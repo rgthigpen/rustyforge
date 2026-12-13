@@ -2127,7 +2127,7 @@ impl CardRules {
 }
 
 impl Effect {
-    fn new(op: Op) -> Self {
+    pub(crate) fn new(op: Op) -> Self {
         Self {
             op,
             target: None,
@@ -2335,8 +2335,8 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "STUN" | "Stun" => CounterKind::Stun,
         // these change the rules for whatever has them, or go on players
-        "Any" | "ALL" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "MANABOND" | "DREAM"
-        | "EachFromSource" | "AllColors" => return Err(format!("counter {name}")),
+        "Any" | "ALL" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "DREAM" | "EachFromSource"
+        | "AllColors" => return Err(format!("counter {name}")),
         _ if name.contains(',') => return Err(format!("counter {name}")),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
