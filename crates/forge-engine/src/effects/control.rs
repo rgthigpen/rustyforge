@@ -47,6 +47,8 @@ struct RepeatEach {
     ask_first: Option<String>,
     /// The effect knows how many votes each of them got.
     votes: bool,
+    /// For each player it waits until that player's next turn begins.
+    next_turn: bool,
 }
 
 /// What the repeated effects do at the same time.
@@ -144,6 +146,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 spells,
                 types,
                 votes: r.get("AmountFromVotes").is_some(),
+                next_turn: r.flag("NextTurnForEachPlayer")?,
                 ask_first: match (r.get("Optional"), r.get("OptionPrompt")) {
                     (Some(_), Some(text)) => Some(text.to_owned()),
                     _ => None,
@@ -373,11 +376,29 @@ impl Act for RepeatEach {
                 {
                     continue;
                 }
+                if self.next_turn {
+                    let later = Ctx { attempt: None, before_event: false, ..ctx.clone() };
+                    g.at_turns.push((p, later, Arc::clone(&self.effect)));
+                    continue;
+                }
                 self.count_votes(ctx, Target::Player(p));
                 g.run_for(io, &self.effect, p, ctx, steps)?;
             }
             Ok(())
         })
+    }
+}
+
+impl Game {
+    /// What waited for this player's turn. Java: `Phase.executeUntil`.
+    pub(crate) fn start_of_turn(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
+        let (now, later) = std::mem::take(&mut self.at_turns).into_iter().partition(|(of, ..)| *of == p);
+        self.at_turns = later;
+        let now: Vec<_> = now;
+        for (_, mut ctx, effect) in now {
+            self.run_for(io, &effect, p, &mut ctx, &[])?;
+        }
+        Ok(())
     }
 }
 

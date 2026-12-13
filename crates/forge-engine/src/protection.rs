@@ -44,11 +44,14 @@ impl Lower<'_> {
     pub(crate) fn protection(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let guard = if let Some(text) = raw.strip_prefix("Protection:") {
             let fields: Vec<_> = text.split(':').collect();
-            if fields[0].starts_with("Player") {
-                return Err(format!("keyword Protection from {}", fields[0]));
-            }
+            // Java: `Protection.getProtectionValid`, which makes `ControlledBy Player.Opponent` of it
+            let from = match fields[0] {
+                "Player.Opponent" => "Card.OppCtrl",
+                who if who.starts_with("Player") => return Err(format!("keyword Protection from {who}")),
+                from => from,
+            };
             Guard::Protection {
-                from: Some(self.filter(fields[0])?),
+                from: Some(self.filter(from)?),
                 except: match fields.get(2) {
                     None => None,
                     Some(&"Card.CardUID_HostCardUID") => Some(Except::Giver(None)),

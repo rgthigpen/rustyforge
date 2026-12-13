@@ -36,6 +36,8 @@ struct Dig {
     /// Asks whether to do it at all before anything is chosen.
     ask_first: bool,
     chooser: Option<Defined>,
+    /// The chooser is the chosen player from then on.
+    choose_chooser: bool,
     random: bool,
     from_bottom: bool,
     reveal_optional: bool,
@@ -159,6 +161,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         optional: r.flag("Optional")?,
         ask_first: r.flag("PromptToSkipOptionalAbility")?,
         chooser: r.get("Choser").map(|d| l.defined(d)).transpose()?,
+        choose_chooser: r.flag("SetChosenPlayer")?,
         random: r.flag("RandomChange")?,
         from_bottom: r.flag("FromBottom")?,
         reveal_optional: r.flag("RevealOptional")?,
@@ -263,6 +266,9 @@ impl Act for Dig {
             }
             if let Some(d) = &self.chooser {
                 chooser = g.one_player(io, ctx, g.defined_players(d, ctx, steps))?.unwrap_or(chooser);
+                if self.choose_chooser {
+                    g.chosen_mut(ctx).player = Some(chooser);
+                }
             }
             let mut left = self.total_mana_value.as_ref().map(|n| g.amount(n, ctx, steps));
             let mut open = top.clone();

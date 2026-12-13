@@ -458,6 +458,14 @@ impl PartialEq for Mana {
     }
 }
 
+/// What a player has protection from. The last one says most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Safe {
+    /// What opponents control.
+    Opponents,
+    Everything,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     pub name: String,
@@ -521,9 +529,9 @@ pub struct Player {
     pub turns: i32,
     /// Crimes committed this turn.
     pub crimes: i32,
+    /// Protection from something.
+    pub safe_from: Option<Safe>,
     /// Keywords that the player has.
-    /// Protection from everything.
-    pub untouchable: bool,
     pub kws: KwSet,
     /// How many cards they start with, which is also how many they can keep unless something changes that.
     pub hand_size: i32,
@@ -889,8 +897,11 @@ pub struct Game {
     pub open_batch: Option<Batch>,
     /// Whose turns come next, the last one first. The first one is the normal turn after those.
     pub extra_turns: Vec<ExtraTurn>,
-    /// Which phase comes next after a phase, if not the usual one. The last ones count first.
-    pub extra_phases: Vec<(Phase, Phase)>,
+    /// What happens as soon as it is this player's turn.
+    pub at_turns: Vec<(PlayerId, Ctx, Arc<Effect>)>,
+    /// Which phase comes next after a phase, if not the usual one, and what triggers only in that one. The last
+    /// ones count first.
+    pub extra_phases: Vec<(Phase, Phase, Vec<Delayed>)>,
     /// Only the cleanup step is left of this turn.
     pub turn_over: bool,
     /// The damage that is about to be dealt can't be prevented.
@@ -1006,6 +1017,7 @@ impl Game {
             extra_turns: Vec::new(),
             turn_over: false,
             no_prevention: false,
+            at_turns: Vec::new(),
             extra_phases: Vec::new(),
             resolving: None,
             applying: Vec::new(),
@@ -1245,6 +1257,15 @@ impl Game {
     pub fn who_decides(&self, p: PlayerId) -> usize {
         let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
         usize::from(now.map_or(p, |r| r.by).0)
+    }
+
+    /// Whether a player has protection from what `by` controls.
+    pub(crate) fn is_safe_from(&self, p: PlayerId, by: PlayerId) -> bool {
+        match self.player(p).safe_from {
+            None => false,
+            Some(Safe::Opponents) => p != by,
+            Some(Safe::Everything) => true,
+        }
     }
 
     pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {

@@ -88,6 +88,7 @@ impl Game {
             self.next_turn_triggers();
             let next = self.active;
             self.end(|u| *u == Until::Turn(next));
+            self.start_of_turn(io, next)?;
             self.pass_losers(previous);
         }
         Ok(Outcome::TurnLimit)
@@ -220,6 +221,7 @@ impl Game {
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
+        let mut triggers = Vec::new();
         loop {
             self.phase = phase;
             let begins = &mut Attempt::about_player(p, What::Phase(phase));
@@ -228,6 +230,8 @@ impl Game {
                     phase = Phase::EndCombat;
                 }
             } else {
+                // if the phase is skipped they are gone as well
+                self.delayed.append(&mut triggers);
                 if phase == Phase::Untap {
                     self.do_phasing(p);
                     spells.into_iter().for_each(|n| self.pass_time(n));
@@ -243,8 +247,11 @@ impl Game {
                 phase = Phase::Cleanup;
                 continue;
             }
-            let extra = self.extra_phases.iter().rposition(|(after, _)| *after == phase);
-            phase = extra.map_or_else(|| after(phase), |i| self.extra_phases.remove(i).1);
+            let extra = self.extra_phases.iter().rposition(|(after, ..)| *after == phase);
+            (phase, triggers) = match extra.map(|i| self.extra_phases.remove(i)) {
+                Some((_, next, triggers)) => (next, triggers),
+                None => (after(phase), Vec::new()),
+            };
         }
     }
 

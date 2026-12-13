@@ -596,3 +596,75 @@ ManaCost:3 B B
 Types:Instant
 A:SP$ Sacrifice | Amount$ 2 | SacValid$ Creature | Defined$ Player | SpellDescription$ Each player sacrifices two creatures. | StackDescription$ SpellDescription
 K:Foretell:2 B B
+
+Name:Absolute Virtue
+ManaCost:6 W U
+Types:Legendary Creature Avatar Warrior
+PT:8/8
+R:Event$ Counter | ValidCard$ Card.Self | ValidSA$ Spell | Layer$ CantHappen | Description$ This spell can't be countered.
+K:Flying
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Protection:Player.Opponent:each of your opponents | Description$ You have protection from each of your opponents. (You can't be dealt damage, enchanted, or targeted by anything controlled by your opponents.)
+
+Name:Figure of Fable
+ManaCost:GW
+Types:Creature Kithkin
+PT:1/1
+A:AB$ Animate | Cost$ GW | Types$ Kithkin,Scout | RemoveCreatureTypes$ True | Duration$ Permanent | Power$ 2 | Toughness$ 3 | SpellDescription$ This creature becomes a Kithkin Scout with base power and toughness 2/3.
+A:AB$ Animate | Cost$ 1 GW GW | ConditionPresent$ Card.Self+Scout | Types$ Kithkin,Soldier | RemoveCreatureTypes$ True | Duration$ Permanent | Power$ 4 | Toughness$ 5 | SpellDescription$ If this creature is a Scout, it becomes a Kithkin Soldier with base power and toughness 4/5.
+A:AB$ Animate | Cost$ 3 GW GW GW | ConditionPresent$ Card.Self+Soldier | Types$ Kithkin,Avatar | RemoveCreatureTypes$ True | Duration$ Permanent | Power$ 7 | Toughness$ 8 | Keywords$ Protection:Player.Opponent:each of your opponents | SpellDescription$ If this creature is a Soldier, it becomes a Kithkin Avatar with base power and toughness 7/8 and protection from each of your opponents.
+
+Name:Allure of the Unknown
+ManaCost:3 B R
+Types:Sorcery
+A:SP$ Dig | DigNum$ 6 | Reveal$ True | Choser$ Opponent | SetChosenPlayer$ True | ChangeNum$ 1 | ChangeValid$ Card.nonLand | AILogic$ BestCard | DestinationZone$ Exile | DestinationZone2$ Hand | RememberChanged$ True | SpellDescription$ Reveal the top six cards of your library. An opponent exiles a nonland card from among them, then you put the rest into your hand. That opponent may cast the exiled card without paying its mana cost. | StackDescription$ SpellDescription | SubAbility$ DBPlay
+SVar:DBPlay:DB$ Play | WithoutManaCost$ True | Controller$ ChosenPlayer | Optional$ True | Defined$ Remembered | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | ClearChosenPlayer$ True
+
+Name:Memories Returning
+ManaCost:2 U U
+Types:Sorcery
+K:Flashback:7 U U
+A:SP$ Dig | DigNum$ 5 | Reveal$ True | ChangeNum$ 1 | ChangeValid$ Card | DestinationZone$ Hand | DestinationZone2$ Library | LibraryPosition2$ 0 | SkipReorder$ True | SubAbility$ DBOppDigOne | StackDescription$ SpellDescription | SpellDescription$ Reveal the top five cards of your library. Put one of them into your hand. Then choose an opponent. They put one on the bottom of your library. Then you put one into your hand. Then they put one on the bottom of your library. Put the other into your hand.
+SVar:DBOppDigOne:DB$ Dig | DigNum$ 4 | Reveal$ True | AILogic$ ChooseBestForOpponent | Choser$ Opponent | SetChosenPlayer$ True | DestinationZone$ Library | LibraryPosition$ -1 | LibraryPosition2$ 0 | SkipReorder$ True | SubAbility$ DBYouDigTwo | StackDescription$ None
+SVar:DBYouDigTwo:DB$ Dig | DigNum$ 3 | Reveal$ True | ChangeNum$ 1 | ChangeValid$ Card | DestinationZone$ Hand | DestinationZone2$ Library | LibraryPosition2$ 0 | SkipReorder$ True | SubAbility$ DBOppDigTwo | StackDescription$ None
+SVar:DBOppDigTwo:DB$ Dig | DigNum$ 2 | Reveal$ True | AILogic$ ChooseBestForOpponent | Choser$ ChosenPlayer | DestinationZone$ Library | LibraryPosition$ -1 | DestinationZone2$ Hand | SubAbility$ DBCleanup | StackDescription$ None
+SVar:DBCleanup:DB$ Cleanup | ClearChosenPlayer$ True
+
+Name:Sphinx's Decree
+ManaCost:1 W
+Types:Sorcery
+A:SP$ RepeatEach | RepeatPlayers$ Player.Opponent | NextTurnForEachPlayer$ True | RepeatSubAbility$ DBEffect | SpellDescription$ Each opponent can't cast instant or sorcery spells during that player's next turn.
+SVar:DBEffect:DB$ Effect | StaticAbilities$ STCantBeCast | EffectOwner$ Remembered
+SVar:STCantBeCast:Mode$ CantBeCast | ValidCard$ Instant,Sorcery | Caster$ You | Description$ You can't cast instant or sorcery spells.
+
+Name:Bumi, Unleashed
+ManaCost:3 R G
+Types:Legendary Creature Human Noble Ally
+PT:5/4
+K:Trample
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigEarthbend | TriggerDescription$ When NICKNAME enters, earthbend 4.
+SVar:TrigEarthbend:DB$ Earthbend | Num$ 4
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | Execute$ TrigUntapAll | CombatDamage$ True | TriggerDescription$ Whenever NICKNAME deals combat damage to a player, untap all lands you control. After this phase, there is an additional combat phase. Only land creatures can attack during that combat phase.
+SVar:TrigUntapAll:DB$ UntapAll | ValidCards$ Land.YouCtrl | SubAbility$ DBAddCombat
+SVar:DBAddCombat:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat | ExtraPhaseDelayedTrigger$ DelTrigStatic | ExtraPhaseDelayedTriggerExecute$ TrigEffect
+SVar:DelTrigStatic:Mode$ Phase | Static$ True | Phase$ BeginCombat | TriggerDescription$ After this phase, there is an additional combat phase. Only land creatures can attack during that combat phase.
+SVar:TrigEffect:DB$ Effect | StaticAbilities$ ForbidAttack | Duration$ UntilEndOfCombat
+SVar:ForbidAttack:Mode$ CantAttack | ValidCard$ Creature.nonLand | Description$ CARDNAME can't attack.
+
+Name:Last Night Together
+ManaCost:3 R G
+Types:Sorcery
+A:SP$ ChooseCard | Mandatory$ True | ValidTgts$ Creature | TgtPrompt$ Choose two target creatures | TargetMin$ 2 | TargetMax$ 2 | Amount$ 2 | Defined$ You | DefinedCards$ Targeted | SubAbility$ DBUntap | SpellDescription$ Choose two target creatures.
+SVar:DBUntap:DB$ Untap | Defined$ Targeted | SubAbility$ DBPutCounter | SpellDescription$ Untap them.
+SVar:DBPutCounter:DB$ PutCounter | Defined$ Targeted | CounterType$ P1P1 | CounterNum$ 2 | SubAbility$ DBPump | SpellDescription$ Put two +1/+1 counters on each of them.
+SVar:DBPump:DB$ Pump | Defined$ Targeted | KW$ Vigilance & Indestructible & Haste | SubAbility$ DBAddCombat | SpellDescription$ They gain vigilance, indestructible, and haste until end of turn.
+SVar:DBAddCombat:DB$ AddPhase | ExtraPhase$ Combat | ExtraPhaseDelayedTrigger$ DelTrigStatic | ExtraPhaseDelayedTriggerExecute$ TrigEffect | ConditionPhases$ Main1,Main2 | SpellDescription$ After this main phase, there is an additional combat phase. Only the chosen creatures can attack during that combat phase.
+SVar:DelTrigStatic:Mode$ Phase | Static$ True | Phase$ BeginCombat | TriggerDescription$ After this main phase, there is an additional combat phase. Only the chosen creatures can attack during that combat phase.
+SVar:TrigEffect:DB$ Effect | StaticAbilities$ ForbidAttack | Duration$ UntilEndOfCombat
+SVar:ForbidAttack:Mode$ CantAttack | ValidCard$ Creature.nonChosenCard | Description$ CARDNAME can't attack.
+
+Name:Dryad Arbor
+ManaCost:no cost
+Colors:green
+Types:Land Creature Forest Dryad
+PT:1/1

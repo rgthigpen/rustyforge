@@ -717,3 +717,123 @@ fn what_one_effect_took_still_replaces() {
     let marked: Vec<_> = mine.iter().map(|id| (p.zone(*id), counters(&p, *id))).collect();
     assert_eq!(marked, [(Zone::Exile, 1); 2], "{}", p.log());
 }
+
+// --- batch 3 ---
+
+/// I am safe from what my opponent controls, but not from my own things.
+#[test]
+fn protection_from_opponents() {
+    let mut p = with_lands();
+    let virtue = p.field(ME, &["Absolute Virtue"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(YOU, &["attack Raging Goblin", "cast Shock", "then you"]);
+    p.field(YOU, &["Raging Goblin"]);
+    p.moves(ME, &["main2", "cast Shock", "me"]);
+    p.run(2);
+    // two from my own Shock, none from theirs or from the Goblin
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 18), "{}", p.log());
+    assert_eq!(p.zone(virtue), Zone::Battlefield);
+}
+
+#[test]
+fn figure_of_fable_ends_up_with_protection_from_opponents() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest"; 6]);
+    let figure = p.field(ME, &["Figure of Fable"])[0];
+    p.moves(ME, &["use Figure of Fable", "main2", "use Figure of Fable #1"]);
+    p.run(2);
+    p.moves(ME, &["use Figure of Fable #2"]);
+    p.run(1);
+    assert_eq!((p.game.card(figure).now.power, p.game.card(figure).now.toughness), (7, 8), "{}", p.log());
+    let (theirs, mine) = (p.hand(YOU, &["Murder"])[0], p.hand(ME, &["Murder"])[0]);
+    let target = forge_engine::state::Target::Card(p.game.obj(figure));
+    assert!(!p.game.could_target(YOU, theirs, target));
+    assert!(p.game.could_target(ME, mine, target));
+}
+
+/// The opponent who exiles the card is the one who may cast it.
+#[test]
+fn whoever_takes_a_card_with_allure_of_the_unknown_may_cast_it() {
+    let mut p = with_lands();
+    let top = p.put(ME, Zone::Library, &["Shock", "Murder", "Forest", "Forest", "Forest", "Forest"]);
+    p.game.player_mut(ME).library.rotate_right(6);
+    p.hand(ME, &["Allure of the Unknown"]);
+    p.moves(ME, &["cast Allure of the Unknown"]);
+    p.moves(YOU, &["then Shock", "then cast Shock", "then me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(top[0])), (18, Zone::Graveyard), "{}", p.log());
+    assert!(top[1..].iter().all(|id| p.zone(*id) == Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn memories_returning_takes_turns_with_an_opponent() {
+    let mut p = with_lands();
+    let top = p.put(ME, Zone::Library, &["Shock", "Murder", "Naturalize", "Mind Rot", "Unsummon"]);
+    p.game.player_mut(ME).library.rotate_right(5);
+    p.hand(ME, &["Memories Returning"]);
+    p.moves(ME, &["cast Memories Returning", "then Shock", "then Naturalize"]);
+    p.moves(YOU, &["then Murder", "then Mind Rot"]);
+    p.run(1);
+    let zones: Vec<_> = top.iter().map(|id| p.zone(*id)).collect();
+    let (hand, library) = (Zone::Hand, Zone::Library);
+    assert_eq!(zones, [hand, library, hand, library, hand], "{}", p.log());
+    assert_eq!(p.game.player(ME).library.last(), Some(&top[3]), "{}", p.log());
+}
+
+/// Each opponent cannot cast them during their own next turn, and only then.
+#[test]
+fn sphinxs_decree_waits_for_the_next_turn_of_each_opponent() {
+    let mut p = with_lands();
+    p.hand(ME, &["Sphinx's Decree"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Sphinx's Decree"]);
+    p.run(2);
+    assert_eq!(p.game.player(YOU).hand.len(), 2, "{}", p.log());
+    let shock = p.game.player(YOU).hand[0];
+    p.moves(YOU, &["main1", "cast Shock", "me"]);
+    p.run(2);
+    assert_eq!((p.zone(shock), p.life(ME)), (Zone::Graveyard, 18), "{}", p.log());
+}
+
+/// The Arbor is untapped and attacks twice. The Bears could have attacked, but not in the second combat.
+#[test]
+#[should_panic(expected = "never happened: [\"attack Grizzly Bears\"]")]
+fn only_lands_attack_in_the_combat_that_bumi_adds() {
+    let mut p = with_lands();
+    p.field(ME, &["Bumi, Unleashed", "Dryad Arbor", "Grizzly Bears"]);
+    let arbor = "attack Dryad Arbor";
+    p.moves(ME, &["attack Bumi, Unleashed", arbor, arbor, "attack Grizzly Bears"]);
+    p.run(1);
+}
+
+#[test]
+fn bumi_adds_a_combat() {
+    let mut p = with_lands();
+    p.field(ME, &["Bumi, Unleashed", "Dryad Arbor"]);
+    p.moves(ME, &["attack Bumi, Unleashed", "attack Dryad Arbor", "attack Dryad Arbor"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 13, "{}", p.log());
+}
+
+fn last_night(moves: &[&str]) -> Position {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears", "Craw Wurm", "Raging Goblin"]);
+    p.hand(ME, &["Last Night Together"]);
+    p.moves(ME, &[&["main2", "cast Last Night Together", "Grizzly Bears", "Craw Wurm"][..], moves].concat());
+    p.run(1);
+    p
+}
+
+#[test]
+fn last_night_together_adds_a_combat_for_two() {
+    let p = last_night(&["attack Grizzly Bears", "attack Craw Wurm"]);
+    // 4 and 8 with their counters
+    assert_eq!(p.life(YOU), 8, "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"attack Raging Goblin\"]")]
+fn nobody_else_attacks_after_last_night_together() {
+    last_night(&["attack Grizzly Bears", "attack Craw Wurm", "attack Raging Goblin"]);
+}
