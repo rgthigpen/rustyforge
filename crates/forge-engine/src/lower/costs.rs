@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use forge_cards::StaticMode;
 use forge_cards::ability::{Ability, SVar};
 use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
+use forge_cards::{ApiType, StaticMode};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
 use crate::cost::is_plain;
@@ -168,8 +168,9 @@ impl Lower<'_> {
             ScriptAmount::Fixed(n) => Ok(Amount::Fixed(n)),
             // Java writes the number into the cost of whatever is played
             ScriptAmount::Named(name) if name == "ConvertedManaCost" => {
-                Ok(Amount::Count(Box::new(Count::PlayedManaValue)))
+                Ok(Amount::Count(Box::new(Count::SpellManaValue)))
             }
+            ScriptAmount::Named(name) if name == "WholeManaCost" => Ok(Amount::Count(Box::new(Count::PlayedManaValue))),
             ScriptAmount::Named(name) => self.amount(&name).map_err(|e| format!("cost {} of {e}", part.kind.token())),
         };
         // what it is paid with is the second argument, except where there is another number before it
@@ -292,6 +293,25 @@ impl Lower<'_> {
         Ok(Some(Part { pay, amount: amount()? }))
     }
 
+    /// Whether an effect or one that follows it moves a card to or from a library, whatever happens in
+    /// the game. Java: `movesCardToOrFromLibrary` of each effect.
+    fn touches_library(self, a: &Ability) -> bool {
+        use ApiType as A;
+        let zone = |key: &str| {
+            a.params.get(key).is_some_and(|zones| zones.split(',').any(|z| matches!(z.trim(), "Library" | "All")))
+        };
+        let here = match a.api {
+            A::Draw | A::Mill | A::Dig | A::DigUntil | A::Surveil | A::Explore | A::Discover | A::Connive => true,
+            A::Seek | A::Learn | A::Heist => true,
+            A::ChangeZone | A::ChangeZoneAll => zone("Origin") || zone("Destination"),
+            A::Play => zone("ValidZone"),
+            A::Manifest | A::ManifestDread | A::Cloak => a.params.get("ChoiceZone").is_none() || zone("ChoiceZone"),
+            _ => false,
+        };
+        let next = a.params.get("SubAbility").and_then(|name| self.face.svars.get(name));
+        here || matches!(next, Some(SVar::Ability(next)) if self.touches_library(next))
+    }
+
     /// An `AB$` line once its effect has been read.
     pub(crate) fn activated_ability(self, a: &Ability, r: &Reader<'_>, effect: Arc<Effect>) -> Lowered<Activated> {
         let mut cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
@@ -321,8 +341,11 @@ impl Lower<'_> {
             matches!(&p.pay, Pay::Mill | Pay::Draw(_) | Pay::ToLibrary { .. })
                 || matches!(&p.pay, Pay::Exile { from, .. } if from.contains(&Zone::Library))
         });
+        // Java: `SpellAbility.isManaAbility`, which only looks at the first effect for targets
         let is_mana = !library
-            && effect.chain().all(|e| e.target.is_none())
+            && !loyalty
+            && !self.touches_library(a)
+            && effect.target.is_none()
             && effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
         Ok(Activated {
             cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),

@@ -445,7 +445,10 @@ impl Game {
                         if self.ask_yes(
                             io,
                             you,
-                            Question::PayUnless("Riot: haste unless you put a +1/+1 counter on it".to_owned()),
+                            Question::PayUnless {
+                                text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
+                                paid: false,
+                            },
                             Some(id),
                         )? {
                             counters(1);

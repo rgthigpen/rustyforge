@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
-use crate::cost::{Bill, Of, Owed};
+use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
@@ -47,6 +47,11 @@ fn use_of(pay: &Pay) -> Option<Use> {
         | Pay::Discard(_) => Some(Use::Gone),
         _ => None,
     }
+}
+
+/// How many counters of this kind a card has, or of any.
+fn count_in(card: &Snap, kind: &Option<CounterKind>) -> i32 {
+    kind.as_ref().map_or_else(|| card.counters.iter().map(|(_, n)| n).sum(), |k| card.counters(k))
 }
 
 impl Game {
@@ -135,7 +140,7 @@ impl Game {
             Pay::Counters(kind, what) => {
                 let enough = |id: &CardId| self.counters_of(*id, kind) >= n;
                 match what {
-                    What::Source => enough(&id),
+                    What::Source => self.lost_source(bill).map_or_else(|| enough(&id), |s| count_in(&s, kind) >= n),
                     _ => self.payable_with(part, bill).iter().any(enough),
                 }
             }
@@ -167,8 +172,16 @@ impl Game {
     }
 
     fn counters_of(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
-        let snap = self.snap(id);
-        kind.as_ref().map_or_else(|| snap.counters.iter().map(|(_, n)| n).sum(), |k| snap.counters(k))
+        count_in(&self.snap(id), kind)
+    }
+
+    /// The source of an ability as it was, if it is gone.
+    ///
+    /// Java pays with the counters of that copy (`CostRemoveCounter.canPay` asks `getHostCard`), so
+    /// Magnanimous Magistrate can return a creature that died together with it.
+    fn lost_source(&self, bill: &Bill<'_>) -> Option<Arc<Snap>> {
+        let o = bill.ctx.source.obj;
+        (!bill.is_spell() && !self.is_current(o)).then(|| Arc::clone(&bill.ctx.source))
     }
 
     /// The cards a part of a cost can be paid with.
@@ -176,13 +189,20 @@ impl Game {
         let source = bill.source();
         let p = bill.payer;
         // whatever the filter says about "you" is about who pays
-        let ctx = Ctx { you: p, ..bill.ctx.clone() };
+        let mut ctx = Ctx { you: p, ..bill.ctx.clone() };
+        if let Some(steps) = bill.steps
+            && ctx.targets.is_empty()
+        {
+            ctx.targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        }
         let field = || self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
         let here = |zone| if self.card(source).zone == zone { vec![source] } else { Vec::new() };
         let fit = |cards: &mut dyn Iterator<Item = CardId>, f| -> Vec<CardId> {
             // what is being cast is as good as gone from where it was
             let other = |id: &CardId| !bill.is_spell() || *id != source;
-            cards.filter(|id| other(id) && self.matches(f, &self.snap(*id), &ctx)).collect()
+            // Java: `CostSacrifice.getMaxAmountX`, `CostDiscard.canPay`. What fits is only known with a target
+            let later = bill.steps.is_none() && waits_for_targets(f);
+            cards.filter(|id| other(id) && (later || self.matches(f, &self.snap(*id), &ctx))).collect()
         };
         match &part.pay {
             Pay::TapOthers { what, source_too, .. } => {
@@ -550,6 +570,7 @@ impl Game {
         let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
         let attached = |id: &CardId| self.card(*id).attached_to == Some(u.card);
         ctx.attached = self.battlefield.iter().copied().filter(attached).collect();
+        let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;
@@ -557,7 +578,6 @@ impl Game {
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
-        let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         self.run_steps(io, &mut ctx, &steps, 0, &ability.text)?;
         Ok(true)
     }
@@ -744,7 +764,8 @@ impl Game {
                         None => return Ok(false),
                     }
                 }
-                if !self.pay_counters(io, bill, from, kind, n)? {
+                let gone = *what == What::Source && self.lost_source(bill).is_some();
+                if !gone && !self.pay_counters(io, bill, from, kind, n)? {
                     return Ok(false);
                 }
             }

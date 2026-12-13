@@ -1753,7 +1753,13 @@ impl<'a> Lower<'a> {
                 op
             }
             ApiType::PutCounter => Op::PutCounters {
-                what: aim.defined_first("Self")?,
+                // Java: `AbilityUtils.getDefinedPlayers` takes a name that it does not know for everyone
+                what: match aim.defined_first("Self")? {
+                    what if r.get("Defined").is_some_and(|d| d.starts_with("AttachedBy ")) => {
+                        Defined::All(vec![Defined::Players, what])
+                    }
+                    what => what,
+                },
                 kind: counter_kind(r.need("CounterType")?)?,
                 amount: amount("CounterNum", "1")?,
             },
@@ -2119,6 +2125,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
         match self.face.svars.get(text) {
             Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
+            // Java: `ReplaceDamageEffect` takes away from what an SVar with `Number$` says
+            Some(SVar::Expr(e)) if e.source == "Number" && e.operators.is_empty() && e.body.parse::<i32>().is_ok() => {
+                Ok(Amount::Count(Box::new(Count::Shield(e.body.parse().unwrap_or_default()))))
+            }
             Some(SVar::Expr(e)) => self.expr(e),
             _ => self.amount(text),
         }

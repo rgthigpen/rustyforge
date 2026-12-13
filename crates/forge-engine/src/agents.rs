@@ -241,10 +241,11 @@ impl Agent for Simple {
             | Question::PayAttack(_)
             | Question::Enlist(_)
             | Question::May(_)
-            | Question::PayUnless(_)
+            | Question::PayUnless { paid: false, .. }
             | Question::PayTrigger(_)
             | Question::Untap
             | Question::DiscardInstead => vec![0],
+            Question::PayUnless { paid: true, .. } => vec![1],
             // what its own text does is better
             Question::ExileInstead => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],

@@ -354,6 +354,8 @@ impl Game {
         let of = |ctx: &Ctx, chapter: Option<i32>| ctx.source.obj.id == id && chapter.is_some();
         self.is_saga(id)
             && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
+            // otherwise it would be tried for ever
+            && !self.cant_sacrifice(id)
             && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
             && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
             && !self.is_waiting(|t| of(&t.ctx, t.trigger.chapter))

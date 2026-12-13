@@ -123,7 +123,11 @@ impl Game {
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
             for t in immediate {
                 if self.use_trigger(&t) {
+                    let (once, host) = (t.trigger.once, t.ctx.source.obj.id);
                     self.run_trigger_now(io, &t.trigger, t.ctx)?;
+                    if once {
+                        self.end_effect(host);
+                    }
                     changed = true;
                 }
             }

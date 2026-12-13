@@ -39,6 +39,10 @@ Usage: forge [--res DIR] COMMAND
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
                             says how many of the cards that are not on that list were used
+  exercised [--used|--random|--only-ai|--unused] DIR...
+                            count the playable cards used in recorded games that match: by a player who
+                            chooses at random, only by Forge's AI, or not at all. Or list one of these.
+                            All but --unused can serve as KNOWN above
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
@@ -127,6 +131,10 @@ fn main() -> ExitCode {
             games::write_decks(&res, dir, number(&[n], 0, None), number(rest, 0, Some(1)), rest.get(1).copied())
         }
         ["lockstep", dir, ref rest @ ..] if rest.len() <= 1 => lockstep::run(&res, dir, rest.first().copied(), verbose),
+        ["exercised", what @ ("--used" | "--unused" | "--random" | "--only-ai"), ref dirs @ ..] if !dirs.is_empty() => {
+            lockstep::exercised(&res, Some(what), dirs)
+        }
+        ["exercised", ref dirs @ ..] if !dirs.is_empty() => lockstep::exercised(&res, None, dirs),
         ["dump"] => dump_all(&res),
         _ => {
             eprintln!("{USAGE}");

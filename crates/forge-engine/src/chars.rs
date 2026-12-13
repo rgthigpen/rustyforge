@@ -406,6 +406,13 @@ impl Game {
         match a {
             Amount::Fixed(n) => *n,
             Amount::Count(c) => self.count(c, ctx, steps),
+            // Java: `AbilityUtils.calculateAmount`. Without anything that was paid it stops looking
+            Amount::Math(value, _)
+                if matches!(&**value, Amount::Count(c) if matches!(**c, Count::PaidWith(how, _)
+                    if ctx.paid.iter().all(|(paid, _)| *paid != how))) =>
+            {
+                0
+            }
             Amount::Math(value, ops) => ops.iter().fold(self.amount(value, ctx, steps), |n, op| {
                 let eval = |a: &Amount| self.amount(a, ctx, steps);
                 match op {
@@ -555,6 +562,7 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::SpellManaValue => mana_value(&ctx.source),
             Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();

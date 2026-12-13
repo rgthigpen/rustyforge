@@ -247,6 +247,7 @@ impl Act for Discard {
         let mut discards = Vec::new();
         for p in g.defined_players(&self.who, ctx, steps) {
             if let Some(cards) = self.choose(g, io, ctx, steps, p, source)? {
+                let cards = g.in_graveyard_order(io, &cards);
                 discards.push((p, cards));
             }
         }
