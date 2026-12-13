@@ -184,6 +184,8 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 limits: Vec::new(),
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
                 spells: None,
             };

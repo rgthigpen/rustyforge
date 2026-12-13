@@ -50,6 +50,8 @@ pub enum Group {
         filter: Filter,
     },
     Cast(Filter),
+    /// Permanents that were there when the source was cast, or those that are there if there were none.
+    WhenCast(Filter),
     /// Cards that left a zone this turn.
     Left(Zone, Filter),
 }
@@ -108,6 +110,9 @@ pub enum PlayerStat {
     Is(Prop),
 }
 
+/// Java: `AbilityUtils.xCount`. Only looked for on cards whose script has it somewhere.
+pub(crate) const LAST_STATE: &str = "LastStateBattlefieldWithFallback ";
+
 impl Lower<'_> {
     /// `None` if this is not one of these amounts.
     pub(crate) fn measured(self, e: &Expr) -> Lowered<Option<Measured>> {
@@ -127,6 +132,9 @@ impl Lower<'_> {
                         _ => return Err(missing()),
                     };
                     return cards(Group::Entered { to: zone(to)?, from, filter: self.filter(&filter)? }, measure);
+                }
+                if let Some(filter) = what.strip_prefix(LAST_STATE) {
+                    return cards(Group::WhenCast(self.filter(filter)?), measure);
                 }
                 if let Some(filter) = what.strip_prefix("ThisTurnCast_") {
                     return cards(Group::Cast(self.filter(filter)?), measure);
@@ -441,6 +449,17 @@ impl Game {
                 // what is on the battlefield as it entered, everything else as it was before
                 let cards = moves.map(|m| if m.to == Zone::Battlefield { &m.after } else { &m.before });
                 cards.filter(|s| self.matches(filter, s, ctx)).cloned().collect()
+            }
+            Group::WhenCast(f) => {
+                let source = ctx.source.obj;
+                if self.known(source).is_none_or(|s| s.cast.is_none()) {
+                    return Vec::new();
+                }
+                let then = &self.card(source.id).battlefield_when_cast;
+                if then.is_empty() {
+                    return self.find(Zone::Battlefield, f, ctx).into_iter().map(|id| self.snap(id)).collect();
+                }
+                then.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
             Group::Left(zone, f) => {
                 let left = self.moves.iter().filter(|m| m.from == *zone).map(|m| &m.before);

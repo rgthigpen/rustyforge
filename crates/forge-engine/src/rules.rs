@@ -361,6 +361,10 @@ pub enum Prop {
     PairedWithSource,
     Monarch,
     Initiative,
+    /// Has a color that no other is more common than among permanents.
+    SharesMostCommonColor,
+    /// Whether this color is the most common one among permanents, whatever the card is.
+    MostCommonColor(Colors),
     /// Has ventured into a dungeon this turn.
     Ventured,
     Blessed,
@@ -500,6 +504,15 @@ pub enum Count {
     TypesInGraveyard(Defined),
     /// Something about the cards the cost was paid with.
     PaidWith(Paid, OfCards),
+    /// One or the other, depending on whether it is your main phase, and maybe also on whether the
+    /// source was cast.
+    OwnMain {
+        cast: bool,
+        yes: Amount,
+        no: Amount,
+    },
+    /// The second most common color among these permanents.
+    SecondColor(Filter),
     /// Something about the dungeons you have completed.
     Dungeons(OfCards),
     /// The mana value of the source.
@@ -799,6 +812,8 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// Whom the source, or what it is attached to, is attacking.
+    AttackedBySource,
     /// What the event has under this name.
     Event(Key),
     ActivePlayer,
@@ -808,6 +823,9 @@ pub enum Defined {
     Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
     First(Box<Defined>),
+    /// These, and whatever else could be targeted and shares a color with one of them. Java:
+    /// `CardUtil.getRadiance`.
+    Radiant(Box<Defined>),
     /// The cards the cost was paid with, as they were then.
     PaidWith(Paid),
     /// The card or player that the event a replacement effect changes is about.
@@ -834,6 +852,7 @@ impl Defined {
             | Self::Players
             | Self::TriggerPlayer
             | Self::DefendingPlayer
+            | Self::AttackedBySource
             | Self::ControllerOf(_)
             | Self::OwnerOf(_) => true,
             Self::Now(d) => d.is_player(),
@@ -868,8 +887,12 @@ pub struct TargetSpec {
     pub divide: Option<Amount>,
     /// Who chooses them, if that is not whoever the spell or ability belongs to.
     pub chooser: Option<Defined>,
+    /// Nobody chooses them.
+    pub at_random: bool,
     /// Spells and abilities on the stack only count if they target something like this.
     pub targeting: Option<Filter>,
+    /// The effect also happens to whatever else could be targeted and shares a color with a target.
+    pub radiance: bool,
     /// What is targeted are spells and abilities like this.
     pub spells: Option<SpellFilter>,
     pub limits: Vec<TargetLimit>,
@@ -916,6 +939,8 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unless {
     pub cost: Cost,
+    /// The mana cost of this card instead, with more or less generic mana.
+    pub cost_of: Option<(Defined, i32)>,
     pub payer: Defined,
     pub switched: bool,
     /// What follows only happens if it was paid, or only if it was not.
@@ -2037,6 +2062,8 @@ pub struct CardRules {
     pub enchant: Option<Filter>,
     /// For a dungeon.
     pub rooms: Vec<Room>,
+    /// Whether something on it asks what was on the battlefield when it was cast.
+    pub remembers_battlefield: bool,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
     /// Whether a static ability functions somewhere else than on the battlefield.

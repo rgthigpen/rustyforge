@@ -271,6 +271,11 @@ pub trait Agent {
         None
     }
 
+    /// Whether this player chooses targets that should be random. Forge's AI does that.
+    fn chooses_random_targets(&self) -> bool {
+        false
+    }
+
     /// A copy of a spell was made and is about to go on the stack.
     fn copied(&mut self, _game: &Game, _copy: CardId) {}
 

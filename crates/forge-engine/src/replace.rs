@@ -642,9 +642,11 @@ impl Lower<'_> {
             trigger: None,
             ..self
         };
-        if layer != "Other" {
-            return Err(format!("keyword line ETBReplacement:{layer}"));
-        }
+        let layer = match layer {
+            "Copy" => Layer::Copy,
+            "Other" => Layer::Other,
+            _ => return Err(format!("keyword line ETBReplacement:{layer}")),
+        };
         let effect = cx.sub(name)?;
         if effect.chain().any(|e| e.target.is_some()) {
             return Err("replacement Moved with targets".to_owned());
@@ -653,6 +655,7 @@ impl Lower<'_> {
         Ok(Replacement {
             optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
             zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,
+            layer,
             ..Replacement::entering(cx.filter(valid)?, effect, Vec::new(), text)
         })
     }

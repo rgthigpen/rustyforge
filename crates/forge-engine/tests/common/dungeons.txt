@@ -62,3 +62,32 @@ K:You can't enter this dungeon unless you "venture into Undercity."
 K:Dungeon:Entrance,Forge
 SVar:Entrance:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Secret Entrance | NextRoom$ Forge | SpellDescription$ You gain 1 life.
 SVar:Forge:DB$ GainLife | Defined$ You | LifeAmount$ 10 | RoomName$ Forge | SpellDescription$ You gain 10 life.
+
+Name:Body Double
+ManaCost:U
+Types:Creature Shapeshifter
+PT:0/0
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Creature.Other | AddTypes$ Rogue | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it's a Rogue in addition to its other types.
+
+Name:Growing Hydra
+ManaCost:G
+Types:Creature Hydra
+PT:1/1
+K:etbCounter:P1P1:2
+A:AB$ GainLife | Cost$ T | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Second Harvest
+ManaCost:W
+Types:Sorcery
+A:SP$ CopyPermanent | Populate$ True
+
+Name:Triple Doom
+ManaCost:W
+Types:Sorcery
+A:SP$ Sacrifice | Defined$ Opponent | SacValid$ Artifact & Creature & Land | SacEachValid$ True | SpellDescription$ Each opponent sacrifices an artifact, a creature, and a land.
+
+Name:Iron Bear
+ManaCost:2
+Types:Artifact Creature Bear
+PT:2/2

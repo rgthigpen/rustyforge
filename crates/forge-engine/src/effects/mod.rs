@@ -375,6 +375,18 @@ impl Game {
             }
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
+                let mut unless = unless.clone();
+                if let Some((of, more)) = &unless.cost_of {
+                    // nobody can pay for a card that is not there
+                    let card = self.as_they_were(of, ctx, steps).into_iter().next();
+                    match card.and_then(|c| c.rules.mana_cost.clone()) {
+                        Some(mut mana) => {
+                            mana.generic = (mana.generic + more).max(0);
+                            unless.cost = crate::rules::Cost { mana, ..Default::default() };
+                        }
+                        None => unless.payer = Defined::All(Vec::new()),
+                    }
+                }
                 for p in self.defined_players(&unless.payer, ctx, steps) {
                     let own = ctx.clone();
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };

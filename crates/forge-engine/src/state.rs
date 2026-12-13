@@ -188,6 +188,8 @@ pub struct Card {
     pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// What was on the battlefield just before it was cast, for cards that ask.
+    pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
     /// What ends such an effect.
     pub until: Vec<Until>,
     /// What was resolving when such an effect was made.
@@ -918,6 +920,7 @@ impl Game {
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,
+            battlefield_when_cast: Arc::default(),
             until: Vec::new(),
             made_during: None,
             shield: None,

@@ -116,6 +116,8 @@ impl Game {
             | Prop::HasCardsIn(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
+            Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
+            Prop::MostCommonColor(c) => c.intersects(self.most_common_colors()),
             Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed => false,
             Prop::Tributed => card.marks.tributed,
             Prop::Paired => self.pair_of(card.obj.id).is_some(),
@@ -516,6 +518,16 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::OwnMain { cast, yes, no } => {
+                let main = matches!(self.phase, crate::rules::Phase::Main1 | crate::rules::Phase::Main2)
+                    && self.active == ctx.you;
+                self.amount(if main && (!cast || source().cast.is_some()) { yes } else { no }, ctx, steps)
+            }
+            Count::SecondColor(f) => {
+                let mut sizes = self.color_sizes(&self.present(Zone::Battlefield, f, ctx));
+                sizes.sort_unstable();
+                sizes[3]
+            }
             Count::Dungeons(what) => {
                 let cards: Vec<_> = self.completed_dungeons(ctx.you).iter().map(|c| &**c).collect();
                 self.count_cards(what, &cards, ctx)
@@ -722,6 +734,23 @@ impl Game {
             Spent::OfKind(kind) => len(&mana.iter().filter(|m| m.kind == usize::from(*kind)).collect::<Vec<_>>()),
             Spent::Among(set) => (kinds & set).count_ones() as i32,
         }
+    }
+
+    /// How many of these cards have each color.
+    fn color_sizes(&self, cards: &[Arc<Snap>]) -> [i32; 5] {
+        let mut sizes = [0; 5];
+        for (i, size) in sizes.iter_mut().enumerate() {
+            *size = cards.iter().filter(|c| c.rules.colors.0 & 1 << i != 0).count() as i32;
+        }
+        sizes
+    }
+
+    /// Java: `CardFactoryUtil.getMostProminentColors` of the battlefield. All of them if there is none.
+    fn most_common_colors(&self) -> Colors {
+        let cards: Vec<_> = self.battlefield.iter().map(|id| self.snap(*id)).collect();
+        let sizes = self.color_sizes(&cards);
+        let most = sizes.iter().copied().max().unwrap_or(0);
+        Colors((0..5).filter(|i| sizes[*i] == most).fold(0, |all, i| all | 1 << i))
     }
 
     /// Java: `AbilityUtils.handlePaid`.
@@ -999,6 +1028,10 @@ impl Game {
                 Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
                 _ => Vec::new(),
             },
+            Defined::AttackedBySource => {
+                let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                self.defender_of(&source).map(Target::Player).into_iter().collect()
+            }
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::Event(key) => {
                 let things = cause.into_iter().flat_map(|c| c.under(*key));
@@ -1016,6 +1049,22 @@ impl Game {
                 let some = self.defined_players(some, ctx, steps);
                 let all = self.defined_players(all, ctx, steps).into_iter();
                 all.filter(|p| !some.contains(p)).map(Target::Player).collect()
+            }
+            Defined::Radiant(d) => {
+                let mut found = self.defined(d, ctx, steps);
+                let cards: Vec<_> = found.iter().filter_map(snap).collect();
+                let colors = cards.iter().fold(Colors::NONE, |all, c| Colors(all.0 | c.rules.colors.0));
+                let spec = steps.iter().rev().filter_map(|s| s.effect.target.as_ref()).find(|t| t.radiance);
+                for id in &self.battlefield {
+                    let card = self.snap(*id);
+                    if spec.is_some_and(|s| self.matches(&s.filter, &card, ctx))
+                        && card.rules.colors.intersects(colors)
+                        && !cards.iter().any(|c| c.obj.id == *id)
+                    {
+                        found.push(Target::Card(card.obj));
+                    }
+                }
+                found
             }
             Defined::First(d) => {
                 let mut all = self.defined(d, ctx, steps).into_iter();

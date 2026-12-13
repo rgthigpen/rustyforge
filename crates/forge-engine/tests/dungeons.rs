@@ -59,3 +59,63 @@ fn incubators_enter_with_counters_and_can_be_transformed() {
     assert_eq!(seen, [("Phyrexian Token", 2), ("Incubator Token", 0)], "{}", p.log());
     assert!(eggs.iter().all(|id| p.game.snap(*id).counters(&CounterKind::P1P1) == 2));
 }
+
+// --- copies ---
+
+/// CR 616.1c: it becomes a copy first, and then enters the way that what it copies does.
+/// Java: `ReplacementLayer.Copy` comes before `Other`.
+#[test]
+fn a_clone_enters_like_what_it_copies() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Forest"]);
+    p.field(YOU, &["Growing Hydra"]);
+    let clone = p.hand(ME, &["Body Double"])[0];
+    p.moves(ME, &["cast Body Double", "yes"]);
+    p.run(1);
+    let card = p.game.card(clone);
+    assert_eq!((p.game.name(clone), card.now.power, card.now.toughness), ("Growing Hydra", 3, 3), "{}", p.log());
+    assert!(p.game.snap(clone).types().has_subtype("Rogue"));
+    // and it stays one
+    p.moves(ME, &["use Growing Hydra"]);
+    p.run(2);
+    assert_eq!((p.game.name(clone), p.life(ME)), ("Growing Hydra", 21), "{}", p.log());
+}
+
+#[test]
+fn a_clone_that_copies_nothing_is_itself() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    p.field(YOU, &["Growing Hydra"]);
+    let clone = p.hand(ME, &["Body Double"])[0];
+    p.moves(ME, &["cast Body Double", "no"]);
+    p.run(1);
+    assert_eq!(p.zone(clone), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn populating_copies_a_creature_token() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    p.hand(ME, &["Egg Layer", "Second Harvest"]);
+    p.moves(ME, &["cast Egg Layer", "use Incubator Token", "main2", "cast Second Harvest"]);
+    p.run(1);
+    let names = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
+    let names: Vec<_> = names.collect();
+    // the copy has the same side up, but no counters, and dies at once
+    assert_eq!(names, ["Phyrexian Token", "Incubator Token"], "{}", p.log());
+    assert_eq!(p.log().matches("creates 1 Incubator Token").count(), 3, "{}", p.log());
+}
+
+/// Java: `SacrificeEffect.removeCandidates` keeps what is the only one of its kind for that kind.
+#[test]
+fn as_many_kinds_as_possible_are_sacrificed() {
+    let mut p = with_lands();
+    let iron = p.field(YOU, &["Iron Bear"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Triple Doom"]);
+    p.moves(ME, &["cast Triple Doom"]);
+    p.run(1);
+    assert_eq!((p.zone(iron), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+    let lands = p.game.battlefield.iter().filter(|id| p.game.card(**id).controller == YOU).count();
+    assert_eq!(lands, LANDS.len() - 1);
+}

@@ -55,6 +55,8 @@ pub struct Arrival {
     pub face: Option<Face>,
     /// Creatures that enter attacking, and whom.
     pub attacks: Vec<(CardId, Target)>,
+    /// It still remembers what it did while it was entering.
+    pub keeps_memory: bool,
     /// An effect in the command zone that is about what enters, as long as it stays.
     pub effect: Option<CardId>,
 }
@@ -578,7 +580,9 @@ impl Game {
         card.uses.clear();
         card.modes_chosen.clear();
         card.uses_ever.clear();
-        card.remembered.clear();
+        if !how.keeps_memory {
+            card.remembered.clear();
+        }
         card.chosen = how.chosen;
         card.targeted_by.clear();
         (card.attacks_this_turn, card.taps_this_turn) = (0, 0);

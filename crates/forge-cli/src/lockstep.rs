@@ -2383,6 +2383,10 @@ impl Agent for Seat {
         u.made.extend(more.unwrap_or_default());
     }
 
+    fn chooses_random_targets(&self) -> bool {
+        true
+    }
+
     fn random_cards(&mut self, g: &Game, _: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
         if n < from.len() {

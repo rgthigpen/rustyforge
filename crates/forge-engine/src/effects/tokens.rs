@@ -38,9 +38,40 @@ struct Make {
 }
 
 #[derive(Debug)]
-enum Attacked {
+pub(super) enum Attacked {
     Anyone,
     These(Defined),
+}
+
+impl Attacked {
+    pub(super) fn lower(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Option<Self>> {
+        Ok(match r.get("TokenAttacking") {
+            None => None,
+            Some("True") => Some(Self::Anyone),
+            Some(d) => Some(Self::These(l.defined_with(d, targets)?)),
+        })
+    }
+
+    /// Whom each of these tokens attacks as it enters.
+    pub(super) fn attacks(
+        &self,
+        g: &Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        steps: &[Step],
+        made: &[CardId],
+        p: PlayerId,
+    ) -> Result<Vec<(CardId, Target)>, Stop> {
+        let mut out = Vec::new();
+        for id in made {
+            let these = match self {
+                Self::Anyone => None,
+                Self::These(d) => Some(g.defined(d, ctx, steps)),
+            };
+            out.extend(g.attack_on_arrival(io, ctx, &g.card(*id).rules, p, these)?.map(|t| (*id, t)));
+        }
+        Ok(out)
+    }
 }
 
 /// Java: `InvestigateEffect`.
@@ -138,11 +169,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some("UntilYourNextTurn") => Duration::YourNextTurn,
                     Some(_) => Duration::EndOfTurn,
                 },
-                attacking: match r.get("TokenAttacking") {
-                    None => None,
-                    Some("True") => Some(Attacked::Anyone),
-                    Some(d) => Some(Attacked::These(l.defined_with(d, aim.targets)?)),
-                },
+                attacking: Attacked::lower(l, r, aim.targets)?,
                 attached_to,
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
@@ -301,13 +328,7 @@ impl Act for Make {
                 let kind = kinds.iter().find(|(token, ..)| Arc::ptr_eq(token, &rules));
                 let (mut how, enchanted) = kind.map_or_else(Default::default, |(_, how, on)| (how.clone(), *on));
                 if let Some(attacked) = &self.attacking {
-                    for id in &made {
-                        let these = match attacked {
-                            Attacked::Anyone => None,
-                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
-                        };
-                        how.attacks.extend(g.attack_on_arrival(io, ctx, &rules, p, these)?.map(|t| (*id, t)));
-                    }
+                    how.attacks = attacked.attacks(g, io, ctx, steps, &made, p)?;
                 }
                 how.enchants = made.iter().copied().filter_map(|id| Some((id, enchanted?))).collect();
                 g.choose_entry(io, &made, &mut how)?;

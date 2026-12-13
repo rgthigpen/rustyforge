@@ -153,27 +153,34 @@ impl Aim<'_, '_> {
         self.whose()?.map_or_else(|| self.lower.defined(default), Ok)
     }
 
+    /// With everything that shares a color, if the effect says so.
+    fn radiant(&self, d: Lowered<Defined>) -> Lowered<Defined> {
+        if self.r.get("Radiance").is_some() { d.map(|d| Defined::Radiant(Box::new(d))) } else { d }
+    }
+
     /// `Defined$`, or the targets, or else `default`. Some effects look at `Defined$` first.
     pub fn defined_or_targets(&self, default: &str) -> Lowered<Defined> {
         self.mark();
-        match self.r.get("Defined") {
+        self.radiant(match self.r.get("Defined") {
             Some(d) => self.lower.defined_with(d, self.targets),
             None if self.targets => Ok(Defined::Targets),
             None => self.lower.defined(default),
-        }
+        })
     }
 
     /// The targets or `Defined$`, if there are any.
     pub fn whose(&self) -> Lowered<Option<Defined>> {
         self.mark();
         match (self.targets, self.r.get("Defined")) {
-            (true, None | Some("Targeted" | "TargetedPlayer" | "TargetedCard")) => Ok(Some(Defined::Targets)),
+            (true, None | Some("Targeted" | "TargetedPlayer" | "TargetedCard")) => {
+                self.radiant(Ok(Defined::Targets)).map(Some)
+            }
             // some effects ask for `Defined$` first; the others would ignore it
             (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife") => {
                 self.lower.defined_with(d, true).map(Some)
             }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
-            (false, d) => d.map(|d| self.lower.defined_list(d)).transpose(),
+            (false, d) => d.map(|d| self.radiant(self.lower.defined_list(d))).transpose(),
         }
     }
 
@@ -182,7 +189,7 @@ impl Aim<'_, '_> {
         if self.targets {
             self.r.get("Defined");
             self.mark();
-            return Ok(Defined::Targets);
+            return self.radiant(Ok(Defined::Targets));
         }
         self.who(default)
     }
@@ -325,6 +332,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn face(self) -> Result<CardRules, Vec<Missing>> {
         let f = self.face;
         let (mut missing, mut rules) = (Vec::new(), self.blank());
+        rules.remembers_battlefield = f
+            .svars
+            .iter()
+            .any(|(_, v)| matches!(v, SVar::Expr(e) if e.body.trim_start().starts_with(crate::amounts::LAST_STATE)));
         for t in &f.types.core {
             use CoreType as T;
             if matches!(t, T::Battle | T::Conspiracy | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
@@ -812,6 +823,14 @@ impl<'a> Lower<'a> {
             "Hellbent" => either(Milestone::Hellbent, rest),
             "Monarch" => either(Milestone::Monarch, rest),
             "Initiative" => either(Milestone::Initiative, rest),
+            "InOwnMainPhase" | "IfInOwnMainPhase" | "IfCastInOwnMainPhase" => {
+                let (yes, no) = rest.split_once('.')?;
+                let cast = name.starts_with("IfCast");
+                self.amount(yes).and_then(|yes| count(Count::OwnMain { cast, yes, no: self.amount(no)? }))
+            }
+            _ if body.starts_with("SecondMostProminentColor ") => {
+                self.filter(&body["SecondMostProminentColor ".len()..]).and_then(|f| count(Count::SecondColor(f)))
+            }
             "Blessing" => either(Milestone::Blessing, rest),
             "MaxSpeed" => either(Milestone::MaxSpeed, rest),
             "Night" => either(Milestone::Night, rest),
@@ -1085,6 +1104,11 @@ impl<'a> Lower<'a> {
             "Historic" => return yes(Prop::Historic),
             "DefenderCtrl" => return yes(Prop::DefenderControls),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
+            _ if name.starts_with("MostProminentColor ") => {
+                let color = &name["MostProminentColor ".len()..];
+                let color = Colors::from_name(color).ok_or_else(|| format!("color {color}"))?;
+                return yes(Prop::MostCommonColor(color));
+            }
             "enchanted" => return yes(Prop::Enchanted),
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
@@ -1157,6 +1181,7 @@ impl<'a> Lower<'a> {
             let prop = match rest.strip_prefix(' ') {
                 None if rest.is_empty() => Prop::Shares(what, None),
                 None => break,
+                Some("MostProminentColor") if what == Shared::Color => Prop::SharesMostCommonColor,
                 Some("YourGraveyard") => Prop::SharesWithAny(what, Zone::Graveyard, self.filter("Card.YouOwn")?),
                 Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
                 Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
@@ -1422,6 +1447,7 @@ impl<'a> Lower<'a> {
             "TriggeredTargetController" => controller(Defined::TriggerTarget),
             "TriggeredPlayer" | "TriggeredActivator" => Defined::TriggerPlayer,
             "TriggeredDefendingPlayer" => Defined::DefendingPlayer,
+            "DefendingPlayer" => Defined::AttackedBySource,
             "TriggeredAttackerController" if blocks => controller(Defined::TriggerTarget),
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
@@ -1554,7 +1580,18 @@ impl<'a> Lower<'a> {
         let unless = match r.get("UnlessCost") {
             None => None,
             Some(text) => {
-                let cost = self.unless_cost(text, r)?;
+                let (cost, cost_of) = match text.strip_prefix("DefinedCost_") {
+                    None => (self.unless_cost(text, r)?, None),
+                    Some(of) => {
+                        let (d, change) = of.split_once('_').unwrap_or((of, "Plus0"));
+                        let sign = if change.starts_with("Minus") { -1 } else { 1 };
+                        let n: i32 = change
+                            .trim_start_matches(char::is_alphabetic)
+                            .parse()
+                            .map_err(|_| r.bad("UnlessCost", text))?;
+                        (Cost::default(), Some((self.defined_with(d, target.is_some())?, sign * n)))
+                    }
+                };
                 let payer =
                     self.defined_with(r.get("UnlessPayer").unwrap_or("TargetedController"), target.is_some())?;
                 let then = match r.get("UnlessResolveSubs") {
@@ -1563,7 +1600,7 @@ impl<'a> Lower<'a> {
                     Some("WhenNotPaid") => Some(false),
                     Some(w) => return Err(r.bad("UnlessResolveSubs", w)),
                 };
-                Some(Unless { cost, payer, switched: r.flag("UnlessSwitched")?, then })
+                Some(Unless { cost, cost_of, payer, switched: r.flag("UnlessSwitched")?, then })
             }
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
@@ -1592,6 +1629,8 @@ impl<'a> Lower<'a> {
                 limits: Vec::new(),
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
                 spells: None,
             }));
@@ -1659,6 +1698,8 @@ impl<'a> Lower<'a> {
             unique: r.flag("TargetUnique")?,
             limits,
             divide,
+            at_random: r.get("TargetsAtRandom").is_some(),
+            radiance: r.peek("Radiance").is_some(),
             chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
             targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
             spells: r
@@ -2728,6 +2769,8 @@ impl CardRules {
             limits: Vec::new(),
             divide: None,
             chooser: None,
+            at_random: false,
+            radiance: false,
             targeting: None,
             spells: None,
         };

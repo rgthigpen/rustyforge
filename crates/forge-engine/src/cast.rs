@@ -399,6 +399,10 @@ impl Game {
         let cast = Cast { way, alt, from, by: p };
         let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(Arc::clone(&source)) };
         Arc::make_mut(&mut ctx.source).cast = Some(cast);
+        if rules.remembers_battlefield {
+            let now = self.battlefield.iter().map(|id| self.snap(*id)).collect();
+            self.card_mut(id).battlefield_when_cast = Arc::new(now);
+        }
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
         };
@@ -926,6 +930,9 @@ impl Game {
             };
             legal.iter().map(choice).collect::<Vec<_>>()
         };
+        if spec.at_random && total.is_none() && !io[usize::from(p.0)].chooses_random_targets() {
+            return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
+        }
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
         let harmful = effect.is_harmful();
