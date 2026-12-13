@@ -116,6 +116,13 @@ pub struct Card {
     pub must_attack: Option<PlayerId>,
     /// Put onto the battlefield face down by an effect.
     pub manifested: bool,
+    /// The cards that make up a melded or mutated permanent, this one included, the one on top first.
+    pub merged: Vec<CardId>,
+    /// What it is since it last mutated.
+    pub mutated: Option<(u64, Arc<CardRules>)>,
+    pub times_mutated: i32,
+    /// Whether it would be a token by itself. Only set if it has mutated.
+    pub own_token: bool,
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
@@ -529,6 +536,10 @@ impl Game {
             changed_sides: false,
             must_attack: None,
             manifested: false,
+            merged: Vec::new(),
+            mutated: None,
+            times_mutated: 0,
+            own_token: false,
             prepared: None,
             prepared_by: None,
             transformed: 0,

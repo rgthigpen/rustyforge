@@ -432,6 +432,19 @@ impl CardRules {
         self.enchant = None;
     }
 
+    /// Adds every ability of another card.
+    pub(crate) fn gain_all(&mut self, other: &Self) {
+        let mut rest = other.clone();
+        Casting::take(&mut rest).add_to(self);
+        self.kws = self.kws.union(rest.kws);
+        self.named.extend(rest.named);
+        self.activated.extend(rest.activated);
+        self.triggers.extend(rest.triggers);
+        self.statics.extend(rest.statics);
+        self.enters.extend(rest.enters);
+        self.exiled_instead |= rest.exiled_instead;
+    }
+
     pub(crate) fn gain(&mut self, gain: &Gained) {
         let Gained { kws, named, activated, triggers, statics, casting } = gain;
         casting.add_to(self);
@@ -449,6 +462,17 @@ impl CardRules {
 }
 
 impl Card {
+    /// What it would be if it had never mutated.
+    pub(crate) fn before_mutating(&self) -> &Arc<CardRules> {
+        let ours = self.mutated.as_ref().map(|(_, rules)| rules);
+        let copy = self.changes.iter().rev().find_map(|a| match &a.what {
+            What::Copy(rules, _) if !ours.is_some_and(|ours| Arc::ptr_eq(ours, rules)) => Some(rules),
+            _ => None,
+        });
+        let original = copy.unwrap_or(&self.whole);
+        original.face(self.face).unwrap_or(original)
+    }
+
     /// The card with all its faces that this is, or is a copy of.
     pub(crate) fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
@@ -647,6 +671,9 @@ impl Game {
             }
             let c = self.card_mut(id);
             c.changes.clear();
+            if let Some((time, rules)) = c.mutated.clone() {
+                c.put(Applied { time, order: 0, cda: false, what: What::Copy(rules, Memory::default()) });
+            }
             if c.zone == Zone::Battlefield && c.is_quick() {
                 let what = What::Abilities(Arc::clone(&HASTE));
                 c.put(Applied { time: c.timestamp, order: 0, cda: false, what });

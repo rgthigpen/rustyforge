@@ -780,3 +780,63 @@ Types:Creature Human Warrior
 PT:4/1
 K:First Strike
 K:Suspend:4:R
+
+Name:Midnight Scavengers
+ManaCost:4 B
+Types:Creature Human Rogue
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChangeZone | OptionalDecider$ You | TriggerDescription$ When CARDNAME enters, you may return target creature card with mana value 3 or less from your graveyard to your hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Creature.YouCtrl+cmcLE3 | TgtPrompt$ Select target creature card with mana value 3 or less
+MeldPair:Graf Rats
+AlternateMode:Meld
+
+Name:Dreamtail Heron
+ManaCost:4 U
+Types:Creature Elemental Bird
+PT:3/4
+K:Mutate:3 U
+K:Flying
+T:Mode$ Mutates | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ Whenever this creature mutates, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Glowering Rogon
+ManaCost:5 G
+Types:Creature Beast
+PT:4/4
+K:Amplify:1
+
+Name:Surging Dementia
+ManaCost:1 B
+Types:Sorcery
+A:SP$ Discard | ValidTgts$ Player | NumCards$ 1 | Mode$ TgtChoose | SpellDescription$ Target player discards a card.
+K:Ripple:4
+
+Name:Surging Flame
+ManaCost:1 R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+K:Ripple:4
+
+Name:Bane of the Living
+ManaCost:2 B B
+Types:Creature Insect
+PT:4/3
+K:Morph:X B B
+T:Mode$ TurnFaceUp | ValidCard$ Card.Self | Execute$ TrigPumpAll | TriggerZones$ Battlefield | TriggerDescription$ When CARDNAME is turned face up, all creatures get -X/-X until end of turn.
+SVar:TrigPumpAll:DB$ PumpAll | ValidCards$ Creature | NumAtt$ -X | NumDef$ -X
+SVar:X:Count$xPaid
+
+Name:Graf Rats
+ManaCost:1 B
+Types:Creature Rat
+PT:2/1
+A:AB$ Meld | Cost$ 1 | Name$ Chittering Host | Primary$ Graf Rats | Secondary$ Midnight Scavengers | SpellDescription$ Exile them, then meld them into Chittering Host.
+MeldPair:Midnight Scavengers
+AlternateMode:Meld
+ALTERNATE
+Name:Chittering Host
+ManaCost:no cost
+Types:Creature Eldrazi Horror
+PT:5/6
+K:Haste
+K:Menace

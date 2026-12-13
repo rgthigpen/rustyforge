@@ -8,6 +8,7 @@ use forge_cards::script::Layout;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::layers::{Until, What};
@@ -43,7 +44,7 @@ pub(crate) struct Terms {
 #[derive(Clone, Debug)]
 enum Cards {
     These(Defined),
-    Valid(Zone, Filter),
+    Valid(Vec<Zone>, Filter),
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +56,12 @@ pub(super) struct Play {
     amount: Option<Amount>,
     optional: bool,
     terms: Terms,
+    /// Which spells its terms exile, if not all.
+    exiled: Option<Filter>,
+    /// The mana values of all the spells together are at most this.
+    total: Option<Amount>,
+    /// The same card can be chosen again.
+    repeats: bool,
     /// Casts copies and leaves the cards where they are.
     copy: bool,
     remember: bool,
@@ -68,8 +75,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     let cards = match r.get("Valid") {
         Some(f) if !aim.targets => {
-            let zone = r.get("ValidZone").map_or(Ok(Zone::Hand), crate::lower::zone)?;
-            Cards::Valid(zone, l.filter(f)?)
+            let zones = r.get("ValidZone").map_or(Ok(vec![Zone::Hand]), crate::lower::zones)?;
+            Cards::Valid(zones, l.filter(f)?)
         }
         Some(_) => return Err("param Play Valid with targets".to_owned()),
         None => Cards::These(aim.who("Self")?),
@@ -102,6 +109,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         optional: r.flag("Optional")?,
         terms: Terms { price, alt: None, exile, raise: None },
+        exiled: r.get("ReplaceGraveyardValid").map(|f| l.filter(f)).transpose()?,
+        total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
+        repeats: r.flag("AllowRepeats")?,
         copy: r.flag("CopyCard")?,
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
@@ -113,7 +123,7 @@ impl Act for Play {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let cards = match &self.cards {
             Cards::These(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
-            Cards::Valid(zone, f) => g.find(*zone, f, ctx),
+            Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
         let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
@@ -152,7 +162,15 @@ impl Play {
         let mut left = amount.unwrap_or(cards.len() as i32);
         // then it is enough to ask whether to play it
         let single = cards.len() == 1 && left == 1 && self.optional;
+        let mut most = self.total.as_ref().map(|n| g.amount(n, ctx, &[]));
+        let value = |g: &Game, id: CardId, way: &Way| mana_value(&g.as_face(id, g.face_cast(id, *way)));
         while !cards.is_empty() && left > 0 {
+            if let Some(most) = most {
+                cards.retain(|id| self.ways(g, ctx, p, *id).iter().any(|way| value(g, *id, way) <= most));
+                if cards.is_empty() {
+                    break;
+                }
+            }
             let id = if single {
                 cards[0]
             } else {
@@ -162,8 +180,11 @@ impl Play {
                 let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
                 id
             };
-            cards.retain(|c| *c != id);
-            let ways = self.ways(g, ctx, p, id);
+            if !self.repeats {
+                cards.retain(|c| *c != id);
+            }
+            let mut ways = self.ways(g, ctx, p, id);
+            ways.retain(|way| most.is_none_or(|most| value(g, id, way) <= most));
             if ways.is_empty() {
                 continue;
             }
@@ -176,18 +197,29 @@ impl Play {
                 id
             };
             let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
-            let Some(&i) = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first() else {
+            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first().copied();
+            if self.repeats {
+                // Java counts an attempt that comes to nothing
+                left -= i32::from(picked.is_none());
+            }
+            let Some(i) = picked else {
                 *g = before;
                 continue;
             };
             left -= 1;
             let way = ways[i];
+            most = most.map(|most| most - value(g, id, &way));
             if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
                 g.play_land(p, id, way);
                 played.push(id);
                 continue;
             }
-            if g.cast(io, p, id, way, Some(&self.terms))? {
+            let mut terms = self.terms.clone();
+            if let Some(f) = &self.exiled {
+                let spell = g.as_face(id, g.face_cast(id, way));
+                terms.exile &= g.matches(f, &Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&spell) }, ctx);
+            }
+            if g.cast(io, p, id, way, Some(&terms))? {
                 played.push(id);
             } else {
                 *g = before;
@@ -333,6 +365,9 @@ impl Play {
             amount: Some(Amount::Fixed(1)),
             optional: true,
             terms,
+            exiled: None,
+            total: None,
+            repeats: false,
             copy: false,
             remember: false,
             forget: false,

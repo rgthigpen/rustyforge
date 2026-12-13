@@ -77,9 +77,6 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Bestow => AltCast { face: Some(Face::Bestowed), ..way(Alt::Bestow, cost()?, Pays::Only, Zone::Hand) },
         Keyword::Morph | Keyword::Megamorph | Keyword::Disguise => {
             let cost = cost()?;
-            if cost.mana.symbols.contains(&ManaSymbol::X) {
-                return Err(format!("keyword {keyword} with X"));
-            }
             rules.turn_up = Some((cost, keyword == Keyword::Megamorph));
             let three = Cost { mana: ManaCost { generic: 3, symbols: Vec::new() }, ..Cost::default() };
             let face = if keyword == Keyword::Disguise { Face::Cloaked } else { Face::FaceDown };
@@ -151,6 +148,47 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             rules.statics.push(Arc::new(flash_for_a_sacrifice(l)?));
             return Ok(true);
         }
+        Keyword::Mutate => {
+            let target = TargetSpec {
+                filter: l.filter("Creature.sharesOwnerWith+nonHuman")?,
+                zones: vec![Zone::Battlefield],
+                min: Amount::Fixed(1),
+                max: Amount::Fixed(1),
+                unique: false,
+                limits: Vec::new(),
+            };
+            let mutate =
+                Effect { target: Some(target), ..Effect::new(Op::Act(Arc::new(crate::effects::merge::Mutate))) };
+            AltCast { instead: Some(Arc::new(mutate)), ..way(Alt::Mutate, cost()?, Pays::Only, Zone::Hand) }
+        }
+        Keyword::Amplify => {
+            let n = k.details.parse().map_err(|_| format!("value Amplify {}", k.details))?;
+            rules.enters.push(crate::rules::Enters::Amplify(n));
+            return Ok(true);
+        }
+        Keyword::Ripple => {
+            let effect = l.scripted_effect(&format!(
+                "SVar:KwEffect:DB$ PeekAndReveal | PeekAmount$ {} | RememberRevealed$ True | SubAbility$ KwCast\n\
+                 SVar:KwCast:DB$ Play | Valid$ Card.IsRemembered+sameName | ValidSA$ Spell | ValidZone$ Library \
+                 | WithoutManaCost$ True | Optional$ True | Amount$ All | SubAbility$ KwBottom\n\
+                 SVar:KwBottom:DB$ ChangeZoneAll | ChangeType$ Card.IsRemembered | Origin$ Library \
+                 | Destination$ Library | LibraryPosition$ -1 | SubAbility$ KwCleanup\n\
+                 SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True",
+                k.details
+            ))?;
+            rules.when_cast.push(Arc::new(Trigger {
+                // it is put in line by hand
+                event: Event::Phase { phase: Phase::Upkeep, player: l.filter("You")? },
+                effect,
+                optional: true,
+                conditions: Vec::new(),
+                per_turn: None,
+                text: format!("Ripple {} - {}", k.details, l.script().name),
+            }));
+            return Ok(true);
+        }
+        // it only does something for a card that starts outside of the game, and nothing can here
+        Keyword::Companion => return Ok(true),
         Keyword::Freerunning => way(Alt::Freerunning, cost()?, Pays::Only, Zone::Hand),
         Keyword::Prowl => way(Alt::Prowl, cost()?, Pays::Only, Zone::Hand),
         Keyword::Impending => {
@@ -554,6 +592,7 @@ impl AltCast {
                     | Alt::Freerunning
                     | Alt::Fuse
                     | Alt::Impending
+                    | Alt::Mutate
                     | Alt::Overload
                     | Alt::Prototype
                     | Alt::Prowl
@@ -750,6 +789,10 @@ impl Game {
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         if !self.pay(io, &cost, ctx.x, p, &ctx)? {
             return Ok(false);
+        }
+        if matches!(kind, Special::TurnUp) {
+            // what it does when it is turned up can ask for that
+            self.card_mut(id).x_paid = ctx.x;
         }
         match kind {
             Special::Unmanifest => {

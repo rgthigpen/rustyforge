@@ -1252,3 +1252,90 @@ fn haste_from_suspend_ends_with_control() {
     assert_eq!(p.game.card(warrior).controller, YOU, "{}", p.log());
     assert!(!hasty(&p));
 }
+
+#[test]
+fn a_mutated_creature_is_the_top_one_with_all_abilities() {
+    for (top, size) in [("Dreamtail Heron", 3), ("Craw Wurm", 6)] {
+        let mut p = with_lands();
+        let wurm = p.field(ME, &["Craw Wurm"])[0];
+        let heron = p.hand(ME, &["Dreamtail Heron"])[0];
+        let before = p.game.player(ME).library.len();
+        p.moves(ME, &["cast Dreamtail Heron with Mutate", top]);
+        p.run(1);
+        let card = p.game.card(wurm);
+        assert_eq!((p.game.name(wurm), card.now.power), (top, size), "{}", p.log());
+        assert!(card.now.kws.has(Kw::Flying));
+        // the trigger of the card that is in there
+        assert_eq!(before - p.game.player(ME).library.len(), 1);
+        assert_eq!(p.zone(heron), Zone::Nowhere);
+    }
+}
+
+#[test]
+fn every_card_of_a_mutated_creature_dies() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let heron = p.hand(ME, &["Dreamtail Heron"])[0];
+    p.moves(ME, &["cast Dreamtail Heron with Mutate", "Grizzly Bears"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(heron)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+    assert_eq!((p.game.name(heron), p.game.card(bear).rules.triggers.len()), ("Dreamtail Heron", 0));
+}
+
+#[test]
+fn melded_cards_leave_together() {
+    let mut p = with_lands();
+    let rats = p.field(ME, &["Graf Rats"])[0];
+    let other = p.field(ME, &["Midnight Scavengers"])[0];
+    p.moves(ME, &["use Graf Rats"]);
+    p.run(1);
+    assert_eq!((p.game.name(rats), p.zone(other)), ("Chittering Host", Zone::Nowhere), "{}", p.log());
+    // CR 712.8g: two and five
+    assert_eq!(p.game.card(rats).rules.mana_value, Some(7));
+    p.field(YOU, &["Island"]);
+    p.hand(YOU, &["Far"]);
+    p.moves(YOU, &["cast Far", "Chittering Host"]);
+    p.run(1);
+    assert_eq!((p.zone(rats), p.zone(other)), (Zone::Hand, Zone::Hand), "{}", p.log());
+    assert_eq!(p.game.name(rats), "Graf Rats");
+}
+
+#[test]
+fn amplify_counts_what_is_shown() {
+    let mut p = with_lands();
+    p.field(ME, &["Forest", "Forest"]);
+    let rogon = p.hand(ME, &["Glowering Rogon", "Glowering Rogon", "Craw Wurm"])[0];
+    p.moves(ME, &["cast Glowering Rogon", "Glowering Rogon"]);
+    p.run(1);
+    let big = p.game.battlefield.iter().filter(|id| p.game.card(**id).now.power == 5).count();
+    assert_eq!(big, 1, "{}", p.log());
+    let _ = rogon;
+}
+
+#[test]
+fn ripple_casts_cards_of_the_same_name() {
+    let mut p = with_lands();
+    p.hand(ME, &["Surging Flame"]);
+    let more = p.put(ME, Zone::Library, &["Surging Flame"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|c| *c != more);
+    library.insert(0, more);
+    p.moves(ME, &["cast Surging Flame", "you", "yes", "cast Surging Flame", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn x_is_known_when_it_is_turned_face_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp"]);
+    let bane = p.hand(ME, &["Bane of the Living"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Bane of the Living with FaceDown"]);
+    p.run(2);
+    p.moves(ME, &["special TurnUp Bane of the Living", "2"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(bane)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+}

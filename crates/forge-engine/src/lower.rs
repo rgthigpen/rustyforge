@@ -581,6 +581,7 @@ impl<'a> Lower<'a> {
         };
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
+            "TimesMutated" if rest.is_empty() => count(Count::TimesMutated),
             "PromisedGift" => {
                 let (yes, no) = rest.split_once('.')?;
                 self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
@@ -863,6 +864,7 @@ impl<'a> Lower<'a> {
             "dashed" => return yes(Prop::CastFor(Alt::Dash)),
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
+            "sharesOwnerWith" => return yes(Prop::SharesOwner),
             "impended" => return yes(Prop::CastFor(Alt::Impending)),
             "prowled" => return yes(Prop::CastFor(Alt::Prowl)),
             "spectacle" => return yes(Prop::CastFor(Alt::Spectacle)),
@@ -1650,6 +1652,7 @@ impl<'a> Lower<'a> {
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Mutates => Event::Mutated { card: need("ValidCard")? },
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },

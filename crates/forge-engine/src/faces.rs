@@ -9,7 +9,7 @@ use forge_cards::types::{TypeLine, TypeLists};
 use forge_cards::{CoreType, Keyword};
 
 use crate::decide::{Agent, Question};
-use crate::lower::{Lower, Lowered, Missing, Tokens};
+use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
 use crate::state::{CardId, Chars, Game};
 use crate::turn::Stop;
@@ -20,6 +20,11 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
     let one = |face: &ScriptFace| Lower::new(face, types, tokens).face();
     let other = match card.layout {
         Layout::Single => return one(front),
+        // only one card of the pair has what they become
+        Layout::Meld if card.face(1).is_none() => {
+            return one(front).map(|front| CardRules { layout: Layout::Meld, ..front });
+        }
+        Layout::Meld => Face::Meld,
         Layout::Transform | Layout::Modal => Face::Backside,
         Layout::Split => Face::RightSplit,
         Layout::Flip => Face::Flipped,
@@ -54,6 +59,11 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         let mut both = join(front, back);
         both.ways.extend(fuse.map(Arc::new));
         return Ok(both);
+    }
+    if card.layout == Layout::Meld {
+        let value = |r: &CardRules| r.mana_cost.as_ref().map_or(0, ManaCost::mana_value);
+        let other = card.meld_with.as_ref().and_then(|name| tokens(&format!("{CARD}{name}")).ok());
+        back.mana_value = Some(value(&front) + other.map_or(0, |other| value(&other)));
     }
     if card.layout == Layout::Transform {
         back.mana_value = Some(front.mana_cost.as_ref().map_or(0, ManaCost::mana_value));
@@ -230,6 +240,7 @@ impl Game {
         let face = if self.card(id).face == Face::Backside { Face::Original } else { Face::Backside };
         self.say(|g| format!("{} transforms", g.name(id)));
         self.show_face(id, face);
+        self.merge_again(id);
         let time = self.tick();
         let card = self.card_mut(id);
         (card.timestamp, card.transformed) = (time, time);

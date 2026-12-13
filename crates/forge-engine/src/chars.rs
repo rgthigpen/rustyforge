@@ -101,6 +101,7 @@ impl Game {
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
             Prop::StrictlyOther => card.obj != ctx.source.obj,
+            Prop::SharesOwner => card.owner == ctx.source.owner,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
@@ -369,6 +370,7 @@ impl Game {
             }
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::TimesMutated => self.card(ctx.source.obj.id).times_mutated,
             Count::Outgrown => {
                 let creature = |s: &Arc<Snap>| s.types().is(CoreType::Creature);
                 let moved = ctx.cause.as_ref().and_then(|c| c.moved).and_then(|o| self.known(o)).filter(creature);

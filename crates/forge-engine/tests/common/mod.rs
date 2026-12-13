@@ -35,6 +35,9 @@ pub fn rules(name: &str) -> Arc<CardRules> {
     let (card, problems) = compile(&raw, &types, |_| None);
     assert!(problems.is_empty(), "{name}: {problems:?}");
     let token = |script: &str| {
+        if let Some(name) = script.strip_prefix(forge_engine::lower::CARD) {
+            return Ok(rules(name));
+        }
         Ok(rules(match script {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",

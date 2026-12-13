@@ -59,6 +59,7 @@ pub(crate) enum Happened<'a> {
     Discarded { card: &'a Snap, player: PlayerId },
     Transformed { card: &'a Snap },
     TurnedUp { card: &'a Snap },
+    Mutated { card: &'a Snap },
     Unlocked { card: &'a Snap, player: PlayerId, door: Face },
     FullyUnlocked { card: &'a Snap, player: PlayerId },
     Targeted { card: &'a Snap, by: PlayerId },
@@ -185,7 +186,7 @@ impl Game {
                     }
                 }
                 // settled before it began to move
-                Enters::Riot | Enters::Day | Enters::Tribute(_) | Enters::Devour(..) => {}
+                Enters::Riot | Enters::Day | Enters::Amplify(_) | Enters::Tribute(_) | Enters::Devour(..) => {}
                 Enters::Prepared => out.prepared = true,
             }
         }
@@ -271,10 +272,13 @@ impl Game {
             card.tapped = tapped;
             card.attached_to = how.hosts.iter().find(|(c, _)| *c == id).map(|(_, host)| *host).or(how.attach_to);
         }
-        if let Some(list) = self.zone_list(owner, to) {
-            match usize::try_from(how.position) {
-                Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
-                _ => list.push(id),
+        let parts = if old.zone == Zone::Battlefield { self.come_apart(id, to) } else { vec![id] };
+        for part in parts {
+            if let Some(list) = self.zone_list(self.card(part).owner, to) {
+                match usize::try_from(how.position) {
+                    Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), part),
+                    _ => list.push(part),
+                }
             }
         }
         for (kind, n) in counters {
@@ -456,6 +460,7 @@ impl Game {
             }
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
+            | (Event::Mutated { card: f }, Happened::Mutated { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             _ => false,
         }
@@ -484,6 +489,10 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.cascade(id);
+        for trigger in self.card(id).rules.when_cast.clone() {
+            let ctx = self.ctx(id);
+            self.pending.push(PendingTrigger { trigger, ctx, ask_first: false });
+        }
         self.happen(&Happened::Cast { card: &card, player }, &cause);
     }
 
@@ -506,6 +515,12 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::TurnedUp { card: &card }, &cause);
+    }
+
+    pub(crate) fn mutated_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(&Happened::Mutated { card: &card }, &cause);
     }
 
     pub(crate) fn transformed_event(&mut self, id: CardId) {

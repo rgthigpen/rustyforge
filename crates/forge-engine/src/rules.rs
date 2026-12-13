@@ -192,6 +192,8 @@ pub enum Prop {
     /// The same card as the source, even if it has moved since.
     SelfCard,
     Other,
+    /// Owned by the owner of the source.
+    SharesOwner,
     /// Not the very object that the source is.
     StrictlyOther,
     YouControl,
@@ -349,6 +351,8 @@ pub enum Count {
     ForAffected(Amount),
     /// 1 if the creature that the event is about has more power or toughness than the source.
     Outgrown,
+    /// How often the source has mutated.
+    TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
@@ -875,6 +879,9 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    Mutated {
+        card: Filter,
+    },
     /// A door of a Room opens, a particular one if `door` is set.
     Unlocked {
         card: Option<Filter>,
@@ -1022,6 +1029,8 @@ pub enum Face {
     /// The back of a double-faced card.
     Backside,
     Flipped,
+    /// What two cards become together.
+    Meld,
     LeftSplit,
     RightSplit,
     /// The other spell on the card: an Adventure or Omen.
@@ -1071,6 +1080,7 @@ pub enum Alt {
     Madness,
     Mayhem,
     MTMtE,
+    Mutate,
     /// As if it had flash, for more.
     MayFlash,
     Overload,
@@ -1209,6 +1219,8 @@ pub enum Enters {
     Riot,
     /// It becomes day if it is neither day nor night.
     Day,
+    /// So many counters for each card in hand with one of its creature types that is revealed.
+    Amplify(i32),
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.
@@ -1243,6 +1255,8 @@ pub struct CardRules {
     pub madness: Option<Cost>,
     pub miracle: Option<Cost>,
     pub rebound: bool,
+    /// Abilities of the spell itself that trigger when it is cast.
+    pub when_cast: Vec<Arc<Trigger>>,
     /// How many times it has cascade.
     pub cascade: u32,
     /// What it costs to make a token of it from the graveyard.
