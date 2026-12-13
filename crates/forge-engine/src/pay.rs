@@ -305,9 +305,12 @@ impl Game {
         if cost.tap {
             self.tap(id);
         }
-        for (card, ability, _) in plan.uses {
+        // looked up first, as one that is sacrificed can be what gave another its ability
+        let spent = |g: &Self, card, ability: usize| g.card(card).rules.activated[ability].cost.sacrifice_source;
+        let uses: Vec<_> = plan.uses.iter().map(|(card, ability, _)| (*card, spent(self, *card, *ability))).collect();
+        for (card, sacrificed) in uses {
             self.tap(card);
-            if self.card(card).rules.activated[ability].cost.sacrifice_source {
+            if sacrificed {
                 // each mana ability is paid for on its own, so what it costs left on its own
                 self.sacrifice(&[card]);
                 self.moves_event();
