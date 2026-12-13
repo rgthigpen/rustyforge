@@ -9,7 +9,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{CardRules, Filter, Static};
+use crate::rules::{CardRules, Filter, Gained, Static};
 use crate::state::{CardId, Ctx, Game, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,8 +17,7 @@ pub enum Guard {
     /// Protection from everything if there is no filter.
     Protection {
         from: Option<Filter>,
-        /// What can be attached all the same.
-        except: Option<Filter>,
+        except: Option<Except>,
         /// The exception only counts for what is attached already.
         except_attached: bool,
     },
@@ -28,6 +27,14 @@ pub enum Guard {
     Landwalk(Filter),
     /// No damage from this, to this or both.
     Prevent { by: bool, to: bool, combat: bool },
+}
+
+/// What can be attached in spite of protection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Except {
+    These(Filter),
+    /// The card that gives the protection, once that is known.
+    Giver(Option<CardId>),
 }
 
 impl Lower<'_> {
@@ -40,7 +47,11 @@ impl Lower<'_> {
             }
             Guard::Protection {
                 from: Some(self.filter(fields[0])?),
-                except: fields.get(2).map(|f| self.filter(f)).transpose()?,
+                except: match fields.get(2) {
+                    None => None,
+                    Some(&"Card.CardUID_HostCardUID") => Some(Except::Giver(None)),
+                    Some(f) => Some(Except::These(self.filter(f)?)),
+                },
                 except_attached: fields.len() > 3,
             }
         } else {
@@ -98,6 +109,25 @@ pub(crate) fn prevention(text: &str) -> Option<Guard> {
     Some(Guard::Prevent { by, to, combat })
 }
 
+impl Gained {
+    /// These abilities as `giver` gives them, if it matters who does.
+    pub(crate) fn given_by(&self, giver: CardId) -> Option<Self> {
+        let wants = |s: &Arc<Static>| {
+            matches!(&**s, Static::Guard(Guard::Protection { except: Some(Except::Giver(None)), .. }))
+        };
+        if !self.named.iter().any(|n| n.gain.statics.iter().any(wants)) {
+            return None;
+        }
+        let mut own = self.clone();
+        for s in own.named.iter_mut().flat_map(|n| &mut n.gain.statics).filter(|s| wants(s)) {
+            if let Static::Guard(Guard::Protection { except, .. }) = Arc::make_mut(s) {
+                *except = Some(Except::Giver(Some(giver)));
+            }
+        }
+        Some(own)
+    }
+}
+
 impl Game {
     fn guards(&self, id: CardId) -> impl Iterator<Item = &Guard> {
         self.card(id).rules.statics.iter().filter_map(|s| match &**s {
@@ -135,8 +165,12 @@ impl Game {
         self.guards(id).any(|g| match g {
             Guard::Protection { from, except, except_attached } => {
                 let (what, ctx) = (self.snap(what), self.ctx(id));
-                let excepted =
-                    (stays || !except_attached) && except.as_ref().is_some_and(|f| self.matches(f, &what, &ctx));
+                let excepted = (stays || !except_attached)
+                    && match except {
+                        None => false,
+                        Some(Except::These(f)) => self.matches(f, &what, &ctx),
+                        Some(Except::Giver(id)) => *id == Some(what.obj.id),
+                    };
                 !excepted && from.as_ref().is_none_or(|f| self.matches(f, &what, &ctx))
             }
             _ => false,

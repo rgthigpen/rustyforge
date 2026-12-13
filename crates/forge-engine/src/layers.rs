@@ -740,7 +740,10 @@ impl Game {
                         Arc::new(change)
                     }
                     None => match &m.abilities {
-                        Some(change) => Arc::clone(change),
+                        Some(change) => match change.gain.given_by(l.host) {
+                            Some(gain) => Arc::new(AbilityChange { gain, ..AbilityChange::clone(change) }),
+                            None => Arc::clone(change),
+                        },
                         None => return,
                     },
                 };
