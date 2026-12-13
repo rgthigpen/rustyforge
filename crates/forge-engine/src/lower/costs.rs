@@ -8,12 +8,12 @@ use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
-use super::{Lower, Lowered, Reader, activated, counter_kind, keywords, list, milestone, reached, zone};
+use super::{Lower, Lowered, Reader, activated, counter_kind, list, milestone, reached, zone};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
-    Extra, Kinds, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter, SaProp, Spent,
-    Tag, Times, Valid, What, Zone,
+    Extra, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter,
+    SaProp, Spent, Tag, Times, Valid, What, Zone,
 };
 
 impl Lower<'_> {
@@ -126,6 +126,17 @@ impl Lower<'_> {
             "OptionalCost" => paid(Extra::Generic),
             _ => reached(milestone(name).ok_or_else(|| format!("condition {name}"))?),
         })
+    }
+
+    /// Keywords that are no more than a yes or no.
+    fn plain_keywords(self, text: &str) -> Lowered<KwSet> {
+        let granted = self.granted(text)?;
+        let kws = granted.gain.kws;
+        let plain = granted.gain == Gained { kws, ..Gained::default() };
+        if !plain || granted.hidden != KwSet::EMPTY || granted.switches > 0 {
+            return Err(format!("value Mana AddsKeywords$ {text}"));
+        }
+        Ok(kws)
     }
 
     /// `UnlessCost$`, which can also be a plain amount (Java: `calculateUnlessCost`).
@@ -363,7 +374,7 @@ impl Lower<'_> {
                 Some("UntilEOT") => Duration::EndOfTurn,
                 Some(d) => return Err(r.bad("AddsKeywordsUntil", d)),
             };
-            spec.keywords = Some((valid, keywords(text)?, duration));
+            spec.keywords = Some((valid, self.plain_keywords(text)?, duration));
         }
         if let Some(text) = r.get("AddsNoCounter") {
             let any = text.eq_ignore_ascii_case("True");

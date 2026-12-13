@@ -1,0 +1,389 @@
+//! Reads `S:Mode$ Continuous` lines, and the keywords and abilities that effects give to cards.
+
+use std::sync::Arc;
+
+use forge_cards::ability::{AbilityKind, SVar};
+use forge_cards::keyword::KeywordLine;
+use forge_cards::mana::Colors;
+use forge_cards::types::{Cleared, TypeChange};
+
+use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
+use crate::rules::{
+    AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
+    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, PaysWith, Static, Zone,
+};
+
+/// Keywords that an effect gives, as it has them.
+#[derive(Debug, Default)]
+pub(crate) struct Granted {
+    pub gain: Gained,
+    pub hidden: KwSet,
+    /// How often power and toughness trade places.
+    pub switches: usize,
+}
+
+impl<'a> Lower<'a> {
+    pub(crate) fn continuous(self, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
+        let cda = r.flag("CharacteristicDefining")?;
+        let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list)?;
+        let filter = r.get("Affected").map(|f| self.filter(f)).transpose()?;
+        let affected_zones = match r.get("AffectedZone") {
+            None => vec![Zone::Battlefield],
+            Some(z) => {
+                if r.get("AffectedDefined").is_some() {
+                    // Java looks at both only for cards about to enter
+                    return Err(r.bad("AffectedZone", z));
+                }
+                zone_list(z)?
+            }
+        };
+        let affected = match (r.get("AffectedDefined"), filter) {
+            (Some("Enchanted" | "Equipped" | "AttachedBy Self"), f) => Affected::AttachedTo(f),
+            (Some("Self"), f) => Affected::Source(f),
+            (Some(d), _) => return Err(r.bad("AffectedDefined", d)),
+            (None, _) if cda => Affected::Source(None),
+            (None, Some(f)) => Affected::Filter(f),
+            (None, None) => return Err("param Continuous without Affected".to_owned()),
+        };
+        // such amounts are worked out for each affected card, not for the source
+        let amount = |key: &str| {
+            let Some(text) = r.get(key) else { return Ok(None) };
+            let amount = if key.starts_with("Add") { self.change(text)? } else { self.amount(text)? };
+            let each = text.contains("Affected");
+            Ok::<_, Missing>(Some(if each { Amount::Count(Box::new(Count::ForAffected(amount))) } else { amount }))
+        };
+        let abilities = self.static_abilities(r)?;
+        let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
+        let copies = match (r.get("GainsAbilitiesOf"), r.get("GainsTriggerAbsOf")) {
+            (None, None) => None,
+            (Some(f), None) => {
+                if r.get("GainsValidAbilities").is_some_and(|v| v != "Activated") {
+                    return Err("param Continuous GainsValidAbilities".to_owned());
+                }
+                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: false })
+            }
+            (None, Some(f)) => Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: true }),
+            (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
+        };
+        let modifiers = Modifiers {
+            control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
+            types: self.type_change(r, "AddType", "RemoveType", " & ")?,
+            colors: match (r.get("SetColor"), r.get("AddColor")) {
+                (Some(c), _) => Some(ColorChange { colors: colors(c, " & ")?, add: false }),
+                (None, Some(c)) => Some(ColorChange { colors: colors(c, " & ")?, add: true }),
+                (None, None) => None,
+            },
+            abilities,
+            copies,
+            set_power: amount("SetPower")?,
+            set_toughness: amount("SetToughness")?,
+            power: amount("AddPower")?,
+            toughness: amount("AddToughness")?,
+            hidden: match r.get("AddHiddenKeyword") {
+                None => KwSet::EMPTY,
+                Some(text) => hidden_keywords(text)?,
+            },
+            blocks: if r.flag("CanBlockAny")? {
+                Some(Blocks::Any)
+            } else {
+                r.get("CanBlockAmount").map(|n| self.amount(n)).transpose()?.map(Blocks::More)
+            },
+            goad: r.flag("Goad")?,
+            land_plays: match r.get("AdjustLandPlays") {
+                None => None,
+                Some("Unlimited") => Some(LandPlays::Any),
+                Some(n) => Some(LandPlays::More(self.amount(n)?)),
+            },
+            max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
+                (None, None) => None,
+                (Some("Unlimited"), None) => Some(MaxHand::Unlimited),
+                (Some(n), None) => Some(MaxHand::Set(self.amount(n)?)),
+                (None, Some(n)) => Some(MaxHand::Raise(self.amount(n)?)),
+                (Some(n), Some(_)) => return Err(r.bad("SetMaxHandSize", n)),
+            },
+        };
+        // a card that works out its own size in every zone would ask for that of itself
+        let size = modifiers.set_power.iter().chain(&modifiers.set_toughness);
+        if cda && size.into_iter().any(measures_size) {
+            return Err("param Continuous size of cards in other zones".to_owned());
+        }
+        check_players(&affected, &modifiers)?;
+        // triggers are only looked for on the battlefield
+        let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());
+        if affected_zones[..] != [Zone::Battlefield] && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
+        {
+            return Err(format!("trigger for cards in {}", r.get("AffectedZone").unwrap_or_default()));
+        }
+        Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
+    }
+
+    fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
+        let granted = r.get("AddKeyword").map(|text| self.granted(text)).transpose()?.unwrap_or_default();
+        if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
+            // Java looks for the text with "HIDDEN" in it
+            return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
+        }
+        let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeyword"))?;
+        let mut change = AbilityChange {
+            lose: match (r.flag("RemoveAllAbilities")?, r.flag("RemoveNonManaAbilities")?) {
+                (true, _) => Losing::All,
+                (false, true) => Losing::NonMana,
+                (false, false) => Losing::Nothing,
+            },
+            lose_kws,
+            lose_named,
+            cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
+            gain: granted.gain,
+        };
+        let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(" & "));
+        for name in names("AddAbility") {
+            self.gain_ability(name, &mut change.gain)?;
+        }
+        for name in names("AddTrigger") {
+            self.gain_trigger(name, &mut change.gain)?;
+        }
+        for name in names("AddStaticAbility") {
+            self.gain_static(name, &mut change.gain)?;
+        }
+        // whatever uses them has been translated together with them
+        for name in names("AddSVar") {
+            if self.svar(name).is_none() {
+                return Err(format!("sub-ability {name}"));
+            }
+        }
+        Ok((change != AbilityChange::default()).then(|| Arc::new(change)))
+    }
+
+    /// `AddType`, `RemoveCreatureTypes` and the like.
+    pub(crate) fn type_change(
+        self,
+        r: &Reader<'_>,
+        add: &str,
+        remove: &str,
+        separator: &str,
+    ) -> Lowered<Option<Arc<TypeChange>>> {
+        let mut change = TypeChange::new(self.types);
+        let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(separator));
+        for name in names(add) {
+            match name.trim() {
+                "AllBasicLandType" => {
+                    ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
+                }
+                name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
+                name => return Err(r.bad(add, name)),
+            }
+        }
+        for name in names(remove) {
+            match name.trim() {
+                name if self.type_or_color(name).is_some() => change.remove.add(name),
+                name => return Err(r.bad(remove, name)),
+            }
+        }
+        change.every_creature = r.flag("AddAllCreatureTypes")?;
+        change.clear = Cleared {
+            supertypes: r.flag("RemoveSuperTypes")?,
+            core: r.flag("RemoveCardTypes")?,
+            subtypes: r.flag("RemoveSubTypes")?,
+            lands: r.flag("RemoveLandTypes")?,
+            creatures: r.flag("RemoveCreatureTypes")?,
+            artifacts: r.flag("RemoveArtifactTypes")?,
+            enchantments: r.flag("RemoveEnchantmentTypes")?,
+        };
+        Ok((change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+    }
+
+    // --- giving abilities ---
+
+    /// `Flying & Protection from red`
+    pub(crate) fn granted(self, text: &str) -> Lowered<Granted> {
+        let mut out = Granted::default();
+        for name in text.split(" & ").map(str::trim).filter(|k| !k.is_empty()) {
+            if let Some(hidden) = name.strip_prefix("HIDDEN ") {
+                if hidden == "CARDNAME's power and toughness are switched" {
+                    out.switches += 1;
+                } else {
+                    out.hidden = out.hidden.union(hidden_keywords(hidden)?);
+                }
+                continue;
+            }
+            let line = KeywordLine::parse(name).map_err(|e| format!("granted keyword {e}"))?;
+            let more = self.gained(|l, rules| l.named_keyword(&line, rules)).map_err(|m| format!("granted {m}"))?;
+            out.gain.add(more);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn gain_ability(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        match self.svar(name) {
+            Some(SVar::Ability(a)) if a.kind == AbilityKind::Activated => {
+                gain.add(self.gained(|l, rules| l.ability(a, rules))?);
+                Ok(())
+            }
+            _ => Err(format!("sub-ability {name}")),
+        }
+    }
+
+    pub(crate) fn gain_trigger(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        match self.svar(name) {
+            Some(SVar::Trigger(t)) => {
+                gain.triggers.push(Arc::new(self.giving()?.trigger(t)?));
+                Ok(())
+            }
+            _ => Err(format!("sub-ability {name}")),
+        }
+    }
+
+    pub(crate) fn gain_static(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        match self.svar(name) {
+            Some(SVar::Static(s)) => {
+                gain.statics.push(Arc::new(self.giving()?.static_ability(s)?));
+                Ok(())
+            }
+            _ => Err(format!("sub-ability {name}")),
+        }
+    }
+
+    /// What something would add to a card that has nothing yet.
+    fn gained(self, add: impl FnOnce(Self, &mut CardRules) -> Lowered<()>) -> Lowered<Gained> {
+        let mut rules = self.blank();
+        add(self.giving()?, &mut rules)?;
+        let CardRules { kws, named, spell, extra_cost, activated, triggers, statics, enters, enchant, .. } = rules;
+        if spell.is_some()
+            || extra_cost != Cost::default()
+            || !rules.optional.is_empty()
+            || !rules.one_of.is_empty()
+            || rules.pays_with != PaysWith::default()
+            || !enters.is_empty()
+            || enchant.is_some()
+            || rules.cant_be_countered
+        {
+            return Err("ability that only matters before it is on the battlefield".to_owned());
+        }
+        Ok(match named.into_iter().next() {
+            // what belongs to a keyword is listed with it
+            Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
+            None => Gained { kws, named: Vec::new(), activated, triggers, statics },
+        })
+    }
+
+    /// A keyword, remembering which abilities belong to it.
+    pub(crate) fn named_keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
+        let before = (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws);
+        self.keyword(k, rules)?;
+        let gain = Gained {
+            kws: KwSet::EMPTY,
+            named: Vec::new(),
+            activated: rules.activated[before.0..].to_vec(),
+            triggers: rules.triggers[before.1..].to_vec(),
+            statics: rules.statics[before.2..].to_vec(),
+        };
+        if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
+            let redundant = k.keyword.is_some_and(|k| k.is_redundant());
+            rules.named.push(Named { name: k.raw.as_str().into(), redundant, gain });
+        }
+        Ok(())
+    }
+
+    // --- durations ---
+
+    pub(crate) fn duration(self, r: &Reader<'_>) -> Lowered<Duration> {
+        self.duration_of(r, "Duration")
+    }
+
+    pub(crate) fn duration_of(self, r: &Reader<'_>, key: &str) -> Lowered<Duration> {
+        Ok(match r.get(key) {
+            None => Duration::EndOfTurn,
+            Some("Permanent") => Duration::Permanent,
+            Some("Perpetual") => Duration::Perpetual,
+            Some("UntilEndOfCombat") => Duration::EndOfCombat,
+            Some("UntilNextEndStep") => Duration::NextEndStep,
+            Some("UntilEndOfTurn") => Duration::EndOfTurn,
+            Some("UntilYourNextTurn") => Duration::YourNextTurn,
+            Some("UntilYourNextUpkeep") => Duration::YourNextUpkeep,
+            Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
+            Some("UntilTheEndOfYourNextTurn") => Duration::EndOfYourNextTurn,
+            Some("UntilHostLeavesPlay" | "AsLongAsInPlay") => Duration::HostLeaves,
+            Some("UntilHostLeavesPlayOrEOT") => Duration::HostLeavesOrEndOfTurn,
+            Some("UntilLoseControlOfHost" | "AsLongAsControl") => Duration::WhileControlled,
+            Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilUnattached") => Duration::WhileAttached,
+            Some(d) => return Err(r.bad(key, d)),
+        })
+    }
+}
+
+impl Gained {
+    pub(crate) fn add(&mut self, more: Self) {
+        self.kws = self.kws.union(more.kws);
+        self.named.extend(more.named);
+        self.activated.extend(more.activated);
+        self.triggers.extend(more.triggers);
+        self.statics.extend(more.statics);
+    }
+}
+
+/// Whether these are all keywords that mean something for a player.
+pub(crate) fn fits_player(a: &AbilityChange) -> bool {
+    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
+    a.gain.kws.without(known) == KwSet::EMPTY && *a == AbilityChange::keywords(a.gain.kws)
+}
+
+/// Players can only have some of what cards can, and the other way round.
+fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
+    let is_player = |a: &Alternative| matches!(a.base, Base::Player | Base::You | Base::Opponent);
+    let players = match affected {
+        Affected::Filter(f) => f.0.iter().any(is_player),
+        _ => false,
+    };
+    if !players {
+        let for_player = m.max_hand.is_some() || m.land_plays.is_some();
+        return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
+    }
+    if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
+        return Err("granted keyword to a player".to_owned());
+    }
+    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, ..m.clone() };
+    if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
+}
+
+/// Keywords that something loses: those that are only a yes or no, and how the others begin.
+pub(crate) fn lost_keywords(text: Option<&str>) -> Lowered<(KwSet, Vec<String>)> {
+    let (mut flags, mut names) = (KwSet::EMPTY, Vec::new());
+    for name in text.into_iter().flat_map(|t| t.split(" & ")) {
+        match (evergreen(name), KeywordLine::split(name).0) {
+            (Some(flag), _) => flags = flags.with(flag),
+            (None, Some(_)) => {}
+            (None, None) => return Err(format!("removed keyword {name}")),
+        }
+        names.push(name.to_owned());
+    }
+    Ok((flags, names))
+}
+
+/// Keywords that are only a yes or no.
+pub(crate) fn plain_keywords(text: &str) -> Lowered<KwSet> {
+    text.split(" & ").try_fold(KwSet::EMPTY, |set, name| {
+        Ok(set.with(evergreen(name).ok_or_else(|| format!("removed keyword {name}"))?))
+    })
+}
+
+/// Rules that Java keeps as text which is not a keyword.
+pub(crate) fn hidden_keywords(text: &str) -> Lowered<KwSet> {
+    text.split(" & ").try_fold(KwSet::EMPTY, |set, name| {
+        Ok(set.union(special_flags(name).ok_or_else(|| format!("granted keyword HIDDEN {name}"))?))
+    })
+}
+
+/// `Red & White`, `All`
+pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {
+    text.split(separator).map(str::trim).try_fold(Colors::NONE, |all, name| {
+        Colors::from_name(name).map(|c| all.union(c)).ok_or_else(|| format!("color {name}"))
+    })
+}
+
+fn zone_list(text: &str) -> Lowered<Vec<Zone>> {
+    if text == "All" {
+        return Ok(vec![Zone::Battlefield, Zone::Hand, Zone::Library, Zone::Graveyard, Zone::Exile, Zone::Stack]);
+    }
+    text.split(',').map(zone).collect()
+}

@@ -1,0 +1,213 @@
+//! Making creatures bigger or smaller and giving them keywords for a while.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+
+use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
+use crate::continuous::fits_player;
+use crate::decide::{Choice, Question};
+use crate::layers::What;
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{AbilityChange, Amount, Blocks, Defined, Duration, Filter, Gained, Kw, KwSet, MathOp, Op, Zone};
+use crate::state::{Ctx, Game, Obj, Step, Target};
+use crate::turn::Stop;
+
+#[derive(Debug)]
+struct Pump {
+    on: On,
+    power: Size,
+    toughness: Size,
+    gain: Arc<AbilityChange>,
+    /// One of these instead, which the controller chooses.
+    choice: Vec<(String, Arc<AbilityChange>)>,
+    hidden: KwSet,
+    switches: usize,
+    blocks: Option<Blocks>,
+    duration: Duration,
+    /// Where they have to be.
+    zones: Vec<Zone>,
+    remember: bool,
+    at_end: Option<AtEnd>,
+}
+
+/// What an effect changes: certain cards, or all that match in certain zones.
+#[derive(Debug)]
+pub(super) enum On {
+    These(Defined),
+    All(Option<Defined>, Filter),
+}
+
+impl On {
+    pub(super) fn cards(&self, zones: &[Zone], g: &Game, ctx: &Ctx, steps: &[Step]) -> Vec<Obj> {
+        match self {
+            Self::These(what) => g.defined_cards(what, ctx, steps),
+            Self::All(whose, filter) => {
+                let found = zones.iter().flat_map(|z| g.find_of(*z, whose, filter, ctx, steps));
+                found.map(|id| g.obj(id)).collect()
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Size {
+    By(Amount),
+    /// What it has, this many times.
+    Own(i32),
+}
+
+/// Java: `PumpEffect` and `PumpAllEffect`.
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let on = match api {
+        ApiType::Pump => On::These(aim.who("Self")?),
+        ApiType::PumpAll => On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?),
+        _ => return Ok(None),
+    };
+    let size = |key: &str| match r.get(key) {
+        Some("Double") if api == ApiType::Pump => Ok(Size::Own(1)),
+        Some("Triple") if api == ApiType::Pump => Ok(Size::Own(2)),
+        n => l.change(n.unwrap_or("0")).map(Size::By),
+    };
+    let granted = l.granted(r.get("KW").unwrap_or_default())?;
+    let mut choice = Vec::new();
+    if r.get("KW").is_none() && api == ApiType::Pump {
+        for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
+            let gain = l.granted(name)?.gain;
+            choice.push((name.to_owned(), Arc::new(AbilityChange { gain, ..AbilityChange::default() })));
+        }
+    }
+    let zones = r.get("PumpZone").unwrap_or("Battlefield").split(',').map(crate::lower::zone);
+    let pump = Pump {
+        on,
+        power: size("NumAtt")?,
+        toughness: size("NumDef")?,
+        gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
+        choice,
+        hidden: granted.hidden,
+        switches: granted.switches,
+        blocks: if r.flag("CanBlockAny")? {
+            Some(Blocks::Any)
+        } else {
+            r.get("CanBlockAmount").map(|n| l.amount(n)).transpose()?.map(Blocks::More)
+        },
+        duration: l.duration(r)?,
+        zones: zones.collect::<Lowered<_>>()?,
+        remember: r.flag("RememberPumped")?,
+        at_end: at_end::lower(r)?,
+    };
+    // targets can be players, and so can what was damaged
+    let players = |f: &str| ["Player", "Opponent", "You", "Any"].iter().any(|p| f.split(['.', ',']).any(|w| w == *p));
+    let for_player = match &pump.on {
+        On::These(Defined::Targets) => r.get("ValidTgts").is_some_and(players),
+        On::These(d) => d.is_player(),
+        On::All(..) => false,
+    };
+    if for_player
+        && (!fits_player(&pump.gain) || !pump.choice.is_empty() || pump.hidden != KwSet::EMPTY || pump.switches > 0)
+    {
+        return Err(format!("value {api} KW$ for a player"));
+    }
+    if pump.duration == Duration::Perpetual
+        && (pump.hidden != KwSet::EMPTY || pump.switches > 0 || pump.blocks.is_some())
+    {
+        return Err(format!("value {api} Duration$ Perpetual without a keyword or number"));
+    }
+    Ok(Some(if for_player { Op::Act(Arc::new(pump)) } else { pump.simplest() }))
+}
+
+impl Pump {
+    /// The plain form, which players that decide for themselves know more about.
+    fn simplest(self) -> Op {
+        let Gained { kws, .. } = self.gain.gain;
+        let plain = AbilityChange::keywords(kws) == *self.gain
+            && self.choice.is_empty()
+            && self.hidden == KwSet::EMPTY
+            && self.switches == 0
+            && self.blocks.is_none()
+            && self.zones[..] == [Zone::Battlefield]
+            && !self.remember
+            && self.at_end.is_none()
+            && self.duration != Duration::Perpetual;
+        match self {
+            Self { on: On::These(what), power: Size::By(power), toughness: Size::By(toughness), duration, .. }
+                if plain =>
+            {
+                Op::Pump { what, power, toughness, kws, duration }
+            }
+            other => Op::Act(Arc::new(other)),
+        }
+    }
+}
+
+impl Act for Pump {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
+        let time = g.tick();
+        let affected = self.on.cards(&self.zones, g, ctx, steps);
+        if let On::These(what) = &self.on {
+            let players = g.defined_players(what, ctx, steps);
+            g.alter_players(players, &self.gain, until.clone());
+        }
+        let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
+        let mut gain = &self.gain;
+        if !self.choice.is_empty() && !affected.is_empty() {
+            let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
+            let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;
+            gain = picked.first().map_or(gain, |i| &self.choice[*i].1);
+        }
+        let size = |s: &Size, own: i32| match s {
+            Size::By(n) => g.amount(n, ctx, steps),
+            Size::Own(times) => own * times,
+        };
+        let sizes: Vec<_> = affected
+            .iter()
+            .map(|o| g.card(o.id).now)
+            .map(|now| (size(&self.power, now.power), size(&self.toughness, now.toughness)))
+            .collect();
+        let mut shared = Vec::new();
+        if **gain != AbilityChange::default() {
+            shared.push(What::Abilities(Arc::clone(gain)));
+        }
+        if self.hidden != KwSet::EMPTY {
+            shared.push(What::Hidden(self.hidden));
+        }
+        shared.extend((0..self.switches).map(|_| What::Switch));
+        match &self.blocks {
+            Some(Blocks::Any) => shared.push(What::BlocksAny),
+            Some(Blocks::More(n)) => shared.push(What::Blocks(g.amount(n, ctx, steps))),
+            None => {}
+        }
+        for (o, (p, t)) in affected.iter().zip(sizes) {
+            let mut what = shared.clone();
+            if (p, t) != (0, 0) {
+                what.push(What::Size(p, t));
+            }
+            g.alter_at(time, vec![*o], what, until.clone());
+        }
+        // Java waits for the end even with cards that are somewhere else and get nothing
+        let meant = match &self.on {
+            On::These(d) => g.defined_cards(d, ctx, steps),
+            On::All(..) => affected.clone(),
+        };
+        if !meant.is_empty() {
+            g.at_end(&self.at_end, &meant, ctx);
+        }
+        if self.remember {
+            g.remember(ctx, affected.into_iter().map(Target::Card));
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        let negative = |s: &Size| match s {
+            Size::By(Amount::Fixed(n)) => *n < 0,
+            Size::By(Amount::Math(_, ops)) => ops.contains(&MathOp::Negate),
+            _ => false,
+        };
+        let flags = self.hidden.union(self.gain.gain.kws);
+        matches!(self.on, On::These(_)) && (negative(&self.power) || negative(&self.toughness))
+            || [Kw::CantBlock, Kw::CantAttack].iter().any(|k| flags.has(*k))
+    }
+}

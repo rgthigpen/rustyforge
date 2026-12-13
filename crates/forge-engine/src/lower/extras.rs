@@ -19,7 +19,7 @@ impl Lower<'_> {
         for (name, value) in svars {
             face.svars.insert(name, line(value));
         }
-        let own = Lower { face: &face, types: self.types, tokens: self.tokens, trigger: None };
+        let own = Lower { trigger: None, ..self.with_face(&face) };
         match line(text) {
             SVar::Ability(a) if a.kind == AbilityKind::Activated => {
                 let r = Reader::new(a.api.name(), &a.params);
@@ -106,15 +106,6 @@ impl Lower<'_> {
                                | CheckSVar$ PaidTimes | Execute$ KeywordEffect";
                 let paid = format!("Count$Paid{}", extra.name());
                 self.made_up(trigger, &[("KeywordEffect", &effect), ("PaidTimes", &paid)], Tag::Plain, rules)?;
-            }
-            K::Crew => {
-                let (power, more) = (field().to_owned(), field());
-                let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
-                let text = format!(
-                    "AB$ Animate | Cost$ tapXType<Any/Creature.Other+withTotalPowerGE{power}> | Defined$ Self \
-                     | Types$ Artifact,Creature{more}"
-                );
-                self.made_up(&text, &[], Tag::Crew, rules)?;
             }
             K::Saddle => {
                 let text = format!(

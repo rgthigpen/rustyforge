@@ -42,6 +42,8 @@ pub enum Question {
     /// How much of a divided effect this target gets.
     Share(String),
     Attack,
+    /// Which of these attackers this one forms a band with.
+    Band(CardId),
     /// Which attacker this creature blocks.
     Block(CardId),
     /// How much combat damage the first card deals to the second, or else to the defender. Asked
@@ -79,6 +81,8 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// Which keyword an effect gives.
+    Keyword,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
 }

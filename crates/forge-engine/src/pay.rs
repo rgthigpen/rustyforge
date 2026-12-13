@@ -151,7 +151,7 @@ impl Game {
         let field = || self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
         let here = |zone| if self.card(source).zone == zone { vec![source] } else { Vec::new() };
         let fit = |cards: &mut dyn Iterator<Item = CardId>, f| -> Vec<CardId> {
-            cards.filter(|id| self.matches(f, &self.sized_snap(*id), &ctx)).collect()
+            cards.filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
         };
         match &part.pay {
             Pay::TapOthers { what, source_too, .. } => {
@@ -485,7 +485,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
-        self.count_use(u.card, AbilityRef::Activated(u.ability));
+        self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
         let mut item = StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() };
         self.run_steps(io, &mut item)?;
@@ -505,7 +505,7 @@ impl Game {
         };
         match &part.pay {
             Pay::Tap => self.tap(id),
-            Pay::Untap => self.card_mut(id).tapped = false,
+            Pay::Untap => self.untap(id),
             Pay::Life => self.lose_life(p, n),
             Pay::Energy => self.player_mut(p).energy -= n,
             Pay::Damage => {
@@ -546,7 +546,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Untap), cards, n, None)?;
                 note(self, Paid::Untapped, &cards);
-                cards.iter().for_each(|id| self.card_mut(*id).tapped = false);
+                cards.iter().for_each(|id| self.untap(*id));
             }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);

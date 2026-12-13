@@ -323,9 +323,11 @@ impl Follower {
         field("attached to", r.get(10), &host);
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
-        // the engine keeps some rules that are not keywords with them
-        let own = |k: &Kw| !matches!(k, Kw::CantBlock | Kw::CantAttack | Kw::MustAttack | Kw::Unblockable);
-        let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
+        // the engine keeps some rules that are not keywords with them, described in lower case
+        let own = |k: &Kw| k.name().starts_with(char::is_uppercase);
+        let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
+        // Forge calls it that even if it is only hexproof from something
+        here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
     }
@@ -461,27 +463,31 @@ impl Follower {
                 number(share)
             }
             Question::OrderTriggers => {
-                let mut order = Vec::new();
                 let window: Vec<_> = (self.at..self.until)
                     .filter(|i| {
                         let r = &self.records[*i];
                         !r.used && r.kind() == "stack" && r.get(1) == "trigger" && player(r.get(3)) == Some(d.player)
                     })
                     .collect();
-                for i in window {
-                    let r = &self.records[i];
-                    let causes: Vec<_> = r.get(8).split(',').filter_map(|t| self.target(t)).collect();
-                    let same = |c: &Choice, text: bool, cause: bool| {
-                        let Choice::Trigger { source, about, text: t } = c else { return false };
-                        self.is(r.id(2), *source)
-                            && (!text || same_text(g, *source, t, r.get(7)))
-                            && (!cause || about.iter().all(|t| causes.contains(&plain(*t))))
-                    };
-                    let open = |text, cause| {
-                        (0..d.choices.len()).find(|i| !order.contains(i) && same(&d.choices[*i], text, cause))
-                    };
-                    order.extend(open(true, true).or_else(|| open(true, false)).or_else(|| open(false, false)));
+                // the surest matches first, so that the others are left for what is not so clear
+                let mut places = vec![None; window.len()];
+                for (text, cause) in [(true, true), (true, false), (false, false)] {
+                    for (place, i) in
+                        window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
+                    {
+                        let r = &self.records[*i];
+                        let causes: Vec<_> = r.get(8).split(',').filter_map(|t| self.target(t)).collect();
+                        let same = |c: &Choice| {
+                            let Choice::Trigger { source, about, text: t } = c else { return false };
+                            self.is(r.id(2), *source)
+                                && (!text || same_text(g, *source, t, r.get(7)))
+                                && (!cause || about.iter().all(|t| causes.contains(&plain(*t))))
+                        };
+                        let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
+                        places[place] = (0..d.choices.len()).find(open);
+                    }
                 }
+                let mut order: Vec<_> = places.into_iter().flatten().collect();
                 // triggers Java never put on the stack have no targets; they go wherever
                 order.extend((0..d.choices.len()).filter(|i| !order.contains(i)).collect::<Vec<_>>());
                 Some(order)
@@ -495,17 +501,34 @@ impl Follower {
                 });
                 picked.collect()
             }
+            Question::Band(attacker) => {
+                let attacker = self.java(*attacker)?.to_string();
+                let attack = self.records[..self.until].iter().rev().find(|r| r.kind() == "attack")?;
+                let mut bands = attack.get(3).split(',').map(|b| b.split('+').collect::<Vec<_>>());
+                let Some(band) = bands.find(|b| b.contains(&attacker.as_str())) else { return Some(Vec::new()) };
+                let others = band.iter().filter_map(|id| self.ids.get(&id.parse().ok()?));
+                let others: Vec<_> = others.map(|id| Choice::Card(*id)).collect();
+                Some(d.choices.iter().position(|c| others.contains(c)).into_iter().collect())
+            }
             Question::Block(blocker) => {
                 let Some(i) = self.find("block", |r| player(r.get(1)) == Some(d.player)) else {
                     return Some(Vec::new());
                 };
                 let blocker = self.java(*blocker)?.to_string();
-                let attacker = self.records[i].get(2).split(',').find_map(|a| {
+                let blocks = self.records[i].get(2).split(',').filter_map(|a| {
                     let (attacker, blockers) = a.split_once('<')?;
-                    blockers.split('+').any(|b| b == blocker).then(|| attacker.parse::<JavaId>().ok())?
+                    let attacker = self.ids.get(&attacker.parse().ok()?)?;
+                    blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
-                let Some(attacker) = attacker.and_then(|a| self.ids.get(&a)) else { return Some(Vec::new()) };
-                Some(vec![d.choices.iter().position(|c| *c == Choice::Card(*attacker))?])
+                // who blocks one of a band blocks all of it, even those that it could not block alone
+                let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
+                let mut bands: BTreeMap<_, Option<usize>> = BTreeMap::new();
+                for id in blocks {
+                    let at = d.choices.iter().position(|c| *c == Choice::Card(id));
+                    let known = bands.entry(band(id).map(|a| a.band)).or_default();
+                    *known = known.or(at);
+                }
+                bands.into_values().collect()
             }
             Question::CombatDamage(a, b) => {
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());
@@ -633,6 +656,11 @@ impl Follower {
                 let name = names.get(mask.trailing_zeros() as usize)?;
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
             }
+            Question::Keyword => {
+                let chosen =
+                    Choice::Text(self.next("keyword", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned());
+                Some(vec![d.choices.iter().position(|c| *c == chosen)?])
+            }
             Question::Mulligan | Question::Bottom => None,
         }
     }
@@ -684,7 +712,7 @@ impl Follower {
         let same_cost = || {
             d.choices.iter().position(|c| {
                 matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && *id == card
-                    && g.card(card).rules.activated[*n].cost_text == r.get(6))
+                    && !r.get(6).is_empty() && g.card(card).rules.activated[*n].cost_text == r.get(6))
             })
         };
         let picked = picked.or_else(same_cost);
@@ -1331,9 +1359,11 @@ fn plain(t: Target) -> Target {
     }
 }
 
-/// Forge writes `CARDNAME` where the engine already has the name.
+/// Forge writes `CARDNAME` where the engine has the name, except in what other cards give. It also
+/// explains keywords, as in `Evolve (Whenever ...`.
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
-    here == java.replace("CARDNAME", g.name(card))
+    let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
+    here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
 }
 
 fn counter_name(k: &CounterKind) -> String {
@@ -1396,19 +1426,20 @@ impl Agent for Seat {
     }
 
     /// Forge's AI drops triggers it sees no use for.
-    fn leaves_out(&mut self, _: &Game, source: CardId, _: &str) -> bool {
+    fn leaves_out(&mut self, g: &Game, card: CardId, text: &str) -> bool {
         let mut f = self.0.borrow_mut();
-        let Some(source) = f.java(source) else { return false };
-        let count = |f: &Follower, kind: &str, field: usize| {
-            let window = f.records[f.at..f.until].iter();
-            window
-                .filter(|r| {
-                    !r.used && r.kind() == kind && r.id(field) == source && (kind != "stack" || r.get(1) == "trigger")
-                })
-                .count()
-        };
-        if count(&f, "pending", 2) > count(&f, "stack", 2) {
-            f.next("pending", |r| r.id(2) == source);
+        f.match_new_tokens(g);
+        let Some(source) = f.java(card) else { return false };
+        let waits = |r: &Record| !r.used && r.kind() == "pending" && r.id(2) == source;
+        let goes_on = |r: &Record| !r.used && r.kind() == "stack" && r.id(2) == source && r.get(1) == "trigger";
+        // a card can have several; the text says which one is meant if Java has the same text
+        let named = f.records[f.at..f.until].iter().any(|r| waits(r) && same_text(g, card, text, r.get(3)));
+        let this = |java: &str| !named || same_text(g, card, text, java);
+        let window = || f.records[f.at..f.until].iter();
+        let waiting = window().filter(|r| waits(r) && this(r.get(3))).count();
+        if waiting > window().filter(|r| goes_on(r) && this(r.get(7))).count() {
+            let left = f.find("pending", |r| waits(r) && this(r.get(3)));
+            left.into_iter().for_each(|i| f.records[i].used = true);
             return true;
         }
         false
@@ -1428,6 +1459,7 @@ impl Agent for Seat {
 
     fn stacked(&mut self, g: &Game, p: PlayerId) {
         let mut f = self.0.borrow_mut();
+        f.match_new_tokens(g);
         let Some(top) = g.stack.last() else { return };
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
@@ -1599,7 +1631,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();
-        format!("{p}\n  after:\n{}", recent.join("\n"))
+        format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
     Ok(Replayed { states: f.states, problem })
 }

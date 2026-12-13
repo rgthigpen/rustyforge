@@ -369,8 +369,9 @@ impl Game {
 
     /// Everything but the cost (Java: `SpellAbilityRestriction`).
     pub fn usable_now(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
-        let used = self.uses(id, AbilityRef::Activated(index));
-        let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == AbilityRef::Activated(index));
+        let this = AbilityRef::activated(&self.card(id).rules, index);
+        let used = self.uses(id, this);
+        let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == this);
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p

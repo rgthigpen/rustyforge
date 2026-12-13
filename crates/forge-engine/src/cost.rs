@@ -339,7 +339,7 @@ impl Game {
                 mana.is_some_and(|m| m.symbols.contains(symbol))
             }
             SaProp::CastFrom(zone) => self.cast_from(bill.source()) == *zone,
-            SaProp::Card(p) => self.prop_holds(p, &self.sized_snap(bill.source()), ctx),
+            SaProp::Card(p) => self.prop_holds(p, &self.snap(bill.source()), ctx),
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
     }

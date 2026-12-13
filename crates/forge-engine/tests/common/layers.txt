@@ -1,0 +1,255 @@
+Name:Blood Moon
+ManaCost:2 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Land.nonBasic | AddType$ Mountain | RemoveLandTypes$ True | Description$ Nonbasic lands are Mountains.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+DeckHints:Keyword$Landwalk:Mountain
+Oracle:Nonbasic lands are Mountains.
+
+Name:Control Magic
+ManaCost:2 U U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:GainControl
+S:Mode$ Continuous | AffectedDefined$ Enchanted | GainControl$ You | Description$ You control enchanted creature.
+Oracle:Enchant creature\nYou control enchanted creature.
+
+Name:Humility
+ManaCost:2 W W
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature | SetPower$ 1 | SetToughness$ 1 | RemoveAllAbilities$ True | Description$ All creatures lose all abilities and have base power and toughness 1/1.
+AI:RemoveDeck:Random
+Oracle:All creatures lose all abilities and have base power and toughness 1/1.
+
+Name:Threaten
+ManaCost:2 R
+Types:Sorcery
+A:SP$ Untap | ValidTgts$ Creature | SubAbility$ DBChange | SpellDescription$ Untap target creature and gain control of it until end of turn. That creature gains haste until end of turn.
+SVar:DBChange:DB$ GainControl | Defined$ Targeted | AddKWs$ Haste | LoseControl$ EOT
+Oracle:Untap target creature and gain control of it until end of turn. That creature gains haste until end of turn. (It can attack and {T} this turn.)
+
+Name:Sower of Temptation
+ManaCost:2 U U
+Types:Creature Faerie Wizard
+PT:2/2
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, gain control of target creature for as long as CARDNAME remains on the battlefield.
+SVar:TrigChange:DB$ GainControl | ValidTgts$ Creature | LoseControl$ LeavesPlay | SpellDescription$ Gain control of target creature for as long as CARDNAME remains on the battlefield.
+SVar:PlayMain1:TRUE
+Oracle:Flying\nWhen Sower of Temptation enters, gain control of target creature for as long as Sower of Temptation remains on the battlefield.
+
+Name:Inside Out
+ManaCost:1 UR
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | KW$ HIDDEN CARDNAME's power and toughness are switched | SpellDescription$ Switch target creature's power and toughness until end of turn. | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+AI:RemoveDeck:All
+Oracle:Switch target creature's power and toughness until end of turn.\nDraw a card.
+
+Name:Lignify
+ManaCost:1 G
+Types:Kindred Enchantment Treefolk Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | AffectedDefined$ Enchanted | SetPower$ 0 | SetToughness$ 4 | AddType$ Treefolk | RemoveCreatureTypes$ True | RemoveAllAbilities$ True | Description$ Enchanted creature is a Treefolk with base power and toughness 0/4 and loses all abilities.
+SVar:NonStackingAttachEffect:True
+Oracle:Enchant creature\nEnchanted creature is a Treefolk with base power and toughness 0/4 and loses all abilities.
+
+Name:Two-Headed Giant of Foriys
+ManaCost:4 R
+Types:Creature Giant
+PT:4/4
+K:Trample
+S:Mode$ Continuous | AffectedDefined$ Self | CanBlockAmount$ 1 | Description$ CARDNAME can block an additional creature each combat.
+Oracle:Trample\nTwo-Headed Giant of Foriys can block an additional creature each combat.
+
+Name:Bayou
+ManaCost:no cost
+Types:Land Swamp Forest
+Oracle:({T}: Add {B} or {G}.)
+
+Name:Azorius Guildgate
+ManaCost:no cost
+Types:Land Gate
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ Combo W U | SpellDescription$ Add {W} or {U}.
+Oracle:Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}.
+
+Name:Silver Knight
+ManaCost:W W
+Types:Creature Human Knight
+PT:2/2
+K:First Strike
+K:Protection from red
+Oracle:First strike, protection from red
+
+Name:Spellbook
+ManaCost:0
+Types:Artifact Book
+S:Mode$ Continuous | Affected$ You | SetMaxHandSize$ Unlimited | Description$ You have no maximum hand size.
+AI:RemoveDeck:Random
+SVar:NonStackingEffect:True
+Oracle:You have no maximum hand size.
+
+Name:Song of the Dryads
+ManaCost:2 G
+Types:Enchantment Aura
+K:Enchant:Permanent:permanent
+SVar:AttachAITgts:Card.cmcGE3
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | AffectedDefined$ Enchanted | SetColor$ Colorless | AddType$ Land & Forest | RemoveCardTypes$ True | RemoveLandTypes$ True | Description$ Enchanted permanent is a colorless Forest land.
+SVar:NonStackingAttachEffect:True
+Oracle:Enchant permanent\nEnchanted permanent is a colorless Forest land.
+
+Name:Bonesplitter
+ManaCost:1
+Types:Artifact Equipment
+K:Equip:1
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 2 | Description$ Equipped creature gets +2/+0.
+Oracle:Equipped creature gets +2/+0.\nEquip {1}
+
+Name:Mutavault
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ Animate | Cost$ 1 | Defined$ Self | Power$ 2 | Toughness$ 2 | Types$ Creature | AddAllCreatureTypes$ True | SpellDescription$ CARDNAME becomes a 2/2 creature with all creature types until end of turn. It's still a land.
+Oracle:{T}: Add {C}.\n{1}: Mutavault becomes a 2/2 creature with all creature types until end of turn. It's still a land.
+
+Name:River Bear
+ManaCost:3 G
+Types:Creature Bear
+PT:3/3
+K:Landwalk:Island
+Oracle:Islandwalk (This creature can't be blocked as long as defending player controls an Island.)
+
+Name:Chaosphere
+ManaCost:2 R
+Types:World Enchantment
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.withoutFlying | ValidBlocker$ Creature.withFlying | Description$ Creatures with flying can block only creatures with flying.
+S:Mode$ Continuous | Affected$ Creature.withoutFlying | AddKeyword$ Reach | Description$ Creatures without flying have reach. (They can block creatures with flying.)
+SVar:NonStackingEffect:True
+SVar:PlayMain1:TRUE
+AI:RemoveDeck:Random
+Oracle:Creatures with flying can block only creatures with flying.\nCreatures without flying have reach. (They can block creatures with flying.)
+
+Name:Watchwing Scarecrow
+ManaCost:4
+Types:Artifact Creature Scarecrow
+PT:2/4
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying | IsPresent$ Creature.Blue+YouCtrl | Description$ CARDNAME has flying as long as you control a blue creature.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Vigilance | IsPresent$ Creature.White+YouCtrl | Description$ CARDNAME has vigilance as long as you control a white creature.
+SVar:BuffedBy:Creature.White,Creature.Blue
+Oracle:Watchwing Scarecrow has vigilance as long as you control a white creature.\nWatchwing Scarecrow has flying as long as you control a blue creature.
+
+Name:Mightstone's Animation
+ManaCost:3 U
+Types:Enchantment Aura
+K:Enchant:Artifact
+SVar:AttachAITgts:Card.nonCreature
+SVar:AttachAILogic:Animate
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw a card.
+SVar:TrigDraw:DB$ Draw
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Artifact | SetPower$ 4 | SetToughness$ 4 | AddType$ Creature | Description$ Enchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+DeckNeeds:Type$Artifact
+Oracle:Enchant artifact\nWhen Mightstone's Animation enters, draw a card.\nEnchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+
+Name:Benalish Hero
+ManaCost:W
+Types:Creature Human Soldier
+PT:1/1
+K:Banding
+Oracle:Banding (Any creatures with banding, and up to one without, can attack in a band. Bands are blocked as a group. If any creatures with banding you control are blocking or being blocked by a creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+
+Name:Sickle Ripper
+ManaCost:1 B
+Types:Creature Elemental Warrior
+PT:2/1
+K:Wither
+Oracle:Wither (This deals damage to creatures in the form of -1/-1 counters.)
+
+Name:Exploration
+ManaCost:G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ You | AdjustLandPlays$ 1 | Description$ You may play an additional land on each of your turns.
+Oracle:You may play an additional land on each of your turns.
+
+Name:Taunting Elf
+ManaCost:G
+Types:Creature Elf
+PT:0/1
+K:All creatures able to block CARDNAME do so.
+Oracle:All creatures able to block Taunting Elf do so.
+
+Name:Psychic Impetus
+ManaCost:2 U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | Goad$ True | Description$ Enchanted creature gets +2/+2 and is goaded. (It attacks each combat if able and attacks a player other than you if able.)
+T:Mode$ Attacks | ValidCard$ Card.AttachedBy | Execute$ DBScry | TriggerZones$ Battlefield | TriggerDescription$ Whenever enchanted creature attacks, you scry 2.
+SVar:DBScry:DB$ Scry | ScryNum$ 2
+Oracle:Enchant creature\nEnchanted creature gets +2/+2 and is goaded. (It attacks each combat if able and attacks a player other than you if able.)\nWhenever enchanted creature attacks, you scry 2.
+
+Name:Tomakul Honor Guard
+ManaCost:1 G
+Types:Creature Human Soldier
+PT:3/1
+K:Ward:2
+Oracle:Ward {2} (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {2}.)
+
+Name:Gilded Light
+ManaCost:1 W
+Types:Instant
+A:SP$ Pump | Defined$ You | KW$ Shroud | SpellDescription$ You gain shroud until end of turn. (You can't be the target of spells or abilities.)
+K:Cycling:2
+AI:RemoveDeck:All
+Oracle:You gain shroud until end of turn. (You can't be the target of spells or abilities.)\nCycling {2} ({2}, Discard this card: Draw a card.)
+
+Name:Mystic Decree
+ManaCost:2 U U
+Types:World Enchantment
+S:Mode$ Continuous | Affected$ Creature | RemoveKeyword$ Flying & Landwalk:Island | Description$ All creatures lose flying and islandwalk.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+Oracle:All creatures lose flying and islandwalk.
+
+Name:Astral Dragon
+ManaCost:6 U U
+Types:Creature Dragon
+PT:4/4
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerDescription$ Project Image — When CARDNAME enters, create two tokens that are copies of target noncreature permanent, except they're 3/3 Dragon creatures in addition to their other types, and they have flying.
+SVar:TrigCopy:DB$ CopyPermanent | ValidTgts$ Permanent.nonCreature | NumCopies$ 2 | SetPower$ 3 | SetToughness$ 3 | AddTypes$ Dragon & Creature | AddKeywords$ Flying | TgtPrompt$ Select target noncreature permanent
+DeckHas:Ability$Token
+Oracle:Flying\nProject Image — When Astral Dragon enters, create two tokens that are copies of target noncreature permanent, except they're 3/3 Dragon creatures in addition to their other types, and they have flying.
+
+Name:Murderous Spoils
+ManaCost:5 B
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature.nonBlack | TgtPrompt$ Select target non-black creature | SubAbility$ StealEquip | NoRegen$ True | SpellDescription$ Destroy target nonblack creature. It can't be regenerated. You gain control of all Equipment that were attached to it. (This effect lasts indefinitely.)
+SVar:StealEquip:DB$ GainControl | Defined$ AttachedTo Targeted.Equipment
+Oracle:Destroy target nonblack creature. It can't be regenerated. You gain control of all Equipment that were attached to it. (This effect lasts indefinitely.)
+
+Name:Vladimir and Godfrey
+ManaCost:2 W
+Types:Legendary Creature Zombie Knight
+PT:3/2
+A:AB$ ChangeZone | Cost$ 2 W | Origin$ Graveyard | Destination$ Battlefield | Defined$ Self | ActivationZone$ Graveyard | IsPresent$ Creature.YouCtrl+powerEQ1+toughnessEQ1 | Tapped$ True | SubAbility$ DBEffect | PrecostDesc$ Rejuvenation — | SpellDescription$ Return CARDNAME from your graveyard to the battlefield tapped.
+SVar:DBEffect:DB$ Pump | NumAtt$ +1 | NumDef$ +1 | Duration$ Perpetual | StackDescription$ It perpetually gets +1/+1. | SpellDescription$ It perpetually gets +1/+1. Activate only if you control a 1/1 creature.
+SVar:SacMe:3
+SVar:DiscardMe:3
+AI:RemoveDeck:Random
+DeckHas:Ability$Graveyard
+Oracle:Rejuvenation — {2}{W}: Return Vladimir and Godfrey from your graveyard to the battlefield tapped. It perpetually gets +1/+1. Activate only if you control a 1/1 creature.
+
+Name:Storm the Citadel
+ManaCost:4 G
+Types:Sorcery
+A:SP$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +2 | NumDef$ +2 | SubAbility$ DBAnimateAll | SpellDescription$ Until end of turn, creatures you control get +2/+2 and gain "Whenever this creature deals combat damage to a player or planeswalker, destroy target artifact or enchantment defending player controls."
+SVar:DBAnimateAll:DB$ AnimateAll | ValidCards$ Creature.YouCtrl | Triggers$ Trig
+SVar:Trig:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player,Planeswalker | CombatDamage$ True | Execute$ Eff | TriggerDescription$ Whenever this creature deals combat damage to a player or planeswalker, destroy target artifact or enchantment defending player controls.
+SVar:Eff:DB$ Destroy | ValidTgts$ Artifact,Enchantment | TargetsWithDefinedController$ TriggeredDefendingPlayer | TgtPrompt$ Select target artifact or enchantment defending player controls.
+SVar:PlayMain1:TRUE
+Oracle:Until end of turn, creatures you control get +2/+2 and gain "Whenever this creature deals combat damage to a player or planeswalker, destroy target artifact or enchantment defending player controls."

@@ -10,6 +10,9 @@ use crate::rules::{Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
+/// Who deals damage to whom, and how much.
+type Hit = (Arc<Snap>, Target, i32);
+
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
 impl Game {
@@ -51,7 +54,11 @@ impl Game {
             .collect();
         let defenders = self.opponents(p);
         let Some(&first) = defenders.first() else { return Ok(()) };
-        let options: Vec<_> = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d))).collect();
+        // a goaded creature attacks somebody else if there is anybody else
+        let goaded = |id: CardId, d: PlayerId| self.card(id).now.goaded_by & 1 << d.0 != 0;
+        let allowed = |id: CardId, d: PlayerId| !goaded(id, d) || defenders.iter().all(|d| goaded(id, *d));
+        let all = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d)));
+        let options: Vec<_> = all.filter(|(id, d)| allowed(*id, *d)).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
@@ -63,8 +70,9 @@ impl Game {
             }
         }
         for id in able {
-            if self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
-                attacks.push((id, first));
+            let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
+            if must && attacks.iter().all(|(a, _)| *a != id) {
+                attacks.push((id, options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d)));
             }
         }
         let mut then = Vec::new();
@@ -80,9 +88,15 @@ impl Game {
         }
         self.pending.extend(then);
         let alone = attacks.len() == 1;
-        let made = attacks.iter().map(|(id, defender)| Attack {
+        let bands = self.form_bands(io, p, &attacks)?;
+        // those in a band follow the first of them
+        let mut order: Vec<_> = (0..attacks.len()).collect();
+        order.sort_by_key(|i| bands[*i]);
+        let attacks: Vec<_> = order.iter().map(|i| attacks[*i]).collect();
+        let made = attacks.iter().zip(&order).map(|((id, defender), i)| Attack {
             attacker: self.obj(*id),
             defender: *defender,
+            band: bands[*i],
             blocked: false,
             blockers: Vec::new(),
         });
@@ -97,6 +111,32 @@ impl Game {
             self.attack_event(id, defender, alone);
         }
         Ok(())
+    }
+
+    /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
+    fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, PlayerId)]) -> Result<Vec<usize>, Stop> {
+        let mut bands: Vec<_> = (0..attacks.len()).collect();
+        let members = |bands: &[usize], band: usize| (0..bands.len()).filter(|i| bands[*i] == band).collect::<Vec<_>>();
+        for i in 0..attacks.len() {
+            if members(&bands, bands[i]).len() > 1 {
+                continue;
+            }
+            // only one of them can be without banding
+            let fits = |j: &usize| {
+                let mut all = members(&bands, *j);
+                all.push(i);
+                let banding = all.iter().filter(|m| self.has(attacks[**m].0, Kw::Banding)).count();
+                *j != i && bands[*j] == *j && attacks[*j].1 == attacks[i].1 && banding + 1 >= all.len()
+            };
+            let open: Vec<_> = (0..attacks.len()).filter(fits).collect();
+            let choices = open.iter().map(|j| Choice::Card(attacks[*j].0)).collect();
+            let picked = self.ask(io, p, Question::Band(attacks[i].0), None, choices, 0, 1)?;
+            if let Some(band) = picked.first().map(|k| open[*k]) {
+                bands[i] = band;
+            }
+        }
+        // a band is named after its first member, which can have joined later
+        Ok(bands.iter().map(|b| members(&bands, *b)[0]).collect())
     }
 
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -116,11 +156,20 @@ impl Game {
                     continue;
                 }
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
-                let picked = self.ask(io, p, Question::Block(id), None, choices, 0, 1)?;
-                if let Some(i) = picked.first() {
-                    combat.attacks[open[*i]].blockers.push(self.obj(id));
-                    // let the next decision see this block
-                    self.combat = Some(combat.clone());
+                let most = self.most_blocks(id).min(open.len());
+                for i in self.ask(io, p, Question::Block(id), None, choices, 0, most)? {
+                    let band = combat.attacks[open[i]].band;
+                    let o = self.obj(id);
+                    for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {
+                        a.blockers.push(o);
+                    }
+                }
+                // let the next decision see this block
+                self.combat = Some(combat.clone());
+            }
+            for id in self.battlefield.clone() {
+                if self.card(id).controller == p {
+                    self.require_block(id, &mut combat);
                 }
             }
         }
@@ -132,14 +181,84 @@ impl Game {
             a.blocked = !a.blockers.is_empty();
         }
         self.combat = Some(combat.clone());
+        let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| a.blocked) {
             for b in &a.blockers {
                 self.say(|g| format!("{} blocks {}", g.name(b.id), g.name(a.attacker.id)));
-                self.block_event(b.id, a.attacker.id);
+                match blocked.iter_mut().find(|(o, _)| o == b) {
+                    Some((_, attackers)) => attackers.push(a.attacker.id),
+                    None => blocked.push((*b, vec![a.attacker.id])),
+                }
             }
+        }
+        // a creature that blocks several blocks only once
+        for (b, attackers) in blocked {
+            self.block_event(b.id, &attackers);
+        }
+        for a in combat.attacks.iter().filter(|a| a.blocked) {
             self.blocked_event(a.attacker.id, a.defender);
         }
         Ok(())
+    }
+
+    /// How many attackers it can block.
+    fn most_blocks(&self, id: CardId) -> usize {
+        let now = &self.card(id).now;
+        if now.blocks_any { usize::MAX } else { 1 + usize::try_from(now.more_blocks).unwrap_or(0) }
+    }
+
+    /// Makes a creature block if it does not block anything that it has to.
+    ///
+    /// Java: `CombatUtil.mustBlockAnAttacker`.
+    fn require_block(&self, blocker: CardId, combat: &mut Combat) {
+        let player = self.card(blocker).controller;
+        let o = self.obj(blocker);
+        let wants = |a: &Attack| {
+            self.has(a.attacker.id, Kw::Lure) || self.has(a.attacker.id, Kw::MustBeBlocked) && a.blockers.is_empty()
+        };
+        let possible = |a: &Attack| {
+            let enough = !self.has(a.attacker.id, Kw::Menace) || {
+                let others = self.battlefield.iter().filter(|id| self.card(**id).controller == player);
+                others.filter(|id| self.can_block(**id, a.attacker.id)).count() > 1
+            };
+            a.defender == player && self.on_battlefield(a.attacker) && self.can_block(blocker, a.attacker.id) && enough
+        };
+        let wanted: Vec<_> = combat
+            .attacks
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| wants(a) && possible(a))
+            .map(|(i, a)| (i, a.blockers.contains(&o)))
+            .collect();
+        let Some((first, _)) = wanted.first().copied() else { return };
+        if wanted.iter().any(|(_, blocks)| *blocks) {
+            return;
+        }
+        // what it blocks now can be something else that has to be blocked
+        let needed = |a: &Attack| {
+            a.blockers.contains(&o) && a.blockers.len() == 1 && {
+                let alone = Attack { blockers: Vec::new(), ..a.clone() };
+                wants(&alone)
+            }
+        };
+        if combat.attacks.iter().any(needed) {
+            return;
+        }
+        let now = combat.attacks.iter().filter(|a| a.blockers.contains(&o)).count();
+        if now >= self.most_blocks(blocker) {
+            combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
+        }
+        let band = combat.attacks[first].band;
+        combat.attacks.iter_mut().filter(|a| a.band == band).for_each(|a| a.blockers.push(o));
+    }
+
+    /// CR 506.4: what is no longer a creature stops attacking and blocking.
+    pub(crate) fn leave_combat(&mut self) {
+        let Some(mut combat) = self.combat.take() else { return };
+        let stays = |o: &Obj| !self.on_battlefield(*o) || self.card(o.id).rules.is(CoreType::Creature);
+        combat.attacks.retain(|a| stays(&a.attacker));
+        combat.attacks.iter_mut().for_each(|a| a.blockers.retain(stays));
+        self.combat = Some(combat);
     }
 
     /// Creatures in combat that are still there.
@@ -159,18 +278,28 @@ impl Game {
         };
         // a blocked attacker without blockers left assigns its damage to nothing, but it does assign
         let (mut hits, mut assigned) = (Vec::new(), false);
-        for a in combat.attacks.iter().filter(|a| deals(self, a.attacker)) {
-            let blockers: Vec<_> = a.blockers.iter().copied().filter(|b| self.on_battlefield(*b)).collect();
-            assigned |= self.card(a.attacker.id).now.power > 0;
-            hits.extend(self.attacker_damage(io, a, &blockers)?);
+        let attacks: Vec<_> = combat.attacks.iter().filter(|a| deals(self, a.attacker)).collect();
+        // tramplers last, because what others do to a shared blocker counts for what is lethal
+        for trample in [false, true] {
+            for a in attacks.iter().filter(|a| self.has(a.attacker.id, Kw::Trample) == trample) {
+                let blockers: Vec<_> = a.blockers.iter().copied().filter(|b| self.on_battlefield(*b)).collect();
+                assigned |= self.card(a.attacker.id).now.power > 0;
+                hits.extend(self.attacker_damage(io, a, &blockers, &hits)?);
+            }
         }
+        hits.sort_by_key(|(source, ..)| attacks.iter().position(|a| a.attacker == source.obj));
+        let mut blockers: Vec<(Obj, Vec<Obj>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| self.on_battlefield(a.attacker)) {
             for b in a.blockers.iter().filter(|b| deals(self, **b)) {
-                let snap = self.snap(b.id);
-                let power = snap.now.power;
-                assigned = true;
-                hits.push((snap, Target::Card(a.attacker), power));
+                match blockers.iter_mut().find(|(o, _)| o == b) {
+                    Some((_, attackers)) => attackers.push(a.attacker),
+                    None => blockers.push((*b, vec![a.attacker])),
+                }
             }
+        }
+        for (b, attackers) in blockers {
+            assigned = true;
+            hits.extend(self.divide_damage(io, &self.snap(b.id), &attackers, None, &[])?);
         }
         if first_strike {
             let dealt: Vec<_> = self.fighters().filter(|o| deals(self, *o)).collect();
@@ -183,28 +312,47 @@ impl Game {
 
     /// Divides an attacker's damage. Everything goes somewhere; a trampler has to give every
     /// blocker lethal damage before the defender gets any.
-    fn attacker_damage(
-        &self,
-        io: Io<'_, '_>,
-        a: &Attack,
-        blockers: &[Obj],
-    ) -> Result<Vec<(Arc<Snap>, Target, i32)>, Stop> {
+    fn attacker_damage(&self, io: Io<'_, '_>, a: &Attack, blockers: &[Obj], so_far: &[Hit]) -> Result<Vec<Hit>, Stop> {
         let source = self.snap(a.attacker.id);
-        let mut left = source.now.power;
+        let power = source.now.power;
         let trample = source.now.kws.has(Kw::Trample);
         let player = Target::Player(a.defender);
+        if power > 0 && (!a.blocked || blockers.is_empty()) {
+            return Ok(if !a.blocked || trample { vec![(source, player, power)] } else { Vec::new() });
+        }
+        self.divide_damage(io, &source, blockers, trample.then_some(player), so_far)
+    }
+
+    /// Divides a creature's damage among others, and gives what is more than lethal to `rest`.
+    /// Its controller does that, or the other side if one of them has banding.
+    fn divide_damage(
+        &self,
+        io: Io<'_, '_>,
+        source: &Arc<Snap>,
+        blockers: &[Obj],
+        rest: Option<Target>,
+        so_far: &[Hit],
+    ) -> Result<Vec<Hit>, Stop> {
+        let mut left = source.now.power;
+        let trample = rest.is_some();
         if left <= 0 {
             return Ok(Vec::new());
         }
-        if !a.blocked || blockers.is_empty() {
-            return Ok(if !a.blocked || trample { vec![(source, player, left)] } else { Vec::new() });
-        }
+        let banding = blockers.iter().find(|b| self.has(b.id, Kw::Banding));
+        let player = self.card(banding.map_or(source.obj.id, |b| b.id)).controller;
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {
             let card = self.card(b.id);
-            let toughness = (card.now.toughness - card.damage).max(0);
-            let lethal = if source.now.kws.has(Kw::Deathtouch) { toughness.min(1) } else { toughness };
+            let assigned = so_far.iter().filter(|(_, t, _)| *t == Target::Card(*b)).map(|(.., n)| n).sum::<i32>();
+            let toughness = (card.now.toughness - card.damage - assigned).max(0);
+            let dead = so_far.iter().any(|(s, t, _)| *t == Target::Card(*b) && s.now.kws.has(Kw::Deathtouch));
+            let most = match (dead, source.now.kws.has(Kw::Deathtouch)) {
+                (true, _) => 0,
+                (false, true) => 1,
+                (false, false) => i32::MAX,
+            };
+            let lethal = toughness.min(most);
             let last = i + 1 == blockers.len();
             let least = match (last, trample && all_lethal) {
                 (false, _) => 0,
@@ -215,15 +363,15 @@ impl Game {
             let usual = if last && !trample { left } else { lethal.min(left) }.max(least);
             let amounts: Vec<_> = std::iter::once(usual).chain((least..=left).filter(|n| *n != usual)).collect();
             let choices = amounts.iter().copied().map(Choice::Number).collect();
-            let question = Question::CombatDamage(a.attacker.id, b.id);
-            let picked = self.ask(io, source.controller, question, None, choices, 1, 1)?;
+            let question = Question::CombatDamage(source.obj.id, b.id);
+            let picked = self.ask(io, player, question, None, choices, 1, 1)?;
             let share = amounts[picked[0]];
             all_lethal &= share >= lethal;
             left -= share;
-            out.push((Arc::clone(&source), Target::Card(*b), share));
+            out.push((Arc::clone(source), Target::Card(*b), share));
         }
-        if left > 0 {
-            out.push((source, player, left));
+        if let Some(rest) = rest.filter(|_| left > 0) {
+            out.push((Arc::clone(source), rest, left));
         }
         Ok(out)
     }
