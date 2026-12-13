@@ -95,7 +95,9 @@ impl Offers {
             Question::Block(id) => ("mayblock", Some(id)),
             _ => return,
         };
-        self.declare(g, d.player, ids, (at, until), &place);
+        // somebody else can declare for a player
+        let whose = blocker.map_or(g.active, |b| g.card(b).controller);
+        self.declare(g, whose, ids, (at, until), &place);
         let here = |(i, r): &&mut (usize, Record)| {
             (at..=until).contains(i) && r.kind() == kind && r.get(1) == format!("p{}", d.player.0)
         };
@@ -192,10 +194,10 @@ impl Offers {
         let before = self.fights.iter().position(|(i, _)| *i >= at).unwrap_or(self.fights.len());
         let may = |(_, r): &(usize, Record)| r.kind().starts_with("may");
         for (_, line) in self.fights.drain(..before).filter(may).collect::<Vec<_>>() {
-            // nobody is asked about the only block that a creature has to make
+            // nobody is asked about the only block that a creature has to make, nor once as many block as may
             let forced = |f: &&str| {
                 let blocker = f.split_once('<').and_then(|(_, b)| ids.get(&b.parse::<JavaId>().ok()?));
-                blocker.is_some_and(|b| g.snap(*b).blocking)
+                blocker.is_some_and(|b| g.snap(*b).blocking || !g.may_block_more(g.card(*b).controller))
             };
             for f in line.get(2).split(',').filter(|f| !f.is_empty() && !forced(f)) {
                 self.note(format!("only Java asks about {}", fought(g, ids, f)), &place);

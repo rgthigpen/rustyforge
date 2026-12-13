@@ -6,7 +6,7 @@ use forge_cards::{ApiType, CoreType};
 
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
-use crate::events::{Arrival, By};
+use crate::events::{Arrival, By, Joins};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
@@ -289,12 +289,13 @@ impl Game {
             let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
+            if sneaks {
+                let whom = self.instead_of_paid(item.ctx.source.obj);
+                how.attacks.extend(whom.map(|defender| (id, Joins::Instead(defender))));
+            }
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
             self.moves_event();
-            if sneaks {
-                self.join_attack(id, item.ctx.source.obj);
-            }
             self.settle_in(id, item.ctx.you);
             let door = self.card(id).face;
             if matches!(door, Face::LeftSplit | Face::RightSplit) && self.card(id).zone == Zone::Battlefield {
@@ -849,10 +850,15 @@ impl Game {
     /// Cards about to go to the graveyard together: the active player's first, each player's in the
     /// order they like.
     pub(crate) fn in_graveyard_order(&self, io: Io<'_, '_>, ids: &[CardId]) -> Vec<CardId> {
+        self.in_zone_order(io, ids, Zone::Graveyard)
+    }
+
+    /// The same for another zone. Java: `GameActionUtil.orderCardsByTheirOwners`.
+    pub(crate) fn in_zone_order(&self, io: Io<'_, '_>, ids: &[CardId], to: Zone) -> Vec<CardId> {
         let mut out = Vec::new();
         for p in self.alive() {
             let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
-            let order = if own.len() > 1 { io[self.who_decides(p)].graveyard_order(self, p, &own) } else { None };
+            let order = if own.len() > 1 { io[self.who_decides(p)].zone_order(self, p, &own, to) } else { None };
             out.extend(order.unwrap_or(own));
         }
         out

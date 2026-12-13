@@ -17,7 +17,7 @@ use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
-    Modifiers, Named, SharedKeywords, UntapLimit,
+    Modifiers, Named, SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -564,6 +564,8 @@ pub enum Count {
     ForAffected(Amount),
     /// 1 if the creature that the event is about has more power or toughness than the source.
     Outgrown,
+    /// 1 if more mana was spent on the spell that triggered this than the source's power or toughness.
+    Outspent,
     /// How often the source has mutated.
     TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
@@ -910,6 +912,8 @@ pub enum Defined {
     Targets,
     /// Everything the whole spell or ability targets.
     AllTargets,
+    /// The players among all of them.
+    AllTargetedPlayers,
     /// The nearest targets that are players, or those that are cards.
     TargetedPlayers,
     TargetedCards,
@@ -989,6 +993,10 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
+    /// Opponents who voted for something that you voted for, or for something else.
+    Voters {
+        same: bool,
+    },
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -1207,6 +1215,8 @@ pub struct ManaSpec {
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
+    /// It counts as made by whatever something has to be paid with. No card makes any; see `Game::allowed`.
+    pub from_anything: bool,
 }
 
 /// A filter for spells and abilities (Java: `SpellAbility.isValid`).

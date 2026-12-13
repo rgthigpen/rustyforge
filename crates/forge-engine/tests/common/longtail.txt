@@ -358,13 +358,6 @@ Types:Creature Wall
 PT:0/3
 K:Defender
 
-Name:Shivan Dragon
-ManaCost:4 R R
-Types:Creature Dragon
-PT:5/5
-K:Flying
-A:AB$ Pump | Cost$ R | NumAtt$ +1 | SpellDescription$ CARDNAME gets +1/+0 until end of turn.
-
 Name:Stonebinder's Familiar
 ManaCost:W
 Types:Creature Spirit Dog

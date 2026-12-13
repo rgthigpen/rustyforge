@@ -10,9 +10,9 @@ use crate::filters::Fact;
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face, Filter, Fold,
-    Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait,
-    Trigger, Whose, Zone,
+    ANY_COLOR, Activated, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face,
+    Filter, Fold, Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared,
+    Spent, Static, Trait, Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
@@ -45,6 +45,7 @@ impl Game {
             recalled: Vec::new(),
             recalled_amount: 0,
             recalled_then: Vec::new(),
+            votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
             if_chosen: None,
@@ -285,7 +286,7 @@ impl Game {
                 });
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
-            Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            Prop::ExiledWithSource => card.exiled_with.is_some_and(|with| with == ctx.source.obj && !self.is_lent(ctx)),
             // the permanent that a spell becomes has moved once more
             Prop::SameCast => {
                 let (a, b) = (card, &ctx.source);
@@ -619,6 +620,15 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            // Java: `Trigger.meetsRequirementsOnTriggeredObjects`, which looks again as the ability resolves
+            Count::Outspent => {
+                let cast = |t: &Thing| if let Thing::Spell(s) = t { Some(s.source.spent.len() as i32) } else { None };
+                let key = crate::watched::Key::SpellAbility;
+                let spent = ctx.cause.as_ref().and_then(|c| c.under(key).find_map(cast));
+                let host = Some(source()).filter(|s| s.types().is(CoreType::Creature));
+                let more = |(n, s): (i32, Arc<Snap>)| n > s.now.power || n > s.now.toughness;
+                i32::from(spent.zip(host).is_some_and(more))
+            }
             Count::CombatsOver => self.combats_over,
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
@@ -788,6 +798,7 @@ impl Game {
                 }
                 for t in unique(self.defined(d, ctx, steps)) {
                     match t {
+                        Target::Card(o) if *d == Defined::TargetedCards => cards.extend(self.targeted(o)),
                         Target::Card(o) => cards.extend(self.known(o)),
                         Target::Player(p) => players.push(p),
                         Target::Ability(a) => cards.extend(self.known(a.source)),
@@ -1082,6 +1093,9 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::AllTargetedPlayers => {
+                ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
+            }
             Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
@@ -1204,9 +1218,31 @@ impl Game {
             Defined::PaidWith(how) => {
                 ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
             }
+            // Java keeps what each card became as the cost was paid, which is nothing once it has moved again
+            Defined::Now(d) if matches!(**d, Defined::PaidWith(_)) => {
+                let became = |t| match t {
+                    Target::Card(o) => Target::Card(Obj { stay: o.stay + 1, ..o }),
+                    t => t,
+                };
+                self.defined(d, ctx, steps).into_iter().map(became).collect()
+            }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
+            }
+            Defined::Voters { same } => {
+                // Java: `TriggerVote.getVoters`
+                let votes = cause.map(|c| &c.votes[..]).unwrap_or_default();
+                let groups = votes.iter().filter(|by| by.contains(&ctx.you) == *same).flatten();
+                let mut who: Vec<_> = groups.copied().filter(|p| self.opponents(ctx.you).contains(p)).collect();
+                let mut seen = Vec::new();
+                who.retain(|p| {
+                    !seen.contains(p) && {
+                        seen.push(*p);
+                        true
+                    }
+                });
+                players(who)
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
             Defined::OriginalHost => {
@@ -1340,6 +1376,18 @@ impl Game {
         }
     }
 
+    /// A card that was targeted. Java only keeps copies of what leaves the battlefield. Of anything else it has the
+    /// card that is in no zone any more, where nothing says how large it is (`Game.getChangeZoneLKIInfo`).
+    fn targeted(&self, o: Obj) -> Option<Arc<Snap>> {
+        let card = self.known(o)?;
+        if self.is_current(o) || matches!(card.zone, Zone::Battlefield | Zone::Stack) {
+            return Some(card);
+        }
+        let mut then = Snap::clone(&card);
+        (then.now.power, then.now.toughness) = (card.base.power, card.base.toughness);
+        Some(Arc::new(then))
+    }
+
     /// The cards as they were when it happened, if this is about an event, or else as they are.
     pub(crate) fn as_they_were(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         let cause = ctx.cause.as_deref();
@@ -1365,8 +1413,23 @@ impl Game {
                 ctx.recalled.iter().filter_map(card).collect()
             }
             Defined::Source => vec![self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source))],
+            Defined::TargetedCards => {
+                let cards = self.defined(d, ctx, steps).into_iter();
+                cards.filter_map(|t| if let Target::Card(o) = t { self.targeted(o) } else { None }).collect()
+            }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
+    }
+
+    /// Whether this is an ability that its source only has because another card has it. Java asks what was exiled with
+    /// that one then (`CardProperty`, `getOriginalHost`), so Soul Foundry's ability does nothing on a Myr Welder.
+    fn is_lent(&self, ctx: &Ctx) -> bool {
+        let Some(Root::Activated(a)) = &ctx.root else { return false };
+        let source = self.card(ctx.source.obj.id);
+        let copies =
+            |s: &Arc<Static>| matches!(&**s, Static::Continuous { modifiers, .. } if modifiers.copies.is_some());
+        let has = |list: &[Arc<Activated>]| list.iter().any(|own| Arc::ptr_eq(own, a));
+        source.rules.statics.iter().any(copies) && !has(&source.printed.activated)
     }
 
     /// Each player once, even if several things refer to them.

@@ -12,7 +12,7 @@ use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::replace::What as Attempted;
@@ -390,12 +390,7 @@ impl Landing {
             entering.push(*id);
         }
         if self.attacking && to == Zone::Battlefield {
-            for id in &entering {
-                let rules = Arc::clone(&g.card(*id).rules);
-                let controller = control.unwrap_or(g.card(*id).owner);
-                let whom = g.attack_on_arrival(io, ctx, &rules, controller, None)?;
-                how.attacks.extend(whom.map(|t| (*id, t)));
-            }
+            how.attacks.extend(entering.iter().map(|id| (*id, Joins::chosen(ctx, None))));
         }
         if let Some(rules) = self.effect.as_ref().filter(|_| to == Zone::Battlefield && !entering.is_empty()) {
             let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
@@ -917,8 +912,9 @@ impl Search {
             Some(d) if lost_itself(g, ctx, d) => Vec::new(),
             Some(d) => {
                 let there = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id);
-                // a token that left the battlefield is gone
-                there.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+                // a token that left the battlefield is gone, but a card can be replaced while it is made
+                let made = |id: CardId| ctx.attempt.as_ref().is_some_and(|e| e.affected == Target::Card(g.obj(id)));
+                there.filter(|id| g.card(*id).zone != Zone::Nowhere || made(*id)).collect()
             }
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
                 from.iter().flat_map(|z| g.cards_in(*z)).collect()
@@ -1092,8 +1088,8 @@ impl Act for MoveAll {
                 let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
                 g.in_order_of(io, p, ids, source)?
             };
-        } else if to == Zone::Graveyard {
-            ids = g.in_graveyard_order(io, &ids);
+        } else if matches!(to, Zone::Graveyard | Zone::Exile) {
+            ids = g.in_zone_order(io, &ids, to);
         }
         let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
         for (old, zone, new) in &moved {

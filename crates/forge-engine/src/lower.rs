@@ -244,7 +244,7 @@ impl Aim<'_, '_> {
                 self.radiant(Ok(Defined::Targets)).map(Some)
             }
             // some effects ask for `Defined$` first; the others would ignore it
-            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife") => {
+            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife" | "Goad") => {
                 self.lower.defined_with(d, true).map(Some)
             }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
@@ -576,7 +576,7 @@ impl<'a> Lower<'a> {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
         let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles"];
-        if matches!(text, "Wins" | "Losses" | "VoteNum") || counted.contains(&text) {
+        if matches!(text, "Wins" | "Losses" | "VoteNum" | "Votes") || counted.contains(&text) {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
@@ -1600,6 +1600,9 @@ impl<'a> Lower<'a> {
             "IsPoisoned" => Prop::HasPoison(1),
             "IsCorrupted" => Prop::HasPoison(3),
             "EnchantedBy" => Prop::Is(Box::new(Defined::EnchantedPlayer)),
+            "TriggeredTarget" | "TriggeredDefendingPlayer" if self.trigger.is_some() => {
+                Prop::Is(Box::new(self.defined(name)?))
+            }
             _ if name.starts_with("HasCardsIn") => Prop::HasCardsIn(zone(&name["HasCardsIn".len()..])?),
             _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
         })
@@ -1669,7 +1672,8 @@ impl<'a> Lower<'a> {
             "You" | "Player.You" => Defined::You,
             "Opponent" | "Player.Opponent" | "Player.Other" => Defined::Opponents,
             "Player" | "Each" | "EachPlayer" => Defined::Players,
-            "Targeted" | "TargetedPlayer" | "TargetedCard" => Defined::AllTargets,
+            "Targeted" | "TargetedCard" => Defined::AllTargets,
+            "TargetedPlayer" => Defined::AllTargetedPlayers,
             "TargetedController" => controller(Defined::AllTargets),
             "TargetedOwner" => owner(Defined::AllTargets),
             "ThisTargetedPlayer" | "ThisTargetedCard" if targets => Defined::Targets,
@@ -1746,6 +1750,11 @@ impl<'a> Lower<'a> {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
             }
+            _ if text.starts_with("ValidAll ") => {
+                let filter = self.filter(&text["ValidAll ".len()..])?;
+                let places = zones("All")?.into_iter().chain([Zone::Command]);
+                Defined::All(places.map(|z| Defined::Valid(z, filter.clone())).collect())
+            }
             _ if text.starts_with("Valid") && text.contains(' ') => {
                 let (place, filter) = text.split_once(' ').unwrap_or_default();
                 let place = match &place["Valid".len()..] {
@@ -1782,7 +1791,10 @@ impl<'a> Lower<'a> {
             "SourceController" => controller(Defined::Source),
             // there is only one other player
             "NextPlayerToYourRight" | "NextOpponentToYourLeft" | "NextPlayerToYourLeft" => Defined::Opponents,
-            _ if ["Player.", "Opponent.", "You."].iter().any(|b| text.starts_with(b)) && text.contains(' ') => {
+            _ if ["Player.", "Opponent.", "You."].iter().any(|b| text.starts_with(b))
+                && text.contains(' ')
+                && !text.contains(" & ") =>
+            {
                 Defined::Where(Box::new(Defined::Players), self.filter(text)?)
             }
             _ if let Some((all, some)) = all_but(text) => {
@@ -2830,9 +2842,10 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
-        if r.flag("FirstCombat")? {
-            let value = Amount::Count(Box::new(Count::CombatsOver));
-            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+        // only `Lower::scripted_keyword` writes that
+        if r.flag("Increment")? {
+            let value = Amount::Count(Box::new(Count::Outspent));
+            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         match r.get("Condition") {
             None => {}

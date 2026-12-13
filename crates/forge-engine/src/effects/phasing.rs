@@ -118,6 +118,11 @@ impl Game {
         card.zone = Zone::PhasedOut;
         let by = card.controller;
         let o = self.obj(id);
+        // it stops attacking and blocking at once, and what it blocked stays blocked. Java:
+        // `Card.switchPhaseState` calls `Combat.removeFromCombat`
+        if let Some(combat) = &mut self.combat {
+            combat.withdraw(o);
+        }
         self.end(|u| *u == Until::PhasesOut(o));
         self.phased.push(PhasedOut { card: id, by, direct, after, stays: false });
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);

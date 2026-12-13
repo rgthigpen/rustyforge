@@ -270,3 +270,258 @@ fn a_creature_given_up_for_a_trigger_is_remembered() {
     p.run(1);
     assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
 }
+
+#[test]
+fn a_ninja_commander_comes_out_of_the_command_zone() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let yuriko = p.put(ME, Zone::Command, &["Yuriko, the Tiger's Shadow"])[0];
+    p.game.make_commander(yuriko);
+    p.moves(ME, &["attack Grizzly Bears", "use Yuriko, the Tiger's Shadow"]);
+    p.run(1);
+    assert_eq!((p.zone(yuriko), p.zone(bears)), (Zone::Battlefield, Zone::Hand), "{}", p.log());
+    // she attacked in its place, and that is no casting, which would make her cost more
+    assert!(p.log().contains("Yuriko, the Tiger's Shadow deals 1 damage"), "{}", p.log());
+}
+
+#[test]
+fn a_ninja_attacks_already_when_it_is_noticed() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island"]);
+    p.field(ME, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["A-Thousand-Faced Shadow"]);
+    p.moves(ME, &["attack Grizzly Bears", "attack Craw Wurm", "use A-Thousand-Faced Shadow", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Craw Wurm").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn what_a_loser_had_exiled_comes_back_at_once() {
+    let mut p = Position::with_players(3);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Plains", "Plains", "Plains"]);
+    p.hand(YOU, &["Banisher Priest"]);
+    p.moves(YOU, &["cast Banisher Priest", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    p.game.monarch = Some(YOU);
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    assert!(p.game.player(YOU).lost, "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    // even before there is another monarch
+    let log = p.log();
+    let (back, monarch) = (log.find("Grizzly Bears returns"), log.find("becomes the monarch"));
+    assert!(back.is_some() && back < monarch, "{log}");
+}
+
+/// I cast a spell that has everybody vote, with Grudge Keeper watching.
+fn council(mine: &[&str], yours: &[&str], thirds: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Island", "Swamp", "Swamp", "Swamp", "Swamp", "Grudge Keeper"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Illusion of Choice", "Bite of the Black Rose"]);
+    p.moves(ME, mine);
+    p.moves(YOU, yours);
+    p.moves(THIRD, thirds);
+    p.run(1);
+    p
+}
+
+#[test]
+fn who_votes_for_something_else_is_noticed() {
+    let p = council(&["cast Bite of the Black Rose", "Sickness"], &["Psychosis"], &["Sickness"]);
+    assert_eq!((p.life(ME), p.life(YOU), p.life(THIRD)), (20, 18, 20), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn one_player_can_vote_for_everybody() {
+    let votes = ["cast Illusion of Choice", "cast Bite of the Black Rose", "Sickness", "Psychosis", "Sickness"];
+    let p = council(&votes, &[], &[]);
+    assert_eq!((p.life(ME), p.life(YOU), p.life(THIRD)), (20, 18, 20), "{}", p.log());
+}
+
+#[test]
+fn a_curse_pays_whoever_attacks_the_cursed() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Mountain"]);
+    p.hand(ME, &["Curse of Opulence"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Curse of Opulence", "third"]);
+    p.moves(YOU, &["attack Craw Wurm at third"]);
+    p.run(2);
+    let gold = |who| p.board(who).iter().filter(|n| **n == "Gold Token").count();
+    assert_eq!((gold(ME), gold(YOU), gold(THIRD)), (1, 1, 0), "{}", p.log());
+}
+
+#[test]
+fn the_attacker_can_choose_the_blocks() {
+    let mut p = Position::new();
+    p.field(ME, &["Craw Wurm", "Hill Giant", "Invasion Plans"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    // it has to block, and I say which of them
+    p.moves(ME, &["attack Craw Wurm", "attack Hill Giant", "Grizzly Bears blocks Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+}
+
+/// Java: `PhaseHandler.declareBlockersFor` asks the controller of the one who declares, and `InputBlock.onOk` tells
+/// the same one what is wrong.
+#[test]
+fn who_declares_for_another_is_told_what_is_not_allowed() {
+    let mut p = Position::new();
+    p.field(ME, &["Taunting Elf", "Craw Wurm", "Invasion Plans"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.told = Some(Default::default());
+    p.moves(ME, &["attack Taunting Elf", "attack Craw Wurm"]);
+    p.moves(ME, &["Grizzly Bears blocks Craw Wurm", "Grizzly Bears blocks Taunting Elf"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    let why = "Grizzly Bears has to block Taunting Elf".to_owned();
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), [(ME, why)]);
+}
+
+#[test]
+fn a_trigger_knows_the_defending_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Electryte", "Craw Wurm"]);
+    let blocker = p.field(YOU, &["Hill Giant"])[0];
+    p.moves(ME, &["attack Electryte", "attack Craw Wurm"]);
+    p.moves(YOU, &["Hill Giant blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(blocker)), (17, Zone::Graveyard), "{}", p.log());
+    assert!(p.log().contains("Electryte triggers"), "{}", p.log());
+}
+
+#[test]
+fn another_creature_can_take_command() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.game.make_commander(wurm);
+    p.hand(ME, &["You're in Command"]);
+    p.moves(ME, &["cast You're in Command", "Grizzly Bears"]);
+    p.run(1);
+    assert!(p.game.card(bears).commander && !p.game.card(wurm).commander, "{}", p.log());
+    assert_eq!(p.game.player(ME).commanders, [bears], "{}", p.log());
+}
+
+/// I goad their bears while the third player asks for mana to be attacked, or not.
+fn goaded(thirds: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Disrupt Decorum"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.field(THIRD, thirds);
+    p.moves(ME, &["cast Disrupt Decorum"]);
+    p.run(2);
+    p
+}
+
+#[test]
+fn the_goaded_attack_whoever_goaded_them_if_the_others_cost_mana() {
+    let p = goaded(&[]);
+    assert_eq!((p.life(ME), p.life(THIRD)), (20, 18), "{}", p.log());
+    let p = goaded(&["Propaganda"]);
+    assert_eq!((p.life(ME), p.life(THIRD)), (18, 20), "{}", p.log());
+}
+
+#[test]
+fn an_effect_goes_on_after_its_owner_but_only_once() {
+    let mut p = Position::with_players(4);
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains", "Plains", "Grizzly Bears"]);
+    p.hand(ME, &["Promise of Loyalty"]);
+    p.moves(ME, &["cast Promise of Loyalty"]);
+    p.run(1);
+    let effects = |p: &Position, who| p.game.player(who).command.len();
+    assert_eq!(effects(&p, ME), 1, "{}", p.log());
+    // it remembers nothing any more, and stays
+    p.game.player_mut(ME).life = 0;
+    p.run(1);
+    assert_eq!((effects(&p, ME), effects(&p, YOU)), (0, 1), "{}", p.log());
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    assert_eq!((effects(&p, YOU), effects(&p, THIRD)), (0, 0), "{}", p.log());
+}
+
+#[test]
+fn attacks_trigger_in_the_order_of_the_players() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ellie, Brick Master", "Craw Wurm", "Hill Giant"]);
+    // declared the other way round
+    p.moves(ME, &["attack Craw Wurm at third", "attack Hill Giant"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (16, 13), "{}", p.log());
+    // what triggered last is first on the stack, and makes the first token
+    let log = p.log();
+    let hit = |who: &str| log.find(&format!("Cordyceps Infected deals 1 damage to {who}"));
+    assert!(hit("third").is_some() && hit("third") < hit("you"), "{log}");
+}
+
+#[test]
+fn a_planeswalker_that_is_a_creature_there_can_be_a_ninja() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp", "Swamp", "Grizzly Bears"]);
+    let kaito = p.hand(ME, &["Kaito, Bane of Nightmares"])[0];
+    p.moves(ME, &["attack Grizzly Bears", "use Kaito, Bane of Nightmares"]);
+    p.run(1);
+    assert_eq!(p.zone(kaito), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+/// Ilharg brings a god along, and only with enough devotion it is a creature.
+fn raze_boar(others: &[&str], moves: &[&str]) -> Position {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ilharg, the Raze-Boar"]);
+    p.field(ME, others);
+    p.hand(ME, &["Purphoros, God of the Forge"]);
+    p.moves(ME, &["attack Ilharg, the Raze-Boar", "yes", "Purphoros, God of the Forge"]);
+    p.moves(ME, moves);
+    p.run(1);
+    p
+}
+
+#[test]
+fn a_god_that_is_a_creature_chooses_whom_it_attacks() {
+    let devoted = ["Raging Goblin", "Raging Goblin"];
+    let p = raze_boar(&devoted, &["then third"]);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (14, 14), "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened: [\"then third\"]")]
+fn nobody_is_asked_whom_a_god_attacks_that_is_no_creature() {
+    raze_boar(&[], &["then third"]);
+}
+
+#[test]
+fn an_attacker_that_phases_out_stops_attacking() {
+    let mut p = Position::new();
+    p.field(ME, &["Craw Wurm", "Hill Giant"]);
+    p.field(YOU, &["Island"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm", "attack Hill Giant"]);
+    p.moves(YOU, &["declareattackers", "cast Slip Out the Back", "Craw Wurm"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert_eq!(fights[0], "DeclareAttackers: Craw Wurm []; Hill Giant []", "{fights:?}");
+    assert_eq!(fights[1], "DeclareAttackers: Hill Giant []", "{fights:?}");
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn what_a_creature_blocked_that_phases_out_stays_blocked() {
+    let mut p = Position::new();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(YOU, &["Island", "Hill Giant"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["Hill Giant blocks Craw Wurm", "declareblockers", "cast Slip Out the Back", "Hill Giant"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert!(fights.iter().any(|f| f == "DeclareBlockers: Craw Wurm blocked []"), "{fights:?}");
+    assert_eq!((p.life(YOU), p.game.card(wurm).damage), (20, 0), "{}", p.log());
+}

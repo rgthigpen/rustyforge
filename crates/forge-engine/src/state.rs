@@ -18,8 +18,8 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::{Given, JavaRandom};
 use crate::rules::{
-    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Way,
-    Zone,
+    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Votes,
+    Way, Zone,
 };
 use crate::triggers::{Delayed, ExtraTurn, Waiting};
 use crate::watched::{Flag, Key, Thing};
@@ -528,6 +528,10 @@ pub struct Player {
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
     pub untap_limits: Vec<UntapLimit>,
+    pub votes: Votes,
+    /// Somebody else who declares this player's attacks or blocks.
+    pub attacks_by: Option<PlayerId>,
+    pub blocks_by: Option<PlayerId>,
 }
 
 impl Player {
@@ -574,6 +578,8 @@ pub struct Cause {
     pub damage: Vec<(Arc<Snap>, Thing, i32)>,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
+    /// Who voted for each choice that got votes.
+    pub votes: Vec<Vec<PlayerId>>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
     pub item: Option<u64>,
     /// What was resolving, as in [`Game::resolving`].
@@ -626,6 +632,8 @@ pub struct Ctx {
     pub recalled_amount: i32,
     /// How cards among those were at that time, if the script wants to know that.
     pub recalled_then: Vec<Arc<Snap>>,
+    /// How many votes each card or player got.
+    pub votes: Vec<(Target, i32)>,
     /// While a replacement effect is applied: the event it changes.
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
@@ -787,6 +795,8 @@ pub struct Combat {
     /// Creatures that were declared as attackers, and those that blocked.
     pub declared: Vec<Obj>,
     pub blocking: Vec<Obj>,
+    /// Attackers that nobody has to block, whatever says so. Only to follow recordings; see `Then::LeaveUnblocked`.
+    pub excused: Vec<CardId>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.

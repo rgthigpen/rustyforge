@@ -219,8 +219,6 @@ pub enum Test {
     /// So many counters of that kind are left.
     Left(CounterKind, i32),
     Combat(bool),
-    /// More mana was spent on the spell than the power or the toughness of the source.
-    Increment,
     /// Where the card was before.
     CameFrom(Vec<Zone>),
     /// What an amount is for the card, as if it were the source.
@@ -269,7 +267,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         }
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
-        T::Clashed => &[],
+        T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
         T::DamageDoneOnceByController => &[Key::Source, Key::Target],
         T::RoomEntered => &[],
@@ -522,6 +520,8 @@ impl Lower<'_> {
             T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
+            // only says which opponents people get to see
+            T::Vote => drop(r.get("List")),
             T::Clashed => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
                 if let Some(won) = r.get("Won") {
@@ -566,10 +566,6 @@ impl Lower<'_> {
                 }
                 if let Some(f) = r.get("TargetsValid") {
                     tests.push(Test::Targets(self.filter(f)?));
-                }
-                // only `Lower::scripted_keyword` writes that
-                if r.flag("Increment")? {
-                    tests.push(Test::Increment);
                 }
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
@@ -708,6 +704,13 @@ impl Lower<'_> {
         {
             // whoever cast or activated it, which need not be who controls its source
             return Some(Ok(Defined::TriggerPlayer));
+        }
+        if mode == TriggerType::Vote {
+            return match text {
+                "TriggeredOpponentVotedSame" => Some(Ok(Defined::Voters { same: true })),
+                "TriggeredOpponentVotedDiff" => Some(Ok(Defined::Voters { same: false })),
+                _ => None,
+            };
         }
         let known = keys(mode)?;
         let name = text.strip_prefix("Triggered")?;
@@ -923,13 +926,6 @@ impl Game {
                     cause.under(Key::Card).any(|t| matches!(t, Thing::Card(s) if s.counters(kind) == *n))
                 }
                 Test::Combat(on) => cause.combat == *on,
-                // Java: `Trigger.meetsRequirementsOnTriggeredObjects`
-                Test::Increment => spell(&cause).is_some_and(|s| {
-                    let host = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
-                    let spent = s.source.spent.len() as i32;
-                    host.types().is(forge_cards::CoreType::Creature)
-                        && (spent > host.now.power || spent > host.now.toughness)
-                }),
                 Test::CameFrom(zones) => cause.under(Key::Card).any(|t| match t {
                     Thing::Card(s) => self.card(s.obj.id).came_from.is_some_and(|z| zones.contains(&z)),
                     _ => false,

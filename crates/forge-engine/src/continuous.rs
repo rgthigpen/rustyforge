@@ -10,8 +10,8 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
-    CopiedAbilities, CopiedKind, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers,
-    Named, Pays, SharedKeywords, Static, UntapLimit, Zone,
+    CopiedAbilities, CopiedKind, Count, Defined, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand,
+    Modifiers, Named, Pays, SharedKeywords, Static, UntapLimit, Votes, Zone,
 };
 
 /// How scripts say "its mana cost" in a keyword for other cards.
@@ -125,6 +125,13 @@ impl<'a> Lower<'a> {
                     Some(UntapLimit { name: name.to_owned(), kind: self.filter(name)?, number })
                 }
             },
+            votes: Votes {
+                more: votes_of(r, "AdditionalVote")?,
+                optional: votes_of(r, "AdditionalOptionalVote")?,
+                controls: r.flag("ControlVote")?,
+            },
+            declares_attackers: declarer(self, r, "DeclaresAttackers")?,
+            declares_blockers: declarer(self, r, "DeclaresBlockers")?,
             max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
                 (None, None) => None,
                 (Some("Unlimited"), None) => Some(MaxHand::Unlimited),
@@ -456,6 +463,14 @@ pub(crate) fn from_everything(a: &AbilityChange) -> bool {
     !a.gain.named.is_empty() && a.gain.named.iter().all(|n| n.gain.statics.iter().any(everything))
 }
 
+fn votes_of(r: &Reader<'_>, key: &str) -> Lowered<i32> {
+    r.get(key).map_or(Ok(0), |n| n.parse().map_err(|_| r.bad(key, n)))
+}
+
+fn declarer(l: Lower<'_>, r: &Reader<'_>, key: &str) -> Lowered<Option<Defined>> {
+    r.get(key).map(|d| if d == "AttackingPlayer" { Ok(Defined::ActivePlayer) } else { l.defined(d) }).transpose()
+}
+
 /// Players can only have some of what cards can, and the other way round.
 fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
     let is_player = |a: &Alternative| matches!(a.base, Base::Player | Base::You | Base::Opponent);
@@ -464,13 +479,27 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         _ => false,
     };
     if !players {
-        let for_player = m.max_hand.is_some() || m.land_plays.is_some() || m.untap_limit.is_some();
+        let for_player = m.max_hand.is_some()
+            || m.land_plays.is_some()
+            || m.untap_limit.is_some()
+            || m.votes != Votes::default()
+            || m.declares_attackers.is_some()
+            || m.declares_blockers.is_some();
         return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
     if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
         return Err("granted keyword to a player".to_owned());
     }
-    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, untap_limit: None, ..m.clone() };
+    let rest = Modifiers {
+        abilities: None,
+        max_hand: None,
+        land_plays: None,
+        untap_limit: None,
+        votes: Votes::default(),
+        declares_attackers: None,
+        declares_blockers: None,
+        ..m.clone()
+    };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
 }
 

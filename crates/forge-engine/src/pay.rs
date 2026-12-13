@@ -146,9 +146,11 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::SacrificeAll(_) | Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::AddMana(_) => true,
+            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::AddMana(_) => true,
             Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
             Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
+            // Java: `CostSacrifice.canPay` wants every one of them to go
+            Pay::SacrificeAll(_) => self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id)),
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
             Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
             Pay::Counters(kind, what) => {
@@ -184,7 +186,8 @@ impl Game {
 
     fn foods(&self, p: PlayerId) -> Vec<CardId> {
         let own = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
-        own.filter(|id| self.card(*id).rules.types.has_subtype("Food")).collect()
+        let food = |id: &CardId| self.card(*id).rules.types.has_subtype("Food") && !self.cant_sacrifice(*id);
+        own.filter(food).collect()
     }
 
     fn value_of(&self, id: CardId) -> i32 {
@@ -197,6 +200,14 @@ impl Game {
 
     /// The cards a part of a cost can be paid with.
     pub(crate) fn payable_with(&self, part: &Part, bill: &Bill<'_>) -> Vec<CardId> {
+        let mut cards = self.fitting(part, bill);
+        if matches!(part.pay, Pay::Sacrifice(_) | Pay::SacrificeThis(_)) {
+            cards.retain(|id| !self.cant_sacrifice(*id));
+        }
+        cards
+    }
+
+    fn fitting(&self, part: &Part, bill: &Bill<'_>) -> Vec<CardId> {
         let source = bill.source();
         let p = bill.payer;
         // whatever the filter says about "you" is about who pays

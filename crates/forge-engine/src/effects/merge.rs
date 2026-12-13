@@ -7,7 +7,7 @@ use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{CardRules, Face, Op, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, Step, Target};
@@ -66,11 +66,7 @@ impl Act for Meld {
         g.zone_list(owner, Zone::Exile).into_iter().for_each(|l| l.retain(|c| *c != other));
         let c = g.card_mut(other);
         (c.zone, c.stay) = (Zone::Nowhere, c.stay + 1);
-        let mut attacks = Vec::new();
-        if self.attacking {
-            let rules = Arc::clone(&g.as_face(source.id, Face::Meld).rules);
-            attacks.extend(g.attack_on_arrival(io, ctx, &rules, you, None)?.map(|t| (source.id, t)));
-        }
+        let attacks = self.attacking.then(|| (source.id, Joins::chosen(ctx, None))).into_iter().collect();
         let how = Arrival {
             face: Some(Face::Meld),
             tapped: self.tapped,

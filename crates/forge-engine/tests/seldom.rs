@@ -4,7 +4,8 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::Zone;
+use forge_engine::Choice;
+use forge_engine::rules::{Face, Zone};
 
 fn with_lands() -> Position {
     let mut p = Position::new();
@@ -969,21 +970,33 @@ fn a_chain_of_smog_can_be_passed_on() {
     assert!(p.game.cards_in(Zone::Hand).is_empty(), "{}", p.log());
 }
 
+/// Java: `CostSacrifice.canPay` wants everything to go if the cost is to sacrifice all, so this spell cannot be cast
+/// with a creature that stays. `Spell.canPlay` asks that before anything is paid.
 #[test]
 fn an_assault_suit_keeps_its_creature_from_being_sacrificed() {
-    for (suit, creatures) in [(&["Assault Suit"][..], 1), (&[][..], 0)] {
+    for (suit, creatures, zone) in [(&["Assault Suit"][..], 1, Zone::Hand), (&[][..], 0, Zone::Graveyard)] {
         let mut p = with_lands();
         p.field(ME, &["Grizzly Bears"]);
         p.field(ME, suit);
-        p.hand(ME, &["Soulblast"]);
-        if !suit.is_empty() {
+        let soulblast = p.hand(ME, &["Soulblast"])[0];
+        if suit.is_empty() {
+            p.moves(ME, &["main2", "cast Soulblast", "you"]);
+        } else {
             p.moves(ME, &["use Assault Suit", "Grizzly Bears"]);
         }
-        p.moves(ME, &["main2", "cast Soulblast", "you"]);
         p.run(1);
         let left = p.board(ME).iter().filter(|n| **n == "Grizzly Bears").count();
-        assert_eq!(left, creatures, "{}", p.log());
+        assert_eq!((left, p.zone(soulblast)), (creatures, zone), "{}", p.log());
     }
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let suit = p.field(ME, &["Assault Suit"])[0];
+    let soulblast = p.hand(ME, &["Soulblast"])[0];
+    p.run(0);
+    let offered = |p: &Position| p.game.allowed(ME).iter().any(|c| matches!(c, Choice::Cast(id) if *id == soulblast));
+    assert!(offered(&p));
+    p.game.attach_somewhere(suit);
+    assert!(!offered(&p));
 }
 
 #[test]
@@ -3892,7 +3905,7 @@ fn an_akiri_takes_equipment_off_to_protect() {
     let kor = p.field(ME, &["Akiri, Fearless Voyager", "Bonesplitter"])[0];
     p.hand(YOU, &["Murder"]);
     p.moves(ME, &["use Bonesplitter", "main2"]);
-    p.moves(YOU, &["main2", "cast Murder"]);
+    p.moves(YOU, &["main2", "cast Murder", "Grizzly Bears"]);
     p.moves(ME, &["respond", "use Akiri, Fearless Voyager", "respond", "Akiri, Fearless Voyager", "Bonesplitter"]);
     p.run(1);
     assert_eq!((p.zone(kor), p.game.card(kor).tapped), (Zone::Battlefield, true), "{}", p.log());
@@ -4518,4 +4531,200 @@ fn an_unlucky_witness_lets_one_card_be_played() {
     p.run(1);
     assert_eq!(p.game.player(ME).exile.len(), 1, "{}", p.log());
     assert!(p.game.player(ME).command.is_empty(), "{}", p.log());
+}
+
+/// `CardProperty`: an ability that was lent asks what its first card exiled, not the one that has it now.
+#[test]
+fn a_myr_welder_with_a_soul_foundry_copies_nothing() {
+    let mut p = with_lands();
+    p.field(ME, &["Soul Foundry", "Myr Welder"]);
+    p.hand(ME, &["Shatter"]);
+    p.moves(ME, &["cast Shatter", "Soul Foundry", "use Myr Welder", "Soul Foundry"]);
+    p.run(2);
+    p.moves(ME, &["use Myr Welder"]);
+    p.run(1);
+    assert!(p.log().matches("me activates Myr Welder").count() == 2, "{}", p.log());
+    assert!(!p.log().contains("me creates"), "{}", p.log());
+}
+
+/// `CardFactory.getCloneStates`: what is copied of something face down is all that the copy is.
+#[test]
+fn a_copy_of_a_spell_that_is_face_down_is_not_face_down() {
+    let mut p = with_lands();
+    p.hand(ME, &["Battering Craghorn", "Double Major"]);
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "respond", "cast Double Major"]);
+    p.run(1);
+    let here: Vec<_> = p.game.battlefield.iter().map(|id| p.game.card(*id)).collect();
+    let mut faces: Vec<_> = here.iter().filter(|c| c.rules.name.is_empty()).map(|c| (c.token, c.rules.face)).collect();
+    faces.sort_by_key(|f| f.0);
+    assert_eq!(faces, [(false, Face::FaceDown), (true, Face::Original)], "{}", p.log());
+}
+
+/// `ChangeZoneEffect`: a card that is being made can be put somewhere else, although it is in no zone yet.
+#[test]
+fn a_yawgmoths_testament_finds_what_is_conjured() {
+    let mut p = with_lands();
+    p.hand(ME, &["Yawgmoth's Testament", "Shellfish Scholar"]);
+    p.moves(ME, &["cast Yawgmoth's Testament", "cast Shellfish Scholar"]);
+    let before = p.game.player(ME).library.len();
+    p.run(1);
+    let library = &p.game.player(ME).library;
+    assert_eq!(library.len(), before + 2, "{}", p.log());
+    assert_eq!(p.game.name(library[before + 1]), "Think Twice", "{}", p.log());
+}
+
+#[test]
+fn a_nicol_bolas_makes_a_player_sacrifice_seven() {
+    let mut p = Position::new();
+    let bolas = p.field(ME, &["Nicol Bolas, Planeswalker"])[0];
+    p.game.card_mut(bolas).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 9)];
+    let scouts = p.field(YOU, &["Gladecover Scout"; 9]);
+    p.hand(YOU, &["Shock", "Murder"]);
+    p.moves(ME, &["use Nicol Bolas, Planeswalker #1", "you"]);
+    p.run(1);
+    let left = scouts.iter().filter(|id| p.zone(**id) == Zone::Battlefield).count();
+    assert_eq!((p.life(YOU), p.game.player(YOU).hand.len(), left), (13, 0, 2), "{}", p.log());
+}
+
+#[test]
+fn a_guile_charges_up_and_lets_go() {
+    let mut p = with_lands();
+    let guile = p.hand(ME, &["Guile, Sonic Soldier"])[0];
+    p.moves(ME, &["cast Guile, Sonic Soldier"]);
+    p.run(1);
+    let charges = |p: &Position| p.game.card(guile).counters.iter().map(|(_, n)| n).sum::<i32>();
+    assert_eq!((charges(&p), p.life(YOU)), (1, 20), "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["attack Guile, Sonic Soldier", "remove", "you"]);
+    p.run(1);
+    assert_eq!((charges(&p), p.life(YOU)), (0, 12), "{}", p.log());
+}
+
+#[test]
+fn a_garth_casts_a_copy_of_each_card_once() {
+    let mut p = with_lands();
+    p.field(ME, &["Garth One-Eye"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use Garth One-Eye", "Terror", "cast Terror", "Craw Wurm"]);
+    p.run(2);
+    assert!(p.log().contains("Craw Wurm is destroyed"), "{}", p.log());
+    p.moves(ME, &["use Garth One-Eye", "Shivan Dragon", "cast Shivan Dragon"]);
+    p.run(1);
+    let dragon = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Shivan Dragon");
+    assert!(dragon.is_some_and(|id| p.game.card(*id).token), "{}", p.log());
+}
+
+#[test]
+fn an_illuna_that_mutated_finds_a_permanent() {
+    for (place, answer) in [("Battlefield", "then yes"), ("Hand", "then no")] {
+        let mut p = with_lands();
+        p.field(ME, &["Craw Wurm"]);
+        p.hand(ME, &["Illuna, Apex of Wishes"]);
+        let cards = p.put(ME, Zone::Library, &["Forest", "Shock", "Grizzly Bears"]);
+        p.game.player_mut(ME).library.rotate_right(3);
+        p.moves(ME, &["cast Illuna, Apex of Wishes with Mutate", "Illuna, Apex of Wishes", answer]);
+        p.run(1);
+        let zones: Vec<_> = cards.iter().map(|id| format!("{:?}", p.zone(*id))).collect();
+        assert_eq!(zones, ["Exile", "Exile", place], "{}", p.log());
+    }
+}
+
+#[test]
+fn a_mr_house_rolls_a_die_for_each_treasure() {
+    let mut p = Position::new();
+    p.field(ME, &["Mr. House, President and CEO"]);
+    p.field(ME, &["Treasure Token"; 4]);
+    p.moves(ME, &["use Mr. House, President and CEO"]);
+    p.run(1);
+    let rolls = p.log().lines().find_map(|l| Some(l.strip_prefix("me rolls ")?.split(',').count()));
+    assert_eq!(rolls, Some(5), "{}", p.log());
+}
+
+#[test]
+fn a_kros_shields_and_taps_and_goads() {
+    let mut p = with_lands();
+    let kros = p.field(ME, &["Kros, Defense Contractor"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.run(1);
+    let card = p.game.card(wurm);
+    assert!(card.tapped && card.counters.len() == 1, "{}", p.log());
+    assert_eq!(p.zone(kros), Zone::Battlefield);
+}
+
+#[test]
+fn an_ever_changing_dane_becomes_what_was_sacrificed() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["The Ever-Changing 'Dane", "Craw Wurm"]);
+    p.moves(ME, &["use The Ever-Changing 'Dane"]);
+    p.run(1);
+    let dane = p.game.card(ids[0]);
+    assert_eq!((dane.rules.name.as_str(), dane.now.power), ("Craw Wurm", 6), "{}", p.log());
+    assert_eq!(p.zone(ids[1]), Zone::Graveyard);
+    assert_eq!(dane.rules.activated.len(), 1);
+}
+
+#[test]
+fn a_vexyr_makes_a_golem_for_seeking() {
+    let mut p = with_lands();
+    p.field(ME, &["Vexyr, Ich-Tekik's Heir"]);
+    p.hand(ME, &["Lukamina, Moon Druid"]);
+    p.moves(ME, &["cast Lukamina, Moon Druid"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_shieldmage_advocates_effect_ends_with_what_it_protects() {
+    let mut p = with_lands();
+    p.field(ME, &["Shieldmage Advocate"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.put(YOU, Zone::Graveyard, &["Shock"]);
+    p.hand(ME, &["Murder"]);
+    let moves = ["use Shieldmage Advocate", "Grizzly Bears", "main2", "cast Murder", "Grizzly Bears"];
+    p.moves(ME, &moves);
+    p.run(1);
+    // it ends at once, and not only with the turn
+    let effect =
+        p.game.cards.iter().find(|c| c.rules.name.ends_with("'s Effect") || c.whole.name.ends_with("'s Effect"));
+    assert!(effect.is_some_and(|c| c.remembered.is_empty()), "{:?} {}", effect.map(|c| &c.remembered), p.log());
+}
+
+#[test]
+fn a_person_need_not_pay_for_what_an_omen_machine_casts() {
+    let mut p = with_lands();
+    p.field(ME, &["Omen Machine", "Thorn of Amethyst"]);
+    let id = p.put(YOU, Zone::Library, &["Shock"])[0];
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.run(2);
+    assert_eq!((p.zone(id), p.life(ME)), (Zone::Exile, 20), "{}", p.log());
+}
+
+#[test]
+fn a_glen_elendra_guardian_lets_who_copied_a_spell_draw() {
+    let mut p = with_lands();
+    let guardian = p.field(ME, &["Glen Elendra Guardian"])[0];
+    p.game.card_mut(guardian).counters = vec![(forge_engine::rules::CounterKind::M1M1, 1)];
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Reverberate"]);
+    p.moves(ME, &["cast Shock", "you", "respond", "respond", "respond", "use Glen Elendra Guardian", "Shock #1"]);
+    p.moves(YOU, &["respond", "cast Reverberate"]);
+    p.run(1);
+    assert!(p.log().contains("you draws a card") && !p.log().contains("me draws a card"), "{}", p.log());
+}
+
+#[test]
+fn an_eleventh_doctor_suspends_a_card_from_the_hand() {
+    let mut p = with_lands();
+    p.field(ME, &["The Eleventh Doctor"]);
+    let bears = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["attack The Eleventh Doctor", "then Grizzly Bears"]);
+    p.run(2);
+    let time = |p: &Position| p.game.card(bears).counters.iter().map(|(_, n)| n).sum::<i32>();
+    assert_eq!((p.zone(bears), time(&p)), (Zone::Exile, 2), "{}", p.log());
+    p.run(1);
+    assert_eq!((p.zone(bears), time(&p)), (Zone::Exile, 1), "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }

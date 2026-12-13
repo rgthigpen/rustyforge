@@ -11,7 +11,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, Joins};
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
@@ -19,7 +19,7 @@ use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
     Phase, SpendAs, Trigger, Way, Zone,
 };
-use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// What a spell costs when an effect lets it be cast.
@@ -290,7 +290,9 @@ impl Play {
             // Java: `getAbilityToPlay` only asks if there are several ways, and then takes no for an answer. What
             // is optional can still be given up later, when it comes to targets and costs
             let forced = |way: &Way| {
-                !self.optional && !crate::cast::may_be_declined(&g.as_face(id, way.face).rules, *way, &self.terms)
+                !self.optional
+                    && !crate::cast::may_be_declined(&g.as_face(id, way.face).rules, *way, &self.terms)
+                    && g.takes_no_mana(p, id, *way, &self.terms)
             };
             let min = usize::from(ways.len() == 1 && forced(&ways[0]));
             let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, min, 1)?.first().copied();
@@ -722,25 +724,22 @@ pub(crate) struct Ninjutsu;
 impl Act for Ninjutsu {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
-        if g.is_current(o) && g.card(o.id).zone == Zone::Hand {
-            g.move_cards_with(io, &[o.id], Zone::Battlefield, &Arrival { tapped: true, ..Arrival::default() })?;
-            g.join_attack(o.id, o);
+        // a commander can do that from the command zone as well
+        if g.is_current(o) && matches!(g.card(o.id).zone, Zone::Hand | Zone::Command) {
+            let attacks = g.instead_of_paid(o).map(|defender| (o.id, Joins::Ninja(defender))).into_iter().collect();
+            let how = Arrival { tapped: true, attacks, ..Arrival::default() };
+            g.move_cards_with(io, &[o.id], Zone::Battlefield, &how)?;
         }
         Ok(())
     }
 }
 
 impl Game {
-    /// Makes a creature attack whom the creature attacked that was returned as a cost.
-    pub(crate) fn join_attack(&mut self, id: CardId, paid_for: Obj) {
-        let attacker = self.obj(id);
-        let creature = self.card(id).zone == Zone::Battlefield && self.card(id).rules.is(CoreType::Creature);
-        let Some(combat) = self.combat.as_mut().filter(|_| creature) else { return };
-        if let Some((_, defender)) = combat.stand_ins.iter().find(|(o, _)| *o == paid_for) {
-            let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
-            let defender = *defender;
-            combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
-        }
+    /// Whom something attacks as it enters, if an attacking creature was returned for it: the same one. It
+    /// does so already when anything notices that it has entered.
+    pub(crate) fn instead_of_paid(&self, o: Obj) -> Option<Target> {
+        let stand_ins = &self.combat.as_ref()?.stand_ins;
+        stand_ins.iter().find(|(paid_for, _)| *paid_for == o).map(|(_, defender)| *defender)
     }
 
     /// Java: `SpellAbilityEffect.registerDelayedTrigger`.

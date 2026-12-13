@@ -132,9 +132,16 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             return Ok(true);
         }
         Keyword::Ninjutsu => {
-            let cost = cost()?.with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
+            // Java: `CardFactoryUtil.addSpellAbility` makes another one for the command zone
+            let price = k.details.strip_suffix(":Commander");
+            let cost = l
+                .cost(&paid(price.unwrap_or(&k.details), keyword)?)?
+                .with(Pay::Return(What::Cards(l.filter("Creature.attacking+unblocked")?)), 1);
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
             let ninjutsu = activated(cost, effect, format!("Ninjutsu {}", k.details));
+            if price.is_some() {
+                rules.activated.push(Arc::new(Activated { zone: Zone::Command, ..ninjutsu.clone() }));
+            }
             rules.activated.push(Arc::new(Activated { zone: Zone::Hand, ..ninjutsu }));
             return Ok(true);
         }
@@ -964,7 +971,8 @@ impl Game {
             // whenever it could be cast
             Special::Suspend => {
                 let rules = &self.card(id).rules;
-                rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p)
+                let now = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || self.sorcery_time(p);
+                now && !self.split_second() && !self.cant_cast(p, &self.snap(id), self.sorcery_time(p))
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,
