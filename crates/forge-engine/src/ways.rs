@@ -857,6 +857,7 @@ impl Game {
                 if kind == Special::Foretell {
                     // nothing that counts cards in exile knows what it is
                     self.show_face(id, Face::FaceDown);
+                    self.card_mut(id).seen_by.push(p);
                 }
             }
         }

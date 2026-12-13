@@ -47,7 +47,10 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 impl Act for SetState {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for o in g.defined_cards(&self.what, ctx, steps) {
-            if !g.on_battlefield(o) {
+            // cards in exile can be turned over as well
+            let anywhere = matches!(self.mode, Mode::Up | Mode::Down) && g.is_current(o);
+            let here = g.on_battlefield(o);
+            if !here && !anywhere {
                 continue;
             }
             if self.mode == Mode::Transform {
@@ -66,7 +69,7 @@ impl Act for SetState {
                 Mode::Transform => g.transform(o.id, false),
                 Mode::Flip => g.show_face(o.id, Face::Flipped),
                 // an instant or sorcery can only be shown, and stays as it is
-                Mode::Up => g.card(o.id).whole.is_permanent() && g.turn_up(o.id, false),
+                Mode::Up => (!here || g.card(o.id).whole.is_permanent()) && g.turn_up(o.id, false),
                 Mode::Down => g.turn_down(o.id),
             };
             if changed && self.remember {

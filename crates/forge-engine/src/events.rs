@@ -149,8 +149,11 @@ impl Game {
     /// The face that a card will show on the battlefield.
     pub(crate) fn face_entering(&self, id: CardId, how: &Arrival) -> Face {
         let card = self.card(id);
-        // a card only keeps showing another face from the stack to the battlefield
-        how.face.unwrap_or(if self.night == Some(true) && card.whole.daybound {
+        // a card only keeps showing another face from the stack to the battlefield, or if it was exiled face
+        // down and nothing has turned it over
+        how.face.unwrap_or(if card.zone == Zone::Exile && card.face.is_down() {
+            card.face
+        } else if self.night == Some(true) && card.whole.daybound {
             Face::Backside
         } else if card.zone == Zone::Stack {
             card.face

@@ -1422,3 +1422,27 @@ fn spells_can_be_given_ripple() {
     p.run(1);
     assert_eq!(p.life(YOU), 16, "{}", p.log());
 }
+
+#[test]
+fn cards_in_exile_are_turned_face_up() {
+    let mut p = Position::new();
+    let pyxis = p.field(ME, &["Pyxis of Pandemonium"])[0];
+    let mut top = |player, name: &str| {
+        let card = p.put(player, Zone::Library, &[name])[0];
+        let library = &mut p.game.player_mut(player).library;
+        library.retain(|c| *c != card);
+        library.insert(0, card);
+        card
+    };
+    let (wurm, shock) = (top(ME, "Craw Wurm"), top(YOU, "Shock"));
+    p.moves(ME, &["use Pyxis of Pandemonium"]);
+    p.run(1);
+    assert_eq!((p.game.card(wurm).face, p.game.card(shock).face), (Face::FaceDown, Face::FaceDown), "{}", p.log());
+    p.field(ME, LANDS);
+    p.moves(ME, &["use Pyxis of Pandemonium"]);
+    p.run(2);
+    assert_eq!(p.zone(pyxis), Zone::Graveyard, "{}", p.log());
+    assert_eq!((p.zone(wurm), p.game.card(wurm).now.power), (Zone::Battlefield, 6), "{}", p.log());
+    // a sorcery or instant is no permanent once it can be seen
+    assert_eq!((p.zone(shock), p.game.card(shock).face), (Zone::Exile, Face::Original));
+}
