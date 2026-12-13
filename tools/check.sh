@@ -15,5 +15,5 @@ target/checked/forge stress 20000 "$(date +%s)" > target/stress.txt || { tail -n
 tail -n 1 target/stress.txt
 grep -q ' 0 broke' target/stress.txt
 [ -z "${1:-}" ] || target/release/forge lockstep "$1"
-target/release/forge playable | head -n 1
+target/release/forge playable | sed -n 1p
 echo "all checks passed"
