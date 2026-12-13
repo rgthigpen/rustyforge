@@ -299,6 +299,8 @@ impl Game {
         // the effect can be about what was given up
         ctx.paid = receipt.cards;
         self.refresh();
+        // Java: `AbilityUtils.resolve`. What triggered because of the cost is settled before the effect
+        self.reset_triggers();
         Ok(true)
     }
 

@@ -2673,3 +2673,14 @@ fn a_dance_of_the_dead_ends_with_the_aura() {
     p.run(1);
     assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
 }
+
+/// `AbilityUtils.resolve` settles what a cost triggered before the effect moves anything.
+#[test]
+fn what_is_sacrificed_for_a_triggered_ability_notices_its_death() {
+    let mut p = with_lands();
+    p.field(ME, &["Sokenzan Smelter", "Solemn Simulacrum"]);
+    p.moves(ME, &["yes", "yes"]);
+    p.run(1);
+    assert!(p.log().contains("me sacrifices Solemn Simulacrum"), "{}", p.log());
+    assert!(p.log().contains("Solemn Simulacrum triggers"), "{}", p.log());
+}

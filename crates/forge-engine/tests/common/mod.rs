@@ -59,6 +59,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem"
+            | "r_3_1_a_construct_haste"
             | "g_x_x_phyrexian_wurm_trample_toxic"
             | "u_3_3_illusion_villain"
             | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
