@@ -2505,3 +2505,41 @@ fn trample_over_planeswalkers_reaches_the_player() {
     p.run(2);
     assert_eq!((p.board(ME).contains(&"Jace Beleren"), p.life(ME)), (false, 18), "7 for 5\n{}", p.log());
 }
+
+#[test]
+fn a_permission_can_be_for_one_way_to_cast_a_card() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+    let dog = p.put(ME, Zone::Graveyard, &["Tenacious Underdog"])[0];
+    p.moves(ME, &["cast Tenacious Underdog with Blitz"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(dog)), (18, Zone::Graveyard), "it was sacrificed at the end\n{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn it_is_not_for_the_other_ways() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.put(ME, Zone::Graveyard, &["Tenacious Underdog"]);
+    p.moves(ME, &["cast Tenacious Underdog"]);
+    p.run(1);
+}
+
+#[test]
+fn a_spell_can_be_exiled_to_pay() {
+    let mut p = with_lands();
+    p.field(ME, &["Nivmagus Elemental"]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.moves(ME, &["cast Shock", "you", "use Nivmagus Elemental"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Exile, 20), "{}", p.log());
+
+    let mut p = with_lands();
+    let name = "Dragon's Approach";
+    let mut all = p.put(ME, Zone::Graveyard, &[name; 4]);
+    all.extend(p.hand(ME, &[name]));
+    p.moves(ME, &["cast Dragon's Approach", "yes"]);
+    p.run(1);
+    assert!(all.iter().all(|id| p.zone(*id) == Zone::Exile) && p.life(YOU) == 17, "{}", p.log());
+}

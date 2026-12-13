@@ -111,6 +111,7 @@ impl Game {
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
             Prop::Encoded => self.card(ctx.source.obj.id).encoded_on == Some(card.obj),
+            Prop::Cycles => card.rules.activated.iter().any(|a| a.tag == crate::rules::Tag::Cycling),
             Prop::ProtectedBy(who) => card.marks.protector.is_some_and(|p| match who {
                 None => self.opponents(ctx.you).contains(&p),
                 Some(d) => self.defined_players(d, ctx, &[]).contains(&p),

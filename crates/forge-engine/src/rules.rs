@@ -255,6 +255,8 @@ pub enum Prop {
     Other,
     /// The source haunts it.
     Haunted,
+    /// It has cycling or typecycling.
+    Cycles,
     /// A battle that one of these players protects, or an opponent.
     ProtectedBy(Option<Box<Defined>>),
     /// The source is encoded on it.
@@ -2220,6 +2222,8 @@ pub struct MayPlay {
     pub spend_as: Option<SpendAs>,
     /// What the spell has to be.
     pub spell: Option<Filter>,
+    /// The only way to cast it that this is about, if it is about one.
+    pub only: Option<Alt>,
     pub exile: bool,
     /// Who may look at those cards as well.
     pub look: Option<Viewer>,

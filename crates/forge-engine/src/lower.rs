@@ -1259,6 +1259,10 @@ impl<'a> Lower<'a> {
         if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
             return yes(Prop::Landwalk(walk.to_owned()));
         }
+        // scripts always ask for both, so it does not matter which of them an ability is
+        if matches!(name, "withCycling" | "withTypeCycling") {
+            return yes(Prop::Cycles);
+        }
         if let Some(who) = name.strip_prefix("ProtectedBy ") {
             return yes(Prop::ProtectedBy(Some(Box::new(self.defined(who)?))));
         }

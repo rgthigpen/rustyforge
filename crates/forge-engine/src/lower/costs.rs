@@ -257,6 +257,7 @@ impl Lower<'_> {
             CostKind::ExileFromTop => exile(vec![Zone::Library], Owners::Payer)?,
             CostKind::ExileAnyGrave => exile(vec![Zone::Graveyard], Owners::Anyone)?,
             CostKind::ExileSameGrave => exile(vec![Zone::Graveyard], Owners::OnePlayer)?,
+            CostKind::ExileFromStack => exile(vec![Zone::Stack], Owners::Anyone)?,
             CostKind::ExileCtrlOrGrave => exile(vec![Zone::Battlefield, Zone::Graveyard], Owners::Payer)?,
             CostKind::Return => Pay::Return(what()?),
             CostKind::Reveal => {

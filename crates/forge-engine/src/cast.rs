@@ -140,7 +140,16 @@ impl Game {
                         Some(Price::Instead(_)) => alt.is_none_or(|i| rules.ways[i].takes_other_cost()),
                         Some(Price::Usual) | None => true,
                     };
-                    if fits && alt.is_none_or(|i| self.is_time_for(p, id, rules.ways[i].alt)) {
+                    let alternative = alt.map(|i| rules.ways[i].alt);
+                    let only = self.may_play(Some(permit)).and_then(|m| m.only);
+                    // Java: `GameActionUtil.getAlternativeCosts`
+                    let other = alternative == Some(Alt::Warp)
+                        && (Way { permit: Some(permit), ..way }).allowed_by().is_some_and(|host| host != id);
+                    if fits
+                        && !other
+                        && only.is_none_or(|a| alternative == Some(a))
+                        && alternative.is_none_or(|a| self.is_time_for(p, id, a))
+                    {
                         out.push(Way { permit: Some(permit), ..way });
                     }
                 }
