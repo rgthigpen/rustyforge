@@ -196,7 +196,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::Connives => &[Key::Card],
+        T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
         T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
@@ -285,7 +285,7 @@ impl Lower<'_> {
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
-            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::Connives => {
+            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
                 any(&mut tests, "ValidCard", Key::Card)?
             }
             T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
@@ -495,6 +495,12 @@ impl Lower<'_> {
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
             };
+        }
+        if text == "TriggeredSourceSAController"
+            && matches!(mode, TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce)
+        {
+            // whoever cast or activated it, which need not be who controls its source
+            return Some(Ok(Defined::TriggerPlayer));
         }
         let known = keys(mode)?;
         let name = text.strip_prefix("Triggered")?;

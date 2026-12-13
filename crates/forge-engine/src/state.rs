@@ -97,6 +97,7 @@ pub struct Card {
     pub attacks_this_turn: u32,
     pub taps_this_turn: u32,
     pub monstrous: bool,
+    pub renowned: bool,
     /// Who detained it. That ends with their next turn.
     pub detained: Vec<PlayerId>,
     /// Kinds of counters put on it this turn.
@@ -189,6 +190,7 @@ pub struct Snap {
     /// Not under its controller's control since the turn began.
     pub new: bool,
     pub monstrous: bool,
+    pub renowned: bool,
     pub damaged_by: Vec<Obj>,
     pub attacks_this_turn: u32,
     pub entered_this_turn: bool,
@@ -564,6 +566,7 @@ impl Game {
             attacks_this_turn: 0,
             taps_this_turn: 0,
             monstrous: false,
+            renowned: false,
             detained: Vec::new(),
             got_counters: Vec::new(),
             imprinted: Vec::new(),
@@ -689,6 +692,7 @@ impl Game {
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             new: !c.settled,
             monstrous: c.monstrous,
+            renowned: c.renowned,
             fight: Fight {
                 defender: attacks().find(|a| a.attacker == obj).map(|a| a.defender),
                 blocked: attacks()

@@ -517,6 +517,36 @@ fn only_the_first_time_it_is_tapped_counts() {
     assert_eq!(p.log().matches("Living Legend triggers").count(), 1, "{}", p.log());
 }
 
+#[test]
+fn a_creature_becomes_renowned_only_once() {
+    let mut p = with_lands();
+    let blade = p.field(ME, &["Topan Freeblade"])[0];
+    p.moves(ME, &["attack Topan Freeblade", "attack Topan Freeblade"]);
+    p.run(3);
+    assert_eq!(p.game.card(blade).now.power, 3, "{}", p.log());
+    assert!(p.game.card(blade).renowned, "{}", p.log());
+}
+
+#[test]
+fn an_ability_is_countered_unless_its_price_is_paid() {
+    // nothing is left to pay with
+    let mut p = Position::new();
+    let mage = p.field(ME, &["Prodigal Sorcerer"])[0];
+    let titan = p.field(YOU, &["Frost Titan"])[0];
+    p.moves(ME, &["use Prodigal Sorcerer", "Frost Titan"]);
+    p.run(1);
+    assert_eq!(p.game.card(titan).damage, 0, "{}", p.log());
+    assert!(p.log().contains("is countered"), "{}", p.log());
+    assert_eq!(p.zone(mage), Zone::Battlefield);
+
+    let mut p = Position::new();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    p.field(YOU, &["Amulet of Safekeeping"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
 // --- triggers ---
 
 #[test]

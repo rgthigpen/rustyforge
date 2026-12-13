@@ -223,6 +223,7 @@ impl Game {
         card.attacks_this_turn = 0;
         card.taps_this_turn = 0;
         card.monstrous = false;
+        card.renowned = false;
         card.counter_times.clear();
         card.detained.clear();
         card.got_counters.clear();

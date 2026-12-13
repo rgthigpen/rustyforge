@@ -51,12 +51,12 @@ impl Game {
                 targets.push(*o);
             }
         }
-        if targets.is_empty() {
-            return;
-        }
         let item = self.tick();
         if let Some(top) = self.stack.last_mut() {
             top.ctx.item = item;
+        }
+        if targets.is_empty() {
+            return;
         }
         for o in targets.into_iter().filter(|o| self.on_battlefield(*o)).collect::<Vec<_>>() {
             let card = self.snap(o.id);

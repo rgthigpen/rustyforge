@@ -74,7 +74,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::Counter => {
             let what = match r.get("Defined") {
-                Some(d @ ("TriggeredSpellAbility" | "Targeted")) => {
+                Some(d @ ("TriggeredSpellAbility" | "TriggeredSourceSA" | "Targeted")) => {
                     aim.mark();
                     l.defined_with(d, aim.targets)?
                 }
@@ -231,7 +231,14 @@ impl Act for Copy {
 impl Act for Counter {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for item in g.spells(&What::Spells(self.what.clone()), ctx, steps) {
-            let Some(id) = item.spell else { continue };
+            let Some(id) = item.spell else {
+                let same = |s: &StackItem| s.ctx.item != 0 && s.ctx.item == item.ctx.item;
+                if let Some(at) = g.stack.iter().position(same) {
+                    let gone = g.stack.remove(at);
+                    g.say(|_| format!("{} is countered", gone.text));
+                }
+                continue;
+            };
             if self.optional
                 && !g.ask_yes(io, ctx.you, Question::May("Counter it".to_owned()), Some(ctx.source.obj.id))?
             {

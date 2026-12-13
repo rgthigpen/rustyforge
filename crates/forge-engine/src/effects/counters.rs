@@ -15,6 +15,8 @@ use crate::turn::Stop;
 /// Java: `CountersPutEffect`, for everything but the plainest cases.
 #[derive(Debug)]
 struct Put {
+    /// Makes them renowned.
+    renown: bool,
     to: To,
     kinds: Kinds,
     amount: Amount,
@@ -152,6 +154,8 @@ const MORE: &[&str] = &[
     "Placer",
     "Adapt",
     "Monstrosity",
+    "Renown",
+    "Training",
     "Bolster",
     "Support",
     "RememberCards",
@@ -376,8 +380,12 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         return Err("param PutCounter DividedAsYouChoose without targets".to_owned());
     }
     let least = r.get("UpToMin").unwrap_or("0");
+    // the keyword says so in what the engine makes of it
+    let renown = r.flag("Renown")?;
+    r.get("Training");
     Ok(Put {
         to,
+        renown,
         kinds,
         amount: l.amount(amount)?,
         divided,
@@ -507,6 +515,14 @@ impl Act for Put {
             g.card_mut(o.id).monstrous = true;
             let card = g.snap(o.id);
             g.card_event(TriggerType::BecomeMonstrous, card, Some(ctx.you));
+        }
+        let renowned: Vec<_> = objects.iter().filter(|_| self.renown).copied().collect();
+        for t in renowned {
+            if let Target::Card(o) = t {
+                g.card_mut(o.id).renowned = true;
+                let card = g.snap(o.id);
+                g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
+            }
         }
         g.put_counters(puts, by);
         Ok(())

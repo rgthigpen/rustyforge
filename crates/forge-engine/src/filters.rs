@@ -15,6 +15,7 @@ pub enum Fact {
     /// Its controller has not controlled it since the turn began.
     New,
     Monstrous,
+    Renowned,
     EnchantedByAny(Filter),
     BlockedThisTurn,
     SameController(Defined),
@@ -70,6 +71,7 @@ impl Lower<'_> {
             "TopGraveyardCreature" => Fact::TopCreature,
             "sharesControllerWith" => Fact::SameController(Defined::Source),
             "IsMonstrous" => Fact::Monstrous,
+            "IsRenowned" => Fact::Renowned,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
             "attackedThisTurn" => Fact::AttackedThisTurn,
             "attackingYou" => Fact::AttackingYou,
@@ -161,6 +163,7 @@ impl Game {
                 creatures.next() == Some(&card.obj.id)
             }
             Fact::Monstrous => card.monstrous,
+            Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
             Fact::DamagedBy(d) => these(d).iter().any(|o| card.damaged_by.contains(o)),
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,
