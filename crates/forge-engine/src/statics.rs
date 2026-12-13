@@ -112,6 +112,8 @@ pub enum Rule {
     },
     MustBlock(Option<Filter>),
     CantSacrifice(Option<Filter>),
+    /// Loyalty abilities of these can be activated twice a turn.
+    TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
     CantAttach {
         card: Option<Filter>,
@@ -332,6 +334,7 @@ impl Lower<'_> {
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
+                M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     // players do not get counters yet
@@ -658,6 +661,15 @@ impl Game {
             let excepted = (stays || !only_stays) && except.as_ref().is_some_and(|f| self.matches(f, &card, ctx));
             self.fits(c, &card, ctx) && self.fits(t, &host, ctx) && !excepted
         })
+    }
+
+    /// Java: `StaticAbilityNumLoyaltyAct.limitIncrease`.
+    pub(crate) fn twice_loyal(&self, id: CardId) -> bool {
+        if !self.knows(|r| matches!(r, Rule::TwiceLoyal(_))) {
+            return false;
+        }
+        let card = self.snap(id);
+        self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {

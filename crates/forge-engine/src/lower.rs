@@ -236,6 +236,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) in_effect: bool,
     /// Whether this is what a delayed trigger does.
     pub(crate) recalls: bool,
+    /// Inside an `ImmediateTrigger`, whose ability still knows the event that led to it.
+    pub(crate) reflexive: bool,
     /// How many abilities give the one that is being translated. With any, it is for other cards,
     /// so its text is not about this one.
     pub(crate) giving: u8,
@@ -252,6 +254,7 @@ impl<'a> Lower<'a> {
             replaces_self: false,
             in_effect: false,
             recalls: false,
+            reflexive: false,
             giving: 0,
         }
     }
@@ -527,6 +530,9 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn expr(self, e: &Expr) -> Lowered<Amount> {
         let missing = || format!("count {}", e.head());
+        if e.scope.as_deref() == Some("Spawner") && self.reflexive {
+            return self.expr(&Expr { scope: None, ..e.clone() });
+        }
         // about the mana for the spell that the source was, whatever ability asks
         if e.scope.as_deref() == Some("CastSA")
             && e.source == "Count"
@@ -1400,6 +1406,12 @@ impl<'a> Lower<'a> {
 
     /// `targets` says whether the effect has targets of its own.
     pub(crate) fn defined_with(self, text: &str, targets: bool) -> Lowered<Defined> {
+        // Java: `AbilityUtils.adjustTriggerContext`
+        if let Some(rest) = text.strip_prefix("Spawner>")
+            && self.reflexive
+        {
+            return self.defined_with(rest, targets);
+        }
         let controller = |d| Defined::ControllerOf(Box::new(d));
         let owner = |d| Defined::OwnerOf(Box::new(d));
         let now = |d| Defined::Now(Box::new(d));
@@ -2256,7 +2268,7 @@ impl<'a> Lower<'a> {
 
     fn trigger_from(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Trigger> {
         use TriggerType as T;
-        let cx = Self { trigger: Some(mode), ..self };
+        let cx = Self { trigger: Some(mode), reflexive: false, ..self };
         r.get("Mode");
         let filter = |key: &str| r.get(key).map(|f| cx.filter(f)).transpose();
         let need = |key: &str| cx.filter(r.need(key)?);

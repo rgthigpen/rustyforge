@@ -65,6 +65,10 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
         K::LivingMetal => {
             "S:Mode$ Continuous | Affected$ Card.Self | AddType$ Creature | Condition$ PlayerTurn".to_owned()
         }
+        K::Increment => trigger(
+            "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Increment$ True",
+            "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1",
+        ),
         K::BattleCry => trigger(ATTACKS, "DB$ PumpAll | ValidCards$ Creature.attacking+Other | NumAtt$ 1"),
         K::Bushido => format!(
             "T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ KwEffect\n\

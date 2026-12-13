@@ -172,6 +172,8 @@ pub enum Test {
     Flag(Flag, bool),
     Counter(CounterKind),
     Combat(bool),
+    /// More mana was spent on the spell than the power or the toughness of the source.
+    Increment,
     /// The spell has a target that matches.
     Targets(Filter),
     /// How many matching spells its controller has cast this turn.
@@ -437,6 +439,10 @@ impl Lower<'_> {
                 }
                 if let Some(f) = r.get("TargetsValid") {
                     tests.push(Test::Targets(self.filter(f)?));
+                }
+                // only `Lower::scripted_keyword` writes that
+                if r.flag("Increment")? {
+                    tests.push(Test::Increment);
                 }
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
@@ -710,6 +716,13 @@ impl Game {
                     None => self.narrow_counters(&mut cause, kind) > 0,
                 },
                 Test::Combat(on) => cause.combat == *on,
+                // Java: `Trigger.meetsRequirementsOnTriggeredObjects`
+                Test::Increment => spell(&cause).is_some_and(|s| {
+                    let host = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                    let spent = s.source.spent.len() as i32;
+                    host.types().is(forge_cards::CoreType::Creature)
+                        && (spent > host.now.power || spent > host.now.toughness)
+                }),
                 Test::Targets(f) => spell(&cause).is_some_and(|s| {
                     s.targets.iter().filter_map(|t| self.as_thing(*t)).any(|t| self.thing_matches(f, &t, ctx))
                 }),

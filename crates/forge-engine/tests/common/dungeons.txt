@@ -166,3 +166,22 @@ Name:Plain Pride
 ManaCost:1 G
 Types:Enchantment
 S:Mode$ Continuous | Affected$ Creature.NoAbilities+YouCtrl | AddPower$ 2 | Description$ Creatures you control with no abilities get +2/+0.
+
+Name:Growing Cuboid
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+K:Increment
+
+Name:Gust Away
+ManaCost:W
+Types:Instant
+A:SP$ Airbend | ValidTgts$ Creature | SpellDescription$ Airbend target creature.
+
+Name:Piercing Ninja
+ManaCost:1
+Types:Creature Human Rogue
+PT:1/1
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigNow | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, you may pay {1}. When you do, destroy target creature that player controls.
+SVar:TrigNow:AB$ ImmediateTrigger | Cost$ 1 | Execute$ TrigDestroy | TriggerDescription$ When you do, destroy target creature that player controls.
+SVar:TrigDestroy:DB$ Destroy | ValidTgts$ Creature.ControlledBy Spawner>TriggeredTarget

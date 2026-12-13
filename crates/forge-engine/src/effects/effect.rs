@@ -195,7 +195,8 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
     let trigger = if api == ApiType::DelayedTrigger {
         l.delayed_trigger(r)?
     } else {
-        let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
+        let inside = Lower { reflexive: true, ..l.recalling() };
+        let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
             optional: cost.as_ref().map(|_| Defined::You),
             cost,

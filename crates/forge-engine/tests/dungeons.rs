@@ -266,3 +266,44 @@ fn only_creatures_without_abilities_count_as_such() {
     let power = |id| p.game.card(id).now.power;
     assert_eq!((power(field[1]), power(field[2])), (4, 1));
 }
+
+/// Java: `Trigger.meetsRequirementsOnTriggeredObjects`.
+#[test]
+fn increment_compares_the_mana_with_power_and_toughness() {
+    for (spell, counters) in [("Pious Blast", 0), ("Grizzly Bears", 1)] {
+        let mut p = with_lands();
+        let cuboid = p.field(ME, &["Growing Cuboid"])[0];
+        p.field(ME, &["Forest", "Forest"]);
+        p.hand(ME, &[spell]);
+        p.moves(ME, &[&format!("cast {spell}")]);
+        p.run(1);
+        assert_eq!(p.game.snap(cuboid).counters(&CounterKind::P1P1), counters, "{}", p.log());
+    }
+}
+
+/// Java: `AirbendEffect`. The owner can cast the card for {2}.
+#[test]
+fn what_was_airbent_can_be_cast_for_two_by_its_owner() {
+    let mut p = with_lands();
+    p.field(YOU, &["Forest", "Forest"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Gust Away"]);
+    p.moves(ME, &["cast Gust Away", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+    p.moves(YOU, &["cast Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+}
+
+/// What an `ImmediateTrigger` does can still be about the event that led to it.
+#[test]
+fn a_reflexive_trigger_knows_who_was_damaged() {
+    let mut p = with_lands();
+    p.field(ME, &["Piercing Ninja"]);
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    let yours = p.field(YOU, &["Iron Bear"])[0];
+    p.moves(ME, &["attack Piercing Ninja", "yes"]);
+    p.run(1);
+    assert_eq!((p.zone(mine), p.zone(yours)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+}

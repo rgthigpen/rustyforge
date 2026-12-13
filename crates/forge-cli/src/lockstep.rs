@@ -2053,6 +2053,9 @@ fn effect_name(name: &str) -> String {
     if name.starts_with("Static Effect #") {
         return "Static Effect".to_owned();
     }
+    if name.starts_with("Airbend ") {
+        return "Airbend".to_owned();
+    }
     if !["'s Effect", "'s Boon", "'s Regeneration"].iter().any(|kind| name.ends_with(kind)) {
         return name.to_owned();
     }

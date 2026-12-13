@@ -6,9 +6,10 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
+use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::rules::{Amount, CounterKind, Defined, Effect, Filter, Op, Zone};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `BalanceEffect`.
@@ -33,6 +34,23 @@ struct TimeTravel(Amount);
 #[derive(Debug)]
 struct BecomesBlocked(Defined);
 
+/// Java: `ChangeCombatantsEffect`.
+#[derive(Debug)]
+struct ChangeAttack {
+    what: Defined,
+    /// Whom they can attack now, if not just anyone.
+    whom: Option<Defined>,
+    optional: bool,
+}
+
+/// Java: `AirbendEffect`.
+#[derive(Debug)]
+struct Airbend {
+    what: Defined,
+    /// Lets the owner of a remembered card cast it.
+    allow: Arc<Effect>,
+}
+
 /// Java: `TapAllEffect` with `RememberTapped$`.
 #[derive(Debug)]
 struct TapAndRemember {
@@ -51,6 +69,30 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::TimeTravel => Arc::new(TimeTravel(l.amount(r.get("Amount").unwrap_or("1"))?)),
         ApiType::BecomesBlocked => Arc::new(BecomesBlocked(aim.who("Self")?)),
+        ApiType::ChangeCombatants => {
+            // only Forge's AI looks at that
+            r.get("AILogic");
+            Arc::new(ChangeAttack {
+                what: aim.who("Self")?,
+                whom: match r.need("Attacking")? {
+                    "True" => None,
+                    d => Some(l.defined_list(d)?),
+                },
+                optional: r.flag("Optional")?,
+            })
+        }
+        ApiType::Airbend => {
+            r.get("DefinedDesc");
+            Arc::new(Airbend {
+                what: aim.who("Self")?,
+                allow: l.effect_of_lines(
+                    "SVar:KwEffect:DB$ Effect | Name$ Airbend | StaticAbilities$ KwPlay | RememberObjects$ Remembered \
+                     | ForgetOnMoved$ Exile | EffectOwner$ RememberedOwner | Duration$ Permanent\n\
+                     SVar:KwPlay:Mode$ Continuous | MayPlay$ True | MayPlayAltManaCost$ 2 \
+                     | Affected$ Card.IsRemembered+nonLand | AffectedZone$ Exile | Description$ You may cast the card.",
+                )?,
+            })
+        }
         ApiType::TapAll if r.flag("RememberTapped")? => {
             Arc::new(TapAndRemember { whose: aim.whose()?, filter: l.filter_by_type(r.need("ValidCards")?)? })
         }
@@ -157,6 +199,65 @@ impl Act for BecomesBlocked {
             }
         }
         Ok(())
+    }
+}
+
+impl Act for ChangeAttack {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            let question = Question::May(format!("change whom {} attacks", g.name(o.id)));
+            if self.optional && !g.ask_yes(io, ctx.you, question, Some(o.id))? {
+                continue;
+            }
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            let (rules, controller) = (Arc::clone(&g.card(o.id).rules), g.card(o.id).controller);
+            let whom = self.whom.as_ref().map(|d| g.defined(d, ctx, steps));
+            let Some(whom) = g.attack_on_arrival(io, ctx, &rules, controller, whom)? else { continue };
+            let Some(combat) = &mut g.combat else { return Ok(()) };
+            if combat.attacks.iter().any(|a| a.attacker == o && a.defender == whom) {
+                continue;
+            }
+            combat.attacks.retain(|a| a.attacker != o);
+            combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
+            g.enter_attacking(&[(o.id, whom)]);
+            // what already triggered because it attacks is about the new player
+            let defender = g.defending_player(whom);
+            let attacks = |c: &Cause| c.card.as_ref().is_some_and(|s| s.obj == o) && c.defender.is_some();
+            for item in g.stack.iter_mut().filter(|i| i.trigger.is_some() && i.ctx.source.obj == o) {
+                if let Some(cause) = item.ctx.cause.as_mut().filter(|c| attacks(c)) {
+                    Arc::make_mut(cause).defender = defender;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Airbend {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            let how = Arrival { exiled_with: g.exiling(ctx, Zone::Exile), ..Arrival::default() };
+            g.stack.retain(|s| s.spell != Some(o.id));
+            let cards: Vec<_> = std::iter::once(o).chain(g.other_parts(o)).map(|o| o.id).collect();
+            g.move_cards_with(io, &[o.id], Zone::Exile, &how)?;
+            let exiled = cards.into_iter().filter(|id| g.card(*id).zone == Zone::Exile && !g.card(*id).token);
+            let exiled: Vec<_> = exiled.map(|id| Target::Card(g.obj(id))).collect();
+            if exiled.is_empty() {
+                continue;
+            }
+            // the effect remembers them, and what the source remembers is none of its business
+            let before = g.memory(ctx);
+            g.change_memory(ctx, |remembered, _| remembered.clone_from(&exiled));
+            g.run_nested(io, &self.allow, ctx, steps)?;
+            g.change_memory(ctx, |remembered, _| remembered.clone_from(&before));
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
     }
 }
 
