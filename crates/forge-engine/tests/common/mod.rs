@@ -10,7 +10,7 @@ use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
 use forge_engine::lower::lower;
 use forge_engine::rules::{CardRules, Zone};
-use forge_engine::state::{CardId, Target};
+use forge_engine::state::{Attack, CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
@@ -94,9 +94,9 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
 /// as possible. A move waits until it is offered. Anything else on the list answers the question
 /// that comes after a move; the engine does not ask when there is only one answer.
-struct Scripted(Rc<RefCell<VecDeque<String>>>);
+struct Scripted(Rc<RefCell<VecDeque<String>>>, Rc<RefCell<Vec<String>>>);
 
-const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
+const WAITS: [&str; 6] = ["respond", "main1", "declareattackers", "declareblockers", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
     // `then ...` waits for a question that is not asked right after a move
@@ -136,6 +136,20 @@ fn describe(g: &Game, c: &Choice) -> String {
 }
 
 impl Agent for Scripted {
+    /// Also there if passing is all that can be done, when nobody asks for a decision.
+    fn has_priority(&mut self, g: &Game, _: PlayerId, _: &[Choice]) -> bool {
+        if let Some(combat) = &g.combat {
+            let blocked = |a: &Attack| if a.blocked { " blocked" } else { "" };
+            let by = |a: &Attack| a.blockers.iter().map(|b| g.name(b.id)).collect::<Vec<_>>().join(", ");
+            let fights = combat.attacks.iter().map(|a| format!("{}{} [{}]", g.name(a.attacker.id), blocked(a), by(a)));
+            let fights = format!("{:?}: {}", g.phase, fights.collect::<Vec<_>>().join("; "));
+            if self.1.borrow().last() != Some(&fights) {
+                self.1.borrow_mut().push(fights);
+            }
+        }
+        false
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut moves = self.0.borrow_mut();
         if matches!(d.question, Question::Priority | Question::Attack | Question::Block(_)) {
@@ -180,6 +194,8 @@ impl Agent for Scripted {
 pub struct Position {
     pub game: Game,
     moves: Vec<Rc<RefCell<VecDeque<String>>>>,
+    /// Who was fighting each time that changed and somebody had priority.
+    pub fights: Rc<RefCell<Vec<String>>>,
 }
 
 impl Position {
@@ -191,7 +207,7 @@ impl Position {
     pub fn with_players(n: usize) -> Self {
         let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
-        Self { game: Game::new(decks, 1, true), moves: (0..n).map(|_| Rc::default()).collect() }
+        Self { game: Game::new(decks, 1, true), moves: (0..n).map(|_| Rc::default()).collect(), fights: Rc::default() }
     }
 
     pub fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {
@@ -212,8 +228,11 @@ impl Position {
 
     /// Plays this many more turns. Every move must have been used by then.
     pub fn run(&mut self, turns: u32) -> Outcome {
-        let mut agents: Vec<Box<dyn Agent>> =
-            self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m))) as Box<dyn Agent>).collect();
+        let mut agents: Vec<Box<dyn Agent>> = self
+            .moves
+            .iter()
+            .map(|m| Box::new(Scripted(Rc::clone(m), Rc::clone(&self.fights))) as Box<dyn Agent>)
+            .collect();
         let until = self.game.turn + turns;
         let shown = std::env::var_os("FORGE_SHOWN");
         if shown.is_some() {

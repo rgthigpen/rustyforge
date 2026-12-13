@@ -480,3 +480,32 @@ fn a_god_that_is_a_creature_chooses_whom_it_attacks() {
 fn nobody_is_asked_whom_a_god_attacks_that_is_no_creature() {
     raze_boar(&[], &["then third"]);
 }
+
+#[test]
+fn an_attacker_that_phases_out_stops_attacking() {
+    let mut p = Position::new();
+    p.field(ME, &["Craw Wurm", "Hill Giant"]);
+    p.field(YOU, &["Island"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm", "attack Hill Giant"]);
+    p.moves(YOU, &["declareattackers", "cast Slip Out the Back", "Craw Wurm"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert_eq!(fights[0], "DeclareAttackers: Craw Wurm []; Hill Giant []", "{fights:?}");
+    assert_eq!(fights[1], "DeclareAttackers: Hill Giant []", "{fights:?}");
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn what_a_creature_blocked_that_phases_out_stays_blocked() {
+    let mut p = Position::new();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.field(YOU, &["Island", "Hill Giant"]);
+    p.hand(YOU, &["Slip Out the Back"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.moves(YOU, &["Hill Giant blocks Craw Wurm", "declareblockers", "cast Slip Out the Back", "Hill Giant"]);
+    p.run(1);
+    let fights = p.fights.borrow();
+    assert!(fights.iter().any(|f| f == "DeclareBlockers: Craw Wurm blocked []"), "{fights:?}");
+    assert_eq!((p.life(YOU), p.game.card(wurm).damage), (20, 0), "{}", p.log());
+}

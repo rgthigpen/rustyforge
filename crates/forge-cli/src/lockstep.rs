@@ -352,8 +352,11 @@ impl Follower {
             .map(|a| {
                 let defender = match a.defender {
                     Target::Player(p) => format!("p{}", p.0),
-                    // Java: `Combat.removeFromCombat` leaves a card that does not exist in its place
-                    Target::Card(o) if g.snap(o.id).obj != o => "-1".to_owned(),
+                    // Java: `Combat.removeFromCombat` leaves a card that does not exist in its place, also
+                    // when it phases out
+                    Target::Card(o) if g.snap(o.id).obj != o || g.card(o.id).zone != Zone::Battlefield => {
+                        "-1".to_owned()
+                    }
                     Target::Card(o) => named(o.id),
                     Target::Ability(_) => String::new(),
                 };
