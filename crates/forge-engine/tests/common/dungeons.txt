@@ -185,3 +185,31 @@ PT:1/1
 T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigNow | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, you may pay {1}. When you do, destroy target creature that player controls.
 SVar:TrigNow:AB$ ImmediateTrigger | Cost$ 1 | Execute$ TrigDestroy | TriggerDescription$ When you do, destroy target creature that player controls.
 SVar:TrigDestroy:DB$ Destroy | ValidTgts$ Creature.ControlledBy Spawner>TriggeredTarget
+
+Name:Hasty Chronicle
+ManaCost:1
+Types:Enchantment Saga
+K:Read ahead
+K:Chapter:3:DBOne,DBTen,DBHundred
+SVar:DBOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+SVar:DBTen:DB$ GainLife | LifeAmount$ 10 | SpellDescription$ You gain 10 life.
+SVar:DBHundred:DB$ GainLife | LifeAmount$ 100 | SpellDescription$ You gain 100 life.
+
+Name:Tired Turtle
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+S:Mode$ CantAttack | ValidCard$ Card.Self+attackedLastTurn | Description$ CARDNAME can't attack if it attacked during your last turn.
+
+Name:Mourning Bear
+ManaCost:1
+Types:Creature Bear
+PT:2/5
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other | CheckOnTriggeredCard$ X GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever another creature dies, if its power was 3 or greater, you gain 1 life.
+SVar:X:Count$CardPower
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Brittle Giant
+ManaCost:1
+Types:Creature Giant
+PT:4/2

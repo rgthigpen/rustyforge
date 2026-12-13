@@ -382,6 +382,7 @@ impl Game {
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
+            SaProp::Loyalty => matches!(bill.of, Of::Ability(a) if a.loyalty),
             SaProp::Tag(t) => tag(*t),
             SaProp::Kicked => bill.ctx.extras.times_kicked() > 0,
             SaProp::Paid(extra) => bill.ctx.extras.get(*extra) > 0,

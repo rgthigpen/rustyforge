@@ -174,6 +174,8 @@ pub enum Test {
     Combat(bool),
     /// More mana was spent on the spell than the power or the toughness of the source.
     Increment,
+    /// What an amount is for the card, as if it were the source.
+    OnCard(Amount, Cmp, Amount),
     /// The spell has a target that matches.
     Targets(Filter),
     /// How many matching spells its controller has cast this turn.
@@ -458,6 +460,13 @@ impl Lower<'_> {
                     }
                 }
             }
+            T::ChangesZone => {
+                if let Some(text) = r.get("CheckOnTriggeredCard") {
+                    let (value, compare) = text.split_once(' ').unwrap_or((text, "GE1"));
+                    let (cmp, to) = self.compare(compare)?;
+                    tests.push(Test::OnCard(self.amount(value)?, cmp, to));
+                }
+            }
             T::Attacks => {
                 if let Some(f) = r.get("Attacked") {
                     tests.push(Test::Any { key: Key::Attacked, filter: self.filter(f)?, inverted: false });
@@ -722,6 +731,10 @@ impl Game {
                     let spent = s.source.spent.len() as i32;
                     host.types().is(forge_cards::CoreType::Creature)
                         && (spent > host.now.power || spent > host.now.toughness)
+                }),
+                Test::OnCard(value, cmp, to) => cause.card.as_ref().is_some_and(|card| {
+                    let on_card = self.ctx_of(Arc::clone(card));
+                    cmp.test(self.amount(value, &on_card, &[]), self.amount(to, ctx, &[]))
                 }),
                 Test::Targets(f) => spell(&cause).is_some_and(|s| {
                     s.targets.iter().filter_map(|t| self.as_thing(*t)).any(|t| self.thing_matches(f, &t, ctx))

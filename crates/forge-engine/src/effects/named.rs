@@ -450,7 +450,7 @@ impl Game {
         how: &mut Arrival,
     ) -> Result<(), Stop> {
         let ctx = Ctx { you, ..self.ctx_of(self.snap(id)) };
-        let mut counters = |n: i32| how.own_counters.push((id, CounterKind::P1P1, n));
+        let mut counters = |kind, n: i32| how.own_counters.push((id, kind, n));
         for e in &rules.enters {
             match e {
                 Enters::Prepared => {}
@@ -467,7 +467,7 @@ impl Game {
                         Question::PayUnless("Riot: haste unless you put a +1/+1 counter on it".to_owned()),
                         Some(id),
                     )? {
-                        counters(1);
+                        counters(CounterKind::P1P1, 1);
                     } else {
                         how.haste.push(id);
                     }
@@ -482,7 +482,7 @@ impl Game {
                         Question::May("Tribute: let it enter with more +1/+1 counters".to_owned()),
                         Some(id),
                     )? {
-                        counters(*n);
+                        counters(CounterKind::P1P1, *n);
                         marks.tributed = true;
                     }
                 }
@@ -498,11 +498,16 @@ impl Game {
                     for c in &shown {
                         self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
                     }
-                    counters(shown.len() as i32 * n);
+                    counters(CounterKind::P1P1, shown.len() as i32 * n);
+                }
+                Enters::ReadAhead => {
+                    let chapters = (1..=rules.chapters).collect();
+                    let n = self.choose_number(io, you, id, chapters)?;
+                    counters(CounterKind::Lore, n);
                 }
                 Enters::Devour(filter, n) => {
                     let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
-                    counters(gone.len() as i32 * n);
+                    counters(CounterKind::P1P1, gone.len() as i32 * n);
                 }
             }
         }

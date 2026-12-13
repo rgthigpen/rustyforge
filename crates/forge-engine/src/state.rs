@@ -177,6 +177,8 @@ pub struct Card {
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
     pub attacks_this_turn: u32,
+    /// Players in whose last turn it attacked.
+    pub attacked_last_turn_of: Vec<PlayerId>,
     pub taps_this_turn: u32,
     pub monstrous: bool,
     pub renowned: bool,
@@ -791,6 +793,8 @@ pub struct Game {
     pub mains: u32,
     /// Combat phases that are over.
     pub combats_over: i32,
+    /// Whose turn the last one was that has begun.
+    pub last_turn_of: Option<PlayerId>,
     /// Cards that changed zones this turn.
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
@@ -847,6 +851,7 @@ impl Game {
             hit_players: Vec::new(),
             abilities_resolved: Vec::new(),
             combats_over: 0,
+            last_turn_of: None,
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
@@ -945,6 +950,7 @@ impl Game {
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
+            attacked_last_turn_of: Vec::new(),
             taps_this_turn: 0,
             monstrous: false,
             renowned: false,

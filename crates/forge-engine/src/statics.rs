@@ -717,6 +717,14 @@ impl Game {
         event: &Happened,
         before: &[Arc<Snap>],
     ) -> Option<usize> {
+        // chapters that were skipped. Java: `SpellAbilityProperty`, `ChapterNotLore`
+        if let Some(n) = trigger.chapter
+            && source.rules.enters.contains(&crate::rules::Enters::ReadAhead)
+            && self.card(source.obj.id).entered_turn == self.turn
+            && self.snap(source.obj.id).counters(&CounterKind::Lore) != n
+        {
+            return None;
+        }
         if !self.knows(|r| matches!(r, Rule::TriggersAgain(_) | Rule::NoTriggers(_))) {
             return Some(0);
         }

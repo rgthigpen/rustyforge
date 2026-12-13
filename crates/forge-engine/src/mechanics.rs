@@ -57,6 +57,8 @@ impl Lower<'_> {
                 rules.enters.push(Enters::Riot);
                 return Ok(true);
             }
+            // `Lower::face` knows how many chapters there are
+            Keyword::ReadAhead => return Ok(true),
             Keyword::Devour => {
                 let valid = fields.next().filter(|t| !t.is_empty()).unwrap_or("Creature");
                 rules.enters.push(Enters::Devour(self.filter(&format!("{valid}.Other"))?, number()?));

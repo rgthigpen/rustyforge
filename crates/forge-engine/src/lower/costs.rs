@@ -480,6 +480,7 @@ impl Lower<'_> {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "Loyalty" => SaProp::Loyalty,
                 "Equip" => SaProp::Tag(Tag::Equip),
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Crew" => SaProp::Tag(Tag::Crew),

@@ -38,6 +38,10 @@ pub enum Fact {
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
     AttackedThisTurn,
+    /// In the last turn of its controller.
+    AttackedLastTurn,
+    /// It could be attached to the source.
+    FitsSource,
     AttackingYou,
     Blocked,
     Unblocked,
@@ -102,6 +106,8 @@ impl Lower<'_> {
             "IsRenowned" => Fact::Renowned,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
             "attackedThisTurn" => Fact::AttackedThisTurn,
+            "attackedLastTurn" => Fact::AttackedLastTurn,
+            "CanEnchantSource" => Fact::FitsSource,
             "attackingYou" => Fact::AttackingYou,
             "blocked" => Fact::Blocked,
             "unblocked" => Fact::Unblocked,
@@ -251,6 +257,13 @@ impl Game {
             Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
             Fact::DamagedBy(d) => these(d).iter().any(|o| card.damaged_by.contains(o)),
+            Fact::AttackedLastTurn => {
+                self.card(card.obj.id).attacked_last_turn_of.contains(&card.controller) && self.is_current(card.obj)
+            }
+            Fact::FitsSource => {
+                let here = self.on_battlefield(ctx.source.obj);
+                here && self.can_attach_for(ctx.you, card.obj.id, ctx.source.obj.id, false)
+            }
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
             Fact::Blocked => card.fight.blocked == Some(true),

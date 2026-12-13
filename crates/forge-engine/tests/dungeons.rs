@@ -307,3 +307,50 @@ fn a_reflexive_trigger_knows_who_was_damaged() {
     p.run(1);
     assert_eq!((p.zone(mine), p.zone(yours)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
 }
+
+/// CR 702.155. Java: `CardFactoryUtil` for `Read ahead`.
+#[test]
+fn a_saga_that_reads_ahead_skips_chapters() {
+    let mut p = with_lands();
+    p.hand(ME, &["Hasty Chronicle"]);
+    p.moves(ME, &["cast Hasty Chronicle", "2"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 30, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 130, "{}", p.log());
+}
+
+fn tired_turtle(next: u32) -> Position {
+    let mut p = with_lands();
+    p.field(ME, &["Tired Turtle"]);
+    p.moves(ME, &["attack Tired Turtle"]);
+    p.run(next);
+    p.moves(ME, &["attack Tired Turtle"]);
+    p.run(1);
+    p
+}
+
+#[test]
+fn a_creature_can_remember_the_last_turn_it_attacked_in() {
+    let p = tired_turtle(4);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+#[should_panic(expected = "never happened")]
+fn it_cannot_attack_in_the_turn_after_that() {
+    tired_turtle(2);
+}
+
+#[test]
+fn a_condition_can_be_about_the_card_that_moved() {
+    for (victim, life) in [("Grizzly Bears", 20), ("Brittle Giant", 21)] {
+        let mut p = with_lands();
+        p.field(ME, &["Mourning Bear", "Mountain"]);
+        p.field(YOU, &[victim]);
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["cast Shock", victim]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}

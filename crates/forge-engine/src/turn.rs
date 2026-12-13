@@ -148,6 +148,7 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.first = self.first.or(Some(p));
+        let ended = self.last_turn_of.replace(p);
         self.player_mut(p).turns += 1;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
@@ -186,6 +187,8 @@ impl Game {
             card.targeted_by.clear();
             card.got_counters.clear();
             card.damaged_by.clear();
+            card.attacked_last_turn_of.retain(|q| Some(*q) != ended);
+            card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
             card.taps_this_turn = 0;
         }

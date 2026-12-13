@@ -153,6 +153,9 @@ impl<'a> Lower<'a> {
         for name in names("AddStaticAbility") {
             self.gain_static(name, &mut change.gain)?;
         }
+        for name in names("AddReplacementEffect") {
+            self.gain_replacement(name, &mut change.gain)?;
+        }
         // whatever uses them has been translated together with them
         for name in names("AddSVar") {
             if self.svar(name).is_none() {

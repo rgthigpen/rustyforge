@@ -593,6 +593,7 @@ impl Game {
         card.chosen = how.chosen;
         card.targeted_by.clear();
         (card.attacks_this_turn, card.taps_this_turn) = (0, 0);
+        card.attacked_last_turn_of.clear();
         (card.monstrous, card.renowned) = (false, false);
         card.counter_times.clear();
         card.detained.clear();

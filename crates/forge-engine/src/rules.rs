@@ -1118,6 +1118,7 @@ pub enum SaBase {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
     ManaAbility,
+    Loyalty,
     Tag(Tag),
     Kicked,
     Paid(Extra),
@@ -2240,6 +2241,8 @@ pub enum Enters {
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
     Amplify(i32),
+    /// With as many lore counters as its controller likes, up to its last chapter.
+    ReadAhead,
     /// So many counters if an opponent likes.
     Tribute(i32),
     /// So many counters for each of these sacrificed.

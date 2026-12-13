@@ -407,7 +407,11 @@ impl<'a> Lower<'a> {
         }
         if rules.chapters > 0 && f.types.has_subtype("Saga") {
             let lore = self.enters_with_own(CounterKind::Lore, Amount::Fixed(1));
-            note(lore.map(|r| rules.replacements.push(Arc::new(r))));
+            if f.keywords.iter().any(|k| k.keyword == Some(Keyword::ReadAhead)) {
+                rules.enters.push(Enters::ReadAhead);
+            } else {
+                note(lore.map(|r| rules.replacements.push(Arc::new(r))));
+            }
         }
         rules.complete();
         if let Some((cost, kind)) = rules.mummy.take() {
