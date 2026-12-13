@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::continuous::fits_player;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
@@ -25,6 +26,7 @@ struct Pump {
     /// Where they have to be.
     zones: Vec<Zone>,
     remember: bool,
+    at_end: Option<AtEnd>,
 }
 
 /// What an effect changes: certain cards, or all that match in certain zones.
@@ -82,6 +84,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration: l.duration(r)?,
         zones: zones.collect::<Lowered<_>>()?,
         remember: r.flag("RememberPumped")?,
+        at_end: at_end::lower(r)?,
     };
     // targets can be players, and so can what was damaged
     let players = |f: &str| ["Player", "Opponent", "You", "Any"].iter().any(|p| f.split(['.', ',']).any(|w| w == *p));
@@ -111,6 +114,7 @@ impl Pump {
             && self.blocks.is_none()
             && self.zones[..] == [Zone::Battlefield]
             && !self.remember
+            && self.at_end.is_none()
             && self.duration != Duration::Perpetual;
         match self {
             Self { on: On::These(what), power: Size::By(power), toughness: Size::By(toughness), duration, .. }
@@ -162,6 +166,7 @@ impl Act for Pump {
             }
             g.alter_at(time, vec![*o], what, until.clone());
         }
+        g.at_end(&self.at_end, &affected, ctx);
         if self.remember {
             g.remember(ctx, affected.into_iter().map(Target::Card));
         }

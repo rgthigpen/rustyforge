@@ -266,6 +266,7 @@ impl Game {
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
         self.happen(&Happened::Phase { phase, player }, &Cause { player: Some(player), ..Cause::default() });
+        self.end_waiting(phase, player);
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {

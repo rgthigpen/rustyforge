@@ -7,6 +7,7 @@ use forge_cards::{ApiType, CoreType, Supertype};
 
 use super::pump::On;
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, lost_keywords};
 use crate::decide::Question;
 use crate::events::Arrival;
@@ -171,6 +172,7 @@ struct CopyTokens {
     pump_until: Duration,
     optional: bool,
     remember: bool,
+    at_end: Option<AtEnd>,
 }
 
 /// Java: `CloneEffect`.
@@ -218,6 +220,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             pump_until,
             optional: r.flag("Optional")?,
             remember: r.flag("RememberTokens")?,
+            at_end: at_end::lower(r)?,
         })
     } else {
         Arc::new(Become {
@@ -252,6 +255,7 @@ impl Act for CopyTokens {
         if who.is_empty() {
             who.push(ctx.you);
         }
+        let mut tokens = Vec::new();
         for p in who {
             let of: Vec<_> = g
                 .defined(&self.of, ctx, steps)
@@ -275,10 +279,12 @@ impl Act for CopyTokens {
             {
                 g.alter(moved.clone(), vec![What::Abilities(Arc::clone(&self.pump))], until);
             }
+            tokens.extend(&moved);
             if self.remember {
                 g.remember(ctx, moved.into_iter().map(Target::Card));
             }
         }
+        g.at_end(&self.at_end, &tokens, ctx);
         Ok(())
     }
 }

@@ -7,6 +7,7 @@ use forge_cards::types::TypeChange;
 
 use super::pump::On;
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
@@ -30,6 +31,7 @@ struct Animate {
     /// What to ask its controller first, if this is optional.
     ask: Option<String>,
     remember: bool,
+    at_end: Option<AtEnd>,
 }
 
 /// Java: `AnimateEffect`, `AnimateAllEffect` and `AnimateEffectBase`.
@@ -97,6 +99,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration,
         ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
         remember: r.flag("RememberAnimated")?,
+        at_end: if api == ApiType::Animate { at_end::lower(r)? } else { None },
     }))))
 }
 
@@ -125,6 +128,7 @@ impl Act for Animate {
         if self.remember {
             g.remember(ctx, cards.iter().copied().map(Target::Card));
         }
+        g.at_end(&self.at_end, &cards, ctx);
         g.alter_at(time, cards, what, until);
         Ok(())
     }

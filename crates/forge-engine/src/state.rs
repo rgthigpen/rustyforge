@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use forge_cards::types::TypeLine;
 
+use crate::at_end::Waiting;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::rng::JavaRandom;
@@ -181,6 +182,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// The cards that something was set up for earlier.
+    pub remembered: Vec<Obj>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
     pub item: Option<u64>,
 }
@@ -277,6 +280,8 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    /// What is going to trigger at the end of a turn or combat.
+    pub waiting: Vec<Waiting>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
@@ -303,6 +308,7 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            waiting: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
             resolved: 0,
