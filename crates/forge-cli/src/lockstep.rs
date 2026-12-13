@@ -573,7 +573,8 @@ impl Follower {
             Zone::Battlefield => {
                 // called what the permanent was at that time, even if it has mutated since
                 let copy = g.card(card.prepared?);
-                Some(format!("{}'s Prepared Spell of p{}", called(&copy.whole.name), copy.owner.0))
+                let name = g.stickered_name(&copy.whole.name, id, copy.timestamp);
+                Some(format!("{}'s Prepared Spell of p{}", called(&name), copy.owner.0))
             }
             _ => None,
         }

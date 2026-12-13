@@ -1371,3 +1371,21 @@ fn a_case_counts_the_sources_of_damage_and_not_how_often_they_dealt_any() {
         assert_eq!(case, solved, "{}", p.log());
     }
 }
+
+#[test]
+fn a_sticker_is_free_again_while_its_card_is_somebody_elses() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    p.hand(ME, &["Ticketomaton", "Ticketomaton"]);
+    let [bears, wurm] = [0, 1].map(|i| p.field(ME, &[["Grizzly Bears", "Craw Wurm"][i]])[0]);
+    let word = "then Unsanctioned Ancient Juggler STK2: Ancient";
+    p.moves(ME, &["cast Ticketomaton", "then Grizzly Bears", word]);
+    p.run(1);
+    let card = p.game.card_mut(bears);
+    (card.own_controller, card.side, card.controller) = (YOU, YOU, YOU);
+    p.moves(ME, &["cast Ticketomaton", "then Craw Wurm", word]);
+    p.run(2);
+    let word = |id| p.game.card(id).stickers[0].sticker.word.clone();
+    assert_eq!((word(bears), word(wurm)), ("Ancient".to_owned(), "Ancient".to_owned()), "{}", p.log());
+}
