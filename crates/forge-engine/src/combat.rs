@@ -1,5 +1,6 @@
 //! Attacking, blocking and combat damage (CR 506 to 511).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use forge_cards::CoreType;
@@ -22,7 +23,7 @@ impl Game {
         c.zone == Zone::Battlefield
             && c.rules.is(CoreType::Creature)
             && !c.tapped
-            && (c.settled || self.has(id, Kw::Haste))
+            && (c.settled || self.has(id, Kw::Haste) || self.alive().iter().any(|p| self.attacks_as_if_haste(id, *p)))
     }
 
     /// Whether these rules allow the block, leaving aside how many blockers menace needs.
@@ -58,8 +59,12 @@ impl Game {
         // a goaded creature attacks somebody else if there is anybody else
         let goaded = |id: CardId, d: PlayerId| self.card(id).now.goaded_by & 1 << d.0 != 0;
         let allowed = |id: CardId, d: PlayerId| !goaded(id, d) || defenders.iter().all(|d| goaded(id, *d));
+        let awake = |id: CardId, d: PlayerId| {
+            self.card(id).settled || self.has(id, Kw::Haste) || self.attacks_as_if_haste(id, d)
+        };
         let all = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d)));
-        let options: Vec<_> = all.filter(|(id, d)| allowed(*id, *d) && !self.cant_attack(*id, *d)).collect();
+        let options: Vec<_> =
+            all.filter(|(id, d)| allowed(*id, *d) && awake(*id, *d) && !self.cant_attack(*id, *d)).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
@@ -70,7 +75,11 @@ impl Game {
                 attacks.push(options[i]);
             }
         }
-        for id in able {
+        let mut forced = Vec::new();
+        for id in able.iter().copied() {
+            if self.must_attack(id) || self.card(id).now.goaded_by != 0 || self.card(id).must_attack.is_some() {
+                forced.push(id);
+            }
             if let Some(whom) = self.card(id).must_attack.filter(|p| defenders.contains(p)) {
                 attacks.retain(|(a, _)| *a != id);
                 attacks.push((id, whom));
@@ -84,6 +93,28 @@ impl Game {
                 attacks.push((id, *defender));
             }
         }
+        let first_free =
+            |id: CardId| options.iter().copied().find(|(o, d)| *o == id && self.attack_cost(id, *d).is_none());
+        for whom in self.player_must_attack(p, &defenders) {
+            if attacks.iter().all(|(_, d)| !whom.contains(d)) {
+                let free = |(id, d): &&(CardId, PlayerId)| {
+                    whom.contains(d) && self.attack_cost(*id, *d).is_none() && attacks.iter().all(|(a, _)| a != id)
+                };
+                let found = options.iter().find(free).copied();
+                forced.extend(found.map(|(id, _)| id));
+                attacks.extend(found);
+            }
+        }
+        loop {
+            let now: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
+            let more: BTreeSet<_> = self.attack_along(&now, &able).into_iter().collect();
+            let more: Vec<_> = more.into_iter().filter_map(first_free).collect();
+            if more.is_empty() {
+                break;
+            }
+            attacks.extend(more);
+        }
+        self.keep_to_attack_limits(&mut attacks, &forced);
         // chosen before anything is paid for the attack
         let mut exerting = Vec::new();
         for (id, _) in &attacks {
@@ -133,6 +164,24 @@ impl Game {
         Ok(())
     }
 
+    /// Java: `GlobalAttackRestrictions`. Those that have to attack come before the others.
+    fn keep_to_attack_limits(&self, attacks: &mut Vec<(CardId, PlayerId)>, forced: &[CardId]) {
+        let all = self.attack_limit(None).unwrap_or(usize::MAX);
+        let limits: Vec<_> = self.player_ids().map(|p| (p, self.attack_limit(Some(p)).unwrap_or(usize::MAX))).collect();
+        if all == usize::MAX && limits.iter().all(|(_, n)| *n == usize::MAX) {
+            return;
+        }
+        let mut kept: Vec<(CardId, PlayerId)> = Vec::new();
+        let (first, then): (Vec<_>, Vec<_>) = attacks.iter().copied().partition(|(id, _)| forced.contains(id));
+        for attack in first.into_iter().chain(then) {
+            let limit = limits.iter().find(|(p, _)| *p == attack.1).map_or(usize::MAX, |(_, n)| *n);
+            if kept.len() < all && kept.iter().filter(|(_, p)| *p == attack.1).count() < limit {
+                kept.push(attack);
+            }
+        }
+        attacks.retain(|a| kept.contains(a));
+    }
+
     /// CR 509.1c: a requirement to block this attacker, unless that is not possible.
     fn must_block(&self, blocker: CardId, attacker: Obj) -> bool {
         let required = self.card(blocker).marks.must_block.iter().any(|(a, _)| *a == attacker);
@@ -176,8 +225,14 @@ impl Game {
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut combat) = self.combat.clone() else { return Ok(()) };
         for p in self.opponents(self.active) {
+            let limit = self.block_limit(p);
+            let full = |g: &Self, combat: &Combat, id: CardId| {
+                let all = combat.attacks.iter().flat_map(|a| &a.blockers).map(|o| o.id);
+                let others = all.filter(|b| *b != id && g.card(*b).controller == p).collect::<BTreeSet<_>>();
+                others.len() >= limit
+            };
             for id in self.battlefield.clone() {
-                if self.card(id).controller != p {
+                if self.card(id).controller != p || full(self, &combat, id) {
                     continue;
                 }
                 let open: Vec<_> = (0..combat.attacks.len())
@@ -207,7 +262,7 @@ impl Game {
                 self.combat = Some(combat.clone());
             }
             for id in self.battlefield.clone() {
-                if self.card(id).controller == p {
+                if self.card(id).controller == p && !full(self, &combat, id) {
                     self.require_block(id, &mut combat);
                 }
             }

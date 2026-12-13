@@ -1424,6 +1424,20 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    /// An Aura or Equipment becomes attached to something.
+    Attached {
+        what: Option<Filter>,
+        to: Option<Filter>,
+        /// What it is attached to, as seen from what is attached.
+        seen_from_it: Option<Filter>,
+    },
+    Unattached {
+        what: Option<Filter>,
+        from: Option<Filter>,
+    },
+    PhasedIn {
+        card: Option<Filter>,
+    },
     /// A door of a Room opens, a particular one if `door` is set.
     Unlocked {
         card: Option<Filter>,
@@ -1756,6 +1770,8 @@ pub enum Special {
     /// Open the other door of a Room.
     UnlockLeft,
     UnlockRight,
+    /// The controller of an enchanted creature pays to ignore what the Aura does this turn.
+    Ignore,
 }
 
 /// How the cost of an [`AltCast`] combines with what the spell costs anyway.
@@ -1993,6 +2009,9 @@ impl Event {
             },
             Self::Transformed { .. } => "Transformed",
             Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Attached { .. } => "Attached",
+            Self::PhasedIn { .. } => "PhaseIn",
+            Self::Unattached { .. } => "Unattached",
             Self::Unlocked { .. } => "UnlockDoor",
             Self::FullyUnlocked { .. } => "FullyUnlock",
             Self::Used { how: Use::Exploit, .. } => "Exploited",

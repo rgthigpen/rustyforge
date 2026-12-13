@@ -18,7 +18,8 @@ use crate::statics::{Law, Rule, TapPower};
 static SUSPECTED: LazyLock<Arc<AbilityChange>> = LazyLock::new(|| {
     let mut itself = alternative(Base::Core(CoreType::Creature));
     itself.props.push((false, Prop::SelfCard));
-    let law = Law { rule: Rule::CantBlock(Some(Filter(vec![itself]))), conditions: Vec::new(), zones: None };
+    let law =
+        Law { rule: Rule::CantBlock(Some(Filter(vec![itself]))), conditions: Vec::new(), zones: None, ignore: None };
     let statics = vec![Arc::new(Static::Law(law))];
     let gain = Gained { kws: KwSet::EMPTY.with(Kw::Menace), statics, ..Gained::default() };
     Arc::new(AbilityChange { gain, ..AbilityChange::default() })

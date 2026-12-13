@@ -578,6 +578,7 @@ impl Game {
         if let Some(Permit::Static(id, i)) = permit {
             let rules = Arc::clone(&self.card(id).rules);
             if i < rules.statics.len() {
+                crate::seen::worked(&*rules.statics[i]);
                 self.count_use(id, AbilityRef::fixed(&rules, i));
             }
         }
@@ -619,6 +620,10 @@ impl Game {
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
             Special::Suspend => self.card(id).rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
+            Special::Ignore => self.card(id).attached_to.and_then(|host| {
+                let p = self.card(host).controller;
+                self.cost_to_ignore(id, p).cloned()
+            }),
         }
     }
 
@@ -642,6 +647,8 @@ impl Game {
             self.battlefield.iter().filter(down).flat_map(|id| [(*id, Special::TurnUp), (*id, Special::Unmanifest)]);
         let rooms = self.battlefield.iter().filter(|id| self.card(**id).controller == p);
         let rooms = rooms.flat_map(|id| [(*id, Special::UnlockLeft), (*id, Special::UnlockRight)]);
+        let curses = self.battlefield.iter().filter(|id| self.cost_to_ignore(**id, p).is_some());
+        let curses = curses.map(|id| (*id, Special::Ignore));
         let hand = self.player(p).hand.iter();
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
         let timely = |id: CardId, kind: Special| match kind {
@@ -652,6 +659,7 @@ impl Game {
             }
             Special::TurnUp | Special::Unmanifest => self.can_turn_up(id),
             Special::Foretell => self.active == p,
+            Special::Ignore => true,
             Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
@@ -659,7 +667,11 @@ impl Game {
             let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: None };
             self.special_cost(id, kind).is_some_and(|cost| self.can_pay(&cost, &bill))
         };
-        down.chain(rooms).chain(hand).filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind)).collect()
+        down.chain(rooms)
+            .chain(curses)
+            .chain(hand)
+            .filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind))
+            .collect()
     }
 
     pub(crate) fn special(
@@ -679,6 +691,12 @@ impl Game {
         match kind {
             Special::Unmanifest => {
                 self.turn_up(io, id, false)?;
+            }
+            Special::Ignore => {
+                if let Some(host) = self.card(id).attached_to {
+                    self.ignoring.push((self.obj(id), self.obj(host)));
+                    self.say(|g| format!("{} ignores {} this turn", g.player(p).name, g.name(id)));
+                }
             }
             Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
             Special::UnlockRight => self.unlock(id, p, Face::RightSplit),

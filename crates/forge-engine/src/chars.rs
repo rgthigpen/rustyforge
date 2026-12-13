@@ -74,6 +74,14 @@ impl Game {
     }
 
     pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
+        let holds = self.card_is(p, card, ctx);
+        if holds {
+            crate::seen::held(p);
+        }
+        holds
+    }
+
+    fn card_is(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
@@ -278,6 +286,9 @@ impl Game {
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
                     _ => false,
                 };
+                if holds {
+                    crate::seen::held(prop);
+                }
                 holds != *negated
             });
             (base && props) != a.negated
@@ -366,6 +377,14 @@ impl Game {
     }
 
     fn count(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
+        let n = self.count_of(c, ctx, steps);
+        if n != 0 {
+            crate::seen::counted(c);
+        }
+        n
+    }
+
+    fn count_of(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let nearest = || self.defined(&Defined::Targets, ctx, steps).first().copied();
         let target = || match nearest().or_else(|| ctx.targets.first().copied()).as_ref() {

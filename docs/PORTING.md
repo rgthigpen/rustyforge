@@ -93,6 +93,11 @@ target/release/forge playable --names > target/known.txt     # before you start
    Forge's AI never plays some cards; write a test in `crates/forge-engine/tests/rules.rs` for
    mechanics it avoids, with the outcome taken from the Java code.
 
+Something can be read and then make no difference, and the card still counts as playable. Two commands
+find that: `forge idle` lists the parts of scripts that can be left out without changing what is made of
+them, and `forge proven DIR...` replays recorded games and lists the building blocks, such as a property in
+a filter, that were never seen to do anything. Most of what they list is harmless. Look at what is yours.
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.

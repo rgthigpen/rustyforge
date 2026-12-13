@@ -9,7 +9,8 @@ use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, CounterKind, Defined, Face, Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
+    Activated, Amount, Base, Condition, Cost, CounterKind, Defined, Face, Filter, Kw, SaFilter, Static, Trigger, Way,
+    Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
@@ -19,6 +20,8 @@ pub struct Law {
     pub conditions: Vec<Condition>,
     /// Where its card has to be. `None` is the battlefield.
     pub zones: Option<Vec<Zone>>,
+    /// What the controller of the enchanted creature can pay to ignore it. Java: `IgnoreEffectCost`.
+    pub ignore: Option<Box<Cost>>,
 }
 
 /// Filters that are left out match everything.
@@ -129,6 +132,32 @@ pub enum Rule {
         attacker: Option<Filter>,
         blocker: Option<Filter>,
     },
+    /// No more than this many can attack each combat, or attack such a player.
+    AttackLimit {
+        defender: Option<Filter>,
+        most: Amount,
+    },
+    /// No more than this many creatures of such a player can block each combat.
+    BlockLimit {
+        defender: Option<Filter>,
+        most: Amount,
+    },
+    AttacksAsIfHaste {
+        card: Option<Filter>,
+        whom: Option<Filter>,
+    },
+    /// If one of these attacks, all of the others do.
+    AttackTogether {
+        card: Option<Filter>,
+        others: Option<Filter>,
+    },
+    /// Such a player attacks with something, and attacks such a player if that is set.
+    PlayerMustAttack {
+        who: Option<Filter>,
+        whom: Option<Filter>,
+    },
+    /// Opponents have to target one of these if they can.
+    MustTarget(Filter),
     /// Hexproof of this does not stop them.
     IgnoreHexproof {
         what: Option<Filter>,
@@ -342,6 +371,39 @@ impl Lower<'_> {
                 M::CanBlockIfShadow => {
                     vec![Rule::BlocksShadow { attacker: filter("ValidAttacker")?, blocker: filter("ValidBlocker")? }]
                 }
+                M::AttackRestrict => {
+                    let defender = filter("ValidDefender")?;
+                    if let Some(f) = &defender
+                        && !f.0.iter().all(|a| matches!(a.base, Base::You | Base::Opponent | Base::Player))
+                    {
+                        return Err("param AttackRestrict ValidDefender about cards".to_owned());
+                    }
+                    let most = amount("MaxAttackers")?.unwrap_or(Amount::Fixed(1));
+                    vec![Rule::AttackLimit { defender, most }]
+                }
+                M::BlockRestrict => {
+                    let most = amount("MaxBlockers")?.unwrap_or(Amount::Fixed(1));
+                    vec![Rule::BlockLimit { defender: filter("ValidDefender")?, most }]
+                }
+                M::CanAttackIfHaste => {
+                    vec![Rule::AttacksAsIfHaste { card: filter("ValidCard")?, whom: filter("ValidTarget")? }]
+                }
+                M::AttackRequirement => {
+                    vec![Rule::AttackTogether { card: filter("ValidCard")?, others: filter("ValidAttacker")? }]
+                }
+                M::PlayerMustAttack => {
+                    vec![Rule::PlayerMustAttack { who: filter("ValidPlayer")?, whom: filter("MustAttack")? }]
+                }
+                M::MustTarget => {
+                    for (key, wanted) in [("ValidSA", "Spell.OppCtrl,Activated.OppCtrl"), ("ValidZone", "Battlefield")]
+                    {
+                        let value = r.need(key)?;
+                        if value != wanted {
+                            return Err(r.bad(key, value));
+                        }
+                    }
+                    vec![Rule::MustTarget(self.filter(r.need("ValidTarget")?)?)]
+                }
                 M::IgnoreHexproof => {
                     vec![Rule::IgnoreHexproof { what: filter("ValidEntity")?, who: filter("Activator")? }]
                 }
@@ -376,7 +438,7 @@ impl Lower<'_> {
             };
             out.extend(rules);
         }
-        let law = |rule| Static::Law(Law { rule, conditions: conditions.to_vec(), zones: at.clone() });
+        let law = |rule| Static::Law(Law { rule, conditions: conditions.to_vec(), zones: at.clone(), ignore: None });
         Ok(Some(out.into_iter().map(law).collect()))
     }
 }
@@ -404,17 +466,32 @@ impl Game {
         self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
     }
 
+    fn is_ignored(&self, law: &Law, of: CardId) -> bool {
+        law.ignore.is_some()
+            && self.card(of).attached_to.is_some_and(|host| self.ignoring.contains(&(self.obj(of), self.obj(host))))
+    }
+
+    /// What `p` can pay to ignore what this Aura does to a creature.
+    pub(crate) fn cost_to_ignore(&self, id: CardId, p: PlayerId) -> Option<&Cost> {
+        let host = self.card(id).attached_to?;
+        self.card(id).rules.statics.iter().find_map(|s| match &**s {
+            Static::Law(law) if self.card(host).controller == p && !self.is_ignored(law, id) => law.ignore.as_deref(),
+            _ => None,
+        })
+    }
+
     /// Every rule of this kind that is in effect right now.
     pub(crate) fn each_law(&self, kind: impl Fn(&Rule) -> bool, mut each: impl FnMut(&Rule, &Ctx)) {
         let cards = self.cards.iter().enumerate().filter(|(_, c)| !c.rules.statics.is_empty());
         for (i, c) in cards.filter(|(_, c)| !matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Hand)) {
             for s in &c.rules.statics {
                 let Static::Law(law) = &**s else { continue };
-                if !kind(&law.rule) || !law.works_in(c.zone) {
+                if !kind(&law.rule) || !law.works_in(c.zone) || self.is_ignored(law, CardId(i as u32)) {
                     continue;
                 }
                 let ctx = self.ctx(CardId(i as u32));
                 if self.all_hold(&law.conditions, &ctx) {
+                    crate::seen::worked(law);
                     each(&law.rule, &ctx);
                 }
             }
@@ -432,13 +509,14 @@ impl Game {
             }
             for s in &c.rules.statics {
                 let Static::Law(law) = &**s else { continue };
-                if !law.works_in(c.zone) {
+                if !law.works_in(c.zone) || self.is_ignored(law, id) {
                     continue;
                 }
                 let ctx = self.ctx(id);
                 if let Some(found) = test(&law.rule, &ctx)
                     && self.all_hold(&law.conditions, &ctx)
                 {
+                    crate::seen::worked(law);
                     return Some(found);
                 }
             }
@@ -746,6 +824,116 @@ impl Game {
                 }
                 _ => false,
             })
+    }
+
+    /// How many creatures can attack, or how many can attack this player. Java: `StaticAbilityAttackRestrict`.
+    pub(crate) fn attack_limit(&self, whom: Option<PlayerId>) -> Option<usize> {
+        let mut limit: Option<usize> = None;
+        let mut note = |rule: &Rule, ctx: &Ctx| {
+            let Rule::AttackLimit { defender, most } = rule else { return };
+            let counts = match (defender, whom) {
+                (None, None) => true,
+                (Some(f), Some(p)) => self.player_matches(f, p, ctx),
+                _ => false,
+            };
+            if counts {
+                let most = usize::try_from(self.amount(most, ctx, &[])).unwrap_or(0);
+                limit = Some(limit.map_or(most, |n| n.min(most)));
+            }
+        };
+        if self.knows(|r| matches!(r, Rule::AttackLimit { .. })) {
+            self.each_law(|r| matches!(r, Rule::AttackLimit { .. }), &mut note);
+        }
+        limit
+    }
+
+    /// How many creatures of this player can block. Java: `StaticAbilityBlockRestrict`.
+    pub(crate) fn block_limit(&self, p: PlayerId) -> usize {
+        let mut limit = usize::MAX;
+        if self.knows(|r| matches!(r, Rule::BlockLimit { .. })) {
+            self.each_law(
+                |r| matches!(r, Rule::BlockLimit { .. }),
+                |rule, ctx| {
+                    if let Rule::BlockLimit { defender, most } = rule
+                        && self.fits_player(defender, p, ctx)
+                    {
+                        limit = limit.min(usize::try_from(self.amount(most, ctx, &[])).unwrap_or(0));
+                    }
+                },
+            );
+        }
+        limit
+    }
+
+    /// Java: `StaticAbilityCantAttackBlock.canAttackHaste`.
+    pub(crate) fn attacks_as_if_haste(&self, attacker: CardId, whom: PlayerId) -> bool {
+        self.knows(|r| matches!(r, Rule::AttacksAsIfHaste { .. })) && {
+            let attacker = self.snap(attacker);
+            self.any_law(None, |rule, ctx| match rule {
+                Rule::AttacksAsIfHaste { card, whom: f } => {
+                    self.fits(card, &attacker, ctx) && self.fits_player(f, whom, ctx)
+                }
+                _ => false,
+            })
+        }
+    }
+
+    /// Which of these have to attack because of those that do. Java: `StaticAbilityMustAttack.getAttackRequirements`.
+    pub(crate) fn attack_along(&self, attacking: &[CardId], able: &[CardId]) -> Vec<CardId> {
+        let mut out = Vec::new();
+        if self.knows(|r| matches!(r, Rule::AttackTogether { .. })) {
+            self.each_law(
+                |r| matches!(r, Rule::AttackTogether { .. }),
+                |rule, ctx| {
+                    let Rule::AttackTogether { card, others } = rule else { return };
+                    let starts = |a: &CardId| self.fits(card, &self.snap(*a), ctx);
+                    let follows = |b: &CardId| {
+                        self.fits(others, &self.snap(*b), ctx) && attacking.iter().any(|a| a != b && starts(a))
+                    };
+                    out.extend(able.iter().copied().filter(|b| !attacking.contains(b) && follows(b)));
+                },
+            );
+        }
+        out
+    }
+
+    /// For each rule that makes this player attack, whom. Java: `StaticAbilityMustAttack.mustAttackSpecific`.
+    pub(crate) fn player_must_attack(&self, p: PlayerId, defenders: &[PlayerId]) -> Vec<Vec<PlayerId>> {
+        let mut out = Vec::new();
+        if self.knows(|r| matches!(r, Rule::PlayerMustAttack { .. })) {
+            self.each_law(
+                |r| matches!(r, Rule::PlayerMustAttack { .. }),
+                |rule, ctx| {
+                    if let Rule::PlayerMustAttack { who, whom } = rule
+                        && self.fits_player(who, p, ctx)
+                    {
+                        out.push(defenders.iter().copied().filter(|d| self.fits_player(whom, *d, ctx)).collect());
+                    }
+                },
+            );
+        }
+        out
+    }
+
+    /// What this spell or ability has to target if it can. Java: `StaticAbilityMustTarget`.
+    pub(crate) fn must_target(&self, of: &Ctx) -> Vec<Filter> {
+        let mut out: Vec<Filter> = Vec::new();
+        if matches!(of.kind, AbilityKind::Spell | AbilityKind::Activated)
+            && self.knows(|r| matches!(r, Rule::MustTarget(_)))
+        {
+            self.each_law(
+                |r| matches!(r, Rule::MustTarget(_)),
+                |rule, ctx| {
+                    if let Rule::MustTarget(f) = rule
+                        && ctx.you != of.you
+                        && !out.contains(f)
+                    {
+                        out.push(f.clone());
+                    }
+                },
+            );
+        }
+        out
     }
 
     /// Java: `StaticAbilityIgnoreHexproofShroud`.

@@ -125,6 +125,17 @@ pub enum Happened {
     TurnedUp {
         card: Arc<Snap>,
     },
+    Attached {
+        what: Arc<Snap>,
+        to: Arc<Snap>,
+    },
+    Unattached {
+        what: Arc<Snap>,
+        from: Arc<Snap>,
+    },
+    PhasedIn {
+        card: Arc<Snap>,
+    },
     Unlocked {
         card: Arc<Snap>,
         player: PlayerId,
@@ -241,6 +252,9 @@ impl Event {
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
                 | (Self::Transformed { .. }, Happened::Transformed { .. })
                 | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
+                | (Self::Attached { .. }, Happened::Attached { .. })
+                | (Self::PhasedIn { .. }, Happened::PhasedIn { .. })
+                | (Self::Unattached { .. }, Happened::Unattached { .. })
                 | (Self::Unlocked { .. }, Happened::Unlocked { .. })
                 | (Self::FullyUnlocked { .. }, Happened::FullyUnlocked { .. })
                 | (Self::Used { .. }, Happened::Used { .. })
@@ -331,6 +345,7 @@ impl Game {
         if !arrived.is_empty() {
             self.note_worlds(&arrived);
         }
+        let hosts: Vec<_> = arrived.iter().filter_map(|id| Some((*id, self.card(*id).attached_to?))).collect();
         for ((old, new, to), by) in batch.moved.into_iter().zip(batch.by) {
             // what left is judged by how it was, everything else by how it is
             let left = old.zone == Zone::Battlefield;
@@ -361,6 +376,9 @@ impl Game {
             if to == Zone::Exile && old.rules.madness.is_some() && self.card(new.id).how == Some(Moved::Discarded) {
                 self.offer_madness(new.id);
             }
+        }
+        for (id, host) in hosts {
+            self.attached_event(id, host);
         }
     }
 
@@ -495,11 +513,12 @@ impl Game {
             let phased = self.cards_in(Zone::PhasedOut);
             for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {
-                    self.detach(other);
+                    self.detach(other, Arc::clone(old));
                 }
             }
         }
 
+        let host = self.card(id).attached_to.filter(|_| old.zone == Zone::Battlefield).map(|host| self.snap(host));
         let (time, turn) = (self.tick(), self.turn);
         let card = self.card_mut(id);
         card.last = Some(Arc::clone(old));
@@ -573,6 +592,9 @@ impl Game {
             if !self.cant_put_counter(&self.snap(id), &kind) {
                 self.put_counters(id, &kind, n);
             }
+        }
+        if let Some(host) = host {
+            self.unattached_event(id, host);
         }
         let new = self.obj(id);
         if let Some(effect) = how.effect.filter(|_| to == Zone::Battlefield) {
@@ -691,6 +713,15 @@ impl Game {
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.as_ref().is_some_and(|c| self.matches(g, c, ctx)))
             }
+            (Event::Attached { what: f, to: host, seen_from_it }, Happened::Attached { what, to }) => {
+                card(f, what)
+                    && card(host, to)
+                    && seen_from_it.as_ref().is_none_or(|f| self.matches(f, to, &self.ctx_of(Arc::clone(what))))
+            }
+            (Event::PhasedIn { card: f }, Happened::PhasedIn { card: c }) => card(f, c),
+            (Event::Unattached { what: f, from: host }, Happened::Unattached { what, from }) => {
+                card(f, what) && card(host, from)
+            }
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
@@ -804,6 +835,48 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(Happened::TurnedUp { card }, cause);
+    }
+
+    pub(crate) fn phased_in_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen_later(Happened::PhasedIn { card }, cause, Arc::default());
+    }
+
+    /// Puts an Aura or Equipment on something else. Java: the second half of `Card.attachToEntity`.
+    pub(crate) fn set_host(&mut self, id: CardId, host: CardId) {
+        if let Some(old) = self.card(id).attached_to {
+            self.unattached_event(id, self.snap(old));
+        }
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.attached_to, card.timestamp) = (Some(host), time);
+        self.attached_event(id, host);
+    }
+
+    fn attached_event(&mut self, id: CardId, host: CardId) {
+        let (what, to) = (self.snap(id), self.snap(host));
+        let cause = Cause {
+            card: Some(Arc::clone(&what)),
+            target: Some(Target::Card(to.obj)),
+            target_snap: Some(Arc::clone(&to)),
+            player: Some(what.controller),
+            ..Cause::default()
+        };
+        self.happen_later(Happened::Attached { what, to }, cause, Arc::default());
+    }
+
+    /// It was attached to this until now, which may have left.
+    pub(crate) fn unattached_event(&mut self, id: CardId, from: Arc<Snap>) {
+        let what = self.snap(id);
+        let cause = Cause {
+            card: Some(Arc::clone(&what)),
+            target: Some(Target::Card(from.obj)),
+            target_snap: Some(Arc::clone(&from)),
+            player: Some(what.controller),
+            ..Cause::default()
+        };
+        self.happen_later(Happened::Unattached { what, from }, cause, Arc::default());
     }
 
     pub(crate) fn changed_sides_event(&mut self, id: CardId, from: PlayerId) {
@@ -1035,11 +1108,23 @@ impl Game {
         kind: &CounterKind,
         n: i32,
     ) -> Result<(), Stop> {
+        self.add_counters_by(io, (by, true), id, kind, n)
+    }
+
+    /// The same, where `by` also says whether that is an effect, and not a cost or a special action.
+    pub(crate) fn add_counters_by(
+        &mut self,
+        io: Io<'_, '_>,
+        (by, effect): (PlayerId, bool),
+        id: CardId,
+        kind: &CounterKind,
+        n: i32,
+    ) -> Result<(), Stop> {
         if n <= 0 || self.cant_put_counter(&self.snap(id), kind) {
             return Ok(());
         }
         let mut event = Attempt {
-            what: What::Counters { by, list: vec![(kind.clone(), n)] },
+            what: What::Counters { by, effect, list: vec![(kind.clone(), n)] },
             affected: Target::Card(self.obj(id)),
             card: Some(self.snap(id)),
             outcome: None,

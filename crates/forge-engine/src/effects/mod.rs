@@ -325,6 +325,7 @@ impl Game {
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
             }
+            crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
@@ -493,9 +494,7 @@ impl Game {
                     && self.can_attach(ctx.source.obj.id, host, false)
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
-                    let time = self.tick();
-                    let card = self.card_mut(ctx.source.obj.id);
-                    (card.attached_to, card.timestamp) = (Some(host), time);
+                    self.set_host(ctx.source.obj.id, host);
                 }
             }
             Op::Energy { who, amount: n } => {

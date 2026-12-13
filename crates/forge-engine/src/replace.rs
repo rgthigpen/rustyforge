@@ -86,6 +86,8 @@ pub enum Occasion {
         on_card: Option<Filter>,
         kind: Option<CounterKind>,
         by: Option<Filter>,
+        /// Only if an effect does it, and not a cost or a special action.
+        effect: bool,
     },
     TokensMade {
         player: Option<Filter>,
@@ -241,6 +243,8 @@ pub enum What {
         damage: bool,
     },
     Counters {
+        /// An effect does it, and not a cost or a special action.
+        effect: bool,
         by: PlayerId,
         list: Vec<(CounterKind, i32)>,
     },
@@ -518,9 +522,10 @@ impl Game {
                     && damage.is_none_or(|d| d == *is)
                     && result.is_none_or(|(cmp, n)| cmp.test(self.player(p).life - amount, n))
             }
-            (Occasion::CountersPut { on_card, kind, by }, what) => {
+            (Occasion::CountersPut { on_card, kind, by, effect }, what) => {
                 let (who, list) = match what {
-                    What::Counters { by, list } => (*by, list),
+                    What::Counters { effect: false, .. } if *effect => return false,
+                    What::Counters { by, list, .. } => (*by, list),
                     // counters a permanent enters with count too, but not for what enters with it
                     What::Move { to: Zone::Battlefield, how, .. } if event.affected != Target::Card(ctx.source.obj) => {
                         (event.card.as_ref().map_or(ctx.you, |c| c.controller), &how.counters)
@@ -579,6 +584,7 @@ impl Game {
             d.prevented = if r.always { d.amount } else { 0 };
             return Ok(None);
         }
+        crate::seen::worked(&**r);
         self.say(|_| format!("{}: {}", host.rules.name, r.text));
         let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
         let ctx = self.run_now(io, effect, Ctx { before_event: true, ..ctx })?;
@@ -713,8 +719,13 @@ impl Lower<'_> {
                 on_card: filter("ValidCard")?,
                 kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
                 by: filter("ValidSource")?,
+                effect: r.flag("EffectOnly")?,
             },
-            T::CreateToken => Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? },
+            T::CreateToken => {
+                // only effects can
+                r.flag("EffectOnly")?;
+                Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? }
+            }
             T::BeginPhase => {
                 layer = Layer::Control;
                 let phases = phases(r.need("Phase")?)?;

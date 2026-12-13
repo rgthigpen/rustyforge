@@ -2228,6 +2228,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
 }
 
 fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, String> {
+    forge_engine::seen::next_game();
     let records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;

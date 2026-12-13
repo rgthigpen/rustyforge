@@ -76,7 +76,7 @@ const COMPUTED: &[&str] = &[
 const EXILE_INSTEAD: &str = "DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard";
 
 /// Parameters that only matter to people or to Forge's own AI.
-fn is_cosmetic(key: &str) -> bool {
+pub fn is_cosmetic(key: &str) -> bool {
     key.contains("Desc")
         || key.starts_with("AI")
         || key.ends_with("Prompt")
@@ -1239,6 +1239,7 @@ impl<'a> Lower<'a> {
             "TriggeredBlocker" if blocks => now(Defined::TriggerCard),
             "TriggeredSourceController" => controller(Defined::TriggerCard),
             "TriggeredTargetLKICopy" => Defined::TriggerTarget,
+            "TriggeredObjectLKICopy" if self.trigger == Some(TriggerType::Unattached) => Defined::TriggerTarget,
             "TriggeredTarget" => now(Defined::TriggerTarget),
             "TriggeredTargetController" => controller(Defined::TriggerTarget),
             "TriggeredPlayer" | "TriggeredActivator" => Defined::TriggerPlayer,
@@ -1914,6 +1915,13 @@ impl<'a> Lower<'a> {
             }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::Attached => Event::Attached {
+                what: filter("ValidSource")?,
+                to: filter("ValidTarget")?,
+                seen_from_it: filter("TargetRelativeToSource")?,
+            },
+            T::PhaseIn => Event::PhasedIn { card: filter("ValidCard")? },
+            T::Unattached => Event::Unattached { what: filter("ValidAttachment")?, from: filter("ValidObject")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::UnlockDoor => Event::Unlocked {
                 card: filter("ValidCard")?,
@@ -2040,6 +2048,17 @@ impl<'a> Lower<'a> {
         if s.modes.len() > 1 && s.modes.contains(&StaticMode::Continuous) {
             let others: Vec<_> = s.modes.iter().copied().filter(|m| *m != StaticMode::Continuous).collect();
             if let Some(mut out) = self.laws(&others, &r, &conditions)? {
+                if let Some(text) = r.get("IgnoreEffectCost") {
+                    if r.get("AffectedDefined") != Some("Enchanted") {
+                        return Err("param Continuous IgnoreEffectCost for anybody else".to_owned());
+                    }
+                    let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
+                    for s in &mut out {
+                        if let Static::Law(law) = s {
+                            law.ignore = Some(Box::new(cost.clone()));
+                        }
+                    }
+                }
                 out.push(self.continuous(&r, conditions)?);
                 r.finish()?;
                 return Ok(out);
@@ -2149,7 +2168,7 @@ impl<'a> Lower<'a> {
                     ..Replacement::entering(itself, put, Vec::new(), "Unleash".to_owned())
                 }));
                 let marked = Some(self.filter("Creature.Self+counters_GE1_P1P1")?);
-                let law = Law { rule: Rule::CantBlock(marked), conditions: Vec::new(), zones: None };
+                let law = Law { rule: Rule::CantBlock(marked), conditions: Vec::new(), zones: None, ignore: None };
                 rules.statics.push(Arc::new(Static::Law(law)));
             }
             (Keyword::Bloodthirst, _) if k.details.parse::<i32>().is_ok() => {

@@ -177,6 +177,7 @@ impl Game {
             }
             let n = self.times(id, times, cost, bill);
             if n > 0 {
+                crate::seen::worked(p);
                 let mut total = more.clone();
                 for _ in 1..n {
                     total.add(more, true);
@@ -219,6 +220,7 @@ impl Game {
                 continue;
             }
             let n = self.times(*id, by, cost, bill);
+            crate::seen::worked(p);
             match mana {
                 Some(mana) => {
                     generic += mana.generic * n;

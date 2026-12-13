@@ -554,6 +554,7 @@ impl Game {
         let mut note = |g: &Self, what, cards: &[CardId]| {
             receipt.cards.extend(cards.iter().map(|id| (what, g.snap(*id))));
         };
+        crate::seen::worked(part);
         match &part.pay {
             Pay::Tap => self.tap(id),
             Pay::Untap => {
@@ -733,7 +734,7 @@ impl Game {
                     to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
                 }
                 for id in to {
-                    self.add_counters(io, p, id, kind, n)?;
+                    self.add_counters_by(io, (p, matches!(bill.of, Of::Effect)), id, kind, n)?;
                 }
             }
             Pay::ToLibrary { whose, what, bottom, .. } => {
@@ -892,6 +893,7 @@ impl Game {
                     if player.as_ref().is_none_or(|f| self.player_matches(f, p, &ctx))
                         && self.all_hold(conditions, &ctx)
                     {
+                        crate::seen::worked(&**s);
                         out |= kinds;
                     }
                 }

@@ -13,7 +13,7 @@ use crate::events::Arrival;
 use crate::lower::{Lower, Lowered, Missing, Tokens};
 use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
-use crate::state::{CardId, Chars, Game, Target};
+use crate::state::{CardId, Chars, Game, Snap, Target};
 use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -169,10 +169,13 @@ impl Game {
     }
 
     /// Takes an Aura or Equipment off what it is attached to.
-    pub(crate) fn detach(&mut self, id: CardId) {
+    pub(crate) fn detach(&mut self, id: CardId, from: Arc<Snap>) {
         self.card_mut(id).attached_to = None;
         if self.card(id).face == Face::Bestowed {
             self.show_face(id, Face::Original);
+        }
+        if self.card(id).zone == Zone::Battlefield {
+            self.unattached_event(id, from);
         }
     }
 
@@ -189,7 +192,7 @@ impl Game {
         self.card_mut(id).timestamp = time;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
-            self.add_counters(io, self.card(id).controller, id, &CounterKind::P1P1, 1)?;
+            self.add_counters_by(io, (self.card(id).controller, false), id, &CounterKind::P1P1, 1)?;
         }
         self.refresh();
         let mut event = self.turning_up(id);
