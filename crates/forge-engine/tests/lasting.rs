@@ -4,8 +4,9 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::Outcome;
-use forge_engine::rules::Zone;
+use forge_engine::rules::{Phase, Zone};
+use forge_engine::state::CardId;
+use forge_engine::{Choice, Outcome};
 
 const LANDS: &[&str] =
     &["Plains", "Plains", "Plains", "Plains", "Island", "Island", "Swamp", "Swamp", "Mountain", "Mountain", "Forest"];
@@ -900,4 +901,52 @@ fn a_king_of_the_oathbreakers_notices_what_phases_in() {
     p.run(3);
     assert_eq!((p.zone(king), p.game.card(king).damage), (Zone::Battlefield, 0), "{}", p.log());
     assert!(p.board(ME).contains(&"Goblin Token"), "{}", p.log());
+}
+
+/// What I could do in my main phase, as far as it is about this card.
+fn allowed(p: &mut Position, id: CardId) -> Vec<Choice> {
+    (p.game.active, p.game.phase) = (ME, Phase::Main1);
+    let about = |c: &Choice| match c {
+        Choice::PlayLand(c) | Choice::Cast(c) => *c == id,
+        Choice::PlayLandAs(c, _) | Choice::CastAs(c, _) => *c == id,
+        Choice::Special(c, _) | Choice::Activate(c, _) => *c == id,
+        _ => false,
+    };
+    p.game.allowed(ME).into_iter().filter(about).collect()
+}
+
+/// Found by comparing what could have been done. Java: `CostSacrifice.canPay`.
+#[test]
+fn what_cannot_be_sacrificed_pays_for_nothing() {
+    let mut p = with_lands();
+    let suit = p.field(ME, &["Assault Suit"])[0];
+    let weapon = p.field(ME, &["Weaponize the Monsters", "Grizzly Bears"])[0];
+    p.run(0);
+    assert_eq!(allowed(&mut p, weapon).len(), 1);
+    p.game.attach_somewhere(suit);
+    assert_eq!(allowed(&mut p, weapon), []);
+}
+
+/// Java: the `canPlay` of suspend in `CardFactoryUtil` asks `StaticAbilityCantBeCast`.
+#[test]
+fn who_cannot_cast_a_card_cannot_suspend_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Rule of Law"]);
+    let [bolt, shock] = p.hand(ME, &["Rift Bolt", "Shock"])[..] else { panic!() };
+    p.run(0);
+    let suspends = |p: &mut Position| allowed(p, bolt).iter().any(|c| matches!(c, Choice::Special(..)));
+    assert!(suspends(&mut p));
+    let cast = p.game.snap(shock);
+    p.game.cast_this_turn.push(cast);
+    assert!(!suspends(&mut p));
+}
+
+/// Java: `StaticAbilityAlternativeCost` is about spells.
+#[test]
+fn a_land_is_not_played_for_another_cost() {
+    let mut p = with_lands();
+    p.field(ME, &["Leyline of Mutation"]);
+    let [forest, bears] = p.hand(ME, &["Forest", "Grizzly Bears"])[..] else { panic!() };
+    p.run(0);
+    assert_eq!((allowed(&mut p, forest).len(), allowed(&mut p, bears).len()), (1, 2));
 }

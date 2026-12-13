@@ -153,7 +153,7 @@ impl Game {
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
         mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
-            && self.takes_mana_from(&mana.source, bill)
+            && (mana.spec.as_ref().is_some_and(|spec| spec.from_anything) || self.takes_mana_from(&mana.source, bill))
     }
 
     /// Java: `SpellAbility.allowsPayingWithShard`.

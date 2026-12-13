@@ -15,8 +15,8 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, What,
-    Whose, Zone,
+    Fresh, Kw, ManaSpec, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec,
+    Way, What, Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -44,7 +44,8 @@ impl Game {
     pub fn allowed(&self, p: PlayerId) -> Vec<Choice> {
         let mut rich = self.clone();
         let source = self.snap(CardId(0));
-        let mana = |kind: usize| Mana { kind, snow: true, source: Arc::clone(&source), spec: None };
+        let spec = Arc::new(ManaSpec { from_anything: true, ..ManaSpec::default() });
+        let mana = |kind| Mana { kind, snow: true, source: Arc::clone(&source), spec: Some(Arc::clone(&spec)) };
         rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
         rich.actions(p, false)
     }
@@ -107,12 +108,12 @@ impl Game {
         out
     }
 
-    /// Every way to play a card that its zone allows `p`, whether or not it could be paid for now.
     /// Whether a spell on the stack keeps everybody from casting spells and using abilities.
     pub(crate) fn split_second(&self) -> bool {
         self.stack.iter().any(|s| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond)))
     }
 
+    /// Every way to play a card that its zone allows `p`, whether or not it could be paid for now.
     /// Java: `Card.getAllPossibleAbilities`.
     fn ways(&self, p: PlayerId, id: CardId) -> Vec<Way> {
         let c = self.card(id);
