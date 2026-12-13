@@ -878,7 +878,8 @@ impl Game {
     /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
     pub(crate) fn can_untap(&self, id: CardId, step: Option<PlayerId>) -> bool {
         let card = self.card(id);
-        if !card.tapped || step.is_some() && self.has(id, Kw::StaysTapped) {
+        // others that untap something in their own step do not ask for that
+        if !card.tapped || step == Some(card.controller) && self.has(id, Kw::StaysTapped) {
             return false;
         }
         let event = Attempt {

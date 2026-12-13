@@ -789,3 +789,29 @@ fn what_kaldring_lets_be_played_enters_tapped() {
         assert!(p.game.cards_in(Zone::Command).is_empty());
     }
 }
+
+/// `Untap.doUntap`: only the untap step of its controller is closed to it.
+#[test]
+fn staying_tapped_does_not_stop_others_from_untapping_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Drumbellower"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Heavy Spell"]);
+    p.moves(ME, &["attack Grizzly Bears", "cast Heavy Spell", "Grizzly Bears"]);
+    p.run(2);
+    assert!(!p.game.card(bears).tapped, "{}", p.log());
+}
+
+/// `GameAction.dealDamageAndTriggerLifelink`: combat damage has no cause, so no effect puts those counters.
+#[test]
+fn doubling_season_leaves_combat_damage_alone() {
+    let mut p = with_lands();
+    p.field(YOU, &["Doubling Season"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["Wither Bear"]);
+    p.moves(ME, &["attack Wither Bear"]);
+    p.moves(YOU, &["Craw Wurm blocks Wither Bear"]);
+    p.run(1);
+    let counters: Vec<_> = p.game.card(wurm).counters.iter().map(|(_, n)| *n).collect();
+    assert_eq!(counters, [2], "{}", p.log());
+}

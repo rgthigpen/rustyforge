@@ -323,7 +323,8 @@ impl Game {
             }
         }
         for id in self.battlefield.clone() {
-            if self.card(id).controller != p && self.card(id).tapped && self.untaps_with(id, p) {
+            let card = self.card(id);
+            if card.controller != p && card.tapped && !card.exerted_by.contains(&p) && self.untaps_with(id, p) {
                 self.untap(id, Some(p));
             }
         }

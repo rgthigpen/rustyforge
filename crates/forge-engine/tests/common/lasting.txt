@@ -485,3 +485,21 @@ Types:Snow Artifact
 Name:Snowy Forest
 ManaCost:no cost
 Types:Snow Land Forest
+
+Name:Drumbellower
+ManaCost:2 W
+Types:Creature Spirit
+PT:2/1
+K:Flying
+S:Mode$ UntapOtherPlayer | ValidCard$ Creature.YouCtrl | Description$ Untap all creatures you control during each other player's untap step.
+
+Name:Heavy Spell
+ManaCost:1 W
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | KW$ HIDDEN This card doesn't untap during your next untap step. | Duration$ Permanent | SpellDescription$ Target creature doesn't untap during its controller's next untap step.
+
+Name:Wither Bear
+ManaCost:1 G
+Types:Creature Bear
+PT:2/2
+K:Wither
