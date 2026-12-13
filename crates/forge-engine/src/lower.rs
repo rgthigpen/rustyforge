@@ -1302,16 +1302,13 @@ impl<'a> Lower<'a> {
             }
             (None, _) => None,
         };
-        let optional = match r.get("OptionalDecider") {
-            None => false,
-            Some("You") => true,
-            Some(d) => return Err(r.bad("OptionalDecider", d)),
-        };
+        let decider = r.get("OptionalDecider").map(|d| cx.defined(d)).transpose()?;
         let (effect, cost) = cx.executed(r.need("Execute")?)?;
         let trigger = Trigger {
             event,
             effect,
-            optional: optional || cost.is_some(),
+            optional: decider.is_some() || cost.is_some(),
+            decider: decider.unwrap_or(Defined::You),
             cost,
             conditions: cx.conditions(r, "")?,
             per_turn: match r.get("ActivationLimit") {

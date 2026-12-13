@@ -682,6 +682,8 @@ pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
     pub optional: bool,
+    /// Who decides whether an optional one does anything.
+    pub decider: Defined,
     /// Paid as it resolves, or else nothing happens. Nobody has to.
     pub cost: Option<Cost>,
     /// Checked when the event happens and again on resolution.
@@ -703,6 +705,7 @@ impl Trigger {
             event,
             effect,
             optional: false,
+            decider: Defined::You,
             cost: None,
             conditions: Vec::new(),
             per_turn: None,

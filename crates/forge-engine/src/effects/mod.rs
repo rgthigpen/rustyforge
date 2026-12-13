@@ -123,10 +123,12 @@ impl Game {
             if !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(false);
             }
-            if t.optional
-                && !self.ask_yes(io, item.ctx.you, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))?
-            {
-                return Ok(false);
+            if t.optional {
+                let decider = self.defined_players(&t.decider, &item.ctx, &item.steps).first().copied();
+                let question = Question::May(t.text.clone());
+                if !self.ask_yes(io, decider.unwrap_or(item.ctx.you), question, Some(item.ctx.source.obj.id))? {
+                    return Ok(false);
+                }
             }
             if let Some(cost) = &t.cost
                 && !self.pay(io, cost, 0, item.ctx.you, &item.ctx)?
