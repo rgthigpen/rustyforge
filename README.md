@@ -68,6 +68,7 @@ tools/gen_enums.py ../forge > crates/forge-cards/src/generated.rs && cargo fmt
 ```
 
 [docs/PORTING.md](docs/PORTING.md) explains how to add cards.
+[docs/AI_BUGS.md](docs/AI_BUGS.md) lists what Forge's AI does wrong, for when ours is written.
 
 ## Layout
 

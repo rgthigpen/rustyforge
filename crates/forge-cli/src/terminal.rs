@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use forge_cards::CoreType;
+use forge_engine::decide::Paying;
 use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{CardId, PlayerId};
 use forge_engine::{Agent, Choice, Decision, Game, Question};
@@ -58,6 +59,12 @@ impl Human {
         }
         let hand: Vec<_> = game.player(me).hand.iter().map(|id| in_hand(game, *id)).collect();
         println!("\nYour hand: {}", if hand.is_empty() { "empty".to_owned() } else { hand.join(", ") });
+        for id in game.shown_to(me) {
+            let card = game.card(id);
+            if !(card.zone == Zone::Hand && card.owner == me) {
+                println!("You can see {} in {}'s {:?}", card.whole.name, game.player(card.owner).name, card.zone);
+            }
+        }
     }
 
     fn show_graveyards(game: &Game, me: PlayerId) {
@@ -113,6 +120,9 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Pass => "Pass".to_owned(),
         Choice::PlayLand(id) => format!("Play {}", game.name(*id)),
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
+        Choice::PlayLandAs(id, way) => format!("Play {}", game.way_text(*id, *way)),
+        Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
+        Choice::Special(id, kind) => format!("{kind:?} {}", game.card(*id).whole.name),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
@@ -126,6 +136,7 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Number(n) => n.to_string(),
         Choice::Text(text) | Choice::Mode(text) => text.clone(),
         Choice::Trigger { source, text, .. } => format!("{}: {text}", game.name(*source)),
+        Choice::Replacement { source, text } => format!("{}: {text}", game.name(*source)),
         Choice::Yes => "Yes".to_owned(),
         Choice::No => "No".to_owned(),
     }
@@ -142,13 +153,18 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Bottom => "Put on the bottom of your library:".to_owned(),
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
+        Question::Extra(extra) => format!("Also pay for {extra:?}?"),
+        Question::Times(extra) => format!("How often to pay for {extra:?}?"),
+        Question::Exert => "Exert it as it attacks?".to_owned(),
+        Question::Assist => "Ask for help with paying?".to_owned(),
+        Question::Help => "How much mana to pay for this spell?".to_owned(),
+        Question::OneCost => "Pay which of these as well?".to_owned(),
         Question::Protection => "Protection from what?".to_owned(),
         Question::Splice => "Splice onto this spell:".to_owned(),
         Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
         Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
         Question::NewTarget { old, .. } => format!("New target instead of {old}:"),
         Question::Gift => "Promise a gift?".to_owned(),
-        Question::Kick => "Pay the kicker cost?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
@@ -165,11 +181,31 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Keyword => "Which keyword?".to_owned(),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
+        Question::Pay(how) => match how {
+            Paying::Tap => "Tap to pay:",
+            Paying::Untap => "Untap to pay:",
+            Paying::Exile => "Exile to pay:",
+            Paying::Return => "Return to pay:",
+            Paying::Reveal => "Reveal to pay:",
+            Paying::Counters => "Remove a counter from:",
+            Paying::PutCounters => "Put counters on:",
+            Paying::ToLibrary => "Put into the library to pay:",
+            Paying::ToGraveyard => "Put into the graveyard to pay:",
+            Paying::Whose => "Whose cards?",
+            Paying::Forage => "How to forage?",
+            Paying::Exert => "Exert:",
+        }
+        .to_owned(),
+        Question::CounterKind => "Remove which counter?".to_owned(),
+        Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
+        Question::PlayAs => "Play it how?".to_owned(),
+
         Question::Find(text) => format!("Choose {text}:"),
         Question::Reveal => "Reveal:".to_owned(),
         Question::CardName => "Make which card?".to_owned(),
         Question::DrawUpTo => "Draw how many cards?".to_owned(),
         Question::DiscardInstead => "Discard a single card of the right kind instead?".to_owned(),
+        Question::ExileInstead => "Exile it, instead of what its own text does with it?".to_owned(),
         Question::Who => "Choose a player:".to_owned(),
         Question::Surveil => "Surveil. Put into your graveyard (the rest stay on top):".to_owned(),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
@@ -177,6 +213,14 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::AttachTo => "Attach to:".to_owned(),
         Question::Arrange => "Put these away in which order?".to_owned(),
         Question::ManaColor => "Which mana?".to_owned(),
+        Question::Color => "Choose a color:".to_owned(),
+        Question::Type => "Choose a type:".to_owned(),
+        Question::Player => "Choose a player:".to_owned(),
+        Question::Source => "Choose a source:".to_owned(),
+        Question::UntapSome => "Untap:".to_owned(),
+        Question::Untap => "Untap this?".to_owned(),
+        Question::DamageSource => "Prevent damage from which source first?".to_owned(),
+        Question::Replacement => "Which of these applies first?".to_owned(),
         Question::KeepLegend => "Keep which one?".to_owned(),
     };
     text + &from
@@ -251,6 +295,9 @@ impl Agent for Human {
                         Some(
                             Choice::PlayLand(id)
                             | Choice::Cast(id)
+                            | Choice::PlayLandAs(id, _)
+                            | Choice::CastAs(id, _)
+                            | Choice::Special(id, _)
                             | Choice::Activate(id, _)
                             | Choice::Card(id)
                             | Choice::Attack(id, _),

@@ -3,14 +3,16 @@
 use std::sync::Arc;
 
 use forge_cards::mana::Colors;
+use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::poison::poison;
+use crate::replace::{Attempt, What};
 use crate::rules::{
-    Alternative, Amount, Base, Condition, Count, Defined, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
-    PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
+    ANY_COLOR, Alternative, Amount, Base, Condition, Count, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure,
+    Milestone, OfCards, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -20,49 +22,27 @@ impl Game {
 
     pub(crate) fn ctx_of(&self, source: Arc<Snap>) -> Ctx {
         Ctx {
+            kind: AbilityKind::None,
             you: source.controller,
             x: source.x_paid,
-            kicked: source.kicked,
+            extras: source.extras,
             source,
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            paid: Vec::new(),
+            spent: Arc::default(),
+            choose: Vec::new(),
+            tapped_for_mana: false,
+            attached: Vec::new(),
+            gathered: None,
+            recalled: Vec::new(),
+            recalled_amount: 0,
+            attempt: None,
+            before_event: false,
             root: None,
             item: 0,
         }
-    }
-
-    // --- rules from static abilities ---
-
-    /// Statics that forbid or require something are asked each time, not applied like abilities.
-    pub(crate) fn is_under(&self, id: CardId, rule: Kw) -> bool {
-        let statics = || {
-            self.battlefield.iter().flat_map(|s| self.card(*s).rules.statics.iter().map(move |static_| (*s, static_)))
-        };
-        self.has(id, rule)
-            || statics().any(|(source, s)| match &**s {
-                Static::Rule { rule: r, affected, conditions } if *r == rule => {
-                    let ctx = self.ctx(source);
-                    self.matches(affected, &self.snap(id), &ctx) && self.all_hold(conditions, &ctx)
-                }
-                _ => false,
-            })
-    }
-
-    /// Whether a static on the battlefield stops `blocker` from blocking `attacker`.
-    pub(crate) fn block_forbidden(&self, attacker: &Snap, blocker: &Snap) -> bool {
-        self.guarded_from_blocks(attacker, blocker)
-            || self.battlefield.iter().any(|id| {
-                self.card(*id).rules.statics.iter().any(|s| match &**s {
-                    Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
-                        let ctx = self.ctx(*id);
-                        self.matches(a, attacker, &ctx)
-                            && self.matches(b, blocker, &ctx)
-                            && self.all_hold(conditions, &ctx)
-                    }
-                    _ => false,
-                })
-            })
     }
 
     // --- filters ---
@@ -74,7 +54,8 @@ impl Game {
     fn alternative_matches(&self, a: &Alternative, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let base = match &a.base {
-            Base::Card => true,
+            Base::Card => !card.effect,
+            Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             Base::Spell => card.zone == Zone::Stack,
             Base::Any => {
@@ -92,18 +73,24 @@ impl Game {
         holds != a.negated
     }
 
-    fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
+    pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
-            Prop::SelfCard => card.obj == ctx.source.obj,
-            Prop::Other => card.obj != ctx.source.obj,
+            // Java: `Card.equals` and `Card.equalsWithGameTimestamp`
+            Prop::SelfCard => card.obj.id == ctx.source.obj.id,
+            Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::StrictlyOther => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
             Prop::YouDontOwn => card.owner != ctx.you,
             Prop::IsYou
             | Prop::IsOpponent
+            | Prop::OwnsSource
+            | Prop::ControlsSource
+            | Prop::Controls(..)
+            | Prop::LifeTotal(..)
             | Prop::Is(_)
             | Prop::ActivePlayer
             | Prop::HasCardsIn(_)
@@ -121,6 +108,18 @@ impl Game {
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
+            Prop::ChosenColor => card.rules.colors.intersects(self.chosen(ctx).colors),
+            Prop::ChosenType => {
+                self.chosen(ctx).kind.is_some_and(|t| types.has_subtype(&t) || types.core.iter().any(|c| c.name() == t))
+            }
+            Prop::ChosenPlayer => false,
+            Prop::ChosenCard(strict) => {
+                self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
+            }
+            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
+            Prop::EffectSource => {
+                self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
+            }
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
             Prop::Sub(t) => types.has_subtype(t),
@@ -129,11 +128,19 @@ impl Game {
             Prop::Multicolor => card.rules.colors.count() > 1,
             Prop::Monocolor => card.rules.colors.count() == 1,
             Prop::Kw(k) => card.now.kws.has(*k),
+            Prop::ChosenPlayerControls => self.chosen(ctx).player == Some(card.controller),
+            Prop::DefenderControls => {
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                attacks.filter(|a| a.attacker.id == ctx.source.obj.id).any(|a| a.defender == card.controller)
+            }
             Prop::Tapped => card.tapped,
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
-            Prop::Kicked => card.kicked,
+            Prop::Kicked => card.extras.times_kicked() > 0,
+            Prop::Paid(extra) => card.extras.get(*extra) > 0,
+            Prop::NewSinceUpkeep => card.new_since_upkeep,
+            Prop::Unblocked => card.unblocked,
             Prop::Historic => {
                 types.is(CoreType::Artifact)
                     || types.supertypes.contains(&Supertype::Legendary)
@@ -147,11 +154,37 @@ impl Game {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
             }
             Prop::EnteredThisTurn => card.entered_this_turn,
+            Prop::InZone(zone) => card.zone == *zone,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
+            Prop::BackSide => card.rules.face == Face::Backside,
+            // Java asks the card itself here, not what it is a copy of
+            Prop::Transformed => {
+                let layout = self.card(card.obj.id).whole.layout;
+                card.rules.face == Face::Backside && matches!(layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::DoubleFaced => {
+                let layout = self.card(card.obj.id).whole.layout;
+                matches!(layout, Layout::Transform | Layout::Modal | Layout::Meld)
+            }
+            Prop::CanTransform => {
+                matches!(self.card(card.obj.id).whole.layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::AdventureCard => card.rules.layout == Layout::Adventure,
+            Prop::Prepared => card.prepared,
+            Prop::WasCast => card.cast.is_some(),
+            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+                let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
+                c.from == *zone && whose && (!by_you || c.by == ctx.you)
+            }),
+            Prop::Foretold => card.foretold,
+            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
+            Prop::FaceDown => card.rules.face == Face::FaceDown,
+            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
             Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
@@ -174,7 +207,6 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
-            Prop::InZone(z) => card.zone == *z,
             Prop::Named(n) => card.rules.name == *n,
             Prop::Shares(what, None) => shares(*what, card, &ctx.source),
             Prop::Shares(what, Some(d)) => {
@@ -223,6 +255,15 @@ impl Game {
                     Prop::IsYou => p == ctx.you,
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
+                    Prop::ChosenPlayer => self.chosen(ctx).player == Some(p),
+                    Prop::OwnsSource => ctx.source.owner == p,
+                    Prop::ControlsSource => ctx.source.controller == p,
+                    Prop::Controls(f, cmp, n) => {
+                        let mut own = self.find(Zone::Battlefield, f, ctx);
+                        own.retain(|id| self.card(*id).controller == p);
+                        cmp.test(len(&own), self.amount(n, ctx, &[]))
+                    }
+                    Prop::LifeTotal(cmp, n) => cmp.test(self.player(p).life, self.amount(n, ctx, &[])),
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
                     Prop::Monarch => self.monarch == Some(p),
@@ -267,6 +308,19 @@ impl Game {
     ) -> Vec<CardId> {
         let nobody = whose.as_ref().is_some_and(|w| self.defined_players(w, ctx, steps).is_empty());
         self.find_of(zone, if nobody { &None } else { whose }, f, ctx, steps)
+    }
+
+    /// Matching cards to be counted. What replaces an event does not see what the event has moved so
+    /// far. Java: `AbilityUtils.xCount` with `getLastStateBattlefield` and `getLastStateGraveyard`.
+    fn present(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<Arc<Snap>> {
+        let moved = match &self.open_batch {
+            Some(batch) if ctx.before_event && matches!(zone, Zone::Battlefield | Zone::Graveyard) => &batch.moved[..],
+            _ => &[],
+        };
+        let here = self.cards_in(zone).into_iter().map(|id| self.snap(id));
+        let here = here.filter(|c| !moved.iter().any(|(_, new, _)| *new == c.obj));
+        let gone = moved.iter().filter(|(old, ..)| old.zone == zone).map(|(old, ..)| Arc::clone(old));
+        here.chain(gone).filter(|c| self.matches(f, c, ctx)).collect()
     }
 
     pub(crate) fn find(&self, zone: Zone, f: &Filter, ctx: &Ctx) -> Vec<CardId> {
@@ -314,11 +368,15 @@ impl Game {
             _ => None,
         };
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
+        let recalled = || -> Vec<Arc<Snap>> {
+            let cards = ctx.recalled.iter().filter_map(|t| if let Target::Card(o) = t { self.known(*o) } else { None });
+            cards.collect()
+        };
         match c {
             Count::XPaid => ctx.x,
-            Count::Cards(zone, f) => len(&self.find(*zone, f, ctx)),
+            Count::Cards(zone, f) => len(&self.present(*zone, f, ctx)),
             Count::GreatestPower(f) => {
-                self.find(Zone::Battlefield, f, ctx).iter().map(|id| self.card(*id).now.power).max().unwrap_or(0)
+                self.present(Zone::Battlefield, f, ctx).iter().map(|c| c.now.power).max().unwrap_or(0)
             }
             Count::Life(d) => players(d).iter().map(|p| self.player(*p).life).max().unwrap_or(0),
             Count::CardsInHand(d) => players(d).iter().map(|p| len(&self.player(*p).hand)).sum(),
@@ -339,6 +397,16 @@ impl Game {
                 len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())
             }
             Count::LifeLostThisWay => ctx.life_lost,
+            Count::Recalled => len(&recalled()),
+            Count::RecalledAmount => ctx.recalled_amount,
+            Count::RecalledPower => recalled().iter().map(|c| c.now.power).sum(),
+            Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
+            Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
+            Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
+            Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
+            Count::Prevented => self.card(ctx.source.obj.id).prevented,
+            Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
+            Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::Outgrown => {
                 let creature = |s: &Arc<Snap>| s.types().is(CoreType::Creature);
@@ -349,10 +417,36 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
+            Count::TimesKicked => ctx.extras.times_kicked(),
+            Count::SpentToCast(what) => self.count_mana(what, &source().spent, ctx),
+            Count::SpentOnThis(what) => self.count_mana(what, &ctx.spent, ctx),
+            Count::AtLeast(value, n, yes, no) => {
+                let enough = self.amount(value, ctx, steps) >= *n;
+                self.amount(if enough { yes } else { no }, ctx, steps)
+            }
+            Count::Energy(d) => {
+                let energy = crate::poison::energy();
+                players(d).iter().map(|p| self.count_on(Target::Player(*p), &energy)).sum()
+            }
+            Count::TypesInGraveyard(d) => {
+                let cards: Vec<_> = players(d).iter().flat_map(|p| &self.player(*p).graveyard).collect();
+                let cards: Vec<_> = cards.into_iter().map(|id| self.snap(*id)).collect();
+                self.count_cards(&OfCards::Types, &cards.iter().map(|c| &**c).collect::<Vec<_>>(), ctx)
+            }
+            Count::Extra(extra) => ctx.extras.get(*extra),
+            Count::SourceManaValue => mana_value(&source()),
+            Count::PaidWith(how, what) => {
+                let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
+                self.count_cards(what, &cards, ctx)
+            }
             Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
             Count::LevelsGained => ctx.source.marks.levels_gained,
-            Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
+            Count::SourceIs(f, yes, no) => {
+                self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
+            }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
             Count::Of(group, measure) => self.measure(group, measure, ctx, steps),
             Count::Compare(c, yes, no) => {
@@ -471,6 +565,7 @@ impl Game {
                 let card = ctx.cause.as_ref().and_then(|c| c.card.clone());
                 (card.map(|c| self.known(c.obj).unwrap_or(c)).into_iter().collect(), Vec::new())
             }
+            Group::Cards(zones, f) if zones.len() == 1 => (self.present(zones[0], f, ctx), Vec::new()),
             Group::Cards(zones, f) => {
                 (zones.iter().flat_map(|z| self.find(*z, f, ctx)).map(|id| self.snap(id)).collect(), Vec::new())
             }
@@ -499,6 +594,7 @@ impl Game {
             Trait::Power => c.now.power,
             Trait::Toughness => c.now.toughness,
             Trait::ManaValue => mana_value(c),
+            Trait::ManaSpent => len(&c.spent),
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
@@ -536,12 +632,56 @@ impl Game {
         }
     }
 
+    fn count_mana(&self, what: &Spent, mana: &[Mana], ctx: &Ctx) -> i32 {
+        let kinds = mana.iter().fold(0u8, |set, m| set | 1 << m.kind);
+        match what {
+            Spent::All => len(mana),
+            Spent::From(f) => len(&mana.iter().filter(|m| self.matches(f, &m.source, ctx)).collect::<Vec<_>>()),
+            Spent::Colors => (kinds & ANY_COLOR).count_ones() as i32,
+            Spent::OfKind(kind) => len(&mana.iter().filter(|m| m.kind == usize::from(*kind)).collect::<Vec<_>>()),
+            Spent::Among(set) => (kinds & set).count_ones() as i32,
+        }
+    }
+
+    /// Java: `AbilityUtils.handlePaid`.
+    fn count_cards(&self, what: &OfCards, cards: &[&Snap], ctx: &Ctx) -> i32 {
+        match what {
+            OfCards::Number => len(cards),
+            OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
+            OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
+            OfCards::TapPower => cards.iter().map(|c| c.now.power.max(0)).sum(),
+            OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
+            OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
+            OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),
+            OfCards::Types => {
+                let has = |t: &&CoreType| cards.iter().any(|c| c.types().is(**t));
+                len(&CoreType::ALL.iter().filter(has).collect::<Vec<_>>())
+            }
+            OfCards::Colors => cards.iter().map(|c| c.rules.colors.count() as i32).sum(),
+        }
+    }
+
     // --- memory ---
+
+    /// What was chosen for the source, also while it is still on its way to the battlefield.
+    pub(crate) fn chosen(&self, ctx: &Ctx) -> Chosen {
+        let o = ctx.source.obj;
+        if let Some(Attempt { what: What::Move { how, .. }, affected, .. }) = ctx.attempt.as_deref()
+            && *affected == Target::Card(o)
+        {
+            return how.chosen.clone();
+        }
+        if self.is_current(o) { self.card(o.id).chosen.clone() } else { ctx.source.chosen.clone() }
+    }
 
     /// What the source remembers. It is kept on the card itself, or on its last known copy.
     pub(crate) fn memory(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
-        if self.is_current(source) { self.card(source.id).remembered.clone() } else { ctx.source.remembered.clone() }
+        if self.is_current(source) {
+            return self.card(source.id).remembered.clone();
+        }
+        let gone = self.gone_memory.iter().find(|(o, ..)| *o == source);
+        gone.map_or(&ctx.source.remembered, |(_, remembered, _)| remembered).clone()
     }
 
     /// A card stays remembered wherever it goes.
@@ -552,7 +692,11 @@ impl Game {
     /// What the source has imprinted. Kept like its memory.
     pub(crate) fn imprinted(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
-        if self.is_current(source) { self.card(source.id).imprinted.clone() } else { ctx.source.imprinted.clone() }
+        if self.is_current(source) {
+            return self.card(source.id).imprinted.clone();
+        }
+        let gone = self.gone_memory.iter().find(|(o, ..)| *o == source);
+        gone.map_or(&ctx.source.imprinted, |(.., imprinted)| imprinted).clone()
     }
 
     /// Changes both kinds of memory of the source, wherever it is kept.
@@ -562,22 +706,31 @@ impl Game {
             let card = self.card_mut(source.id);
             change(&mut card.remembered, &mut card.imprinted);
         } else {
+            let (mut remembered, mut imprinted) = (self.memory(ctx), self.imprinted(ctx));
+            change(&mut remembered, &mut imprinted);
+            // the copy is for what still happens in later turns
             let snap = Arc::make_mut(&mut ctx.source);
-            change(&mut snap.remembered, &mut snap.imprinted);
+            (snap.remembered, snap.imprinted) = (remembered.clone(), imprinted.clone());
+            self.gone_memory.retain(|(o, ..)| *o != source);
+            self.gone_memory.push((source, remembered, imprinted));
         }
     }
 
     pub(crate) fn remember(&mut self, ctx: &mut Ctx, new: impl IntoIterator<Item = Target>) {
         for t in new {
             if !self.remembers(ctx, t) {
-                let source = ctx.source.obj;
-                if self.is_current(source) {
-                    self.card_mut(source.id).remembered.push(t);
-                } else {
-                    Arc::make_mut(&mut ctx.source).remembered.push(t);
-                }
+                self.change_memory(ctx, |remembered, _| remembered.push(t));
             }
         }
+    }
+
+    pub(crate) fn forget(&mut self, ctx: &mut Ctx, t: Target) {
+        let same = |r: &Target| match (r, t) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => *a == b,
+        };
+        self.card_mut(ctx.source.obj.id).remembered.retain(|r| !same(r));
+        Arc::make_mut(&mut ctx.source).remembered.retain(|r| !same(r));
     }
 
     pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {
@@ -712,11 +865,36 @@ impl Game {
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
             }),
+            Defined::PaidWith(how) => {
+                ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
+            }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::EffectSource => {
+                let mut root = self.card(ctx.source.obj.id).effect_of.clone();
+                // an effect can come from another effect
+                while let Some(from) = root.as_ref().and_then(|s| self.card(s.obj.id).effect_of.clone()) {
+                    root = Some(from);
+                }
+                root.map(|s| Target::Card(s.obj)).into_iter().collect()
+            }
+            Defined::Recalled => ctx.recalled.clone(),
+            Defined::ChosenCard => self.chosen(ctx).cards.into_iter().map(Target::Card).collect(),
+            Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
+            Defined::Replaced => {
+                let more = |e: &crate::replace::Attempt| match &e.what {
+                    What::Damage(d) => d.more_targets.clone(),
+                    _ => Vec::new(),
+                };
+                ctx.attempt.iter().flat_map(|e| std::iter::once(e.affected).chain(more(e))).collect()
+            }
+            Defined::ReplacedSource => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
+                _ => Vec::new(),
+            },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
                 let cards: Vec<_> = match &**d {
@@ -819,6 +997,9 @@ pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
 }
 
 pub(crate) fn mana_value(card: &Snap) -> i32 {
+    if let Some(n) = card.rules.mana_value {
+        return n;
+    }
     let x = if card.zone == Zone::Stack { card.x_paid } else { 0 };
     card.rules.mana_cost.as_ref().map_or(0, |m| {
         let xs = m.symbols.iter().filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();

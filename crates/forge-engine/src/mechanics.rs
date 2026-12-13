@@ -13,6 +13,7 @@ use forge_cards::{CoreType, Keyword, TriggerType};
 
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
+use crate::replace::Replacement;
 use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Gained, Op, Trigger};
 use crate::state::{CardId, Game, Obj, PlayerId};
 
@@ -121,7 +122,7 @@ impl Lower<'_> {
             )?,
             Keyword::ForMirrodin => self.overridden(ENTERS, simple(Op::Act(named::equipped(self, "r_2_2_rebel")?)))?,
             Keyword::Graft => {
-                rules.enters.push(Enters::Counters(CounterKind::P1P1, Amount::Fixed(number()?), Vec::new()));
+                rules.replacements.push(self.enters_with_counters(Amount::Fixed(number()?), &k.raw)?);
                 self.overridden(
                     "Mode$ ChangesZone | ValidCard$ Creature.Other | Origin$ Any | Destination$ Battlefield \
                      | TriggerZones$ Battlefield | OptionalDecider$ You | IsPresent$ Card.Self+counters_GE1_P1P1",
@@ -132,7 +133,7 @@ impl Lower<'_> {
                 self.overridden("Mode$ Attacks | ValidCard$ Card.Self", simple(Op::Act(named::melee())))?
             }
             Keyword::Ravenous => {
-                rules.enters.push(Enters::Counters(CounterKind::P1P1, x_paid(), Vec::new()));
+                rules.replacements.push(self.enters_with_counters(x_paid(), &k.raw)?);
                 let draw = Op::Draw { who: crate::rules::Defined::You, amount: Amount::Fixed(1) };
                 self.overridden(&format!("{ENTERS} | CheckSVar$ Count$xPaid | SVarCompare$ GE5"), simple(draw))?
             }
@@ -140,6 +141,12 @@ impl Lower<'_> {
         };
         rules.triggers.push(Arc::new(trigger));
         Ok(true)
+    }
+
+    /// It enters with this many +1/+1 counters.
+    fn enters_with_counters(self, n: Amount, text: &str) -> Lowered<Arc<Replacement>> {
+        let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, n)));
+        Ok(Arc::new(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text.to_owned())))
     }
 
     /// A trigger made from one line, with an effect of its own. Java: `setOverridingAbility`.
@@ -179,7 +186,7 @@ impl Lower<'_> {
         }
         for name in names("AddStaticAbility") {
             let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
-            gain.statics.push(Arc::new(self.static_ability(s)?));
+            gain.statics.extend(self.static_ability(s)?.into_iter().map(Arc::new));
         }
         r.finish()?;
         let effect = simple(Op::Act(named::level_up(level, gain)));

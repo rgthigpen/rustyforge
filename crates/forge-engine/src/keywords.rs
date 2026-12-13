@@ -12,7 +12,7 @@ use forge_cards::keyword::KeywordLine;
 use forge_cards::script::RawCard;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::CardRules;
+use crate::rules::{Activated, CardRules, Tag};
 
 const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";
 const DIES: &str = "Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard";
@@ -171,6 +171,11 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
                 "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1 | Defined$ Self | Training$ True",
             )
         ),
+        K::UmbraArmor => "R:Event$ Destroy | ActiveZones$ Battlefield | ValidCard$ Card.EnchantedBy | Secondary$ True \
+             | ReplaceWith$ KwHeal | Description$ Umbra armor\n\
+             SVar:KwHeal:DB$ HealDamage | Defined$ ReplacedCard | SubAbility$ KwDestroy\n\
+             SVar:KwDestroy:DB$ Destroy | Defined$ Self"
+            .to_owned(),
         K::Undying => returns("P1P1"),
         K::Vanishing => {
             let lose = trigger(
@@ -208,8 +213,14 @@ impl Lower<'_> {
         for k in &face.keywords {
             l.keyword(k, rules).map_err(blamed)?;
         }
+        let before = rules.activated.len();
         for a in &face.abilities {
             l.ability(a, rules).map_err(blamed)?;
+        }
+        if keyword == Keyword::Crew {
+            for a in &mut rules.activated[before..] {
+                *a = Arc::new(Activated { tag: Tag::Crew, ..Activated::clone(a) });
+            }
         }
         for t in &face.triggers {
             let mut trigger = l.trigger(t).map_err(blamed)?;
@@ -217,6 +228,9 @@ impl Lower<'_> {
                 trigger.text = format!("{keyword} {}", k.details).trim_end().to_owned();
             }
             rules.triggers.push(Arc::new(trigger));
+        }
+        for r in &face.replacements {
+            rules.replacements.push(Arc::new(l.replacement(r).map_err(blamed)?));
         }
         Ok(true)
     }
@@ -237,7 +251,7 @@ mod tests {
             let (card, problems) = compile(&raw, &TypeLists::default(), |_| None);
             assert!(problems.is_empty(), "{k}: {problems:?}");
             let face = card.face(0).unwrap();
-            assert!(!face.triggers.is_empty() || !face.abilities.is_empty(), "{k}");
+            assert!(!face.triggers.is_empty() || !face.abilities.is_empty() || !face.replacements.is_empty(), "{k}");
         }
     }
 }

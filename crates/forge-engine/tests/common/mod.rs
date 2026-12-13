@@ -14,11 +14,18 @@ use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\n[ArtifactTypes]\nEquipment\nBook\nFood\n\
-    [CreatureTypes]\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\nZombie\n";
+    [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\n\
+    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nImp\nSiren\nZombie\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 3] = [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("mechanics.txt")];
+const CARDS: [&str; 5] = [
+    include_str!("cards.txt"),
+    include_str!("costs.txt"),
+    include_str!("lasting.txt"),
+    include_str!("layers.txt"),
+    include_str!("mechanics.txt"),
+];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
@@ -39,6 +46,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
+            "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
@@ -57,7 +65,7 @@ struct Scripted(Rc<RefCell<VecDeque<String>>>);
 const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
-    let verbs = ["cast ", "use ", "play ", "attack "];
+    let verbs = ["cast ", "use ", "play ", "attack ", "special "];
     WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -66,12 +74,23 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Pass => "pass".to_owned(),
         Choice::PlayLand(id) => format!("play {}", g.name(*id)),
         Choice::Cast(id) => format!("cast {}", g.name(*id)),
+        Choice::PlayLandAs(id, way) => format!("play {}", g.as_face(*id, way.face).rules.name),
+        Choice::CastAs(id, way) => {
+            let rules = &g.as_face(*id, way.face).rules;
+            match way.alt {
+                Some(i) => format!("cast {} with {:?}", rules.name, rules.ways[i].alt),
+                None => format!("cast {}", rules.name),
+            }
+        }
+        Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
         Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
+        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
+            t.clone()
+        }
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

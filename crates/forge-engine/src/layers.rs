@@ -12,10 +12,12 @@ use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
 use crate::counters;
+use crate::lasting::Until;
 use crate::lower::{activated, simple};
+use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, Kw, KwSet, Op,
-    Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Face, Filter, Kinds, Kw,
+    KwSet, Op, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -53,6 +55,7 @@ pub struct Gained {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
+    pub replacements: Vec<Arc<Replacement>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,10 +76,14 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, replacements } = &self.gain;
         self.lose != Losing::Nothing
             || !self.lose_named.is_empty()
-            || !(named.is_empty() && activated.is_empty() && triggers.is_empty() && statics.is_empty())
+            || !(named.is_empty()
+                && activated.is_empty()
+                && triggers.is_empty()
+                && statics.is_empty()
+                && replacements.is_empty())
     }
 }
 
@@ -188,7 +195,7 @@ pub struct Memory {
 /// One change to one card.
 #[derive(Clone, Debug)]
 pub enum What {
-    /// It is a copy of this. What it remembered comes back when that ends.
+    /// It is a copy of this, which has all the faces that were copied. What it remembered comes back when that ends.
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Types(Arc<TypeChange>),
@@ -218,32 +225,6 @@ pub struct Applied {
     pub what: What,
 }
 
-/// What ends a change that a spell or ability made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Until {
-    EndOfTurn,
-    EndOfCombat,
-    /// The beginning of the next end step.
-    EndStep,
-    /// The beginning of this player's next turn, upkeep or end step.
-    Turn(PlayerId),
-    Upkeep(PlayerId),
-    EndStepOf(PlayerId),
-    /// The end of this player's next turn. Only counts once `armed`, which happens at the end of
-    /// the turn it began in if that is the player's own.
-    EndOfTurnOf {
-        player: PlayerId,
-        armed: bool,
-    },
-    Leaves(Obj),
-    /// Someone else gets control of it.
-    ControlOf(Obj),
-    Untaps(Obj),
-    Unattached(Obj, CardId),
-    /// Nothing, not even a move to another zone.
-    Never,
-}
-
 /// Changes to particular cards from a spell or ability that has resolved.
 #[derive(Clone, Debug)]
 pub struct Lasting {
@@ -258,7 +239,7 @@ pub struct Lasting {
 
 impl Lasting {
     /// Whether it still counts for this card, which can have moved since.
-    fn is_about(&self, g: &Game, o: Obj) -> bool {
+    pub(crate) fn is_about(&self, g: &Game, o: Obj) -> bool {
         g.is_current(o) || self.until.contains(&Until::Never)
     }
 }
@@ -295,11 +276,14 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
         ("Forest", Colors::GREEN),
     ]
     .map(|(name, color)| {
-        let op = Op::Mana(Produced { kinds: color.0, amount: Amount::Fixed(1) });
-        let cost = Cost { tap: true, ..Cost::default() };
-        (name, Arc::new(activated(cost, simple(op), String::new())))
+        let made = Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
+        let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+        (name, Arc::new(Activated { is_mana: true, ..ability }))
     })
 });
+
+static HASTE: LazyLock<Arc<AbilityChange>> =
+    LazyLock::new(|| Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste))));
 
 impl CardRules {
     fn add_land_mana(&mut self) {
@@ -328,6 +312,7 @@ impl CardRules {
             self.activated.retain(|a| !gain.activated.iter().any(|g| Arc::ptr_eq(a, g)));
             self.triggers.retain(|a| !gain.triggers.iter().any(|g| Arc::ptr_eq(a, g)));
             self.statics.retain(|a| !gain.statics.iter().any(|g| Arc::ptr_eq(a, g)));
+            self.replacements.retain(|a| !gain.replacements.iter().any(|g| Arc::ptr_eq(a, g)));
         }
     }
 
@@ -335,24 +320,29 @@ impl CardRules {
     fn lose_abilities(&mut self, lose: Losing) {
         match lose {
             Losing::Nothing => return,
-            Losing::NonMana => self.activated.retain(|a| matches!(a.effect.op, Op::Mana(_))),
+            Losing::NonMana => self.activated.retain(|a| a.is_mana),
             Losing::All => self.activated.clear(),
         }
         self.kws = KwSet::EMPTY;
         self.named.clear();
         self.triggers.clear();
         self.statics.clear();
+        self.replacements.clear();
         self.enters.clear();
-        self.cant_be_countered = false;
+        self.ways.clear();
+        (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
+        (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
+        (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
         self.enchant = None;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics } = gain;
+        let Gained { kws, named, activated, triggers, statics, replacements } = gain;
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
         self.triggers.extend(triggers.iter().cloned());
         self.statics.extend(statics.iter().cloned());
+        self.replacements.extend(replacements.iter().cloned());
         for n in named {
             if !(n.redundant && self.named.iter().any(|have| have.name == n.name)) {
                 self.gain(&n.gain);
@@ -363,13 +353,31 @@ impl CardRules {
 }
 
 impl Card {
-    /// What it says before anything but copying changes it.
-    pub(crate) fn base(&self) -> &Arc<CardRules> {
+    /// The card with all its faces that this is, or is a copy of.
+    pub(crate) fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
             What::Copy(rules, _) => Some(rules),
             _ => None,
         });
-        copy.unwrap_or(&self.printed)
+        copy.unwrap_or(&self.whole)
+    }
+
+    /// What it says before anything but copying changes it. A copy that does not have the face this
+    /// shows is the front. Java: `CardCloneStates.get`.
+    pub(crate) fn base(&self) -> &Arc<CardRules> {
+        let original = self.original();
+        let closed = self.face == Face::EmptyRoom && !original.types.has_subtype("Room");
+        original.face(self.face).filter(|_| !closed).unwrap_or(original)
+    }
+
+    /// Haste from the way it was cast or came back.
+    fn is_quick(&self) -> bool {
+        self.unearthed
+            || match self.cast.and_then(|cast| cast.alt) {
+                Some(Alt::Dash | Alt::Blitz) => true,
+                Some(Alt::Suspended) => !self.changed_sides && self.base().is(CoreType::Creature),
+                _ => false,
+            }
     }
 
     /// Changes in the order in which they count.
@@ -392,6 +400,13 @@ impl Card {
         self.rules = self.changed_rules();
         self.apply_keywords();
         self.apply_size();
+    }
+
+    /// The card as it would be with another face up, with all the changes to it.
+    pub(crate) fn with_face(&self, face: Face) -> Self {
+        let mut card = Self { face, ..self.clone() };
+        card.apply_changes();
+        card
     }
 
     fn changed_rules(&self) -> Arc<CardRules> {
@@ -524,6 +539,7 @@ impl Game {
             }
         }
         self.part_pairs();
+        self.follow_the_sun();
     }
 
     /// Everything as it is without static abilities.
@@ -535,6 +551,10 @@ impl Game {
             }
             let c = self.card_mut(id);
             c.changes.clear();
+            if c.zone == Zone::Battlefield && c.is_quick() {
+                let what = What::Abilities(Arc::clone(&HASTE));
+                c.put(Applied { time: c.timestamp, order: 0, cda: false, what });
+            }
         }
         let lasting = std::mem::take(&mut self.lasting);
         for l in &lasting {
@@ -585,7 +605,7 @@ impl Game {
                 let next = if live[todo[0]].cda { 0 } else { self.next_static(layer, &todo, &live) };
                 let next = todo.remove(next);
                 let start = live[next].affects.is_none();
-                if !self.applies(&live[next]) || start && !self.is_there(&live[next]) {
+                if !self.static_applies(&live[next]) || start && !self.is_there(&live[next]) {
                     continue;
                 }
                 if start {
@@ -593,7 +613,7 @@ impl Game {
                 }
                 let affects = live[next].affects.clone().unwrap_or_default();
                 self.apply_to_players(&live[next], layer);
-                self.apply(&live[next], layer, &affects);
+                self.apply_static(&live[next], layer, &affects);
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
                 if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
                     continue;
@@ -607,9 +627,9 @@ impl Game {
                         }
                         let order = added.iter().find(|l| same(l)).map(|l| l.order);
                         new.order = order.unwrap_or((live.len() + added.len()) as u32 + 1);
-                        if in_layer(&new) && self.applies(&new) {
+                        if in_layer(&new) && self.static_applies(&new) {
                             let affects = self.affected_cards(&new);
-                            self.apply(&new, layer, &affects);
+                            self.apply_static(&new, layer, &affects);
                         }
                         if order.is_none() {
                             added.push(new);
@@ -659,7 +679,7 @@ impl Game {
             || self.card(l.host).rules.statics.iter().filter(|s| Arc::ptr_eq(s, &l.ability)).count() > l.nth
     }
 
-    fn applies(&self, l: &Live) -> bool {
+    fn static_applies(&self, l: &Live) -> bool {
         let Static::Continuous { conditions, .. } = &*l.ability else { return false };
         conditions.is_empty() || self.all_hold(conditions, &self.ctx(l.host))
     }
@@ -728,7 +748,7 @@ impl Game {
     }
 
     /// Makes the changes that belong to this layer.
-    fn apply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+    fn apply_static(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
         let m = l.modifiers();
         let new = |what| Applied { time: l.time, order: l.order, cda: l.cda, what };
         match layer {
@@ -882,11 +902,11 @@ impl Game {
                 let result = gets_control(self);
                 for j in others {
                     let b = &live[todo[j]];
-                    if !self.applies(b) || b.affects.is_none() && !self.is_there(b) {
+                    if !self.static_applies(b) || b.affects.is_none() && !self.is_there(b) {
                         continue;
                     }
                     let on = b.affects.clone().unwrap_or_else(|| self.affected_cards(b));
-                    self.apply(b, layer, &on);
+                    self.apply_static(b, layer, &on);
                     let depends = there != self.is_there(a)
                         || affects.as_ref().is_some_and(|before| *before != self.affected_cards(a))
                         || result != gets_control(self);
@@ -929,7 +949,9 @@ impl Game {
             let o = self.obj(id);
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
+            let from = c.side;
             (c.side, c.settled) = (c.controller, false);
+            (c.new_since_upkeep, c.changed_sides) = (true, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has
@@ -940,6 +962,7 @@ impl Game {
                 combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
             }
             self.say(|g| format!("{} gets control of {}", g.player(g.card(id).controller).name, g.name(id)));
+            self.changed_sides_event(id, from);
         }
         !moved.is_empty()
     }
@@ -966,55 +989,8 @@ impl Game {
         }
     }
 
-    /// What ends a change that starts now, or `None` if it cannot even start.
-    ///
-    /// Java: `SpellAbilityEffect.checkValidDuration` and `addUntilCommand`.
-    pub(crate) fn until(&self, duration: Duration, ctx: &Ctx) -> Option<Vec<Until>> {
-        let (you, host) = (ctx.you, ctx.source.obj);
-        let own_turn = self.active == you;
-        let there = self.on_battlefield(host);
-        Some(match duration {
-            Duration::EndOfTurn => vec![Until::EndOfTurn],
-            Duration::Permanent => Vec::new(),
-            Duration::Perpetual => vec![Until::Never],
-            Duration::EndOfCombat => vec![Until::EndOfCombat],
-            Duration::NextEndStep => vec![Until::EndStep],
-            Duration::YourNextTurn => vec![Until::Turn(you)],
-            Duration::YourNextUpkeep => vec![Until::Upkeep(you)],
-            Duration::YourNextEndStep => vec![Until::EndStepOf(you)],
-            Duration::EndOfYourNextTurn => vec![Until::EndOfTurnOf { player: you, armed: !own_turn }],
-            _ if !there => return None,
-            Duration::HostLeaves => vec![Until::Leaves(host)],
-            Duration::HostLeavesOrEndOfTurn => vec![Until::Leaves(host), Until::EndOfTurn],
-            Duration::WhileControlled => {
-                if self.card(host.id).controller != you {
-                    return None;
-                }
-                vec![Until::Leaves(host), Until::ControlOf(host)]
-            }
-            Duration::WhileTapped => {
-                if !self.card(host.id).tapped {
-                    return None;
-                }
-                vec![Until::Leaves(host), Until::Untaps(host)]
-            }
-            Duration::WhileAttached => {
-                let to = self.card(host.id).attached_to?;
-                vec![Until::Leaves(host), Until::Unattached(host, to)]
-            }
-        })
-    }
-
-    /// Ends the changes that last until this.
-    pub(crate) fn end(&mut self, now: impl Fn(&Until) -> bool) {
-        let (over, kept) =
-            std::mem::take(&mut self.lasting).into_iter().partition(|l: &Lasting| l.until.iter().any(&now));
-        self.lasting = kept;
-        self.forget_copies(over);
-    }
-
     /// What something remembered as itself counts again once it is no longer a copy.
-    fn forget_copies(&mut self, over: Vec<Lasting>) {
+    pub(crate) fn forget_copies(&mut self, over: Vec<Lasting>) {
         for l in over {
             for o in l.affected.iter().filter(|o| self.card(o.id).stay == o.stay).copied().collect::<Vec<_>>() {
                 for w in &l.what {
@@ -1026,38 +1002,6 @@ impl Game {
                 }
             }
         }
-    }
-
-    /// At the end of a turn, "until the end of your next turn" starts to count.
-    pub(crate) fn end_of_turn(&mut self) {
-        let active = self.active;
-        self.end(|u| *u == Until::EndOfTurn);
-        self.end(|u| *u == Until::EndOfTurnOf { player: active, armed: true });
-        for u in self.lasting.iter_mut().flat_map(|l| &mut l.until) {
-            if *u == (Until::EndOfTurnOf { player: active, armed: false }) {
-                *u = Until::EndOfTurnOf { player: active, armed: true };
-            }
-        }
-    }
-
-    /// Ends what depends on a permanent that has left, untapped or come loose.
-    fn end_stale(&mut self) {
-        if self.lasting.is_empty() {
-            return;
-        }
-        let lasting = std::mem::take(&mut self.lasting);
-        let stale = |u: &Until| match u {
-            Until::Leaves(o) => !self.on_battlefield(*o),
-            Until::Untaps(o) => !self.card(o.id).tapped,
-            Until::Unattached(o, to) => self.card(o.id).attached_to != Some(*to),
-            _ => false,
-        };
-        let goes = |l: &Lasting| {
-            l.until.iter().any(stale) || l.players.is_empty() && !l.affected.iter().any(|o| l.is_about(self, *o))
-        };
-        let (over, kept) = lasting.into_iter().partition(goes);
-        self.lasting = kept;
-        self.forget_copies(over);
     }
 
     /// After a player's untap step: what kept their permanents tapped during it is over.
@@ -1092,7 +1036,7 @@ impl Game {
             }
             _ => false,
         };
-        if rules.enters.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
+        if rules.replacements.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();
@@ -1104,15 +1048,6 @@ impl Game {
         ahead.battlefield.push(id);
         ahead.refresh();
         Arc::clone(&ahead.card(id).rules)
-    }
-
-    /// The only way to untap something; changes can last as long as it stays tapped.
-    pub(crate) fn untap(&mut self, id: CardId) {
-        if self.card(id).tapped {
-            let o = self.obj(id);
-            self.end(|u| *u == Until::Untaps(o));
-            self.card_mut(id).tapped = false;
-        }
     }
 }
 
@@ -1169,6 +1104,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
         base || a.props.iter().any(|(_, p)| match p {
             Prop::SelfCard
             | Prop::Other
+            | Prop::StrictlyOther
             | Prop::YouOwn
             | Prop::YouDontOwn
             | Prop::YouControl

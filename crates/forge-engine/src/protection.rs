@@ -9,7 +9,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{CardRules, Filter, Gained, Static};
+use crate::rules::{CardRules, Filter, Gained, Static, Zone};
 use crate::state::{CardId, Ctx, Game, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +24,7 @@ pub enum Guard {
     /// Opponents cannot target it with these.
     HexproofFrom(Filter),
     /// Cannot be blocked by a player who controls one of these.
-    Landwalk(Filter),
+    Landwalk { lands: Filter, name: String },
     /// No damage from this, to this or both.
     Prevent { by: bool, to: bool, combat: bool },
 }
@@ -83,7 +83,7 @@ impl Lower<'_> {
 
     pub(crate) fn landwalk(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
         let lands = self.filter(details.split(':').next().unwrap_or_default())?;
-        rules.statics.push(Arc::new(Static::Guard(Guard::Landwalk(lands))));
+        rules.statics.push(Arc::new(Static::Guard(Guard::Landwalk { lands, name: format!("Landwalk:{details}") })));
         Ok(())
     }
 
@@ -130,10 +130,7 @@ impl Gained {
 
 impl Game {
     fn guards(&self, id: CardId) -> impl Iterator<Item = &Guard> {
-        self.card(id).rules.statics.iter().filter_map(|s| match &**s {
-            Static::Guard(g) => Some(g),
-            _ => None,
-        })
+        self.card(id).rules.guards()
     }
 
     /// Whether something about the attacker itself stops this block.
@@ -141,7 +138,7 @@ impl Game {
         let ctx = || self.ctx(attacker.obj.id);
         self.guards(attacker.obj.id).any(|g| match g {
             Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, blocker, &ctx())),
-            Guard::Landwalk(lands) => {
+            Guard::Landwalk { lands, name } if !self.ignores_landwalk(attacker, blocker, name) => {
                 let own = self.battlefield.iter().filter(|id| self.card(**id).controller == blocker.controller);
                 let ctx = ctx();
                 own.copied().any(|id| self.matches(lands, &self.snap(id), &ctx))
@@ -152,10 +149,18 @@ impl Game {
 
     /// Whether a spell or ability with this context cannot target it.
     pub(crate) fn guarded_from_targets(&self, id: CardId, by: &Ctx) -> bool {
-        let source = || self.known(by.source.obj).unwrap_or_else(|| Arc::clone(&by.source));
+        // what could be cast is judged by the face it would be cast as
+        let o = by.source.obj;
+        let uncast = self.is_current(o) && !matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+        let known = || self.known(o).filter(|_| !uncast);
+        let source = || known().unwrap_or_else(|| Arc::clone(&by.source));
         self.guards(id).any(|g| match g {
             Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(id))),
-            Guard::HexproofFrom(f) => by.you != self.card(id).controller && self.matches(f, &source(), &self.ctx(id)),
+            Guard::HexproofFrom(f) => {
+                by.you != self.card(id).controller
+                    && self.matches(f, &source(), &self.ctx(id))
+                    && !self.ignores_hexproof(by.you, Target::Card(self.obj(id)))
+            }
             _ => false,
         })
     }
@@ -177,20 +182,30 @@ impl Game {
         })
     }
 
-    pub(crate) fn is_prevented(&self, source: &Snap, target: Target, in_combat: bool) -> bool {
-        let by = self.on_battlefield(source.obj)
-            && self
-                .guards(source.obj.id)
-                .any(|g| matches!(g, Guard::Prevent { by: true, combat, .. } if !combat || in_combat));
-        by || match target {
-            Target::Card(o) if self.on_battlefield(o) => self.guards(o.id).any(|g| match g {
-                Guard::Prevent { to, combat, .. } => *to && (!combat || in_combat),
-                Guard::Protection { from, .. } => {
-                    from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(o.id)))
+    /// Whether something about `host` prevents damage from this source: what it deals itself if `by`,
+    /// otherwise what is dealt to it.
+    pub(crate) fn prevents(&self, host: &Snap, by: bool, source: &Snap, in_combat: bool) -> bool {
+        host.zone == Zone::Battlefield
+            && host.rules.guards().any(|g| match g {
+                Guard::Prevent { by: deals, to, combat } => (if by { *deals } else { *to }) && (!combat || in_combat),
+                Guard::Protection { from, .. } if !by => {
+                    from.as_ref().is_none_or(|f| self.matches(f, source, &self.ctx(host.obj.id)))
                 }
                 _ => false,
-            }),
-            _ => false,
-        }
+            })
+    }
+}
+
+impl CardRules {
+    fn guards(&self) -> impl Iterator<Item = &Guard> {
+        self.statics.iter().filter_map(|s| match &**s {
+            Static::Guard(g) => Some(g),
+            _ => None,
+        })
+    }
+
+    /// Whether it can prevent damage in some way.
+    pub(crate) fn shields(&self) -> bool {
+        self.guards().any(|g| matches!(g, Guard::Prevent { .. } | Guard::Protection { .. }))
     }
 }

@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, Kw, Op, Phase, Zone};
+use crate::rules::{CardRules, Kw, Op, Pay, Phase, What, Zone};
 use crate::state::{CardId, Game, PlayerId};
 
 /// Picks anything allowed. Finds engine bugs that sensible play never reaches.
@@ -50,8 +50,9 @@ impl Simple {
         let me = d.player;
         let best = d.choices.iter().enumerate().filter_map(|(i, c)| {
             let worth = match c {
-                Choice::PlayLand(_) => Some(1000),
+                Choice::PlayLand(_) | Choice::PlayLandAs(..) => Some(1000),
                 Choice::Cast(id) => cast_worth(g, me, &g.card(*id).rules),
+                Choice::CastAs(id, way) => cast_worth(g, me, &g.as_face(*id, way.face).rules),
                 Choice::Activate(id, n) if !self.used.contains(&(*id, *n)) => ability_worth(g, me, *id, *n),
                 _ => None,
             };
@@ -98,7 +99,9 @@ fn ability_worth(g: &Game, me: PlayerId, id: CardId, index: usize) -> Option<i32
     if matches!(a.effect.op, Op::AttachSource) && card.attached_to.is_some() {
         return None;
     }
-    if a.cost.sacrifice.is_some() || a.cost.discard.is_some() || a.cost.sacrifice_source && g.turn < 8 {
+    let gives_up =
+        |p: &crate::rules::Part| matches!(p.pay, Pay::Sacrifice(What::Cards(_)) | Pay::Discard(What::Cards(_)));
+    if a.cost.parts.iter().any(gives_up) || a.cost.uses_up_source() && g.turn < 8 {
         return None;
     }
     effect_worth(g, me, &a.effect)
@@ -219,26 +222,33 @@ impl Agent for Simple {
             }
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
-            Question::Block(id) => {
-                let answer = block(g, d, *id);
-                // some creatures have to block
-                if answer.is_empty() && d.min > 0 { vec![0] } else { answer }
-            }
-            Question::Kick
+            Question::Block(id) => match block(g, d, *id) {
+                // it may have to block something
+                answer if answer.is_empty() && d.min > 0 => vec![0],
+                answer => answer,
+            },
+            Question::Extra(_)
+            | Question::Exert
             | Question::Gift
             | Question::PayAttack(_)
             | Question::Enlist(_)
             | Question::May(_)
             | Question::PayUnless { paid: false, .. }
             | Question::PayTrigger(_)
+            | Question::Untap
             | Question::DiscardInstead => vec![0],
             Question::PayUnless { paid: true, .. } => vec![1],
-            Question::X | Question::DrawUpTo => sorted(true, 1),
-            Question::Find(_) | Question::KeepLegend => sorted(true, most),
+            // what its own text does is better
+            Question::ExileInstead => vec![1],
+            Question::Replacement | Question::DamageSource => vec![0],
+            Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
+            Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),
+            Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom | Question::Surveil => Vec::new(),
             // the first amount offered is the usual one
             Question::CombatDamage(..) => vec![0],
+            Question::Assist | Question::Help => (0..d.min).collect(),
             _ => (0..d.min.max(1).min(most)).collect(),
         }
     }

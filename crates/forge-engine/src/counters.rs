@@ -7,8 +7,8 @@ use forge_cards::types::{Cleared, TypeChange, TypeLists};
 
 use crate::lower::{activated, simple};
 use crate::rules::{
-    AbilityChange, Affected, Amount, Cost, Count, CounterKind, Gained, Losing, Modifiers, OWN_COLORS, Op, Produced,
-    Static, Zone,
+    AbilityChange, Activated, Affected, Amount, Cost, Count, CounterKind, Defined, Gained, Kinds, Like, Losing,
+    Modifiers, Op, Produced, Static, Valid, Zone,
 };
 use crate::state::Card;
 
@@ -45,8 +45,9 @@ static BONDED: LazyLock<Arc<Static>> = LazyLock::new(|| {
     let mut types = TypeChange::new(&TypeLists::default());
     types.clear = Cleared { core: true, subtypes: true, ..Cleared::default() };
     types.add.core.push(CoreType::Land);
-    let mana = Op::Mana(Produced { kinds: OWN_COLORS, amount: Amount::Fixed(1) });
-    let tap = activated(Cost { tap: true, ..Cost::default() }, simple(mana), String::new());
+    let kinds = Kinds::Like(Like::ColorOf(Valid::Defined(Defined::Source)));
+    let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1), who: Defined::You, spec: None });
+    let tap = Activated { is_mana: true, ..activated(Cost::tap(), simple(mana), String::new()) };
     let gain = Gained { activated: vec![Arc::new(tap)], ..Gained::default() };
     let abilities = Some(Arc::new(AbilityChange { lose: Losing::All, gain, ..AbilityChange::default() }));
     always(Affected::Source(None), Modifiers { types: Some(Arc::new(types)), abilities, ..Modifiers::default() })

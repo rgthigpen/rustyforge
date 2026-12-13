@@ -672,7 +672,17 @@ fn manabond_counters_turn_creatures_into_lands() {
     p.run(1);
     let types = |p: &Position, t| p.game.card(bears).rules.is(t);
     assert!(types(&p, forge_cards::CoreType::Land) && !types(&p, forge_cards::CoreType::Creature), "{}", p.log());
-    assert_eq!(p.game.card(bears).rules.activated.len(), 1);
+}
+
+#[test]
+fn a_creature_with_a_manabond_counter_makes_mana_of_its_color() {
+    let mut p = Position::new();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bears).counters.push((CounterKind::Named("MANABOND".into()), 1));
+    let elf = p.hand(ME, &["Glistener Elf"])[0];
+    p.moves(ME, &["main2", "cast Glistener Elf"]);
+    p.run(1);
+    assert_eq!((p.zone(elf), p.game.card(bears).tapped), (Zone::Battlefield, true), "{}", p.log());
 }
 
 #[test]

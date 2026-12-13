@@ -306,6 +306,229 @@ Colors:green
 Types:Creature Beast
 PT:3/3
 
+Name:Rimrock Knight
+ManaCost:1 R
+Types:Creature Dwarf Knight
+PT:3/1
+S:Mode$ CantBlock | ValidCard$ Card.Self | Description$ CARDNAME can't block.
+AlternateMode:Adventure
+ALTERNATE
+Name:Boulder Rush
+ManaCost:R
+Types:Instant Adventure
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +2 | SpellDescription$ Target creature gets +2/+0 until end of turn. (Then exile this card. You may cast the creature later from exile.)
+
+Name:Far
+ManaCost:1 U
+Types:Instant
+K:Fuse
+A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target creature to its owner's hand.
+AlternateMode:Split
+ALTERNATE
+Name:Away
+ManaCost:2 B
+Types:Instant
+A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+
+Name:Dusk
+ManaCost:2 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature.powerGE3 | SpellDescription$ Destroy all creatures with power 3 or greater.
+SVar:Y:Count$Valid Creature.OppCtrl+powerGE3
+SVar:Z:Count$Valid Creature.YouCtrl+powerGE3
+AlternateMode:Split
+ALTERNATE
+Name:Dawn
+ManaCost:3 W W
+Types:Sorcery
+K:Aftermath
+A:SP$ ChangeZoneAll | ChangeType$ Creature.powerLE2+YouCtrl | Origin$ Graveyard | Destination$ Hand | SpellDescription$ Return all creature cards with power 2 or less from your graveyard to your hand.
+SVar:Z:Count$ValidGraveyard Creature.YouCtrl+powerLE2
+
+Name:Tavern Ruffian
+ManaCost:3 R
+Types:Creature Human Warrior Werewolf
+PT:2/5
+K:Daybound
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Tavern Smasher
+ManaCost:no cost
+Colors:red
+Types:Creature Werewolf
+PT:6/5
+K:Nightbound
+
+Name:Baithook Angler
+ManaCost:1 U
+Types:Creature Human Peasant
+PT:2/1
+K:Disturb:1 U
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Hook-Haunt Drifter
+ManaCost:no cost
+Colors:blue
+Types:Creature Spirit
+PT:1/2
+K:Flying
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Graveyard | ReplaceWith$ Exile | Description$ If CARDNAME would be put into a graveyard from anywhere, exile it instead.
+SVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+
+Name:Leafcrown Dryad
+ManaCost:1 G
+Types:Enchantment Creature Nymph Dryad
+PT:2/2
+K:Bestow:3 G
+K:Reach
+S:Mode$ Continuous | AffectedDefined$ Enchanted | AddPower$ 2 | AddToughness$ 2 | AddKeyword$ Reach | Description$ Enchanted creature gets +2/+2 and has reach.
+
+Name:Battering Craghorn
+ManaCost:2 R R
+Types:Creature Goat Beast
+PT:3/1
+K:First Strike
+K:Morph:1 R R
+
+Name:Doomskar
+ManaCost:3 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature | SpellDescription$ Destroy all creatures.
+K:Foretell:1 W W
+
+Name:Basking Rootwalla
+ManaCost:G
+Types:Creature Lizard
+PT:1/1
+A:AB$ Pump | Cost$ 1 G | Defined$ Self | NumAtt$ +2 | NumDef$ +2 | ActivationLimit$ 1 | SpellDescription$ CARDNAME gets +2/+2 until end of turn. Activate only once each turn.
+K:Madness:0
+
+Name:Rift Bolt
+ManaCost:2 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to any target.
+K:Suspend:1:R
+
+Name:Vandalblast
+ManaCost:R
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Artifact.YouDontCtrl | TgtPrompt$ Select target artifact you don't control | SpellDescription$ Destroy target artifact you don't control.
+K:Overload:4 R
+
+Name:Capsize
+ManaCost:1 U U
+Types:Instant
+A:SP$ ChangeZone | ValidTgts$ Permanent | Origin$ Battlefield | Destination$ Hand | AILogic$ PriorityOptionalCost | SpellDescription$ Return target permanent to its owner's hand.
+K:Buyback:3
+
+Name:Staggershock
+ManaCost:2 R
+Types:Instant
+K:Rebound
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Dregscape Zombie
+ManaCost:1 B
+Types:Creature Zombie
+PT:2/1
+K:Unearth:B
+
+Name:Mardu Scout
+ManaCost:R R
+Types:Creature Goblin Scout
+PT:3/1
+K:Dash:1 R
+
+Name:Kazandu Mammoth
+ManaCost:1 G G
+Types:Creature Elephant
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Landfall — Whenever a land you control enters, CARDNAME gets +2/+2 until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +2 | NumDef$ +2
+AlternateMode:Modal
+ALTERNATE
+Name:Kazandu Valley
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ G | SpellDescription$ Add {G}.
+
+Name:Derelict Attic
+ManaCost:2 B
+Types:Enchantment Room
+T:Mode$ UnlockDoor | ValidPlayer$ You | ValidCard$ Card.Self | ThisDoor$ True | Execute$ TrigDraw | TriggerDescription$ When you unlock this door, you draw two cards and you lose 2 life.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 2 | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 2
+AlternateMode:Split
+ALTERNATE
+Name:Widow's Walk
+ManaCost:3 B
+Types:Enchantment Room
+T:Mode$ Attacks | ValidCard$ Creature.YouCtrl | Alone$ True | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Whenever a creature you control attacks alone, it gets +1/+0 and gains deathtouch until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ +1 | KW$ Deathtouch
+
+Name:Sacred Cat
+ManaCost:W
+Types:Creature Cat
+PT:1/1
+K:Lifelink
+K:Embalm:W
+
+Name:Thunderous Wrath
+ManaCost:4 R R
+Types:Instant
+K:Miracle:R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 5 | SpellDescription$ CARDNAME deals 5 damage to any target.
+
+Name:Oteclan Landmark
+ManaCost:W
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigScry | TriggerDescription$ When CARDNAME enters, scry 2.
+SVar:TrigScry:DB$ Scry | ScryNum$ 2
+K:Craft:2 W ExileCtrlOrGrave<1/Artifact.Other>
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Oteclan Levitator
+ManaCost:no cost
+Colors:white
+Types:Artifact Creature Golem
+PT:1/4
+K:Flying
+
+Name:Crucible of Worlds
+ManaCost:3
+Types:Artifact
+S:Mode$ Continuous | Affected$ Land.YouOwn | MayPlay$ True | AffectedZone$ Graveyard | Description$ You may play lands from your graveyard.
+
+Name:Goblin Assistant
+ManaCost:R
+Types:Creature Goblin
+PT:1/1
+K:ETBReplacement:Other:DBPrepare
+SVar:DBPrepare:DB$ AlterAttribute | Attributes$ Prepared | SpellDescription$ This creature enters prepared.
+AlternateMode:Prepare
+ALTERNATE
+Name:Assistant's Spark
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+
+Name:Ninja of the Deep Hours
+ManaCost:3 U
+Types:Creature Human Ninja
+PT:2/2
+K:Ninjutsu:1 U
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigDraw | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, you may draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Bloodbraid Elf
+ManaCost:2 R G
+Types:Creature Elf Berserker
+PT:3/2
+K:Haste
+K:Cascade
+
 Name:Banisher Priest
 ManaCost:1 W W
 Types:Creature Human Cleric
@@ -372,6 +595,11 @@ Types:Instant
 A:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Choose target creature you control | CounterType$ P1P1 | CounterNum$ 1 | ConditionDefined$ ThisTargetedCard | ConditionPresent$ Legendary | AILogic$ Fight | SubAbility$ DBFight | SpellDescription$ Put a +1/+1 counter on target creature you control if it's legendary. Then it fights target creature an opponent controls. (Each deals damage equal to its power to the other.)
 SVar:DBFight:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.OppCtrl | AILogic$ Always | TgtPrompt$ Choose target creature an opponent controls
 
+Name:Mist Lesson
+ManaCost:R
+Types:Sorcery
+A:SP$ Play | ValidZone$ Graveyard | Valid$ Card.YouOwn | Controller$ You | WithoutManaCost$ True | ValidSA$ Instant.cmcLE4,Sorcery.cmcLE4 | Optional$ True | Amount$ 1 | ReplaceGraveyard$ Exile | SpellDescription$ You may cast an instant or sorcery spell from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead.
+
 Name:Narcomoeba
 ManaCost:1 U
 Types:Creature Illusion
@@ -379,3 +607,137 @@ PT:1/1
 K:Flying
 T:Mode$ ChangesZone | Origin$ Library | Destination$ Graveyard | ValidCard$ Card.Self | OptionalDecider$ You | Execute$ TrigChange | TriggerDescription$ When CARDNAME is put into your graveyard from your library, you may put it onto the battlefield.
 SVar:TrigChange:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCardLKICopy
+
+Name:Startled Awake
+ManaCost:2 U U
+Types:Sorcery
+A:SP$ Mill | NumCards$ 13 | ValidTgts$ Opponent | SpellDescription$ Target opponent mills thirteen cards.
+A:AB$ ChangeZone | Cost$ 3 U U | Origin$ Graveyard | Destination$ Battlefield | Transformed$ True | ActivationZone$ Graveyard | SorcerySpeed$ True | SpellDescription$ Return CARDNAME from your graveyard onto the battlefield transformed. Activate only as a sorcery.
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Persistent Nightmare
+ManaCost:no cost
+Colors:blue
+Types:Creature Nightmare
+PT:1/1
+K:Skulk
+
+Name:Arc Blade
+ManaCost:3 R R
+Types:Sorcery
+K:Suspend:3:2 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SubAbility$ DBChange | SpellDescription$ CARDNAME deals 2 damage to any target. Exile CARDNAME with three time counters on it.
+SVar:DBChange:DB$ ChangeZone | Origin$ Stack | Destination$ Exile | WithCountersType$ TIME | WithCountersAmount$ 3
+
+Name:Precognitive Perception
+ManaCost:3 U U
+Types:Instant
+A:SP$ Scry | ScryNum$ 3 | ConditionPlayerTurn$ True | ConditionPhases$ Main1,Main2 | ConditionDefined$ Self | ConditionPresent$ Card.wasCast | SubAbility$ DBDraw | SpellDescription$ Draw three cards.
+SVar:DBDraw:DB$ Draw | NumCards$ 3 | SpellDescription$ Addendum — If you cast this spell during your main phase, instead scry 3, then draw three cards.
+
+Name:Talent of the Telepath
+ManaCost:2 U U
+Types:Sorcery
+A:SP$ PeekAndReveal | ValidTgts$ Opponent | NoPeek$ True | PeekAmount$ 7 | RememberRevealed$ True | SubAbility$ TelepathCast | SpellDescription$ Target opponent reveals the top seven cards of their library. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest into their graveyard. Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.
+SVar:TelepathCast:DB$ Play | ValidZone$ Library | Valid$ Card.IsRemembered | ValidSA$ Instant,Sorcery | Controller$ You | WithoutManaCost$ True | Optional$ True | Amount$ X | SubAbility$ DBChangeZone
+SVar:DBChangeZone:DB$ ChangeZone | Origin$ Library | Destination$ Graveyard | Defined$ Remembered | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:Count$Compare Y GE2.2.1
+SVar:Y:Count$ValidGraveyard Instant.YouOwn,Sorcery.YouOwn
+
+Name:Quick Double
+ManaCost:U
+Types:Instant
+A:SP$ CopyPermanent | ValidTgts$ Creature | SpellDescription$ Create a token that's a copy of target creature.
+
+Name:Poor Likeness
+ManaCost:U
+Types:Instant
+A:SP$ Clone | ValidTgts$ Creature | CloneTarget$ Valid Creature.namedGrizzly Bears | SpellDescription$ Grizzly Bears become copies of target creature.
+
+Name:Moonrise
+ManaCost:U
+Types:Instant
+A:SP$ SetState | ValidTgts$ Creature | Mode$ Transform | SpellDescription$ Transform target creature.
+
+Name:Yixlid Jailer
+ManaCost:1 B
+Types:Creature Zombie Wizard
+PT:2/1
+S:Mode$ Continuous | Affected$ Card | AffectedZone$ Graveyard | RemoveAllAbilities$ True | Description$ Cards in graveyards lose all abilities.
+
+Name:Firebolt
+ManaCost:R
+Types:Sorcery
+K:Flashback:4 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Into the Pit
+ManaCost:2 B
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouOwn | AffectedZone$ Library | MayLookAt$ You | Description$ You may look at the top card of your library any time.
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouOwn+nonLand | AffectedZone$ Library | MayPlay$ True | RaiseCost$ Sac<1/Permanent.nonLand/nonland permanent> | Description$ You may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs.
+SVar:NonStackingEffect:True
+
+Name:Deadly Dispute
+ManaCost:1 B
+Types:Instant
+A:SP$ Draw | Cost$ 1 B Sac<1/Artifact;Creature/artifact or creature> | NumCards$ 2 | SpellDescription$ Draw two cards.
+
+Name:Gixian Recycler
+ManaCost:2
+Types:Artifact Creature Phyrexian Horror
+PT:3/1
+K:Unearth:1 B
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigConjure | TriggerDescription$ When CARDNAME dies or is put into your graveyard from your hand or library, conjure a card named Gixian Recycler into your graveyard.
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Hand,Library | Destination$ Graveyard | Execute$ TrigConjure | Secondary$ True | TriggerDescription$ When CARDNAME dies or is put into your graveyard from your hand or library, conjure a card named Gixian Recycler into your graveyard.
+SVar:TrigConjure:DB$ MakeCard | Conjure$ True | Name$ Gixian Recycler | Amount$ 1 | Zone$ Graveyard
+SVar:DiscardMe:2
+
+Name:Archfiend's Vessel
+ManaCost:B
+Types:Creature Human Cleric
+PT:1/1
+K:Lifelink
+T:Mode$ ChangesZone | Origin$ Graveyard | Destination$ Battlefield | ValidCard$ Card.Self+YouOwn | Execute$ TrigExile | TriggerDescription$ When CARDNAME enters, if it entered from your graveyard or you cast it from your graveyard, exile it. If you do, create a 5/5 black Demon creature token with flying.
+T:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self+wasCastFromYourGraveyardByYou | Execute$ TrigExile | Secondary$ True | TriggerDescription$ When CARDNAME enters, if it entered from your graveyard or you cast it from your graveyard, exile it. If you do, create a 5/5 black Demon creature token with flying.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | Defined$ Self | SubAbility$ DBToken | RememberChanged$ True
+SVar:DBToken:DB$ Token | TokenScript$ b_5_5_demon_flying | TokenOwner$ You | ConditionDefined$ Remembered | ConditionPresent$ Card.Self | ConditionCompare$ GE1
+
+Name:Solemn Doomguide
+ManaCost:3 B B
+Types:Creature Tiefling Cleric
+PT:4/5
+K:Flying
+S:Mode$ Continuous | Affected$ Creature.Cleric+YouCtrl,Creature.Rogue+YouCtrl,Creature.Warrior+YouCtrl,Creature.Wizard+YouCtrl | AffectedZone$ Graveyard | AddKeyword$ Unearth:1 B | Description$ Each creature card in your graveyard that's a Cleric, Rogue, Warrior, and/or Wizard has unearth {1}{B}. ({1}{B}: Return the card to the battlefield. The creature gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)
+SVar:PlayMain1:TRUE
+
+Name:Wickerwing Effigy
+ManaCost:3
+Types:Artifact Creature Scarecrow
+PT:1/4
+K:Defender
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayLookAt$ You | Description$ You may look at the top card of your library any time.
+S:Mode$ Continuous | Affected$ Creature.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True | Description$ You may cast creature spells from the top of your library.
+T:Mode$ SpellCast | ValidCard$ Creature.wasCastFromYourLibrary | ValidActivatingPlayer$ You | Execute$ TrigAnimate | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a creature spell from your library, it becomes a black Bird in addition to its other colors and types, has flying, and has base power and toughness 1/1.
+SVar:TrigAnimate:DB$ Animate | Defined$ TriggeredCardLKICopy | Colors$ Black | Types$ Bird | Keywords$ Flying | Power$ 1 | Toughness$ 1 | Duration$ Permanent
+
+Name:Croaking Counterpart
+ManaCost:1 G U
+Types:Sorcery
+A:SP$ CopyPermanent | ValidTgts$ Creature.nonFrog | TgtPrompt$ Select target non-Frog creature | SetPower$ 1 | SetToughness$ 1 | SetColor$ Green | SetCreatureTypes$ Frog | StackDescription$ Create a token that's a copy of {c:Targeted}, except it's a 1/1 green Frog. | SpellDescription$ Create a token that's a copy of target non-Frog creature, except it's a 1/1 green Frog.
+K:Flashback:3 G U
+
+Name:White Knight
+ManaCost:W W
+Types:Creature Human Knight
+PT:2/2
+K:First Strike
+K:Protection from black
+
+Name:Waterfall Aerialist
+ManaCost:3 U
+Types:Creature Djinn Wizard
+PT:3/1
+K:Flying
+K:Ward:2
