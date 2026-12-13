@@ -305,3 +305,64 @@ ManaCost:no cost
 Colors:green
 Types:Creature Beast
 PT:3/3
+
+Name:Jace Beleren
+ManaCost:1 U U
+Types:Legendary Planeswalker Jace
+Loyalty:3
+A:AB$ Draw | Cost$ AddCounter<2/LOYALTY> | Defined$ Player | Planeswalker$ True | SpellDescription$ Each player draws a card.
+A:AB$ Draw | Cost$ SubCounter<1/LOYALTY> | ValidTgts$ Player | Planeswalker$ True | SpellDescription$ Target player draws a card.
+A:AB$ Mill | Cost$ SubCounter<10/LOYALTY> | NumCards$ 20 | ValidTgts$ Player | Planeswalker$ True | Ultimate$ True | SpellDescription$ Target player mills twenty cards.
+
+Name:History of Benalia
+ManaCost:1 W W
+Types:Enchantment Saga
+K:Chapter:3:DBToken,DBToken,DBPump
+SVar:DBToken:DB$ Token | TokenScript$ w_2_2_knight_vigilance | TokenOwner$ You | SpellDescription$ Create a 2/2 white Knight creature token with vigilance.
+SVar:DBPump:DB$ PumpAll | ValidCards$ Knight.YouCtrl | NumAtt$ +2 | NumDef$ +1 | SpellDescription$ Knights you control get +2/+1 until end of turn.
+
+Name:Boon of Safety
+ManaCost:W
+Types:Instant
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ SHIELD | SubAbility$ DBScry | SpellDescription$ Put a shield counter on target creature. (If that creature would be dealt damage or destroyed, remove a shield counter from it instead.)
+SVar:DBScry:DB$ Scry | SpellDescription$ Scry 1.
+
+Name:Procrastinate
+ManaCost:X U
+Types:Sorcery
+A:SP$ Tap | ValidTgts$ Creature | SubAbility$ DBPutCounter | SpellDescription$ Tap target creature. Put twice X stun counters on it. (If a permanent with a stun counter would become untapped, remove one from it instead.)
+SVar:DBPutCounter:DB$ PutCounter | Defined$ Targeted | CounterType$ STUN | CounterNum$ Y
+SVar:X:Count$xPaid
+SVar:Y:SVar$X/Twice
+
+Name:Reverberate
+ManaCost:R R
+Types:Instant
+A:SP$ CopySpellAbility | ValidTgts$ Instant,Sorcery | TargetType$ Spell | MayChooseTarget$ True | SpellDescription$ Copy target instant or sorcery spell. You may choose new targets for the copy.
+
+Name:Steady Progress
+ManaCost:2 U
+Types:Instant
+A:SP$ Proliferate | SpellDescription$ Proliferate. Draw a card. | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw
+
+Name:Relic Putrescence
+ManaCost:2 B
+Types:Enchantment Aura
+K:Enchant:Artifact
+SVar:AttachAILogic:Curse
+T:Mode$ Taps | ValidCard$ Card.AttachedBy | TriggerZones$ Battlefield | Execute$ TrigPoison | TriggerDescription$ Whenever enchanted artifact becomes tapped, its controller gets a poison counter.
+SVar:TrigPoison:DB$ Poison | Defined$ TriggeredCardController | Num$ 1
+
+Name:Repay in Kind
+ManaCost:5 B B
+Types:Sorcery
+A:SP$ SetLife | Defined$ Player | LifeAmount$ X | SpellDescription$ Each player's life total becomes the lowest life total among all players.
+SVar:X:PlayerCountPlayers$LowestLifeTotal
+
+Name:Knight Token
+ManaCost:no cost
+Colors:white
+Types:Creature Knight
+PT:2/2
+K:Vigilance

@@ -10,11 +10,10 @@ use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
 use forge_engine::lower::lower;
 use forge_engine::rules::{CardRules, Zone};
-use forge_engine::state::CardId;
+use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
+const TYPES: &str = "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nSaga\nJace\nKnight\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: &str = include_str!("cards.txt");
@@ -37,6 +36,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
+            "w_2_2_knight_vigilance" => "Knight Token",
             other => panic!("no test token {other}"),
         }))
     };
@@ -63,7 +63,8 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
-        Choice::Attack(id, _) => format!("attack {}", g.name(*id)),
+        Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
+        Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
         Choice::Number(n) => n.to_string(),
         Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
         Choice::Yes => "yes".to_owned(),

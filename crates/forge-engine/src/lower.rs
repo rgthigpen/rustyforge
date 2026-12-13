@@ -849,7 +849,7 @@ impl<'a> Lower<'a> {
             Some(filter) => Some(TargetSpec {
                 filter: self.filter(filter)?,
                 zone: match (a.api, r.get("TgtZone")) {
-                    (ApiType::Counter, _) => Zone::Stack,
+                    (ApiType::Counter | ApiType::CopySpellAbility, _) => Zone::Stack,
                     (_, Some(z)) => zone(z)?,
                     (ApiType::ChangeZone, None) => match r.get("Origin") {
                         Some(z) if !z.contains(',') => zone(z)?,
