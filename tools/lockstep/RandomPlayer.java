@@ -225,6 +225,112 @@ class RandomPlayer extends PlayerControllerAi {
         return out;
     }
 
+    /**
+     * Everything that the rules let a person play or activate now, apart from mana abilities, and whether the AI finds
+     * the mana for it. Unlike {@link #playable} this has what only lacks mana, every card that somebody could click on,
+     * and what {@link PlaySpellAbility} still finds out before anything is paid.
+     */
+    protected final Map<SpellAbility, Boolean> allowed() {
+        CardCollection cards = new CardCollection(ComputerUtilAbility.getAvailableCards(getGame(), player));
+        for (Player other : getGame().getPlayers()) {
+            if (other != player) {
+                // a permission can be about these
+                cards.addAll(other.getCardsIn(ZoneType.Graveyard));
+                cards.addAll(CardLists.filter(other.getCardsIn(ZoneType.Hand), c -> !c.mayPlay(player).isEmpty()));
+            }
+        }
+        Map<SpellAbility, Boolean> out = new java.util.IdentityHashMap<>();
+        List<SpellAbility> order = new ArrayList<>();
+        for (Card c : cards) {
+            for (SpellAbility sa : c.getAllPossibleAbilities(player, true)) {
+                sa.setActivatingPlayer(player);
+                if (sa.isManaAbility() || look(sa, out, order)) {
+                    continue;
+                }
+                // some can only be cast with something that is paid in addition, such as retrace
+                for (OptionalCostValue extra : GameActionUtil.getOptionalCostValues(sa)) {
+                    SpellAbility with = GameActionUtil.addOptionalCosts(sa, List.of(extra));
+                    with.setActivatingPlayer(player);
+                    look(with, out, order);
+                    sa.clearPipsToReduce();
+                }
+            }
+        }
+        Map<SpellAbility, Boolean> sorted = new LinkedHashMap<>();
+        order.forEach(sa -> sorted.put(sa, out.get(sa)));
+        return sorted;
+    }
+
+    /** Adds it if it can be played. False if nothing but its timing or its zone is in the way. */
+    private boolean look(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
+        if (!sa.canPlay()) {
+            return false;
+        }
+        if (sa.isLandAbility()) {
+            out.put(sa, true);
+            order.add(sa);
+            return true;
+        }
+        Card host = sa.getHostCard();
+        SpellAbility castBefore = host.getCastSA();
+        forge.game.zone.Zone fromBefore = host.getCastFrom();
+        try {
+            if (sa.isSpell()) {
+                // some rules only look at these, which are set once the card is on the stack
+                host.setCastSA(sa);
+                host.setCastFrom(host.getZone());
+            }
+            if (sa.checkRestrictions(player) && hasTargets(sa)) {
+                out.put(sa, affordable(sa));
+                order.add(sa);
+            }
+        } finally {
+            if (sa.isSpell()) {
+                host.setCastSA(castBefore);
+                host.setCastFrom(fromBefore);
+            }
+        }
+        return true;
+    }
+
+    /** Whether there is something for every target, for some X if it depends on that, and enough modes. */
+    private boolean hasTargets(SpellAbility sa) {
+        if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
+            sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
+            String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
+            int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
+            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min;
+        }
+        return aimable(sa) || possibleX(sa).stream().anyMatch(x -> {
+            Integer before = sa.getXManaCostPaid();
+            sa.setXManaCostPaid(x);
+            boolean some = aimable(sa);
+            sa.setXManaCostPaid(before);
+            return some;
+        });
+    }
+
+    /** {@link ComputerUtilAbility#isFullyTargetable} counts cards on the stack that are no legal targets. */
+    private static boolean aimable(SpellAbility sa) {
+        for (SpellAbility part = sa; part != null; part = part.getSubAbility()) {
+            if (!part.usesTargeting()) {
+                continue;
+            }
+            final SpellAbility aiming = part;
+            long open = part.getTargetRestrictions().getAllCandidates(part).stream()
+                    .filter(t -> !(t instanceof Card c) || !c.isInZone(ZoneType.Stack)).count();
+            if (part.getTargetRestrictions().getZone().contains(ZoneType.Stack)) {
+                for (var si : sa.getHostCard().getGame().getStack()) {
+                    open += aiming.canTargetSpellAbility(si.getSpellAbility()) ? 1 : 0;
+                }
+            }
+            if (open < part.getMinTargets()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private boolean affordable(SpellAbility sa) {
         return ComputerUtilCost.canPayCost(sa, player, false);
     }

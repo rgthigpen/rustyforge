@@ -4,6 +4,8 @@
 //! between. [`Follower`] answers the engine's questions with those choices, so any difference in
 //! the next state is a difference in the rules.
 
+mod offers;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -27,7 +29,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wa
 
 type JavaId = u32;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Record {
     fields: Vec<String>,
     used: bool,
@@ -76,6 +78,7 @@ const STATE: [&str; 7] = ["state", "player", "permanent", "waiting", "effect", "
 
 struct Follower {
     records: Vec<Record>,
+    offers: offers::Offers,
     /// Start of the choices made after the last state that was compared.
     at: usize,
     /// End of them: the next state.
@@ -2655,6 +2658,10 @@ impl Agent for Seat {
         }
         f.compare(g, p);
         let failed = f.skip_failed_actions(g, p);
+        if f.problem.is_none() {
+            let f = &mut *f;
+            f.offers.compare(g, p, &f.ids, f.at, choices);
+        }
         // the engine does not ask when passing is all it allows
         if choices.len() == 1 && f.problem.is_none() {
             match f.next("pass", |_| true) {
@@ -2946,6 +2953,7 @@ fn describe(g: &Game, c: &Choice) -> String {
 
 struct Replayed {
     states: usize,
+    offers: offers::Offers,
     problem: Option<String>,
     other_x: Option<String>,
 }
@@ -2996,6 +3004,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     forge_engine::seen::next_game();
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
+    let offers = offers::take(&mut records);
     // a game that was stopped can end in the middle of a state
     if let [.., last, end] = &records[..]
         && end.get(1) != "done"
@@ -3089,6 +3098,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let start = records[..first].iter().position(|r| r.kind() == "pending" || r.kind() == "stack").unwrap_or(first);
     let follower = Follower {
         records,
+        offers,
         at: if from_hands.is_empty() { first } else { start },
         until: first,
         ids,
@@ -3138,7 +3148,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();
         format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
-    Ok(Replayed { states: f.states, problem, other_x: f.other_x.clone() })
+    Ok(Replayed { states: f.states, offers: f.offers.clone(), problem, other_x: f.other_x.clone() })
 }
 
 /// The names of cards that were cast, activated or on the battlefield, and of those that a player who
@@ -3178,6 +3188,7 @@ struct Compared {
     /// States that were equal.
     states: usize,
     problem: Option<String>,
+    offers: offers::Offers,
     /// What was cast, activated or on the battlefield, if all of the game matches.
     cards: Vec<String>,
     /// Those of them that a player who chooses at random played or used.
@@ -3203,9 +3214,9 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
             let at = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(at) else { break };
             let text = fs::read_to_string(file)?;
-            let (states, problem) = match replay(&library, &text) {
-                Ok(r) => (r.states, r.problem),
-                Err(e) => (0, Some(e)),
+            let (states, problem, offers) = match replay(&library, &text) {
+                Ok(r) => (r.states, r.problem, r.offers),
+                Err(e) => (0, Some(e), offers::Offers::default()),
             };
             let [cards, at_random] = match problem {
                 None => used(&text).map(|names| names.into_iter().map(str::to_owned).collect()),
@@ -3213,7 +3224,7 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
             };
             let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let cut_short = text.lines().all(|l| l != "end\tdone");
-            done.push((at, Compared { name, states, problem, cards, at_random, cut_short }));
+            done.push((at, Compared { name, states, problem, offers, cards, at_random, cut_short }));
         }
         Ok(done)
     };
@@ -3269,11 +3280,13 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd) = (0, 0, 0);
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let games = replay_all(res, &[folder])?;
     let all = games.len();
     let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
-    for Compared { name, states: compared, problem, cards, .. } in games {
+    for Compared { name, states: compared, problem, offers: possible, cards, .. } in games {
+        offers.add(&name, possible);
         states += compared;
         exercised.extend(cards);
         match problem {
@@ -3299,6 +3312,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     }
     println!("{same} of {all} games match Java completely; {states} states compared equal");
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
+    offers.tell(verbose);
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }
