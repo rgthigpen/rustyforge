@@ -167,7 +167,8 @@ impl Game {
     fn alternative_matches(&self, a: &Alternative, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let base = match &a.base {
-            Base::Card => true,
+            Base::Card => !card.effect,
+            Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             Base::Spell => card.zone == Zone::Stack,
             Base::Any => {
@@ -210,6 +211,10 @@ impl Game {
                 self.chosen(ctx).kind.is_some_and(|t| types.has_subtype(&t) || types.core.iter().any(|c| c.name() == t))
             }
             Prop::ChosenPlayer => false,
+            Prop::Imprinted => self.chosen(ctx).imprinted.iter().any(|o| o.id == card.obj.id),
+            Prop::ChosenCard(strict) => {
+                self.chosen(ctx).cards.iter().any(|o| o.id == card.obj.id && (!strict || o.stay == card.obj.stay))
+            }
             Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
             Prop::EffectSource => {
                 self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
@@ -558,6 +563,8 @@ impl Game {
                 root.map(|s| Target::Card(s.obj)).into_iter().collect()
             }
             Defined::Recalled => ctx.recalled.clone(),
+            Defined::Imprinted => self.chosen(ctx).imprinted.into_iter().map(Target::Card).collect(),
+            Defined::ChosenCard => self.chosen(ctx).cards.into_iter().map(Target::Card).collect(),
             Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
             Defined::Replaced => {
                 let more = |e: &crate::replace::Attempt| match &e.what {

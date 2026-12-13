@@ -418,6 +418,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
+            "Emblem" => Base::Emblem,
             "Permanent" => Base::Permanent,
             "Spell" => Base::Spell,
             "Any" => Base::Any,
@@ -459,6 +460,9 @@ impl<'a> Lower<'a> {
             "EffectSource" if self.in_effect => return yes(Prop::EffectSource),
             "ChosenColor" => return yes(Prop::ChosenColor),
             "ChosenType" => return yes(Prop::ChosenType),
+            "IsImprinted" if self.in_effect => return yes(Prop::Imprinted),
+            "ChosenCard" => return yes(Prop::ChosenCard(false)),
+            "ChosenCardStrict" => return yes(Prop::ChosenCard(true)),
             "Colorless" => return yes(Prop::Colorless),
             "nonColorless" => return no(Prop::Colorless),
             "MultiColor" => return yes(Prop::Multicolor),
@@ -533,6 +537,11 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn type_or_color(self, name: &str) -> Option<Prop> {
+        // `RedSource` is about where damage comes from, which is the same so far
+        let name = match name.strip_suffix("Source") {
+            Some(color @ ("White" | "Blue" | "Black" | "Red" | "Green")) => color,
+            _ => name,
+        };
         if matches!(name, "White" | "Blue" | "Black" | "Red" | "Green") {
             return Colors::from_name(name).map(Prop::Color);
         }
@@ -575,6 +584,8 @@ impl<'a> Lower<'a> {
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            "Imprinted" if self.in_effect => now(Defined::Imprinted),
+            "ChosenCard" => now(Defined::ChosenCard),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
@@ -772,8 +783,12 @@ impl<'a> Lower<'a> {
                 Op::Nothing
             }
             ApiType::Cleanup => {
-                r.get("ClearRemembered");
-                Op::ForgetRemembered
+                let remembered = r.get("ClearRemembered").is_some();
+                if r.get("ClearChosenCard").is_some() {
+                    Op::Act(crate::effects::forget_chosen(remembered))
+                } else {
+                    Op::ForgetRemembered
+                }
             }
             ApiType::DealDamage => {
                 let divided = r.get("DividedAsYouChoose").is_some();
@@ -940,6 +955,9 @@ impl<'a> Lower<'a> {
         let to = zone(r.need("Destination")?)?;
         let from = match r.need("Origin")? {
             "All" => vec![Zone::Library, Zone::Hand, Zone::Battlefield, Zone::Graveyard, Zone::Exile],
+            // an effect takes itself out of the game this way
+            "Command" if self.in_effect && r.params.get("Defined") == Some("Self") => vec![Zone::Command],
+            "Stack" if self.replacing.is_some() => vec![Zone::Stack],
             zones => zones.split(',').map(zone).collect::<Lowered<_>>()?,
         };
         let tapped = r.flag("Tapped")?;

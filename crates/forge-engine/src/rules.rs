@@ -162,6 +162,8 @@ pub struct Alternative {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Base {
     Card,
+    /// An effect in the command zone that lasts for the rest of the game.
+    Emblem,
     Permanent,
     Spell,
     /// Anything damage can be dealt to.
@@ -201,6 +203,9 @@ pub enum Prop {
     /// It has a colour, or the type, that was chosen for the source.
     ChosenColor,
     ChosenType,
+    /// Chosen for the source. `true` if it must not have moved since.
+    ChosenCard(bool),
+    Imprinted,
     /// For players: chosen for the source.
     ChosenPlayer,
     Core(CoreType),
@@ -327,6 +332,8 @@ pub enum Defined {
     /// What a delayed trigger remembers, as it was then.
     Recalled,
     ChosenPlayer,
+    ChosenCard,
+    Imprinted,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.

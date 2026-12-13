@@ -50,6 +50,8 @@ pub enum Question {
     Color,
     Type,
     Player,
+    /// Something that could deal damage, for the card that asks.
+    Source,
     /// Whether to untap a permanent that may stay tapped.
     Untap,
     /// Whose damage a shield that can't take all of it takes first.

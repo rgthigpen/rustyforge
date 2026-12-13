@@ -9,8 +9,8 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::What;
-use crate::rules::{Defined, Op};
-use crate::state::{Chosen, Ctx, Game, Step, Target};
+use crate::rules::{Defined, Filter, Op, Zone};
+use crate::state::{CardId, Chosen, Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -27,6 +27,8 @@ enum Kind {
     Type(Vec<String>),
     /// Java: `ChoosePlayerEffect`.
     Player(Defined),
+    /// Java: `ChooseSourceEffect`. Something that could deal damage.
+    Source { filter: Option<Filter>, remember: bool },
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -52,6 +54,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Kind::Type(types)
         }
         ApiType::ChoosePlayer => Kind::Player(l.defined(r.get("Choices").unwrap_or("Player"))?),
+        ApiType::ChooseSource => Kind::Source {
+            filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
+            remember: r.flag("RememberChosen")?,
+        },
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(Arc::new(Choose { who: aim.who("You")?, what }))))
@@ -85,6 +91,16 @@ impl Act for Choose {
                     let player = players[i];
                     Box::new(move |c| c.player = Some(player))
                 }
+                Kind::Source { filter, remember } => {
+                    let choices = g.damage_sources(filter.as_ref(), ctx);
+                    let cards = choices.iter().copied().map(Choice::Card).collect();
+                    let Some(i) = pick(Question::Source, cards)? else { continue };
+                    let card = g.obj(choices[i]);
+                    if *remember {
+                        g.remember(ctx, [Target::Card(card)]);
+                    }
+                    Box::new(move |c| c.cards = vec![card])
+                }
             };
             // something that enters is told while it is not there yet
             let entering = ctx.attempt.as_deref_mut().filter(|e| e.affected == Target::Card(ctx.source.obj));
@@ -94,6 +110,55 @@ impl Act for Choose {
                 choose(&mut g.card_mut(ctx.source.obj.id).chosen);
             }
             choose(&mut Arc::make_mut(&mut ctx.source).chosen);
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// Permanents, spells, sources of abilities on the stack and what those are about, and emblems.
+    fn damage_sources(&self, filter: Option<&Filter>, ctx: &Ctx) -> Vec<CardId> {
+        let mut out = self.battlefield.clone();
+        let mut add = |id: CardId| {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        };
+        let cards = |list: &[Target]| {
+            let cards = list.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
+            cards.collect::<Vec<_>>()
+        };
+        for item in self.stack.iter().rev() {
+            add(item.ctx.source.obj.id);
+            let about =
+                item.ctx.cause.iter().flat_map(|c| c.card.iter().map(|s| s.obj.id).chain(cards(c.target.as_slice())));
+            about.for_each(&mut add);
+            item.steps.iter().flat_map(|s| cards(&s.targets)).for_each(&mut add);
+        }
+        self.cards_in(Zone::Command).into_iter().for_each(add);
+        out.retain(|id| filter.is_none_or(|f| self.matches(f, &self.snap(*id), ctx)));
+        out
+    }
+}
+
+/// Java: `CleanUpEffect` with `ClearChosenCard`.
+#[derive(Debug)]
+struct ForgetChosen {
+    remembered: bool,
+}
+
+pub(crate) fn forget_chosen(remembered: bool) -> Arc<dyn Act> {
+    Arc::new(ForgetChosen { remembered })
+}
+
+impl Act for ForgetChosen {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        if g.is_current(ctx.source.obj) {
+            g.card_mut(ctx.source.obj.id).chosen.cards.clear();
+        }
+        Arc::make_mut(&mut ctx.source).chosen.cards.clear();
+        if self.remembered {
+            g.forget_all(ctx);
         }
         Ok(())
     }

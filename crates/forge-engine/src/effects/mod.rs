@@ -20,6 +20,7 @@ mod replacing;
 mod shield;
 mod turns;
 
+pub(crate) use choose::forget_chosen;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
 pub(crate) use replacing::shield_of;

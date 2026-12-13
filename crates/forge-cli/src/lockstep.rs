@@ -536,7 +536,7 @@ impl Follower {
                 let tapped = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == id)?.get(5) == "tapped";
                 yes_no(!tapped)
             }
-            Question::DamageSource => {
+            Question::DamageSource | Question::Source => {
                 let wanted = self.next("choose", |r| Some(r.id(2)) == source)?.id(3);
                 Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(wanted, *id)))?])
             }

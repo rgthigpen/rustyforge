@@ -28,6 +28,7 @@ struct MakeEffect {
     /// Not if the player already has one.
     unique: bool,
     number: Option<Amount>,
+    imprint: Option<Defined>,
 }
 
 /// Takes the triggering card out of what an effect remembers, and ends the effect once no card is
@@ -115,6 +116,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
         span: Span::parse(r.get("Duration"))?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
+        imprint: r.get("ImprintCards").map(|d| l.defined(d)).transpose()?,
     })
 }
 
@@ -177,6 +179,7 @@ impl Act for MakeEffect {
             return Ok(());
         }
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
+        let imprinted = self.imprint.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.owner, ctx, steps) {
             if self.unique && g.player(p).command.iter().any(|id| g.name(*id) == self.rules.name) {
@@ -186,6 +189,7 @@ impl Act for MakeEffect {
             let card = g.card_mut(id);
             card.remembered.clone_from(&memory);
             card.chosen_number = number;
+            card.chosen.imprinted.clone_from(&imprinted);
             g.end_later(id, self.span, ctx, p);
         }
         Ok(())

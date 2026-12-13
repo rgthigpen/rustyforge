@@ -39,6 +39,9 @@ pub struct Chosen {
     pub colors: Colors,
     pub kind: Option<String>,
     pub player: Option<PlayerId>,
+    pub cards: Vec<Obj>,
+    /// Cards an effect is also about, besides what it remembers.
+    pub imprinted: Vec<Obj>,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -106,6 +109,8 @@ pub struct Snap {
     pub controller: PlayerId,
     pub zone: Zone,
     pub token: bool,
+    /// An effect in the command zone and no card.
+    pub effect: bool,
     pub now: Chars,
     pub tapped: bool,
     pub counters: Vec<(CounterKind, i32)>,
@@ -133,6 +138,7 @@ impl Snap {
             controller,
             zone: Zone::Nowhere,
             token: true,
+            effect: false,
             now: Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws },
             tapped: false,
             counters: Vec::new(),
@@ -497,6 +503,7 @@ impl Game {
             controller: c.controller,
             zone: c.zone,
             token: c.token,
+            effect: c.effect_of.is_some(),
             now: c.now,
             tapped: c.tapped,
             counters: c.counters.clone(),

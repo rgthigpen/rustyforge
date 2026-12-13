@@ -165,6 +165,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Color => "Choose a color:".to_owned(),
         Question::Type => "Choose a type:".to_owned(),
         Question::Player => "Choose a player:".to_owned(),
+        Question::Source => "Choose a source:".to_owned(),
         Question::Untap => "Untap this?".to_owned(),
         Question::DamageSource => "Prevent damage from which source first?".to_owned(),
         Question::Replacement => "Which of these applies first?".to_owned(),
