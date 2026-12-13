@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
-    SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Filter, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter,
+    SaProp, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::statics::Rule;
@@ -481,6 +481,15 @@ fn about_targets(a: &Amount) -> bool {
         },
         Amount::Math(a, _) => about_targets(a),
     }
+}
+
+/// Whether a filter asks for something that depends on what is targeted.
+pub(crate) fn waits_for_targets(f: &Filter) -> bool {
+    let asks = |p: &Prop| match p {
+        Prop::Power(_, a) | Prop::Toughness(_, a) | Prop::ManaValue(_, a) => about_targets(a),
+        _ => false,
+    };
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| asks(p)))
 }
 
 fn targets_in(group: &Group) -> bool {

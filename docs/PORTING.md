@@ -97,8 +97,15 @@ target/release/forge playable --names > target/known.txt     # before you start
    from that list. Other mistakes of Forge's AI that you notice go there too.
 5. The last lines say how many new cards were used in games that match. Cards that never came up are
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
-   Forge's AI never plays some cards; write a test in `crates/forge-engine/tests/rules.rs` for
-   mechanics it avoids, with the outcome taken from the Java code.
+   Forge's AI never plays some cards and never uses others in some way. `DECIDES=random` in front of
+   `tools/lockstep.sh` has Java play anything its rules allow instead, and `DECIDES=mixed` gives each
+   side one kind of player. Nothing such a player does is an excuse for a difference.
+   For what still never comes up, write a test in `crates/forge-engine/tests`, with the outcome taken
+   from the Java code.
+6. `forge exercised RECORDINGS...` counts the playable cards that were used in a matching game: by a
+   random player, only by Forge's AI, or by nobody. Only the first have been compared in more than one
+   way. With `--random`, `--only-ai`, `--used` or `--unused` it lists them. `--random` and `--used` make
+   a list that can stand in for `target/known.txt`, so that the next decks are full of the other cards.
 
 Something can be read and then make no difference, and the card still counts as playable. Two commands
 find that: `forge idle` lists the parts of scripts that can be left out without changing what is made of

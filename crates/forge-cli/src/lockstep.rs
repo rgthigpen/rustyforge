@@ -49,6 +49,7 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
 /// `ComputerUtilCombat.getDamageToKill` is content with 1 for what has `DestroyWhenDamaged`.
@@ -56,6 +57,8 @@ const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign letha
 
 const OTHER_X: &str = "it chose a target for another X than it paid";
 
+/// Mana is always paid by `ComputerUtilMana`, for a random player too.
+const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
@@ -71,6 +74,8 @@ struct Follower {
     until: usize,
     ids: HashMap<JavaId, CardId>,
     states: usize,
+    /// Who made the last choice that was looked up.
+    acting: Option<PlayerId>,
     problem: Option<String>,
     /// What mana abilities about to be used were paid with.
     paid_with: Vec<(CardId, String)>,
@@ -113,8 +118,20 @@ fn phase(text: &str) -> Option<Phase> {
 }
 
 impl Follower {
+    /// Forge's AI may break Forge's rules. Players that choose at random may not: then something is
+    /// wrong, if only with the recorder.
     fn fail(&mut self, problem: String) {
+        let problem = match problem.strip_prefix(AI_ODDITY) {
+            Some(what) if what != MANA_GONE && self.acting.is_some_and(|p| self.is_random(p)) => {
+                format!("{RANDOM_ODDITY}{what}")
+            }
+            _ => problem,
+        };
         self.problem.get_or_insert(problem);
+    }
+
+    fn is_random(&self, p: PlayerId) -> bool {
+        self.records.iter().take(500).any(|r| r.kind() == "random" && player(r.get(1)) == Some(p))
     }
 
     /// The next unused choice of this kind that fits.
@@ -534,6 +551,7 @@ impl Follower {
     // --- answering ---
 
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
+        self.acting = Some(d.player);
         self.match_new_tokens(g);
         let source = d.source.and_then(|id| self.java(id));
         let yes_no = |yes: bool| Some(vec![usize::from(!yes)]);
@@ -541,7 +559,16 @@ impl Follower {
         match &d.question {
             Question::Priority => self.act(g, d),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
-            Question::NewTarget(_) => Some(Vec::new()),
+            Question::NewTarget { chosen, .. } => {
+                let Some(i) = self.find("retarget", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
+                let targets = self.records[i].get(3).to_owned();
+                let Some(target) = targets.split(',').nth(*chosen).and_then(|t| self.target(t)) else {
+                    self.records[i].used = true;
+                    return Some(Vec::new());
+                };
+                self.records[i].used = targets.split(',').count() == chosen + 1;
+                Some(vec![d.choices.iter().position(|c| is_choice(c, target))?])
+            }
             Question::Splice => {
                 let Some(r) = self.next("splice", |r| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source)
                 else {
@@ -618,7 +645,12 @@ impl Follower {
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
-                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player))?;
+                let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
+                let Some(next) = next else {
+                    // whoever gives all of it has lost before there is another state
+                    let over = self.records[self.at..].iter().any(|r| r.kind() == "over");
+                    return d.choices.len().checked_sub(1).filter(|_| over).map(|i| vec![i]);
+                };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
             Question::X => {
@@ -646,6 +678,8 @@ impl Follower {
                         on_stack.into_iter().filter(offered).collect()
                     }
                 };
+                // choosing none is written as one without a name
+                let modes: Vec<_> = modes.into_iter().filter(|m| !m.is_empty()).collect();
                 if modes.len() > d.max {
                     self.fail(TOO_MANY_MODES.to_owned());
                 }
@@ -709,7 +743,7 @@ impl Follower {
                     .collect();
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
-                for (text, cause) in [(true, true), (true, false), (false, false)] {
+                for (text, cause) in [(true, true), (true, false), (false, true), (false, false)] {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
                     {
@@ -803,9 +837,14 @@ impl Follower {
             }
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
-                yes_no(r.get(3) == "yes")
+                let (wanted, trigger) = (r.get(3) == "yes", r.get(2).starts_with("trigger"));
+                // it can be wanted and then not be paid for
+                let refused = |r: &Record| {
+                    trigger && player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source && r.get(3) == "no"
+                };
+                yes_no(wanted && !self.find("cost", refused).is_some_and(|i| self.was_refused(i)))
             }
-            Question::PayUnless(_) => {
+            Question::PayUnless { .. } => {
                 let r =
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
@@ -1117,7 +1156,7 @@ impl Follower {
         self.acting_for_mana = self.records[i].get(5) == "mana";
         self.paid_with.clear();
         if self.tapped_when_gone(i) {
-            self.fail(format!("{AI_ODDITY}it tapped something for mana that it had already sacrificed"));
+            self.fail(format!("{AI_ODDITY}{MANA_GONE}"));
             return None;
         }
         if self.sacrificed_twice(i) {
@@ -1173,10 +1212,22 @@ impl Follower {
         };
         // abilities from keywords have Forge's reminder text, which is not here
         let same_cost = || {
-            d.choices.iter().position(|c| {
+            let activated = &g.card(card).rules.activated;
+            let fits = |c: &Choice| {
                 matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && r.get(5) != "mana" && *id == card
-                    && !r.get(6).is_empty() && g.card(card).rules.activated[*n].cost_text == r.get(6))
-            })
+                    && !r.get(6).is_empty() && activated[*n].cost_text == r.get(6))
+            };
+            // a card can have several that cost the same, such as Swampcycling and Islandcycling
+            let words = |text: &str| -> BTreeSet<String> {
+                text.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect()
+            };
+            let java = words(r.get(4));
+            let alike = |c: &Choice| match c {
+                Choice::Activate(_, n) => words(&activated[*n].text).intersection(&java).count(),
+                _ => 0,
+            };
+            let fitting = d.choices.iter().enumerate().filter(|(_, c)| fits(c));
+            fitting.rev().max_by_key(|(_, c)| alike(c)).map(|(i, _)| i)
         };
         let picked = picked.or_else(same_cost);
         if picked.is_none() && self.dying_blocker(g, d.player, r) {
@@ -1692,6 +1743,17 @@ impl Follower {
         d.choices.iter().position(|c| is_choice(c, target)).map(|i| vec![i])
     }
 
+    /// Whether nobody even tried to pay after this `cost` line said that it is not possible, right after
+    /// the trigger was wanted. The AI's opinion about that can be wrong.
+    fn was_refused(&self, i: usize) -> bool {
+        let source = self.records[i].id(2);
+        let mut later = self.records[i..self.until].iter();
+        i > 0
+            && self.records[i - 1].used
+            && self.records[i - 1].kind() == "confirm"
+            && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
+    }
+
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
@@ -1835,6 +1897,7 @@ impl Follower {
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
     fn skip_failed_actions(&mut self, g: &Game, p: PlayerId) -> bool {
+        self.acting = Some(p);
         let mut failed = false;
         while self.problem.is_none() {
             let Some(i) = self.find("act", |r| r.get(2) != "land") else { return failed };
@@ -1880,7 +1943,8 @@ impl Follower {
             // Java's refund untaps the lands that had made the mana, or puts it back into the pool
             let refund = |l: &str| l.ends_with(" tapped: Java untapped, here tapped") || l.contains(" mana: Java ");
             if refunded && self.problem.as_ref().is_some_and(|p| p.lines().all(refund)) {
-                self.problem = Some(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
+                self.problem = None;
+                self.fail(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
             }
         }
         failed
@@ -2315,8 +2379,23 @@ impl Agent for Seat {
         false
     }
 
-    fn graveyard_order(&mut self, g: &Game, _: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
-        let f = self.0.borrow();
+    fn graveyard_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
+        let mut f = self.0.borrow_mut();
+        // what cannot be destroyed, for example, may be part of what they put in order
+        let asked = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
+            let all = list(r.get(3)).filter_map(|id| f.ids.get(&id).copied());
+            let order: Vec<_> = all.filter(|id| cards.contains(id)).collect();
+            (order.len() == cards.len()).then_some(order)
+        };
+        let i = (f.at..f.until).find(|i| {
+            let r = &f.records[*i];
+            let there = r.kind() == "order" && r.get(2) == "Graveyard" && player(r.get(1)) == Some(p);
+            !r.used && there && asked(&f, r).is_some()
+        });
+        if let Some(i) = i {
+            f.records[i].used = true;
+            return asked(&f, &f.records[i]);
+        }
         let moved = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "Battlefield");
         let mut order: Vec<CardId> = Vec::new();
         for id in moved.filter_map(|r| f.ids.get(&r.id(1)).copied()) {
@@ -2374,6 +2453,7 @@ impl Agent for Seat {
 
     fn payment(&mut self, g: &Game, p: PlayerId, source: CardId) -> Option<Payment> {
         let mut f = self.0.borrow_mut();
+        f.acting = Some(p);
         Some(f.payment(g, p, source).unwrap_or_else(|| f.payment_from_taps(g, p, source)))
     }
 
@@ -2493,7 +2573,11 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     let mut done = replay_with(library, text, true)?;
     if let (None, Some(what)) = (&done.problem, &done.other_x) {
-        done.problem = Some(format!("{AI_ODDITY}it chose X again for a triggered ability\n  of {what}"));
+        // nobody else could have done it if all of them are random
+        let first = text.split("\nstate\t").nth(1).unwrap_or_default();
+        let all = first.matches("\nplayer\t").count();
+        let blame = if text.matches("\nrandom\t").count() >= all { RANDOM_ODDITY } else { AI_ODDITY };
+        done.problem = Some(format!("{blame}it chose X again for a triggered ability\n  of {what}"));
     }
     Ok(done)
 }
@@ -2580,6 +2664,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         ids,
         states: 0,
         problem: None,
+        acting: None,
         paid_with: Vec::new(),
         acting_for_mana: false,
         floating: false,
@@ -2618,32 +2703,58 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     Ok(Replayed { states: f.states, problem, other_x: f.other_x.clone() })
 }
 
-/// The names of cards that were cast, activated or on the battlefield.
-fn used(text: &str) -> BTreeSet<&str> {
-    let (mut names, mut seen) = (HashMap::new(), BTreeSet::new());
+/// The names of cards that were cast, activated or on the battlefield, and of those that a player who
+/// chooses at random played or used.
+fn used(text: &str) -> [BTreeSet<&str>; 2] {
+    let (mut names, mut seen, mut at_random) = (HashMap::new(), BTreeSet::new(), BTreeSet::new());
+    let mut players = BTreeSet::new();
     for line in text.lines() {
-        let mut fields = line.split('\t');
-        match fields.next() {
-            Some("card") => {
-                let id = fields.next();
-                names.insert(id, fields.nth(1).unwrap_or_default());
+        let fields: Vec<_> = line.split('\t').collect();
+        let get = |i: usize| fields.get(i).copied().unwrap_or_default();
+        // the card and, if it did not only lie there, who used it
+        let (card, player) = match fields[0] {
+            "card" => {
+                names.insert(get(1), get(3));
+                continue;
             }
-            Some("permanent") => seen.extend(fields.next()),
-            Some("stack" | "act") => seen.extend(fields.nth(1)),
-            _ => {}
+            "random" => {
+                players.insert(get(1));
+                continue;
+            }
+            "permanent" => (get(1), ""),
+            "stack" => (get(2), get(3)),
+            "act" => (get(3), get(1)),
+            _ => continue,
+        };
+        seen.insert(card);
+        if players.contains(player) {
+            at_random.insert(card);
         }
     }
-    seen.into_iter().filter_map(|id| names.get(&Some(id)).copied()).collect()
+    [seen, at_random].map(|cards| cards.into_iter().filter_map(|id| names.get(id).copied()).collect())
 }
 
-/// With `known`, a list of card names from before a change, also says how many new cards were used.
-pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
-    let mut exercised = BTreeSet::new();
-    let mut files: Vec<_> = fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())).collect();
+/// A recorded game that was replayed here.
+struct Compared {
+    name: String,
+    /// States that were equal.
+    states: usize,
+    problem: Option<String>,
+    /// What was cast, activated or on the battlefield, if all of the game matches.
+    cards: Vec<String>,
+    /// Those of them that a player who chooses at random played or used.
+    at_random: Vec<String>,
+    /// Java did not play it to the end, so only a part of it was compared.
+    cut_short: bool,
+}
+
+/// Replays every game in these folders.
+fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
+    let mut files = Vec::new();
+    for folder in folders {
+        files.extend(fs::read_dir(folder)?.filter_map(|e| Some(e.ok()?.path())));
+    }
     files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u32>().ok()));
-    let (mut same, mut states, mut odd) = (0, 0, 0);
-    let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
-    let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // a library translates cards when they are first needed, so every thread has its own
     let threads = std::thread::available_parallelism().map_or(1, Into::into).min(files.len().div_ceil(50)).max(1);
     let next = AtomicUsize::new(0);
@@ -2658,23 +2769,73 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 Ok(r) => (r.states, r.problem),
                 Err(e) => (0, Some(e)),
             };
-            let cards: Vec<_> = match problem {
-                None => used(&text).into_iter().map(str::to_owned).collect(),
-                Some(_) => Vec::new(),
+            let [cards, at_random] = match problem {
+                None => used(&text).map(|names| names.into_iter().map(str::to_owned).collect()),
+                Some(_) => [Vec::new(), Vec::new()],
             };
-            done.push((at, states, problem, cards));
+            let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let cut_short = text.lines().all(|l| l != "end\tdone");
+            done.push((at, Compared { name, states, problem, cards, at_random, cut_short }));
         }
         Ok(done)
     };
-    let mut games = std::thread::scope(|scope| {
+    let mut games: Vec<_> = std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         let done = jobs.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
         done.collect::<io::Result<Vec<_>>>()
     })?
-    .concat();
-    games.sort_by_key(|(at, ..)| *at);
-    for (at, compared, problem, cards) in games {
-        let name = files[at].file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    .into_iter()
+    .flatten()
+    .collect();
+    games.sort_by_key(|(at, _)| *at);
+    Ok(games.into_iter().map(|(_, g)| g).collect())
+}
+
+/// Which cards were used in a recorded game that matches completely, out of all that can be played.
+/// Forge's AI only plays what it likes, and how it likes to, so a card that a player used who chooses
+/// at random has been compared better.
+///
+/// `what` asks for names instead of how many there are. All lists but `--unused` can be given to
+/// `tools/lockstep.sh` to prefer the other cards.
+pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result<ExitCode> {
+    let games = replay_all(res, folders)?;
+    let seen: BTreeSet<&str> = games.iter().flat_map(|g| &g.cards).map(String::as_str).collect();
+    let at_random: BTreeSet<&str> = games.iter().flat_map(|g| &g.at_random).map(String::as_str).collect();
+    let library = Library::load(res)?;
+    let playable: Vec<String> =
+        library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(|r| r.name).collect();
+    let all = playable.len();
+    let wanted = |how: &str, name: &str| match how {
+        "--used" => seen.contains(name),
+        "--random" => at_random.contains(name),
+        "--only-ai" => seen.contains(name) && !at_random.contains(name),
+        _ => !seen.contains(name),
+    };
+    if let Some(how) = what {
+        playable.iter().filter(|n| wanted(how, n)).for_each(|n| println!("{n}"));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let count = |how: &str| playable.iter().filter(|n| wanted(how, n)).count();
+    let matching = games.iter().filter(|g| g.problem.is_none());
+    println!("{} of {} games match Java completely", matching.clone().count(), games.len());
+    println!("{} of these only up to where the recording breaks off early", matching.filter(|g| g.cut_short).count());
+    println!("{} of {all} playable cards were used in them:", count("--used"));
+    println!("  {} by a player who chooses at random", count("--random"));
+    println!("  {} only by Forge's AI, or without being played", count("--only-ai"));
+    println!("{} were not used", count("--unused"));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// With `known`, a list of card names from before a change, also says how many new cards were used.
+pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
+    let mut exercised = BTreeSet::new();
+    let (mut same, mut states, mut odd) = (0, 0, 0);
+    let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let games = replay_all(res, &[folder])?;
+    let all = games.len();
+    let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
+    for Compared { name, states: compared, problem, cards, .. } in games {
         states += compared;
         exercised.extend(cards);
         match problem {
@@ -2698,7 +2859,8 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     for (n, example) in kinds.iter().take(if verbose { usize::MAX } else { 25 }) {
         println!("{n} like {example}\n");
     }
-    println!("{same} of {} games match Java completely; {states} states compared equal", files.len());
+    println!("{same} of {all} games match Java completely; {states} states compared equal");
+    println!("{cut_short} of these were only compared up to where the recording breaks off early");
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }
@@ -2719,5 +2881,5 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             unused.iter().for_each(|n| println!("  never used: {n}"));
         }
     }
-    Ok(if same + odd == files.len() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if same + odd == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

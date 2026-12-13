@@ -814,7 +814,7 @@ impl Game {
         let mut live: Vec<Live> = Vec::new();
         for (i, c) in self.cards.iter().enumerate() {
             let counts = c.zone == Zone::Battlefield || c.altered || c.rules.works_elsewhere;
-            if counts && c.zone != Zone::Nowhere && !c.rules.statics.is_empty() {
+            if counts && c.zone != Zone::Nowhere && !(c.rules.statics.is_empty() && c.counters.is_empty()) {
                 live.extend(self.statics_of(CardId(i as u32)));
             }
         }

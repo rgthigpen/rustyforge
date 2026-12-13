@@ -1085,6 +1085,9 @@ impl Game {
         let cause = self.tapped_for_mana_cause(&card, ctx.you, made);
         let event = Happened::TappedForMana { card, player: ctx.you, made, attached: ctx.attached.clone() };
         for mut t in self.triggers_at_once(&event, &cause) {
+            if !self.is_wanted(io, &t.trigger, &mut t.ctx, &[])? {
+                continue;
+            }
             t.ctx.choose = std::mem::take(&mut ctx.choose);
             let after = self.run_now(io, &t.trigger.effect, t.ctx)?;
             ctx.choose = after.choose;
