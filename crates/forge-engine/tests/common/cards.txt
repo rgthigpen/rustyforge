@@ -305,3 +305,151 @@ ManaCost:no cost
 Colors:green
 Types:Creature Beast
 PT:3/3
+
+Name:Rimrock Knight
+ManaCost:1 R
+Types:Creature Dwarf Knight
+PT:3/1
+S:Mode$ CantBlock | ValidCard$ Card.Self | Description$ CARDNAME can't block.
+AlternateMode:Adventure
+ALTERNATE
+Name:Boulder Rush
+ManaCost:R
+Types:Instant Adventure
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +2 | SpellDescription$ Target creature gets +2/+0 until end of turn. (Then exile this card. You may cast the creature later from exile.)
+
+Name:Far
+ManaCost:1 U
+Types:Instant
+K:Fuse
+A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target creature to its owner's hand.
+AlternateMode:Split
+ALTERNATE
+Name:Away
+ManaCost:2 B
+Types:Instant
+A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+
+Name:Dusk
+ManaCost:2 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature.powerGE3 | SpellDescription$ Destroy all creatures with power 3 or greater.
+SVar:Y:Count$Valid Creature.OppCtrl+powerGE3
+SVar:Z:Count$Valid Creature.YouCtrl+powerGE3
+AlternateMode:Split
+ALTERNATE
+Name:Dawn
+ManaCost:3 W W
+Types:Sorcery
+K:Aftermath
+A:SP$ ChangeZoneAll | ChangeType$ Creature.powerLE2+YouCtrl | Origin$ Graveyard | Destination$ Hand | SpellDescription$ Return all creature cards with power 2 or less from your graveyard to your hand.
+SVar:Z:Count$ValidGraveyard Creature.YouCtrl+powerLE2
+
+Name:Tavern Ruffian
+ManaCost:3 R
+Types:Creature Human Warrior Werewolf
+PT:2/5
+K:Daybound
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Tavern Smasher
+ManaCost:no cost
+Colors:red
+Types:Creature Werewolf
+PT:6/5
+K:Nightbound
+
+Name:Baithook Angler
+ManaCost:1 U
+Types:Creature Human Peasant
+PT:2/1
+K:Disturb:1 U
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Hook-Haunt Drifter
+ManaCost:no cost
+Colors:blue
+Types:Creature Spirit
+PT:1/2
+K:Flying
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Graveyard | ReplaceWith$ Exile | Description$ If CARDNAME would be put into a graveyard from anywhere, exile it instead.
+SVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+
+Name:Leafcrown Dryad
+ManaCost:1 G
+Types:Enchantment Creature Nymph Dryad
+PT:2/2
+K:Bestow:3 G
+K:Reach
+S:Mode$ Continuous | AffectedDefined$ Enchanted | AddPower$ 2 | AddToughness$ 2 | AddKeyword$ Reach | Description$ Enchanted creature gets +2/+2 and has reach.
+
+Name:Battering Craghorn
+ManaCost:2 R R
+Types:Creature Goat Beast
+PT:3/1
+K:First Strike
+K:Morph:1 R R
+
+Name:Doomskar
+ManaCost:3 W W
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Creature | SpellDescription$ Destroy all creatures.
+K:Foretell:1 W W
+
+Name:Basking Rootwalla
+ManaCost:G
+Types:Creature Lizard
+PT:1/1
+A:AB$ Pump | Cost$ 1 G | Defined$ Self | NumAtt$ +2 | NumDef$ +2 | ActivationLimit$ 1 | SpellDescription$ CARDNAME gets +2/+2 until end of turn. Activate only once each turn.
+K:Madness:0
+
+Name:Rift Bolt
+ManaCost:2 R
+Types:Sorcery
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ CARDNAME deals 3 damage to any target.
+K:Suspend:1:R
+
+Name:Vandalblast
+ManaCost:R
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Artifact.YouDontCtrl | TgtPrompt$ Select target artifact you don't control | SpellDescription$ Destroy target artifact you don't control.
+K:Overload:4 R
+
+Name:Capsize
+ManaCost:1 U U
+Types:Instant
+A:SP$ ChangeZone | ValidTgts$ Permanent | Origin$ Battlefield | Destination$ Hand | AILogic$ PriorityOptionalCost | SpellDescription$ Return target permanent to its owner's hand.
+K:Buyback:3
+
+Name:Staggershock
+ManaCost:2 R
+Types:Instant
+K:Rebound
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Dregscape Zombie
+ManaCost:1 B
+Types:Creature Zombie
+PT:2/1
+K:Unearth:B
+
+Name:Mardu Scout
+ManaCost:R R
+Types:Creature Goblin Scout
+PT:3/1
+K:Dash:1 R
+
+Name:Kazandu Mammoth
+ManaCost:1 G G
+Types:Creature Elephant
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ Landfall — Whenever a land you control enters, CARDNAME gets +2/+2 until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +2 | NumDef$ +2
+AlternateMode:Modal
+ALTERNATE
+Name:Kazandu Valley
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ G | SpellDescription$ Add {G}.

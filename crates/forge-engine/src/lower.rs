@@ -1006,6 +1006,12 @@ impl<'a> Lower<'a> {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
         }
+        if prefix.is_empty()
+            && let Some(value) = r.get("CheckSecondSVar")
+        {
+            let (cmp, to) = self.compare(r.get("SecondSVarCompare").unwrap_or("GE1"))?;
+            out.push(Condition { value: self.amount(value)?, cmp, to });
+        }
         Ok(out)
     }
 
@@ -1115,6 +1121,12 @@ impl<'a> Lower<'a> {
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::UnlockDoor => Event::Unlocked {
+                card: filter("ValidCard")?,
+                player: filter("ValidPlayer")?,
+                // which door this is comes from where the trigger is written
+                door: r.flag("ThisDoor")?.then_some(crate::rules::Face::Original),
+            },
             m => return Err(format!("trigger {m}")),
         };
         if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
@@ -1205,6 +1217,24 @@ impl<'a> Lower<'a> {
                     kws: keywords(r.get("AddKeyword").unwrap_or_default())?,
                 };
                 Static::Continuous { affected, modifiers, conditions }
+            }
+            StaticMode::CastWithFlash => {
+                let everywhere = match r.get("EffectZone") {
+                    None | Some("Battlefield") => false,
+                    Some("All") => true,
+                    Some(z) => return Err(r.bad("EffectZone", z)),
+                };
+                // those for abilities or with more to check before casting are other things
+                match r.get("ValidSA") {
+                    None | Some("Spell") => {}
+                    Some(v) => return Err(r.bad("ValidSA", v)),
+                }
+                Static::Flash {
+                    cards: self.filter(r.get("ValidCard").unwrap_or("Card"))?,
+                    caster: self.filter(r.get("Caster").unwrap_or("Player"))?,
+                    everywhere,
+                    conditions,
+                }
             }
             StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
             StaticMode::CantAttack => rule(Kw::CantAttack, self.filter(r.need("ValidCard")?)?, conditions),

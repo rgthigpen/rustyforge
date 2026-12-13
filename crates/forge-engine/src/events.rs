@@ -34,6 +34,7 @@ enum Happened<'a> {
     Discarded { card: &'a Snap, player: PlayerId },
     Transformed { card: &'a Snap },
     TurnedUp { card: &'a Snap },
+    Unlocked { card: &'a Snap, player: PlayerId, door: Face },
 }
 
 impl Game {
@@ -95,7 +96,14 @@ impl Game {
         let from_stack = old.zone == Zone::Stack;
         // a card only keeps showing another face from the stack to the battlefield
         let dark = to == Zone::Battlefield && self.day == Some(false) && self.card(id).whole.daybound;
-        let usual = if from_stack && to == Zone::Battlefield { self.card(id).face } else { Face::Original };
+        let room = to == Zone::Battlefield && self.card(id).whole.types.has_subtype("Room");
+        let usual = if room && !from_stack {
+            Face::EmptyRoom
+        } else if from_stack && to == Zone::Battlefield {
+            self.card(id).face
+        } else {
+            Face::Original
+        };
         let face = how.face.unwrap_or(if dark { Face::Backside } else { usual });
         self.show_face(id, face);
         let arriving = Arc::clone(&self.card(id).printed);
@@ -277,6 +285,10 @@ impl Game {
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
+            (
+                Event::Unlocked { card: f, player: by, door },
+                Happened::Unlocked { card: c, player: p, door: opened },
+            ) => door.is_none_or(|d| d == *opened && c.obj == ctx.source.obj) && card(f, c) && player(by, *p),
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
@@ -309,6 +321,12 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::Tapped { card: &card }, &cause);
+    }
+
+    pub(crate) fn unlocked_event(&mut self, id: CardId, player: PlayerId, door: Face) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.happen(&Happened::Unlocked { card: &card, player, door }, &cause);
     }
 
     pub(crate) fn turned_up_event(&mut self, id: CardId) {

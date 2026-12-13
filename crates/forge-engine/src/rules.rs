@@ -561,20 +561,65 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
-    Transformed { card: Filter },
-    TurnedUp { card: Filter },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Transformed {
+        card: Filter,
+    },
+    TurnedUp {
+        card: Filter,
+    },
+    /// A door of a Room opens, a particular one if `door` is set.
+    Unlocked {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        door: Option<Face>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -610,6 +655,14 @@ pub struct Modifiers {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
     MayPlay(Box<MayPlay>),
+    /// Spells that can be cast whenever an instant could be.
+    Flash {
+        cards: Filter,
+        caster: Filter,
+        /// Whether it works for the card itself wherever that is, instead of from the battlefield.
+        everywhere: bool,
+        conditions: Vec<Condition>,
+    },
     /// Something creatures must or can't do.
     Rule {
         rule: Kw,
@@ -644,6 +697,8 @@ pub enum Face {
     PreparedSpell,
     /// A 2/2 creature without anything else.
     FaceDown,
+    /// A Room with both doors locked.
+    EmptyRoom,
     /// The front as an Aura. Java has no such state, but changes the types of the card.
     Bestowed,
     /// The front with other numbers and colours.
@@ -694,6 +749,9 @@ pub enum Special {
     Foretell,
     Plot,
     Suspend,
+    /// Open the other door of a Room.
+    UnlockLeft,
+    UnlockRight,
 }
 
 /// A way to cast a card that its rules list.
@@ -820,6 +878,9 @@ impl CardRules {
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
         if face == Face::FaceDown {
             return Some(&crate::faces::FACE_DOWN);
+        }
+        if face == Face::EmptyRoom {
+            return Some(&crate::faces::EMPTY_ROOM);
         }
         if self.face == face { Some(self) } else { self.faces.iter().find(|f| f.face == face) }
     }

@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Keyword};
 
 use crate::decide::Agent;
 use crate::lower::{Lower, Lowered, Missing, Tokens};
-use crate::rules::{Alt, CardRules, Cost, CounterKind, Face, Way, Zone};
+use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
 use crate::state::{CardId, Chars, Game};
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -39,7 +39,8 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
             .iter()
             .filter_map(|i| card.face(*i))
             .any(|f| f.keywords.iter().any(|k| k.keyword == Some(Keyword::Fuse)));
-        if front.is_permanent() || back.is_permanent() {
+        let room = front.types.has_subtype("Room") && back.types.has_subtype("Room");
+        if !room && (front.is_permanent() || back.is_permanent()) {
             return Err(vec!["layout Split of permanents".to_owned()]);
         }
         let fuse = if fused {
@@ -47,6 +48,8 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
         } else {
             None
         };
+        own_doors(&mut front, Face::LeftSplit);
+        own_doors(&mut back, Face::RightSplit);
         let mut both = join(front, back);
         both.ways.extend(fuse.map(Arc::new));
         return Ok(both);
@@ -58,9 +61,21 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
     Ok(front)
 }
 
+/// Triggers of one half of a Room only care for their own door.
+fn own_doors(half: &mut CardRules, face: Face) {
+    for t in &mut half.triggers {
+        if let Event::Unlocked { door: Some(door), .. } = &mut Arc::make_mut(t).event {
+            *door = face;
+        }
+    }
+}
+
 /// A split card everywhere but on the stack is both halves at once.
 fn join(mut left: CardRules, right: CardRules) -> CardRules {
     left.face = Face::LeftSplit;
+    fn all<T: Clone>(a: &[T], b: &[T]) -> Vec<T> {
+        a.iter().chain(b).cloned().collect()
+    }
     let cost = |a: &Option<ManaCost>, b: &Option<ManaCost>| {
         let (a, b) = (a.clone()?, b.as_ref()?);
         Some(ManaCost { generic: a.generic + b.generic, symbols: [a.symbols, b.symbols.clone()].concat() })
@@ -74,6 +89,10 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         colors: left.colors.union(right.colors),
         types: Arc::new(types),
         kws: left.kws.union(right.kws),
+        activated: all(&left.activated, &right.activated),
+        triggers: all(&left.triggers, &right.triggers),
+        statics: all(&left.statics, &right.statics),
+        enters: all(&left.enters, &right.enters),
         spell: None,
         extra_cost: Cost::default(),
         ways: Vec::new(),
@@ -87,6 +106,13 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
 pub(crate) static FACE_DOWN: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     let types = TypeLine { core: vec![CoreType::Creature], ..TypeLine::default() };
     Arc::new(CardRules { types: Arc::new(types), power: 2, toughness: 2, face: Face::FaceDown, ..CardRules::default() })
+});
+
+/// A Room that was not cast. Java: `CardUtil.getEmptyRoomCharacteristic`.
+pub(crate) static EMPTY_ROOM: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
+    let types =
+        TypeLine { core: vec![CoreType::Enchantment], subtypes: vec!["Room".to_owned()], ..TypeLine::default() };
+    Arc::new(CardRules { types: Arc::new(types), face: Face::EmptyRoom, ..CardRules::default() })
 });
 
 /// The versions of a card that differ only in what they are called are all the same card.

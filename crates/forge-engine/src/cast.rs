@@ -10,8 +10,8 @@ use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way,
-    Zone,
+    ALL_MODES, Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, Static, TargetSpec,
+    Way, Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Chars, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -148,7 +148,7 @@ impl Game {
         let rules = &source.rules;
         let permit = self.may_play(way.permit);
         let flash = permit.as_ref().is_some_and(|m| m.flash);
-        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || flash;
+        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash) || flash || self.flashes(p, &source);
         // CR 205.4e
         let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);
         if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
@@ -179,6 +179,27 @@ impl Game {
             let cost = spell_cost(&listed.rules, way, kicked, terms.as_ref());
             self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
         })
+    }
+
+    /// Whether a static ability lets `p` cast this as if it had flash. Java:
+    /// `StaticAbilityCastWithFlash.anyWithFlash`.
+    fn flashes(&self, p: PlayerId, card: &Arc<Snap>) -> bool {
+        let holds = |source: &Arc<Snap>, s: &Static, own: bool| {
+            let Static::Flash { cards, caster, everywhere, conditions } = s else { return false };
+            if own != *everywhere {
+                return false;
+            }
+            let mut ctx = self.ctx_of(Arc::clone(source));
+            if own {
+                ctx.you = p;
+            }
+            self.matches(cards, card, &ctx) && self.player_matches(caster, p, &ctx) && self.all_hold(conditions, &ctx)
+        };
+        card.rules.statics.iter().any(|s| holds(card, s, true))
+            || self.battlefield.iter().any(|id| {
+                let statics = &self.card(*id).rules.statics;
+                statics.iter().any(|s| matches!(**s, Static::Flash { .. }) && holds(&self.snap(*id), s, false))
+            })
     }
 
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {

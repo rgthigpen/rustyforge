@@ -507,3 +507,224 @@ fn unsupported_cards_are_refused_with_a_reason() {
     assert_eq!(odd, Some(vec!["param DealDamage Backwards".to_owned()]));
     assert_eq!(missing("A:SP$ RestartGame"), Some(vec!["effect RestartGame".to_owned()]));
 }
+
+// --- several faces ---
+
+#[test]
+fn an_adventure_comes_back_as_a_creature() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let knight = p.hand(ME, &["Rimrock Knight"])[0];
+    p.moves(ME, &["cast Boulder Rush", "Grizzly Bears", "cast Rimrock Knight"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.card(bear).now.power, 2);
+}
+
+#[test]
+fn a_countered_adventure_is_over() {
+    let mut p = with_lands();
+    p.field(YOU, &["Island"]);
+    p.field(ME, &["Grizzly Bears"]);
+    let knight = p.hand(ME, &["Rimrock Knight"])[0];
+    p.hand(YOU, &["Counterspell"]);
+    p.moves(ME, &["cast Boulder Rush", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Counterspell", "Boulder Rush"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.name(knight), "Rimrock Knight");
+}
+
+#[test]
+fn a_modal_card_can_be_a_land() {
+    let mut p = Position::new();
+    let card = p.hand(ME, &["Kazandu Mammoth"])[0];
+    p.moves(ME, &["play Kazandu Valley"]);
+    p.run(1);
+    assert_eq!(p.board(ME), ["Kazandu Valley"]);
+    assert!(p.game.card(card).tapped);
+}
+
+#[test]
+fn a_fused_spell_does_both_halves() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["Far"]);
+    p.moves(ME, &["cast Far // Away with Fuse", "Craw Wurm", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn aftermath_works_once_from_the_graveyard() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let bear = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let card = p.put(ME, Zone::Graveyard, &["Dusk"])[0];
+    p.moves(ME, &["cast Dawn"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(card)), (Zone::Hand, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn night_falls_when_nobody_casts_anything() {
+    let mut p = Position::new();
+    let wolf = p.field(ME, &["Tavern Ruffian"])[0];
+    p.run(1);
+    assert_eq!(p.game.day, Some(true));
+    assert_eq!(p.game.name(wolf), "Tavern Ruffian");
+    p.run(1);
+    assert_eq!(p.game.day, Some(false));
+    assert_eq!((p.game.name(wolf), p.game.card(wolf).now.power), ("Tavern Smasher", 6));
+}
+
+#[test]
+fn a_disturbed_creature_never_returns_to_the_graveyard() {
+    let mut p = with_lands();
+    let angler = p.put(ME, Zone::Graveyard, &["Baithook Angler"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Baithook Angler with Disturb"]);
+    p.moves(YOU, &["main2", "cast Shock", "Hook-Haunt Drifter"]);
+    p.run(1);
+    assert!(p.log().contains("Hook-Haunt Drifter enters"), "{}", p.log());
+    assert_eq!(p.zone(angler), Zone::Exile);
+}
+
+// --- other ways to cast ---
+
+#[test]
+fn a_bestowed_aura_becomes_a_creature() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let dryad = p.hand(ME, &["Leafcrown Dryad"])[0];
+    p.hand(YOU, &["Murder"]);
+    p.moves(ME, &["cast Leafcrown Dryad with Bestow", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.game.card(bear).now.power, p.game.card(dryad).attached_to), (4, Some(bear)), "{}", p.log());
+    p.moves(YOU, &["cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(dryad)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+    assert_eq!((p.game.card(dryad).now.power, p.game.card(dryad).attached_to), (2, None));
+}
+
+/// The rules of Magic let it enter as a creature. `MagicStack.resolveStack` tries that, but resolves the
+/// attaching ability again, which does nothing, so the card goes to the graveyard.
+#[test]
+fn a_bestowed_aura_without_a_target_is_lost() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let dryad = p.hand(ME, &["Leafcrown Dryad"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Leafcrown Dryad with Bestow", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(dryad), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_morph_is_turned_up_without_the_stack() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain"]);
+    let goat = p.hand(ME, &["Battering Craghorn"])[0];
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert!(p.log().contains("a face-down card enters"), "{}", p.log());
+    assert_eq!((p.game.name(goat), p.game.card(goat).now.power), ("Battering Craghorn", 3));
+}
+
+#[test]
+fn a_foretold_card_waits_a_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let card = p.hand(ME, &["Doomskar"])[0];
+    p.moves(ME, &["special Foretell Doomskar"]);
+    p.run(2);
+    assert_eq!(p.zone(card), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["cast Doomskar with Foretold"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn madness_is_cast_or_lost() {
+    for (answer, zone) in [("cast Basking Rootwalla", Zone::Battlefield), ("nothing", Zone::Graveyard)] {
+        let mut p = with_lands();
+        let lizard = p.hand(ME, &["Basking Rootwalla"])[0];
+        p.hand(YOU, &["Mind Rot"]);
+        p.run(1);
+        p.moves(YOU, &["cast Mind Rot", "me"]);
+        p.moves(ME, &[answer]);
+        p.run(1);
+        assert_eq!(p.zone(lizard), zone, "{}", p.log());
+        assert!(p.log().contains("Play Madness"), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_suspended_spell_is_free_later() {
+    let mut p = with_lands();
+    p.hand(ME, &["Rift Bolt"]);
+    p.moves(ME, &["special Suspend Rift Bolt"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 20);
+    p.moves(ME, &["cast Rift Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn overload_hits_everything() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Vulshok Morningstar"])[0];
+    let yours = p.field(YOU, &["Vulshok Morningstar", "Vulshok Morningstar"]);
+    p.hand(ME, &["Vandalblast"]);
+    p.moves(ME, &["cast Vandalblast with Overload"]);
+    p.run(1);
+    assert_eq!(p.zone(mine), Zone::Battlefield);
+    assert!(yours.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn buyback_returns_the_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let card = p.hand(ME, &["Capsize"])[0];
+    p.moves(ME, &["cast Capsize with Buyback", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(card)), (Zone::Hand, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn rebound_casts_it_again() {
+    let mut p = with_lands();
+    let card = p.hand(ME, &["Staggershock"])[0];
+    p.moves(ME, &["cast Staggershock", "you"]);
+    p.run(2);
+    assert_eq!((p.life(YOU), p.zone(card)), (18, Zone::Exile), "{}", p.log());
+    p.moves(ME, &["yes", "cast Staggershock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(card)), (16, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn unearthed_creatures_are_exiled_whatever_happens() {
+    let mut p = with_lands();
+    let zombies = p.put(ME, Zone::Graveyard, &["Dregscape Zombie", "Dregscape Zombie"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Dregscape Zombie", "use Dregscape Zombie", "attack Dregscape Zombie"]);
+    p.moves(YOU, &["main2", "cast Shock", "Dregscape Zombie"]);
+    p.run(1);
+    assert!(p.life(YOU) < 20, "{}", p.log());
+    assert!(zombies.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn a_dashing_creature_goes_home() {
+    let mut p = with_lands();
+    let scout = p.hand(ME, &["Mardu Scout"])[0];
+    p.moves(ME, &["cast Mardu Scout with Dash", "attack Mardu Scout"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(scout)), (17, Zone::Hand), "{}", p.log());
+}

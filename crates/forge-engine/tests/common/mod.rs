@@ -13,8 +13,7 @@ use forge_engine::rules::{CardRules, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
-const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
+const TYPES: &str = "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nAdventure\nWerewolf\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: &str = include_str!("cards.txt");
@@ -51,7 +50,7 @@ struct Scripted(Rc<RefCell<VecDeque<String>>>);
 const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
-    let verbs = ["cast ", "use ", "play ", "attack "];
+    let verbs = ["cast ", "use ", "play ", "attack ", "special "];
     WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -68,7 +67,7 @@ fn describe(g: &Game, c: &Choice) -> String {
                 None => format!("cast {}", rules.name),
             }
         }
-        Choice::Special(id, kind) => format!("{kind:?} {}", g.card(*id).whole.name).to_lowercase(),
+        Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),

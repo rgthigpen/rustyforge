@@ -12,8 +12,8 @@ use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Defined, Effect, Event, Face, Kw,
-    MayPlay, Op, Permit, Prop, Special, Static, Trigger, Zone,
+    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
+    Event, Face, Kw, MayPlay, Op, Permit, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId};
 use crate::turn::Stop;
@@ -160,6 +160,25 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let effect = simple(Op::Act(Arc::new(crate::effects::play::Unearth)));
             let unearth = activated(cost()?, effect, format!("Unearth {}", k.details));
             rules.activated.push(Arc::new(Activated { zone: Zone::Graveyard, sorcery_speed: true, ..unearth }));
+            return Ok(true);
+        }
+        Keyword::Scavenge => {
+            let target = TargetSpec {
+                filter: l.filter("Creature")?,
+                zone: Zone::Battlefield,
+                min: Amount::Fixed(1),
+                max: Amount::Fixed(1),
+                unique: false,
+            };
+            let counters = Op::PutCounters {
+                what: Defined::Targets,
+                kind: CounterKind::P1P1,
+                amount: Amount::Count(Box::new(Count::SourcePower)),
+            };
+            let effect = Arc::new(Effect { target: Some(target), ..Effect::clone(&simple(counters)) });
+            let cost = Cost { exile_from_grave: true, ..cost()? };
+            let scavenge = activated(cost, effect, format!("Scavenge {}", k.details));
+            rules.activated.push(Arc::new(Activated { zone: Zone::Graveyard, sorcery_speed: true, ..scavenge }));
             return Ok(true);
         }
         Keyword::Madness => {
@@ -440,8 +459,26 @@ impl Game {
                 rules.foretell.then(|| Cost { mana, ..Cost::default() })
             }
             Special::Plot => rules.plot.clone(),
+            Special::UnlockLeft | Special::UnlockRight => {
+                let door = if kind == Special::UnlockLeft { Face::LeftSplit } else { Face::RightSplit };
+                let half = rules.face(door).filter(|_| self.is_locked(id, door))?;
+                half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
+            }
             Special::Suspend => rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
         }
+    }
+
+    fn is_locked(&self, id: CardId, door: Face) -> bool {
+        let face = self.card(id).face;
+        self.card(id).whole.types.has_subtype("Room") && face != Face::Original && face != door
+    }
+
+    /// Java: `Card.unlockRoom`.
+    fn unlock(&mut self, id: CardId, p: PlayerId, door: Face) {
+        let open = if self.card(id).face == Face::EmptyRoom { door } else { Face::Original };
+        self.show_face(id, open);
+        self.refresh();
+        self.unlocked_event(id, p, door);
     }
 
     /// What `p` can do now without using the stack.
@@ -449,6 +486,8 @@ impl Game {
         let down = |id: &&CardId| self.card(**id).face == Face::FaceDown && self.card(**id).controller == p;
         let down =
             self.battlefield.iter().filter(down).flat_map(|id| [(*id, Special::TurnUp), (*id, Special::Unmanifest)]);
+        let rooms = self.battlefield.iter().filter(|id| self.card(**id).controller == p);
+        let rooms = rooms.flat_map(|id| [(*id, Special::UnlockLeft), (*id, Special::UnlockRight)]);
         let hand = self.player(p).hand.iter();
         let hand = hand.flat_map(|id| [Special::Foretell, Special::Plot, Special::Suspend].map(|kind| (*id, kind)));
         let timely = |id: CardId, kind: Special| match kind {
@@ -459,12 +498,12 @@ impl Game {
             }
             Special::TurnUp | Special::Unmanifest => true,
             Special::Foretell => self.active == p,
-            Special::Plot => self.sorcery_time(p),
+            Special::Plot | Special::UnlockLeft | Special::UnlockRight => self.sorcery_time(p),
         };
         let payable = |id: CardId, kind| {
             self.special_cost(id, kind).is_some_and(|cost| self.can_pay(&cost, 0, p, &Ctx { you: p, ..self.ctx(id) }))
         };
-        down.chain(hand).filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind)).collect()
+        down.chain(rooms).chain(hand).filter(|(id, kind)| timely(*id, *kind) && payable(*id, *kind)).collect()
     }
 
     pub(crate) fn special(
@@ -484,6 +523,8 @@ impl Game {
             Special::Unmanifest => {
                 self.turn_up(id, false);
             }
+            Special::UnlockLeft => self.unlock(id, p, Face::LeftSplit),
+            Special::UnlockRight => self.unlock(id, p, Face::RightSplit),
             Special::TurnUp => {
                 let counter = self.card(id).whole.turn_up.as_ref().is_some_and(|(_, mega)| *mega);
                 self.turn_up(id, counter);

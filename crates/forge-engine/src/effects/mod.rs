@@ -88,6 +88,10 @@ impl Game {
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
             self.settle_in(id, item.ctx.you);
+            let door = self.card(id).face;
+            if matches!(door, Face::LeftSplit | Face::RightSplit) && self.card(id).zone == Zone::Battlefield {
+                self.unlocked_event(id, item.ctx.you, door);
+            }
             return Ok(());
         }
 
