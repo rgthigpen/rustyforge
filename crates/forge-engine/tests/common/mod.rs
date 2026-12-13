@@ -68,7 +68,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             | "w_1_1_spirit_flying"
             | "w_1_1_ally"
             | "w_1_1_warrior"
-            | "b_1_1_rat" => "Goblin Token",
+            | "b_1_1_rat"
+            | "u_1_1_bird_flying"
+            | "wasp"
+            | "c_5_5_a_djinn_flying" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
@@ -99,6 +102,8 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "c_3_3_a_robot" => "Robot Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
+            "c_a_clue_draw" => "Clue Token",
+            "role_wicked" => "Wicked",
             other => panic!("no test token {other}"),
         }))
     };

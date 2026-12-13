@@ -395,3 +395,322 @@ fn an_aura_costs_less_for_its_target() {
     p.run(1);
     assert!(p.board(ME).contains(&"Coils of the Medusa"), "{}", p.log());
 }
+
+// --- prices ---
+
+#[test]
+fn cards_with_different_names_or_the_right_mana_value() {
+    let mut p = with("Island", 3, &["Ormos, Archive Keeper"]);
+    p.hand(ME, &["Shock", "Shock", "Grizzly Bears", "Murder"]);
+    p.moves(ME, &["use Ormos, Archive Keeper", "Shock", "Shock", "Grizzly Bears"]);
+    p.run(1);
+    // two Shocks will not do, so it is the first three that have different names
+    assert!(p.log().contains("me discards Murder"), "{}", p.log());
+
+    let mut p = with("Plains", 3, &["Fabrication Foundry", "Frogmite", "Ornithopter"]);
+    let back = p.put(ME, Zone::Graveyard, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["use Fabrication Foundry", "4", "Frogmite", "Ornithopter"]);
+    p.run(1);
+    assert_eq!(p.zone(back), Zone::Battlefield, "{}", p.log());
+    assert!(!p.board(ME).contains(&"Frogmite"), "{}", p.log());
+}
+
+#[test]
+fn a_die_decides_how_big_it_gets() {
+    let mut p = with("Island", 6, &["Clay Golem"]);
+    p.moves(ME, &["use Clay Golem"]);
+    p.run(1);
+    let golem = p.game.snap(find(&p, "Clay Golem"));
+    assert!(golem.monstrous && (5..=12).contains(&golem.now.power), "{}", p.log());
+}
+
+#[test]
+fn creatures_pay_for_an_ability() {
+    let mut p = with("Island", 2, &["Heirloom Epic", "Grizzly Bears", "Llanowar Elves"]);
+    let before = p.game.player(ME).hand.len();
+    p.moves(ME, &["main1", "use Heirloom Epic"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), before + 1, "{}", p.log());
+}
+
+#[test]
+fn as_many_targets_as_mana() {
+    let mut p = with("Mountain", 4, &["Goblin Polka Band"]);
+    p.field(YOU, &["Grizzly Bears", "Hill Giant"]);
+    p.moves(ME, &["use Goblin Polka Band", "2"]);
+    p.run(1);
+    // the band itself is tapped for it, and any two of the three creatures
+    assert_eq!(tapped(&p, ME) + tapped(&p, YOU), 4 + if power(&p, "Goblin Polka Band") > 0 { 2 } else { 0 } + 1);
+}
+
+// --- what triggers ---
+
+#[test]
+fn only_the_first_time() {
+    let mut p = with("Plains", 2, &["Erdwal Illuminator"]);
+    p.hand(ME, &["Thraben Inspector", "Thraben Inspector"]);
+    p.moves(ME, &["cast Thraben Inspector", "cast Thraben Inspector"]);
+    p.run(1);
+    // once for each, and one more for the first time
+    assert_eq!(count(&p, ME, "Clue Token"), 3, "{}", p.log());
+}
+
+#[test]
+fn what_was_exiled_or_is_to_come_back() {
+    let mut p = with("Swamp", 1, &["Grizzly Bears"]);
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.hand(ME, &["Not Dead After All"]);
+    p.moves(ME, &["cast Not Dead After All", "Grizzly Bears"]);
+    p.moves(YOU, &["main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(count(&p, ME, "Grizzly Bears"), 1, "{}", p.log());
+    assert_eq!(p.board(ME).iter().filter(|n| n.contains("Role") || n.contains("Wicked")).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn damage_to_players_triggers_twice() {
+    let mut p = with("Island", 0, &["Felix Five-Boots", "Ninja of the Deep Hours"]);
+    let before = p.game.player(ME).hand.len();
+    p.moves(ME, &["attack Ninja of the Deep Hours", "then yes", "then yes"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), before + 2, "{}", p.log());
+}
+
+#[test]
+fn whoever_was_there_when_it_was_cast() {
+    let mut p = with("Swamp", 3, &["Grizzly Bears"]);
+    p.hand(ME, &["Hellish Rebuke"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(ME, &["cast Hellish Rebuke"]);
+    p.run(1);
+    assert!(p.board(YOU).contains(&"Hill Giant"), "{}", p.log());
+}
+
+#[test]
+fn a_perpetual_trigger_is_used_up() {
+    let mut p = with("Forest", 4, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Racketeer Boss", "Grizzly Bears"]);
+    p.moves(ME, &["cast Racketeer Boss", "then Grizzly Bears", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(count(&p, ME, "Treasure Token"), 1, "{}", p.log());
+}
+
+#[test]
+fn an_ability_that_gives_itself() {
+    let mut p = with("Swamp", 0, &["Snarlfang Vermin"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(ME, &["attack Snarlfang Vermin"]);
+    p.moves(YOU, &["Hill Giant blocks Snarlfang Vermin"]);
+    p.run(1);
+    let giant = p.game.snap(find(&p, "Hill Giant"));
+    assert!(giant.marks.suspected, "{}", p.log());
+    assert_eq!(giant.rules.triggers.len(), 1, "{}", p.log());
+}
+
+// --- what spells do ---
+
+#[test]
+fn modes_that_are_worth_something() {
+    let mut p = with("Swamp", 5, &["Grizzly Bears"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Season of Loss"]);
+    p.moves(ME, &["cast Season of Loss"]);
+    p.run(1);
+    // the test takes nothing if it does not have to
+    assert!(p.board(YOU).contains(&"Hill Giant"), "{}", p.log());
+}
+
+#[test]
+fn it_is_only_exiled() {
+    let mut p = with("Plains", 3, &[]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    p.hand(ME, &["AWOL"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.moves(ME, &["cast AWOL", "Hill Giant"]);
+    p.run(2);
+    // Java: `RemoveFromGameEffect` removes what was the target, which is another object by now
+    assert_eq!(p.zone(giant), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn heads_or_tails_for_both() {
+    let mut p = with("Mountain", 1, &[]);
+    p.hand(ME, &["Mana Clash"]);
+    p.moves(ME, &["cast Mana Clash", "you"]);
+    p.run(1);
+    // it goes on until both get heads
+    assert!(p.log().contains("coin flip"), "{}", p.log());
+}
+
+#[test]
+fn a_spell_is_pointed_at_another_creature() {
+    let mut p = with("Island", 2, &["Grizzly Bears"]);
+    p.hand(ME, &["Meddle"]);
+    p.field(YOU, &["Mountain", "Llanowar Elves"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.moves(ME, &["respond", "cast Meddle", "then Llanowar Elves"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Llanowar Elves"), "{}", p.log());
+}
+
+#[test]
+fn the_other_player_taps_for_me() {
+    let mut p = with("Island", 2, &[]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Drain Power", "Shock", "Shock"]);
+    p.moves(ME, &["cast Drain Power", "you", "cast Shock", "you", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn two_creatures_trade_their_text() {
+    let mut p = with("Island", 3, &["Grizzly Bears"]);
+    p.field(YOU, &["Serra Angel"]);
+    p.hand(ME, &["Exchange of Words"]);
+    p.moves(ME, &["cast Exchange of Words", "then Grizzly Bears", "Serra Angel"]);
+    p.run(1);
+    let flies = |name: &str| p.game.has(find(&p, name), Kw::Flying);
+    assert!(flies("Grizzly Bears") && !flies("Serra Angel"), "{}", p.log());
+}
+
+#[test]
+fn vengeance_comes_from_the_graveyard() {
+    let mut p = with("Swamp", 3, &[]);
+    let hela = p.put(ME, Zone::Graveyard, &["Hela, Mistress of Darkness"])[0];
+    let name = p.game.card(hela).whole.face(forge_engine::rules::Face::Secondary).unwrap().name.clone();
+    p.moves(ME, &[&format!("cast {name}")]);
+    p.run(1);
+    assert_eq!((p.zone(hela), p.life(ME)), (Zone::Exile, 17), "{}", p.log());
+}
+
+// --- and the rest ---
+
+#[test]
+fn protection_can_be_lost() {
+    let mut p = with("Swamp", 1, &["Cephalid Snitch"]);
+    p.field(YOU, &["White Knight"]);
+    p.moves(ME, &["use Cephalid Snitch", "White Knight"]);
+    p.run(1);
+    assert!(p.log().contains("White Knight"), "{}", p.log());
+    assert!(!p.board(ME).contains(&"Cephalid Snitch"), "{}", p.log());
+}
+
+#[test]
+fn whoever_blocks_it_is_hurt() {
+    let mut p = with("Mountain", 0, &["Goblin Javelineer"]);
+    p.field(YOU, &["Llanowar Elves"]);
+    p.moves(ME, &["attack Goblin Javelineer"]);
+    p.moves(YOU, &["Llanowar Elves blocks Goblin Javelineer"]);
+    p.run(1);
+    assert!(!p.board(YOU).contains(&"Llanowar Elves"), "{}", p.log());
+    assert!(p.board(ME).contains(&"Goblin Javelineer"), "{}", p.log());
+}
+
+#[test]
+fn a_card_is_torn_up() {
+    let mut p = with("Forest", 0, &[]);
+    let lotus = p.hand(ME, &["Blacker Lotus", "Hill Giant"])[0];
+    p.moves(ME, &["cast Blacker Lotus", "cast Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.zone(lotus), Zone::Nowhere, "{}", p.log());
+    assert!(p.board(ME).contains(&"Hill Giant"), "{}", p.log());
+}
+
+#[test]
+fn half_of_the_life_is_gone() {
+    let mut p = with("Swamp", 2, &["Personal Incarnation"]);
+    p.hand(ME, &["Doom Blade"]);
+    p.moves(ME, &["cast Doom Blade", "Personal Incarnation"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 10, "{}", p.log());
+}
+
+#[test]
+fn a_sphere_needs_the_color_that_paid_for_it() {
+    let mut p = with("Mountain", 1, &["Protective Sphere"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.moves(ME, &["declareblockers", "use Protective Sphere", "Hill Giant"]);
+    p.run(2);
+    // only the life that the ability costs
+    assert_eq!(p.life(ME), 19, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_the_modes_that_were_chosen() {
+    let mut p = with("Mountain", 3, &["Riku of Many Paths"]);
+    p.field(YOU, &["Sol Ring"]);
+    p.hand(ME, &["Prismari Command"]);
+    p.field(ME, &["Island"]);
+    p.moves(ME, &["cast Prismari Command"]);
+    p.run(1);
+    assert!(p.log().contains("Riku of Many Paths triggers"), "{}", p.log());
+}
+
+#[test]
+fn light_for_whoever_is_behind() {
+    for (life, after) in [(10, 13), (20, 20)] {
+        let mut p = with("Plains", 1, &["Keeper of the Light"]);
+        p.game.player_mut(ME).life = life;
+        if life < 20 {
+            p.moves(ME, &["use Keeper of the Light"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(ME), after, "{}", p.log());
+    }
+}
+
+#[test]
+fn one_with_x_is_worth_five() {
+    let mut p = with("Forest", 3, &["Glava, Five-Advents Mage"]);
+    p.hand(ME, &["Ivy Elemental"]);
+    p.moves(ME, &["cast Ivy Elemental", "2", "then yes"]);
+    p.run(1);
+    assert_eq!(power(&p, "Ivy Elemental"), 5, "{}", p.log());
+}
+
+#[test]
+fn nobody_with_rad_counters_blocks_it() {
+    let mut p = with("Swamp", 4, &["Island"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.hand(ME, &["Nightkin Ambusher"]);
+    p.moves(ME, &["cast Nightkin Ambusher", "then you"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).counters.iter().map(|(_, n)| n).sum::<i32>(), 4, "{}", p.log());
+}
+
+#[test]
+fn the_wind_wants_green_mana() {
+    for (land, life) in [("Forest", 18), ("Swamp", 20)] {
+        let mut p = with(land, 3, &["Cyclone"]);
+        p.moves(ME, &["yes"]);
+        p.run(2);
+        let there = p.board(ME).contains(&"Cyclone");
+        assert_eq!((there, p.life(YOU) < 20), (land == "Forest", life < 20), "{}", p.log());
+    }
+}
+
+#[test]
+fn anything_can_happen() {
+    for seed in 0..12 {
+        let mut p = with("Forest", 3 + seed % 3, &["Faerie Dragon", "Sol Ring", "Grizzly Bears"]);
+        p.field(YOU, &["Hill Giant", "Glorious Anthem"]);
+        p.field(ME, &["Island", "Island", "Island", "Island", "Island", "Island"]);
+        p.hand(ME, &["Whimsy"]);
+        p.moves(ME, &["use Faerie Dragon", "cast Whimsy", "3"]);
+        p.run(2);
+        assert!(p.log().contains("Whimsy"), "{}", p.log());
+    }
+}
+
+#[test]
+fn dragons_wait_in_exile() {
+    let mut p = with("Forest", 0, &["Darigaaz, Shivan Champion"]);
+    p.run(1);
+    let eggs = p.game.player(ME).exile.len();
+    assert_eq!(eggs, 1, "{}", p.log());
+}

@@ -173,11 +173,13 @@ struct ChangeX {
 impl Act for ChangeX {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.value, ctx, steps);
-        let items: Vec<_> = g.spells(&What::Spells(self.what.clone()), ctx, steps).iter().map(|i| i.ctx.item).collect();
-        for at in 0..g.stack.len() {
-            if !items.contains(&g.stack[at].ctx.item) {
-                continue;
-            }
+        let items = g.spells(&What::Spells(self.what.clone()), ctx, steps);
+        // what triggered as a spell was cast can have seen it before it had a place on the stack
+        let same = |i: &StackItem, at: &StackItem| {
+            i.ctx.item == at.ctx.item || i.spell.is_some() && i.spell == at.spell && g.is_current(i.ctx.source.obj)
+        };
+        let places: Vec<_> = (0..g.stack.len()).filter(|at| items.iter().any(|i| same(i, &g.stack[*at]))).collect();
+        for at in places {
             let item = &mut g.stack[at];
             item.ctx.x = n;
             Arc::make_mut(&mut item.ctx.source).x_paid = n;
