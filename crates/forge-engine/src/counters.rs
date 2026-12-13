@@ -164,6 +164,17 @@ impl Game {
     /// Puts all counters of one effect, which some abilities look at together. Java:
     /// `GameEntityCounterTable.replaceCounterEffect`.
     pub(crate) fn put_counters(&mut self, io: Io<'_, '_>, puts: Puts, by: PlayerId) -> Result<(), Stop> {
+        self.put_counters_up_to(io, puts, by, None)
+    }
+
+    /// The same, but nothing ends up with more than `most` counters of a kind because of it.
+    pub(crate) fn put_counters_up_to(
+        &mut self,
+        io: Io<'_, '_>,
+        puts: Puts,
+        by: PlayerId,
+        most: Option<i32>,
+    ) -> Result<(), Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
             let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
@@ -180,7 +191,11 @@ impl Game {
             if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
                 && let replace::What::Counters { list, .. } = event.what
             {
-                together.extend(list.into_iter().filter(|(_, n)| *n > 0).map(|(kind, n)| (t, kind, n)));
+                let capped = list.into_iter().map(|(kind, n)| {
+                    let n = most.map_or(n, |most| n.min(most - self.count_on(t, &kind)));
+                    (t, kind, n)
+                });
+                together.extend(capped.filter(|(.., n)| *n > 0).collect::<Vec<_>>());
             }
         }
         for (t, kind, n) in &together {
@@ -232,7 +247,7 @@ impl Game {
         self.happen_watched(TriggerType::CounterAddedAll, cause);
     }
 
-    fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
+    pub(crate) fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
         match t {
             Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
             Target::Player(p) => !self.player(p).lost,

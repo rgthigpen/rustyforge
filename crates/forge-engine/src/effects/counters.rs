@@ -27,6 +27,10 @@ struct Put {
     by: Defined,
     once: Option<Once>,
     remember: bool,
+    /// Remembers how many there are in all.
+    remember_amount: bool,
+    /// How many of a kind something can have because of this.
+    most: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -160,6 +164,8 @@ const MORE: &[&str] = &[
     "Support",
     "RememberCards",
     "RememberPut",
+    "RememberAmount",
+    "MaxFromEffect",
 ];
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -376,9 +382,6 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         Kinds::OneOf(r.need("CounterType")?.split(',').map(player_or_card).collect::<Lowered<_>>()?)
     };
     let divided = r.get("DividedAsYouChoose").is_some();
-    if divided && !aim.targets {
-        return Err("param PutCounter DividedAsYouChoose without targets".to_owned());
-    }
     let least = r.get("UpToMin").unwrap_or("0");
     // the keyword says so in what the engine makes of it
     let renown = r.flag("Renown")?;
@@ -394,6 +397,11 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         by: l.defined(r.get("Placer").unwrap_or("You"))?,
         once: once.map(|(_, once)| once),
         remember: r.get("RememberCards").is_some() || r.get("RememberPut").is_some(),
+        remember_amount: r.get("RememberAmount").is_some(),
+        most: match r.get("MaxFromEffect") {
+            None => None,
+            Some(n) => Some(n.parse().map_err(|_| r.bad("MaxFromEffect", n))?),
+        },
     })
 }
 
@@ -470,9 +478,19 @@ impl Act for Put {
         let objects = g.counter_objects(io, &self.to, ctx, steps, |_| true)?;
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
-        for t in &objects {
+        // without targets they are divided now
+        let on_targets = steps.last().is_some_and(|s| s.effect.target.is_some());
+        let mut left = n;
+        for (i, t) in objects.iter().enumerate() {
             let mut n = n;
-            if self.divided {
+            if self.divided && !on_targets {
+                if i + 1 == objects.len() || left == 1 {
+                    n = left;
+                } else {
+                    n = g.choose_number(io, ctx.you, source, (1..=left).collect())?;
+                }
+                left -= n;
+            } else if self.divided {
                 let step = &steps[steps.len() - 1];
                 let at = step.targets.iter().position(|u| g.follow(*u) == *t);
                 let Some(share) = at.and_then(|i| step.shares.get(i)) else { continue };
@@ -525,7 +543,14 @@ impl Act for Put {
                 g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
             }
         }
-        g.put_counters(io, puts, by)?;
+        if self.remember_amount {
+            let wanted = puts.iter().filter(|(t, kind, n)| *n > 0 && g.can_have_counters(*t, kind));
+            let all: i32 = wanted.map(|(.., n)| n).sum();
+            if all > 0 {
+                g.chosen_mut(ctx).numbers.push(all);
+            }
+        }
+        g.put_counters_up_to(io, puts, by, self.most)?;
         Ok(())
     }
 

@@ -77,6 +77,16 @@ struct ChooseNumber {
     min: Amount,
     max: Amount,
     at_random: bool,
+    secretly: Option<Secretly>,
+}
+
+/// What happens once everyone has chosen a number: for each player, with the player remembered.
+#[derive(Debug)]
+struct Secretly {
+    each: Option<Arc<Effect>>,
+    lowest: Option<Arc<Effect>>,
+    others: Option<Arc<Effect>>,
+    highest: Option<Arc<Effect>>,
 }
 
 /// Java: `ChooseCardNameEffect`.
@@ -221,7 +231,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         ApiType::ChooseNumber => {
             r.get("ListTitle");
+            // Forge asks in another way then, and its AI looks at the mana it has
+            r.get("ChooseAnyNumber");
+            let secretly = r.flag("Secretly")?.then(|| -> Lowered<Secretly> {
+                Ok(Secretly {
+                    each: nested("ChooseNumberSubAbility")?,
+                    lowest: nested("Lowest")?,
+                    others: nested("NotLowest")?,
+                    highest: nested("Highest")?,
+                })
+            });
             Arc::new(ChooseNumber {
+                secretly: secretly.transpose()?,
                 who: aim.who("You")?,
                 min: l.amount(r.get("Min").unwrap_or("0"))?,
                 max: l.amount(r.get("Max").unwrap_or("99"))?,
@@ -500,13 +521,37 @@ impl Act for ChooseColor {
 impl Act for ChooseNumber {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let (min, max) = (g.amount(&self.min, ctx, steps), g.amount(&self.max, ctx, steps));
+        let mut chosen = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let n = if self.at_random {
                 g.roll("ChooseNumberEffect", usize::try_from(max - min + 1).unwrap_or(1).max(1)) as i32 + min
             } else {
                 g.choose_number(io, p, ctx.source.obj.id, (min..=max).collect())?
             };
-            g.chosen_mut(ctx).number = Some(n);
+            if self.secretly.is_none() {
+                g.chosen_mut(ctx).number = Some(n);
+            }
+            chosen.push((p, n));
+        }
+        let Some(then) = &self.secretly else { return Ok(()) };
+        // Java keeps them in a map by player
+        chosen.sort_unstable_by_key(|(p, _)| p.0);
+        let lowest = chosen.iter().map(|(_, n)| *n).min().unwrap_or(0);
+        let highest = chosen.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        for (round, effect) in [&then.each, &then.lowest, &then.others, &then.highest].into_iter().enumerate() {
+            let Some(effect) = effect else { continue };
+            let about = |n: i32| match round {
+                0 => true,
+                1 => n == lowest,
+                2 => n != lowest,
+                _ => n == highest,
+            };
+            for (p, n) in chosen.iter().filter(|(_, n)| about(*n)) {
+                g.remember(ctx, [Target::Player(*p)]);
+                g.chosen_mut(ctx).number = Some(*n);
+                g.run_nested(io, effect, ctx, steps)?;
+                g.forget_all(ctx);
+            }
         }
         Ok(())
     }

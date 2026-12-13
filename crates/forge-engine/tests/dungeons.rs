@@ -447,3 +447,36 @@ fn creatures_that_convoked_a_spell_are_known() {
     let grown = bears.iter().filter(|id| p.game.snap(**id).counters(&CounterKind::P1P1) == 1).count();
     assert_eq!(grown, 4, "{}", p.log());
 }
+
+/// Java: `ChooseNumberEffect` with `Secretly`.
+#[test]
+fn numbers_chosen_in_secret_are_compared_afterwards() {
+    let mut p = with_lands();
+    p.hand(ME, &["Wheel of Guesses"]);
+    p.moves(ME, &["cast Wheel of Guesses", "4"]);
+    p.moves(YOU, &["7"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 13), "{}", p.log());
+}
+
+/// Java: `CountersPutEffect` with `DividedAsYouChoose` and without targets.
+#[test]
+fn counters_can_be_divided_without_targets() {
+    let mut p = with_lands();
+    let field = p.field(ME, &["Grizzly Bears", "Iron Bear"]);
+    p.hand(ME, &["Scattered Blessing"]);
+    p.moves(ME, &["cast Scattered Blessing", "Grizzly Bears", "Iron Bear", "2"]);
+    p.run(1);
+    let counters = |id| p.game.snap(id).counters(&CounterKind::P1P1);
+    assert_eq!((counters(field[0]), counters(field[1])), (2, 3), "{}", p.log());
+}
+
+/// Java: `GameEntityCounterTable`. What is remembered is how many there were going to be.
+#[test]
+fn an_effect_can_stop_at_a_number_of_counters() {
+    let mut p = with_lands();
+    let toy = p.field(ME, &["Wound Up Toy"])[0];
+    p.moves(ME, &["use Wound Up Toy"]);
+    p.run(1);
+    assert_eq!((p.game.card(toy).now.power, p.life(ME)), (4, 25), "{}", p.log());
+}

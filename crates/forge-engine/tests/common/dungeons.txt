@@ -263,3 +263,24 @@ PT:1/1
 K:Convoke
 T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPut | TriggerDescription$ When CARDNAME enters, put a +1/+1 counter on each creature that convoked it.
 SVar:TrigPut:DB$ PutCounter | Defined$ Convoked | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Wheel of Guesses
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Secretly$ True | Max$ 10 | Highest$ DBLose | Lowest$ DBGain | SpellDescription$ Each player secretly chooses a number. Whoever chose the highest loses that much life, whoever chose the lowest gains 1 life.
+SVar:DBLose:DB$ LoseLife | Defined$ Player.IsRemembered | LifeAmount$ X
+SVar:DBGain:DB$ GainLife | Defined$ Player.IsRemembered | LifeAmount$ 1
+SVar:X:Count$ChosenNumber
+
+Name:Scattered Blessing
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | Choices$ Creature.YouCtrl | ChoiceTitle$ Choose creatures | CounterType$ P1P1 | CounterNum$ 5 | ChoiceAmount$ 5 | MinChoiceAmount$ 0 | DividedAsYouChoose$ 5 | SpellDescription$ Distribute five +1/+1 counters among any number of creatures you control.
+
+Name:Wound Up Toy
+ManaCost:1
+Types:Artifact Creature Construct
+PT:0/4
+A:AB$ PutCounter | Cost$ 1 | Defined$ Self | CounterType$ P1P0 | CounterNum$ 5 | MaxFromEffect$ 4 | RememberAmount$ True | SubAbility$ DBGain | SpellDescription$ Put five +1/+0 counters on CARDNAME, but never more than four.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$RememberedNumber

@@ -653,6 +653,14 @@ public final class Record {
         }
 
         @Override
+        public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
+            if (sa.getApi() != ApiType.ChooseNumber) {
+                return super.announceRequirements(sa, min, max, title);
+            }
+            return chose(sa, "number", () -> super.announceRequirements(sa, min, max, title), n -> n == null ? 0 : n);
+        }
+
+        @Override
         public int chooseNumber(SpellAbility sa, String title, List<Integer> options, Player related) {
             return chose(sa, "number", () -> super.chooseNumber(sa, title, options, related), n -> n);
         }
