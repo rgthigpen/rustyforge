@@ -66,6 +66,10 @@ impl Game {
         let after = self.battlefield[at + 1..].to_vec();
         self.battlefield.remove(at);
         self.say(|g| format!("{} phases out", g.name(id)));
+        // links like this one break. Java: `Card.switchPhaseState`
+        if let Some(partner) = self.card_mut(id).marks.paired.take() {
+            self.card_mut(partner.id).marks.paired = None;
+        }
         let card = self.card_mut(id);
         card.zone = Zone::PhasedOut;
         let by = card.controller;

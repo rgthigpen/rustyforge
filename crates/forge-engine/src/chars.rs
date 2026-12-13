@@ -118,6 +118,7 @@ impl Game {
                 }
             }
         }
+        self.part_pairs();
     }
 
     fn change_kws(&mut self, l: &Lasting) {

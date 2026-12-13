@@ -196,7 +196,8 @@ impl Game {
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(&cards);
-            for id in self.battlefield.clone() {
+            // also what is phased out
+            for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
                 card.marks.must_block.clear();

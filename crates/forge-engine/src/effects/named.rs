@@ -50,15 +50,10 @@ impl Act for Extort {
         let mana = forge_cards::mana::ManaCost::parse("WB").map_err(|_| Stop::Broken("extort cost".to_owned()))?;
         let cost = crate::rules::Cost { mana, ..Default::default() };
         let you = ctx.you;
-        if !g.can_pay(&cost, 0, you, ctx)
-            || !g.ask_yes(
-                io,
-                you,
-                Question::PayTrigger("Extort: each opponent loses 1 life and you gain that much".to_owned()),
-                Some(ctx.source.obj.id),
-            )?
-            || !g.pay(io, &cost, 0, you, ctx)?
-        {
+        let question = Question::PayTrigger("Extort: each opponent loses 1 life and you gain that much".to_owned());
+        let answers = if g.can_pay(&cost, 0, you, ctx) { vec![Choice::Yes, Choice::No] } else { vec![Choice::No] };
+        let picked = g.ask(io, you, question, Some(ctx.source.obj.id), answers.clone(), 1, 1)?;
+        if answers[picked[0]] == Choice::No || !g.pay(io, &cost, 0, you, ctx)? {
             return Ok(());
         }
         let opponents = g.opponents(you);

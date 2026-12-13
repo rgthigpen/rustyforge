@@ -476,3 +476,21 @@ fn a_card_notices_where_it_came_from() {
     assert_eq!(p.zone(blessing), Zone::Library, "{}", p.log());
     assert_eq!(p.game.player(ME).graveyard.len(), 0);
 }
+
+#[test]
+fn phasing_out_parts_a_pair_for_good() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    let [wolf, dog] = p.field(ME, &["Wolfir Silverheart", "Blink Dog"])[..] else { panic!() };
+    let (a, b) = (p.game.obj(wolf), p.game.obj(dog));
+    p.game.card_mut(wolf).marks.paired = Some(b);
+    p.game.card_mut(dog).marks.paired = Some(a);
+    p.game.card_mut(dog).damage = 1;
+    p.moves(ME, &["use Blink Dog"]);
+    p.run(1);
+    // damage wears off wherever it is
+    assert_eq!((p.zone(dog), p.game.card(dog).damage), (Zone::PhasedOut, 0));
+    p.run(2);
+    assert_eq!(p.zone(dog), Zone::Battlefield);
+    assert_eq!([wolf, dog].map(|id| p.game.card(id).now.power), [4, 1]);
+}

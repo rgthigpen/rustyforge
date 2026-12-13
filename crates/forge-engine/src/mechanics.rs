@@ -184,6 +184,14 @@ impl Game {
         together.then_some(other.id)
     }
 
+    /// Once broken, a pair stays broken. Part of [`Game::refresh`].
+    pub(crate) fn part_pairs(&mut self) {
+        let parted = |id: &CardId| self.card(*id).marks.paired.is_some() && self.pair_of(*id).is_none();
+        for id in self.battlefield.iter().copied().filter(parted).collect::<Vec<_>>() {
+            self.card_mut(id).marks.paired = None;
+        }
+    }
+
     /// Gives Classes the abilities of the levels they have reached. Part of [`Game::refresh`].
     pub(crate) fn apply_levels(&mut self) {
         for id in self.battlefield.clone() {

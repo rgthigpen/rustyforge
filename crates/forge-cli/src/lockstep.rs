@@ -385,7 +385,8 @@ impl Follower {
                 yes_no(self.records[i].get(3) == "yes")
             }
             Question::Enlist(_) => {
-                let i = self.find("attackcost", |r| Some(r.id(2)) == source)?;
+                // Forge's AI pays nothing for an attacker that it does not enlist for
+                let Some(i) = self.find("attackcost", |r| Some(r.id(2)) == source) else { return Some(Vec::new()) };
                 let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(id, *x)));
                 list(self.records[i].get(4)).map(at).collect()
             }
@@ -506,10 +507,7 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::PayTrigger(_) => {
-                let r = self.next("cost", |r| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source)?;
-                yes_no(r.get(3) == "yes")
-            }
+            Question::PayTrigger(_) => yes_no(self.paid_trigger(d)?),
             Question::Sacrifice if let Some(answer) = self.sacrificed(d) => Some(answer),
             Question::Discard | Question::Find(_) => match self.picked(d) {
                 Some(answer) => answer,
@@ -631,6 +629,15 @@ impl Follower {
             }
         }
         found.then_some(Some(out))
+    }
+
+    /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
+    fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
+        let source = d.source.and_then(|id| self.java(id))?;
+        let asked = format!("trigger {source}");
+        let wanted = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked)?.get(3) == "yes";
+        let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
+        Some(wanted && self.next("cost", mine)?.get(3) == "yes")
     }
 
     /// What was chosen to be sacrificed. Older recordings only have what moved.
@@ -1025,6 +1032,9 @@ impl Agent for Seat {
             Question::Sacrifice => {
                 f.sacrificed(d);
             }
+            Question::PayTrigger(_) => {
+                f.paid_trigger(d);
+            }
             Question::May(_) => {
                 f.next("confirm", |r| !r.get(2).starts_with("unless"));
             }
@@ -1082,7 +1092,13 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
             }
         };
         let p = player(r.get(2)).ok_or("bad player")?;
-        ids.insert(r.id(1), game.create(rules, p, Zone::Nowhere, false));
+        // some are there from the start, put there from an opening hand
+        let card = if r.get(4) == "Battlefield" {
+            game.place(rules, p, Zone::Battlefield)
+        } else {
+            game.create(rules, p, Zone::Nowhere, false)
+        };
+        ids.insert(r.id(1), card);
     }
     for r in records[first..].iter().take(3).filter(|r| r.kind() == "player") {
         let p = player(r.get(1)).ok_or("bad player")?;
