@@ -61,6 +61,10 @@ pub enum Rule {
         card: Option<Filter>,
         who: Option<Filter>,
     },
+    CastWithFlash {
+        card: Option<Filter>,
+        who: Option<Filter>,
+    },
     CantActivate {
         card: Option<Filter>,
         who: Option<Filter>,
@@ -305,6 +309,12 @@ impl Lower<'_> {
                     vec![Rule::CantPutCounter { card: Some(self.filter(r.need("ValidCard")?)?), kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
+                M::CastWithFlash => {
+                    if r.get("ValidSA").is_some_and(|v| v != "Spell") {
+                        return Err("param CastWithFlash ValidSA".to_owned());
+                    }
+                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")? }]
+                }
                 M::CantPlayLand => {
                     vec![Rule::CantPlayLand { card: filter("ValidCard")?, who: filter("Player")? }]
                 }
@@ -596,6 +606,15 @@ impl Game {
                     && !(*unless_sorcery_time && sorcery_time)
                     && after.is_none_or(|n| cast() >= n)
             }
+            _ => false,
+        })
+    }
+
+    /// Whether a spell can be cast as though it had flash.
+    pub(crate) fn with_flash(&self, p: PlayerId, id: CardId) -> bool {
+        let card = self.snap(id);
+        self.any_law(Some(id), |rule, ctx| match rule {
+            Rule::CastWithFlash { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
             _ => false,
         })
     }
