@@ -308,7 +308,14 @@ impl Game {
         self.player_mut(p).lands_played += 1;
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
-        let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
+        let by = Some((By::Land, p));
+        let how = Arrival {
+            face: Some(way.face),
+            controller: Some(p),
+            by,
+            thanks_to: way.allowed_by(),
+            ..Arrival::default()
+        };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
         Ok(())
     }

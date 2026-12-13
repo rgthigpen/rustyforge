@@ -1860,6 +1860,16 @@ pub struct Way {
     pub permit: Option<Permit>,
 }
 
+impl Way {
+    /// The card whose static ability allows it.
+    pub fn allowed_by(self) -> Option<CardId> {
+        match self.permit {
+            Some(Permit::Static(id, _)) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// Something that is settled before a permanent begins to enter, or that only a few cards do. The rest
 /// are replacement effects.
 #[derive(Clone, Debug, PartialEq)]

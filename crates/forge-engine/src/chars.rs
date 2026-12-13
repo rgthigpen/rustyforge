@@ -693,7 +693,7 @@ impl Game {
         if let Some(Attempt { what: What::Move { how, .. }, affected, .. }) = ctx.attempt.as_deref()
             && *affected == Target::Card(o)
         {
-            return how.chosen.clone();
+            return Chosen::clone(&how.chosen);
         }
         if self.is_current(o) { self.card(o.id).chosen.clone() } else { ctx.source.chosen.clone() }
     }

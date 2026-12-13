@@ -28,11 +28,13 @@ pub struct Arrival {
     pub position: i32,
     /// Counters it enters with.
     pub counters: Vec<(CounterKind, i32)>,
-    pub chosen: Chosen,
+    pub chosen: Box<Chosen>,
     pub how: Option<Moved>,
     /// What moves it, where something asks for that: playing a land, a spell that was cast, or an effect
     /// that makes its owner discard it.
     pub by: Option<(By, PlayerId)>,
+    /// The card that let the land be played or the spell be cast.
+    pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
@@ -537,7 +539,7 @@ impl Game {
         card.uses.clear();
         card.uses_ever.clear();
         card.remembered.clear();
-        card.chosen = how.chosen;
+        card.chosen = *how.chosen;
         card.imprinted.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);

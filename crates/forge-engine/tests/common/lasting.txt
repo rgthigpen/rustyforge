@@ -468,3 +468,20 @@ Types:Enchantment Aura
 K:Enchant:Creature
 S:Mode$ Continuous,CantAttack,CantBlock,CantBeActivated | AffectedDefined$ Enchanted | Affected$ Creature | ValidCard$ Card.EnchantedBy | IgnoreEffectCost$ Sac<1/Permanent> | Description$ Enchanted creature can't attack or block, and its activated abilities can't be activated. That creature's controller may sacrifice a permanent for that player to ignore this effect until end of turn.
 A:AB$ ChangeZone | Cost$ 1 U | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return CARDNAME to its owner's hand.
+
+Name:Kaldring, the Rimestaff
+ManaCost:1 U R
+Types:Legendary Snow Artifact
+A:AB$ Effect | Cost$ T | TgtZone$ Graveyard | ValidTgts$ Permanent.Snow+YouCtrl | TgtPrompt$ Choose target snow permanent card in your graveyard | StaticAbilities$ STPlay | ReplacementEffects$ ETBCreat | RememberObjects$ Targeted | ForgetOnMoved$ Graveyard,Stack | ForgetOnCast$ False | SpellDescription$ You may play target snow permanent card from your graveyard this turn. If you do, it enters tapped.
+SVar:STPlay:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Graveyard | Description$ You may play target snow permanent card from your graveyard this turn.
+SVar:ETBCreat:Event$ Moved | ValidCard$ Card.IsRemembered | ValidCause$ SpellAbility.MayPlaySource | Destination$ Battlefield | ReplaceWith$ DBTap | ReplacementResult$ Updated | Description$ If you do, it enters tapped.
+SVar:DBTap:DB$ Tap | Defined$ ReplacedCard | ETB$ True | SubAbility$ DBExile
+SVar:DBExile:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+
+Name:Snowy Relic
+ManaCost:1
+Types:Snow Artifact
+
+Name:Snowy Forest
+ManaCost:no cost
+Types:Snow Land Forest

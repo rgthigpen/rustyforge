@@ -44,8 +44,8 @@ pub enum Occasion {
         not_to: Option<Vec<Zone>>,
         fizzled: Option<bool>,
         discarded: Option<bool>,
-        /// Who can be behind it in which way.
-        by: Option<Vec<(By, Filter)>>,
+        /// Who can be behind it in which way. Nobody means that the source allowed it.
+        by: Option<Vec<(By, Option<Filter>)>>,
     },
     /// `shield` is for regeneration.
     Destroyed {
@@ -479,7 +479,12 @@ impl Game {
                     && fizzled.is_none_or(|f| how.fizzled == Some(f))
                     && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
                     && by.as_ref().is_none_or(|l| {
-                        how.by.is_some_and(|(by, p)| l.iter().any(|(b, f)| *b == by && self.player_matches(f, p, ctx)))
+                        how.by.is_some_and(|(by, p)| {
+                            let allowed = how.thanks_to == Some(ctx.source.obj.id);
+                            let fits =
+                                |f: &Option<Filter>| f.as_ref().map_or(allowed, |f| self.player_matches(f, p, ctx));
+                            l.iter().any(|(b, f)| *b == by && fits(f))
+                        })
                     })
                     && (*there != Zone::Battlefield || r.only_for_itself() || !itself)
             }
@@ -652,18 +657,21 @@ impl Lower<'_> {
     }
 
     /// `ValidCause` of a move, as far as [`Arrival::by`] knows it.
-    fn moved_by(self, text: &str, r: &Reader<'_>) -> Lowered<Vec<(By, Filter)>> {
+    fn moved_by(self, text: &str, r: &Reader<'_>) -> Lowered<Vec<(By, Option<Filter>)>> {
         let discarded = r.get("Discard").is_some() && r.get("EffectOnly").is_some();
         let cause = |text: &str| {
-            Ok(match text {
-                "SpellAbility.OppCtrl" if discarded => (By::Effect, self.filter("Opponent")?),
-                "LandAbility.YouCtrl" => (By::Land, self.filter("You")?),
-                "LandAbility.OppCtrl" => (By::Land, self.filter("Opponent")?),
-                "Spell.wasCast+Permanent+CastSa Spell.OppCtrl" => (By::Cast, self.filter("Opponent")?),
+            let (how, who) = match text {
+                "SpellAbility.OppCtrl" if discarded => (By::Effect, "Opponent"),
+                "LandAbility.YouCtrl" => (By::Land, "You"),
+                "LandAbility.OppCtrl" => (By::Land, "Opponent"),
+                "Spell.wasCast+Permanent+CastSa Spell.OppCtrl" => (By::Cast, "Opponent"),
+                "LandAbility.MayPlaySource" => return Ok(vec![(By::Land, None)]),
+                "SpellAbility.MayPlaySource" => return Ok(vec![(By::Land, None), (By::Cast, None)]),
                 _ => return Err(format!("value Moved ValidCause$ {text}")),
-            })
+            };
+            Ok(vec![(how, Some(self.filter(who)?))])
         };
-        text.split(',').map(cause).collect()
+        Ok(text.split(',').map(cause).collect::<Lowered<Vec<_>>>()?.concat())
     }
 
     /// An `R:` line, or an SVar like it.

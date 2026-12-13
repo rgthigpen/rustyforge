@@ -775,3 +775,17 @@ fn ward_notices_a_spell_that_is_redirected() {
     assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Battlefield, 20), "{}", p.log());
     assert!(p.log().contains("Shock is countered"), "{}", p.log());
 }
+
+/// `SpellAbilityProperty`, `MayPlaySource`.
+#[test]
+fn what_kaldring_lets_be_played_enters_tapped() {
+    for (card, how) in [("Snowy Forest", "play Snowy Forest"), ("Snowy Relic", "cast Snowy Relic")] {
+        let mut p = with_lands();
+        p.field(ME, &["Kaldring, the Rimestaff"]);
+        let old = p.put(ME, Zone::Graveyard, &[card])[0];
+        p.moves(ME, &["use Kaldring, the Rimestaff", how]);
+        p.run(1);
+        assert_eq!((p.zone(old), p.game.card(old).tapped), (Zone::Battlefield, true), "{}", p.log());
+        assert!(p.game.cards_in(Zone::Command).is_empty());
+    }
+}
