@@ -367,6 +367,22 @@ fn the_attacker_can_choose_the_blocks() {
     assert_eq!(p.life(YOU), 14, "{}", p.log());
 }
 
+/// Java: `PhaseHandler.declareBlockersFor` asks the controller of the one who declares, and `InputBlock.onOk` tells
+/// the same one what is wrong.
+#[test]
+fn who_declares_for_another_is_told_what_is_not_allowed() {
+    let mut p = Position::new();
+    p.field(ME, &["Taunting Elf", "Craw Wurm", "Invasion Plans"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.told = Some(Default::default());
+    p.moves(ME, &["attack Taunting Elf", "attack Craw Wurm"]);
+    p.moves(ME, &["Grizzly Bears blocks Craw Wurm", "Grizzly Bears blocks Taunting Elf"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    let why = "Grizzly Bears has to block Taunting Elf".to_owned();
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), [(ME, why)]);
+}
+
 #[test]
 fn a_trigger_knows_the_defending_player() {
     let mut p = Position::new();

@@ -733,7 +733,7 @@ fn who_wants_to_is_asked_again_about_what_is_not_allowed() {
     p.moves(ME, &["stay back", "attack Grizzly Bears", "attack Grizzly Bears"]);
     p.run(1);
     assert_eq!(p.life(YOU), 16, "{}", p.log());
-    assert_eq!(*p.told.iter().next().unwrap().borrow(), ["Grizzly Bears has to attack you"]);
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), [(ME, "Grizzly Bears has to attack you".to_owned())]);
 
     let mut p = with_lands();
     p.field(ME, &["Taunting Elf", "Craw Wurm"]);
@@ -743,7 +743,21 @@ fn who_wants_to_is_asked_again_about_what_is_not_allowed() {
     p.moves(YOU, &["Grizzly Bears blocks Craw Wurm", "stay back", "Grizzly Bears blocks Taunting Elf"]);
     p.run(1);
     assert_eq!(p.life(YOU), 14, "{}", p.log());
-    assert_eq!(*p.told.iter().next().unwrap().borrow(), ["Grizzly Bears has to block Taunting Elf"; 2]);
+    let why = || (YOU, "Grizzly Bears has to block Taunting Elf".to_owned());
+    assert_eq!(*p.told.iter().next().unwrap().borrow(), [why(), why()]);
+}
+
+/// Java: `CombatUtil.validateBlocks`, which looks for others to block together with what has to.
+#[test]
+fn what_has_to_block_something_with_menace_takes_another_along() {
+    for (blockers, life) in [(&["Razorgrass Screen", "Grizzly Bears"][..], 20), (&["Razorgrass Screen"][..], 17)] {
+        let mut p = with_lands();
+        p.field(ME, &["Boggart Brute"]);
+        p.field(YOU, blockers);
+        p.moves(ME, &["attack Boggart Brute"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
 }
 
 #[test]

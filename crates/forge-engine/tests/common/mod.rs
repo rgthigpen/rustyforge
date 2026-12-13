@@ -94,7 +94,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
 /// as possible. A move waits until it is offered. Anything else on the list answers the question
 /// that comes after a move; the engine does not ask when there is only one answer.
-struct Scripted(Rc<RefCell<VecDeque<String>>>, Option<Rc<RefCell<Vec<String>>>>);
+struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>);
+
+/// Who was told what about an attack or blocks that are not allowed.
+pub type Told = Rc<RefCell<Vec<(PlayerId, String)>>>;
 
 /// Declares no attack, or no block for one creature, and goes on to the next move.
 const NO_FIGHT: &str = "stay back";
@@ -140,12 +143,12 @@ fn describe(g: &Game, c: &Choice) -> String {
 
 impl Agent for Scripted {
     fn refused(&mut self, g: &Game, why: &Refusal) -> bool {
-        self.1.iter().for_each(|told| told.borrow_mut().push(why.text(g)));
-        self.1.is_some()
+        self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
+        self.2.is_some()
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
-        let mut moves = self.0.borrow_mut();
+        let mut moves = self.1.borrow_mut();
         if matches!(d.question, Question::Priority | Question::Attack | Question::Block(_)) {
             while moves.front().is_some_and(|m| !is_move(m)) {
                 moves.pop_front();
@@ -193,7 +196,7 @@ impl Agent for Scripted {
 pub struct Position {
     pub game: Game,
     /// What they were told about attacks and blocks that are not allowed, if they want to be asked again.
-    pub told: Option<Rc<RefCell<Vec<String>>>>,
+    pub told: Option<Told>,
     moves: Vec<Rc<RefCell<VecDeque<String>>>>,
 }
 
@@ -227,8 +230,12 @@ impl Position {
 
     /// Plays this many more turns. Every move must have been used by then.
     pub fn run(&mut self, turns: u32) -> Outcome {
-        let mut agents: Vec<Box<dyn Agent>> =
-            self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m), self.told.clone())) as Box<dyn Agent>).collect();
+        let mut agents: Vec<Box<dyn Agent>> = self
+            .moves
+            .iter()
+            .zip(0..)
+            .map(|(m, p)| Box::new(Scripted(PlayerId(p), Rc::clone(m), self.told.clone())) as Box<dyn Agent>)
+            .collect();
         let until = self.game.turn + turns;
         let shown = std::env::var_os("FORGE_SHOWN");
         if shown.is_some() {
