@@ -82,7 +82,8 @@ public final class Record {
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
-            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP);
+            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP, Keyword.INFECT,
+            Keyword.WITHER, Keyword.TOXIC);
 
     public static void main(String[] args) throws Exception {
         Path decks = Path.of(args[0]).toAbsolutePath();
@@ -270,7 +271,8 @@ public final class Record {
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
-                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)));
+                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
+                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")));
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();

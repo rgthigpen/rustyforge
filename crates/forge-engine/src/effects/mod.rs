@@ -16,6 +16,7 @@ mod change_zone;
 mod dig;
 mod fight;
 mod make_card;
+mod poison;
 mod reveal;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -35,7 +36,7 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] =
-    &[fight::lower, change_zone::lower, dig::lower, reveal::lower, cards::lower, make_card::lower];
+    &[fight::lower, change_zone::lower, dig::lower, reveal::lower, cards::lower, make_card::lower, poison::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {

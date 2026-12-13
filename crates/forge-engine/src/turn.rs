@@ -3,8 +3,9 @@
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::poison::{DEADLY, poison};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
-use crate::state::{CardId, Game, PlayerId, Winner};
+use crate::state::{CardId, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -279,7 +280,8 @@ impl Game {
         let mut changed = false;
         for p in self.alive() {
             let player = self.player(p);
-            if player.life <= 0 || player.drew_from_empty {
+            let poison = self.count_on(Target::Player(p), &poison());
+            if player.life <= 0 || player.drew_from_empty || poison >= DEADLY {
                 self.say(|g| format!("{} loses the game", g.player(p).name));
                 self.player_mut(p).lost = true;
                 changed = true;
@@ -300,9 +302,7 @@ impl Game {
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
                     dying.push(id);
-                } else if (c.damage >= c.now.toughness || c.deathtouched && c.damage > 0)
-                    && !self.has(id, Kw::Indestructible)
-                {
+                } else if (c.damage >= c.now.toughness || c.deathtouched) && !self.has(id, Kw::Indestructible) {
                     destroyed.push(id);
                 }
             }

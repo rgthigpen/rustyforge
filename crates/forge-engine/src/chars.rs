@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
+use crate::poison::poison;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Fold, Group, Kw, KwSet,
     MathOp, Measure, Milestone, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
@@ -223,7 +224,8 @@ impl Game {
             | Prop::Is(_)
             | Prop::ActivePlayer
             | Prop::HasCardsIn(_)
-            | Prop::Descended => false,
+            | Prop::Descended
+            | Prop::HasPoison(_) => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
@@ -322,6 +324,7 @@ impl Game {
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
+                    Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
                     _ => false,
@@ -483,6 +486,7 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerTrait::Descended => {
                 let permanent = |c: &Snap| c.owner == p && !c.token && c.rules.is_permanent();
                 let count = self.moves.iter().filter(|m| m.to == Zone::Graveyard && permanent(&m.after)).count();

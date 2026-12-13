@@ -48,6 +48,9 @@ evergreen! {
     Skulk = "Skulk",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
+    Infect = "Infect",
+    Wither = "Wither",
+    Toxic = "Toxic",
     CantBlock = "can't block",
     CantAttack = "can't attack",
     MustAttack = "attacks if able",
@@ -55,17 +58,17 @@ evergreen! {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KwSet(u32);
+pub struct KwSet(u64);
 
 impl KwSet {
     pub const EMPTY: Self = Self(0);
 
     pub const fn has(self, k: Kw) -> bool {
-        self.0 & (1 << k as u8) != 0
+        self.0 & (1 << k as u64) != 0
     }
 
     pub const fn with(self, k: Kw) -> Self {
-        Self(self.0 | 1 << k as u8)
+        Self(self.0 | 1 << k as u64)
     }
 
     pub const fn union(self, other: Self) -> Self {
@@ -207,6 +210,8 @@ pub enum Prop {
     About(Defined, Filter),
     /// A player who had a permanent card put into their graveyard this turn.
     Descended,
+    /// A player with at least so many poison counters.
+    HasPoison(i32),
     ExiledWithSource,
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
@@ -328,6 +333,7 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    Counters(CounterKind),
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -820,6 +826,8 @@ pub struct CardRules {
     pub power: i32,
     pub toughness: i32,
     pub kws: KwSet,
+    /// Poison counters that combat damage to a player comes with.
+    pub toxic: i32,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.

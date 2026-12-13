@@ -10,6 +10,7 @@ mod events;
 pub mod library;
 pub mod lower;
 mod pay;
+mod poison;
 pub mod rng;
 pub mod rules;
 pub mod state;

@@ -206,6 +206,9 @@ impl Follower {
         field("life", r.get(2).to_owned(), me.life.to_string());
         field("lands played", r.get(3).to_owned(), me.lands_played.to_string());
         field("mana", r.get(4).to_owned(), me.pool.map(|n| n.to_string()).join(","));
+        let mut counters: Vec<_> = me.counters.iter().map(|(k, n)| format!("{}={n}", counter_name(k))).collect();
+        counters.sort_unstable();
+        field("counters", r.get(9).to_owned(), counters.join(","));
         for (i, name, here, ordered) in [
             (5, "library", &me.library, true),
             (6, "hand", &me.hand, false),

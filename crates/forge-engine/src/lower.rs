@@ -195,6 +195,7 @@ impl<'a> Lower<'a> {
             power: f.power.as_ref().map_or(0, |s| s.base),
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
             kws: KwSet::EMPTY,
+            toxic: 0,
             spell: None,
             extra_cost: Cost::default(),
             kicker: None,
@@ -468,6 +469,7 @@ impl<'a> Lower<'a> {
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
+            "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
             "CreaturesInPlay" => {
                 self.filter("Creature.YouCtrl").and_then(|f| of(PlayerTrait::Valid(vec![Zone::Battlefield], f)))
             }
@@ -513,6 +515,10 @@ impl<'a> Lower<'a> {
             "Hellbent" => either(Milestone::Hellbent, rest),
             "Landfall" => either(Milestone::Landfall, rest),
             "Revolt" => either(Milestone::Revolt, rest),
+            "TotalOppPoisonCounters" if rest.is_empty() => {
+                let poison = PlayerTrait::Counters(crate::poison::poison());
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::Opponents, poison))
+            }
             "YouDescendedThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
             }
@@ -692,6 +698,8 @@ impl<'a> Lower<'a> {
             "IsRemembered" => Ok(Prop::Remembered),
             "Active" => Ok(Prop::ActivePlayer),
             "descended" => Ok(Prop::Descended),
+            "IsPoisoned" => Ok(Prop::HasPoison(1)),
+            "IsCorrupted" => Ok(Prop::HasPoison(3)),
             "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
             _ => match name.strip_prefix("HasCardsIn") {
                 Some(z) => Ok(Prop::HasCardsIn(zone(z)?)),
@@ -1623,6 +1631,10 @@ impl<'a> Lower<'a> {
                 rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
             }
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
+            (Keyword::Toxic, _) => {
+                rules.kws = rules.kws.with(Kw::Toxic);
+                rules.toxic += k.details.parse::<i32>().map_err(|_| "keyword Toxic".to_owned())?;
+            }
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
                 let cycle = activated(self.cost(c)?, draw, format!("Cycling {}", k.details));

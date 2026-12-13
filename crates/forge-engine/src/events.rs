@@ -408,6 +408,8 @@ impl Game {
     /// Deals damage from several sources at once (CR 120.3).
     pub(crate) fn deal_damage(&mut self, hits: &[(Arc<Snap>, Target, i32)], combat: bool) {
         let mut dealt = Vec::new();
+        // counters come after everything else
+        let (mut poison, mut withered) = (Vec::new(), Vec::new());
         for (source, target, n) in hits {
             if *n <= 0 {
                 continue;
@@ -417,7 +419,15 @@ impl Game {
                     if self.player(*p).lost {
                         continue;
                     }
-                    self.player_mut(*p).life -= n;
+                    // CR 120.3b
+                    let mut poisoned = if source.now.kws.has(Kw::Infect) { *n } else { 0 };
+                    if poisoned == 0 {
+                        self.player_mut(*p).life -= n;
+                    }
+                    if combat && source.now.kws.has(Kw::Toxic) {
+                        poisoned += source.rules.toxic;
+                    }
+                    poison.push((*p, poisoned));
                     None
                 }
                 Target::Card(o) => {
@@ -425,8 +435,15 @@ impl Game {
                         continue;
                     }
                     let snap = self.snap(o.id);
+                    let wither = source.now.kws.has(Kw::Wither) || source.now.kws.has(Kw::Infect);
+                    let creature = snap.rules.is(forge_cards::CoreType::Creature);
+                    if wither && creature {
+                        withered.push((o.id, *n));
+                    }
                     let card = self.card_mut(o.id);
-                    card.damage += n;
+                    if !(wither && creature) {
+                        card.damage += n;
+                    }
                     card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
                     Some(snap)
                 }
@@ -456,6 +473,12 @@ impl Game {
                 let total = dealt.iter().filter(|d| same(d)).map(|d| d.3).sum();
                 self.gain_life(source.controller, total);
             }
+        }
+        for (p, n) in poison {
+            self.add_player_counters(p, &crate::poison::poison(), n);
+        }
+        for (id, n) in withered {
+            self.add_counters(id, &CounterKind::M1M1, n);
         }
     }
 
