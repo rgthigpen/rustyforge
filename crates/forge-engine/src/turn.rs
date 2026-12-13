@@ -93,8 +93,12 @@ impl Game {
             p.lands_played = 0;
             (p.drawn_this_turn, p.drawn_this_step) = (0, 0);
             (p.life_gained_this_turn, p.life_lost_this_turn) = (0, 0);
+            p.discarded_this_turn.clear();
+            p.sacrificed_this_turn.clear();
         }
         self.cast_this_turn.clear();
+        self.attacked_this_turn.clear();
+        self.moved_this_turn.clear();
         self.creature_died = false;
         self.resolved = 0;
         for card in &mut self.cards {

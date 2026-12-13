@@ -62,6 +62,10 @@ impl Game {
 
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
+            let kept = if to == Zone::Battlefield { self.snap(new.id) } else { Arc::clone(old) };
+            self.moved_this_turn.push((old.zone, to, kept));
+        }
+        for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
             self.batch.moves.push((old.zone, to, Arc::clone(old), *new));
         }
         for (old, new) in before.iter().zip(&moved) {
@@ -636,6 +640,7 @@ impl Game {
         }
         self.move_cards(ids, Zone::Graveyard);
         for s in &snaps {
+            self.player_mut(s.controller).sacrificed_this_turn.push(Arc::clone(s));
             let cause = Cause { card: Some(Arc::clone(s)), player: Some(s.controller), ..Cause::default() };
             self.happen(&Happened::Sacrificed { card: s, player: s.controller }, &cause);
         }
@@ -658,6 +663,7 @@ impl Game {
             let card = self.snap(o.id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.owner), ..Cause::default() };
             self.happen(&Happened::Discarded { card: &card, player: card.owner }, &cause);
+            self.player_mut(card.owner).discarded_this_turn.push(Arc::clone(&card));
             cards.push(card);
         }
         for p in self.alive() {

@@ -9,6 +9,7 @@ use forge_cards::mana::{Colors, ManaCost};
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype, TriggerType};
 
+use crate::amounts::Measured;
 use crate::effects::Act;
 use crate::triggers::{Key, Test};
 
@@ -270,6 +271,8 @@ pub enum Count {
         no: Amount,
     },
     ChosenNumber,
+    /// Something about groups of cards or players.
+    Measured(Measured),
     /// How many of these match.
     Matching(Defined, Filter),
     /// Card types among matching cards.

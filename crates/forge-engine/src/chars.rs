@@ -430,6 +430,7 @@ impl Game {
                 let holds = cmp.test(self.amount(a, ctx, steps), self.amount(b, ctx, steps));
                 self.amount(if holds { yes } else { no }, ctx, steps)
             }
+            Count::Measured(m) => self.measure(m, ctx, steps),
             Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
             Count::Matching(d, f) => {
                 let mut seen: Vec<Target> = Vec::new();

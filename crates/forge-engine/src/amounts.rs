@@ -1,0 +1,426 @@
+//! Amounts that measure a group of cards or ask something of each player.
+//!
+//! Java: `AbilityUtils.handlePaid`, `playerXCount` and `playerXProperty`.
+
+use std::sync::Arc;
+
+use forge_cards::CoreType;
+use forge_cards::expr::Expr;
+
+use crate::chars::mana_value;
+use crate::lower::{Lower, Lowered, counter_kind, zone};
+use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
+use crate::state::{Ctx, Game, PlayerId, Snap, Step, Target};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Measured {
+    Cards(Group, Measure),
+    Players(Defined, Over, PlayerStat),
+    /// Basic land types among lands you control.
+    Domain,
+    /// Different creatures you attacked with this turn.
+    Attackers,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Group {
+    In(Vec<Zone>, Filter),
+    Of(Defined),
+    Chosen,
+    /// Cards that went there this turn, and from where.
+    Entered {
+        to: Zone,
+        from: Option<Zone>,
+        filter: Filter,
+    },
+    Cast(Filter),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Measure {
+    Amount,
+    Colors,
+    DifferentNames,
+    Types { permanent: bool },
+    Subtypes(CoreType),
+    Sum(Stat),
+    Least(Stat),
+    Greatest(Stat),
+    Different(Stat),
+    Valid(Filter, Box<Measure>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stat {
+    Power,
+    Toughness,
+    Both,
+    ManaValue,
+    Colors,
+    Counters(CounterKind),
+    AllCounters,
+}
+
+/// How the values of several players become one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Over {
+    Sum,
+    Highest,
+    Lowest,
+    /// How many players have at least, or at most, ... this many.
+    Count(Cmp, Box<crate::rules::Amount>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerStat {
+    /// Each player counts once.
+    One,
+    Valid(Vec<Zone>, Filter),
+    CardsIn(Zone),
+    Life,
+    LifeLost,
+    LifeGained,
+    Counters(CounterKind),
+    LandsPlayed,
+    Drawn,
+    Discarded,
+    Sacrificed(Option<Filter>),
+    Attackers,
+    OpponentsAttacked,
+    Is(Prop),
+}
+
+impl Lower<'_> {
+    /// `None` if this is not one of these amounts.
+    pub(crate) fn measured(self, e: &Expr) -> Lowered<Option<Measured>> {
+        let missing = || format!("count {}", e.head());
+        let body = e.body.trim();
+        let cards =
+            |group, measure: &str| Ok(Some(Measured::Cards(group, self.measure(measure).ok_or_else(missing)??)));
+        let of = |d: &str| self.defined(d).map(Group::Of);
+        match e.source.as_str() {
+            "Count" => {
+                let (what, measure) = body.split_once('$').unwrap_or((body, "Amount"));
+                if let Some(rest) = what.strip_prefix("ThisTurnEntered_") {
+                    let parts: Vec<_> = rest.splitn(4, '_').collect();
+                    let (to, from, filter) = match parts[..] {
+                        [to, "from", from, filter] => (to, Some(zone(from)?), filter.to_owned()),
+                        [to, ..] => (to, None, rest[to.len() + 1..].to_owned()),
+                        _ => return Err(missing()),
+                    };
+                    return cards(Group::Entered { to: zone(to)?, from, filter: self.filter(&filter)? }, measure);
+                }
+                if let Some(filter) = what.strip_prefix("ThisTurnCast_") {
+                    return cards(Group::Cast(self.filter(filter)?), measure);
+                }
+                if let Some(rest) = what.strip_prefix("Valid") {
+                    let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
+                    let zones = if zones.is_empty() { "Battlefield" } else { zones };
+                    let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
+                    return cards(Group::In(zones, self.filter(filter)?), measure);
+                }
+                let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
+                match what {
+                    "Domain" => Ok(Some(Measured::Domain)),
+                    "AttackersDeclared" => Ok(Some(Measured::Attackers)),
+                    "LifeYouGainedThisTurn" => you(PlayerStat::LifeGained),
+                    "LifeYouLostThisTurn" => you(PlayerStat::LifeLost),
+                    "LifeOppsLostThisTurn" => {
+                        Ok(Some(Measured::Players(Defined::Opponents, Over::Sum, PlayerStat::LifeLost)))
+                    }
+                    "YouDrewThisTurn" => you(PlayerStat::Drawn),
+                    _ => Ok(None),
+                }
+            }
+            "Targeted" => cards(of("Targeted")?, body),
+            "ParentTargeted" => cards(of("ParentTarget")?, body),
+            "Remembered" | "RememberedLKI" => cards(of("Remembered")?, body),
+            "ChosenCard" => cards(Group::Chosen, body),
+            "Enchanted" | "Equipped" => cards(of("Enchanted")?, body),
+            name if name.starts_with("PlayerCount") => {
+                let who = match &name[11..] {
+                    "" | "Players" => Defined::Players,
+                    "Opponents" | "RegisteredOpponents" | "Other" => Defined::Opponents,
+                    "PropertyYou" => Defined::You,
+                    "Remembered" => Defined::Remembered,
+                    who => match who.strip_prefix("Defined") {
+                        Some(d) => self.defined(d)?,
+                        None => return Err(missing()),
+                    },
+                };
+                self.player_stat(who, body).ok_or_else(missing)?.map(Some)
+            }
+            "TargetedPlayer" => self.player_stat(self.defined("TargetedPlayer")?, body).ok_or_else(missing)?.map(Some),
+            "TargetedController" => {
+                self.player_stat(self.defined("TargetedController")?, body).ok_or_else(missing)?.map(Some)
+            }
+            name if name.starts_with("Triggered") && self.in_trigger() => {
+                let player = ["Player", "Target", "DefendingPlayer", "Activator"].contains(&&name[9..]);
+                if let Some(who) = name.strip_prefix("TriggeredPlayers") {
+                    let who = self.defined(&format!("Triggered{who}"))?;
+                    return self.player_stat(who, body).ok_or_else(missing)?.map(Some);
+                }
+                if player || name == "TriggeredCardController" {
+                    return self.player_stat(self.defined(name)?, body).ok_or_else(missing)?.map(Some);
+                }
+                cards(of(&format!("{name}LKICopy"))?, body)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `None` if there is no such measure.
+    fn measure(self, text: &str) -> Option<Lowered<Measure>> {
+        let text = text.trim();
+        if let Some(rest) = text.strip_prefix("Valid ") {
+            let (filter, measure) = rest.split_once('$').unwrap_or((rest, "Amount"));
+            let measure = match self.measure(measure)? {
+                Ok(m) => m,
+                Err(e) => return Some(Err(e)),
+            };
+            return Some(self.filter(filter).map(|f| Measure::Valid(f, Box::new(measure))));
+        }
+        let plain = match text {
+            "Amount" => Some(Measure::Amount),
+            "Colors" => Some(Measure::Colors),
+            "DifferentCardNames" => Some(Measure::DifferentNames),
+            "CardTypes" => Some(Measure::Types { permanent: false }),
+            "CardTypesPermanent" => Some(Measure::Types { permanent: true }),
+            "CreatureType" => Some(Measure::Subtypes(CoreType::Creature)),
+            _ => None,
+        };
+        if let Some(m) = plain {
+            return Some(Ok(m));
+        }
+        let (make, stat): (fn(Stat) -> Measure, _) = if let Some(s) = text.strip_prefix("Least") {
+            (Measure::Least, s)
+        } else if let Some(s) = text.strip_prefix("Greatest") {
+            (Measure::Greatest, s)
+        } else if let Some(s) = text.strip_prefix("Different") {
+            (Measure::Different, s)
+        } else {
+            (Measure::Sum, text)
+        };
+        let stat = match stat {
+            "CardPower" => Stat::Power,
+            "CardToughness" => Stat::Toughness,
+            "CardSumPT" => Stat::Both,
+            "CardManaCost" => Stat::ManaValue,
+            "CardNumColors" => Stat::Colors,
+            "CardCounters.ALL" => Stat::AllCounters,
+            _ => match stat.strip_prefix("CardCounters.").map(counter_kind)? {
+                Ok(kind) => Stat::Counters(kind),
+                Err(e) => return Some(Err(e)),
+            },
+        };
+        Some(Ok(make(stat)))
+    }
+
+    fn player_stat(self, who: Defined, text: &str) -> Option<Lowered<Measured>> {
+        let text = text.trim();
+        if let Some(name) = text.strip_prefix("HasProperty") {
+            let prop = crate::lower::player_prop(name);
+            return Some(prop.map(|p| Measured::Players(who, Over::Sum, PlayerStat::Is(p))));
+        }
+        let (over, text) = if let Some(s) = text.strip_prefix("Highest") {
+            (Over::Highest, s)
+        } else if let Some(s) = text.strip_prefix("Lowest") {
+            (Over::Lowest, s)
+        } else if let Some(s) = text.strip_prefix("Condition") {
+            let (compare, rest) = s.split_once(' ')?;
+            match self.compare(if compare.is_empty() { "GE1" } else { compare }) {
+                Ok((cmp, n)) => (Over::Count(cmp, Box::new(n)), rest),
+                Err(e) => return Some(Err(e)),
+            }
+        } else {
+            (Over::Sum, text)
+        };
+        let stat = if let Some(rest) = text.strip_prefix("Valid") {
+            let (zones, filter) = rest.split_once(' ')?;
+            let zones = if zones.is_empty() { "Battlefield" } else { zones };
+            zones
+                .split(',')
+                .map(zone)
+                .collect::<Lowered<_>>()
+                .and_then(|z| Ok(PlayerStat::Valid(z, self.filter(filter)?)))
+        } else if let Some(filter) = text.strip_prefix("SacrificedThisTurn") {
+            let filter = Some(filter.trim()).filter(|f| !f.is_empty());
+            filter.map(|f| self.filter(f)).transpose().map(PlayerStat::Sacrificed)
+        } else if let Some(kind) = text.strip_prefix("Counters.") {
+            match kind.to_uppercase().as_str() {
+                // nobody gets any here
+                "POISON" => Ok(CounterKind::Named("POISON".into())),
+                "ENERGY" => Ok(CounterKind::Named("ENERGY".into())),
+                "EXPERIENCE" => Ok(CounterKind::Named("EXPERIENCE".into())),
+                kind => Err(format!("counter {kind}")),
+            }
+            .map(PlayerStat::Counters)
+        } else {
+            Ok(match text {
+                "Amount" => PlayerStat::One,
+                "LifeTotal" => PlayerStat::Life,
+                "CardsInHand" => PlayerStat::CardsIn(Zone::Hand),
+                "CardsInLibrary" => PlayerStat::CardsIn(Zone::Library),
+                "CardsInGraveyard" => PlayerStat::CardsIn(Zone::Graveyard),
+                "LifeLostThisTurn" => PlayerStat::LifeLost,
+                "LifeGainedThisTurn" => PlayerStat::LifeGained,
+                "LandsPlayed" => PlayerStat::LandsPlayed,
+                "CardsDrawn" => PlayerStat::Drawn,
+                "CardsDiscardedThisTurn" => PlayerStat::Discarded,
+                "AttackersDeclared" => PlayerStat::Attackers,
+                "OpponentsAttackedThisTurn" => PlayerStat::OpponentsAttacked,
+                _ => return None,
+            })
+        };
+        Some(stat.map(|s| Measured::Players(who, over, s)))
+    }
+}
+
+impl Game {
+    pub(crate) fn measure(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
+        match m {
+            Measured::Domain => {
+                let lands = || self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
+                let has = |name: &&&str| lands().any(|c| c.rules.is(CoreType::Land) && c.rules.types.has_subtype(name));
+                ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().filter(has).count() as i32
+            }
+            Measured::Attackers => {
+                let mut seen = Vec::new();
+                for s in self.attacked_this_turn.iter().filter(|(s, _)| s.controller == ctx.you) {
+                    if !seen.contains(&s.0.obj) {
+                        seen.push(s.0.obj);
+                    }
+                }
+                seen.len() as i32
+            }
+            Measured::Cards(group, measure) => self.measure_cards(&self.group(group, ctx, steps), measure, ctx),
+            Measured::Players(who, over, stat) => {
+                let each = self.defined_players(who, ctx, steps).into_iter().map(|p| self.player_value(p, stat, ctx));
+                match over {
+                    Over::Sum => each.sum(),
+                    Over::Highest => each.max().unwrap_or(0).max(0),
+                    Over::Lowest => each.min().unwrap_or(0),
+                    Over::Count(cmp, n) => {
+                        let n = self.amount(n, ctx, steps);
+                        each.filter(|v| cmp.test(*v, n)).count() as i32
+                    }
+                }
+            }
+        }
+    }
+
+    fn group(&self, group: &Group, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
+        let known = |t: Target| if let Target::Card(o) = t { self.known(o) } else { None };
+        match group {
+            Group::In(zones, f) => {
+                let all = zones.iter().flat_map(|z| self.find(*z, f, ctx));
+                all.map(|id| self.snap(id)).collect()
+            }
+            Group::Of(d) => self.defined(d, ctx, steps).into_iter().filter_map(known).collect(),
+            Group::Chosen => self.chosen(ctx).cards.iter().map(|id| self.snap(*id)).collect(),
+            Group::Entered { to, from, filter } => {
+                let moves =
+                    self.moved_this_turn.iter().filter(|(f, t, _)| t == to && from.is_none_or(|from| from == *f));
+                moves.map(|(.., s)| s).filter(|s| self.matches(filter, s, ctx)).cloned().collect()
+            }
+            Group::Cast(f) => self.cast_this_turn.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect(),
+        }
+    }
+
+    fn measure_cards(&self, cards: &[Arc<Snap>], measure: &Measure, ctx: &Ctx) -> i32 {
+        if cards.is_empty() {
+            return 0;
+        }
+        let stats = |stat: &Stat| cards.iter().map(|c| stat_of(c, stat)).collect::<Vec<_>>();
+        let distinct = |mut list: Vec<i32>| {
+            list.sort_unstable();
+            list.dedup();
+            list.len() as i32
+        };
+        match measure {
+            Measure::Amount => cards.len() as i32,
+            Measure::Colors => cards.iter().fold(0, |all, c| all | c.rules.colors.0).count_ones() as i32,
+            Measure::DifferentNames => {
+                let mut names: Vec<_> = cards.iter().map(|c| &c.rules.name).collect();
+                names.sort_unstable();
+                names.dedup();
+                names.len() as i32
+            }
+            Measure::Types { permanent } => {
+                use CoreType as T;
+                let lasts = |t: &&T| {
+                    !permanent
+                        || [T::Artifact, T::Battle, T::Creature, T::Enchantment, T::Land, T::Planeswalker].contains(t)
+                };
+                let present = |t: &&T| cards.iter().any(|c| c.types().is(**t));
+                T::ALL.iter().filter(lasts).filter(present).count() as i32
+            }
+            Measure::Subtypes(of) => {
+                let mut names: Vec<_> =
+                    cards.iter().filter(|c| c.types().is(*of)).flat_map(|c| &c.types().subtypes).collect();
+                names.sort_unstable();
+                names.dedup();
+                names.len() as i32
+            }
+            Measure::Sum(s) => stats(s).iter().sum(),
+            Measure::Least(s) => stats(s).into_iter().min().unwrap_or(0),
+            Measure::Greatest(s) => stats(s).into_iter().max().unwrap_or(0),
+            Measure::Different(s) => distinct(stats(s)),
+            Measure::Valid(f, m) => {
+                let fitting: Vec<_> = cards.iter().filter(|c| self.matches(f, c, ctx)).cloned().collect();
+                self.measure_cards(&fitting, m, ctx)
+            }
+        }
+    }
+
+    fn player_value(&self, p: PlayerId, stat: &PlayerStat, ctx: &Ctx) -> i32 {
+        let me = self.player(p);
+        let as_them = || Ctx { you: p, ..ctx.clone() };
+        let size = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
+        match stat {
+            PlayerStat::One => 1,
+            PlayerStat::Valid(zones, f) => size(zones.iter().map(|z| self.find(*z, f, &as_them()).len()).sum()),
+            PlayerStat::CardsIn(z) => size(self.cards_in(*z).iter().filter(|id| self.card(**id).owner == p).count()),
+            PlayerStat::Life => me.life,
+            PlayerStat::LifeLost => me.life_lost_this_turn,
+            PlayerStat::LifeGained => me.life_gained_this_turn,
+            PlayerStat::Counters(kind) => self.count_on(Target::Player(p), kind),
+            PlayerStat::LandsPlayed => size(me.lands_played as usize),
+            PlayerStat::Drawn => me.drawn_this_turn,
+            PlayerStat::Discarded => size(me.discarded_this_turn.len()),
+            PlayerStat::Sacrificed(f) => {
+                let ctx = as_them();
+                let fits = |s: &&Arc<Snap>| f.as_ref().is_none_or(|f| self.matches(f, s, &ctx));
+                size(me.sacrificed_this_turn.iter().filter(fits).count())
+            }
+            PlayerStat::Attackers => size(self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p).count()),
+            PlayerStat::OpponentsAttacked => {
+                let own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == p);
+                let mut players: Vec<_> =
+                    own.filter_map(|(_, t)| if let Target::Player(q) = t { Some(*q) } else { None }).collect();
+                players.sort_unstable();
+                players.dedup();
+                size(players.len())
+            }
+            PlayerStat::Is(prop) => {
+                let alternative = crate::rules::Alternative {
+                    props: vec![(false, prop.clone())],
+                    ..crate::lower::alternative(crate::rules::Base::Player)
+                };
+                i32::from(self.player_matches(&Filter(vec![alternative]), p, ctx))
+            }
+        }
+    }
+}
+
+fn stat_of(c: &Snap, stat: &Stat) -> i32 {
+    match stat {
+        Stat::Power => c.now.power,
+        Stat::Toughness => c.now.toughness,
+        Stat::Both => c.now.power + c.now.toughness,
+        Stat::ManaValue => mana_value(c),
+        Stat::Colors => c.rules.colors.count() as i32,
+        Stat::Counters(k) => c.counters(k),
+        Stat::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
+    }
+}

@@ -148,6 +148,8 @@ pub struct Player {
     pub drawn_this_step: i32,
     pub life_gained_this_turn: i32,
     pub life_lost_this_turn: i32,
+    pub discarded_this_turn: Vec<Arc<Snap>>,
+    pub sacrificed_this_turn: Vec<Arc<Snap>>,
     pub lost: bool,
     pub counters: Vec<(CounterKind, i32)>,
 }
@@ -281,6 +283,10 @@ pub struct Game {
     pub creature_died: bool,
     /// Spells as they were when they were cast this turn.
     pub cast_this_turn: Vec<Arc<Snap>>,
+    /// Creatures as they were when they attacked this turn, and what they attacked.
+    pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
+    /// Cards that moved this turn: from where, to where, and how Java remembers them.
+    pub moved_this_turn: Vec<(Zone, Zone, Arc<Snap>)>,
     /// Cards that moved during the current effect.
     pub batch: Batch,
     /// Above zero while several effects move cards as one.
@@ -315,6 +321,8 @@ impl Game {
             departed: Vec::new(),
             creature_died: false,
             cast_this_turn: Vec::new(),
+            attacked_this_turn: Vec::new(),
+            moved_this_turn: Vec::new(),
             batch: Batch::default(),
             holding_moves: 0,
             held_damage: None,

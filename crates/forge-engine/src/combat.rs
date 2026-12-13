@@ -87,6 +87,7 @@ impl Game {
             card.attacks_this_turn += 1;
             let first = card.attacks_this_turn == 1;
             self.attack_event(*id, *defender, &others, first);
+            self.attacked_this_turn.push((self.snap(*id), *defender));
         }
         Ok(())
     }

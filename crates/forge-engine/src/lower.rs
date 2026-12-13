@@ -18,6 +18,7 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
+use crate::amounts::{Group, Measure, Measured};
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
@@ -336,7 +337,7 @@ impl<'a> Lower<'a> {
             return Err(missing());
         }
         let count = |c| Ok(Amount::Count(Box::new(c)));
-        let value = match e.source.as_str() {
+        let simple = || match e.source.as_str() {
             "SVar" => self.amount(&e.body),
             "Number" => self.amount(&e.body),
             "Count" => {
@@ -396,7 +397,14 @@ impl<'a> Lower<'a> {
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
             _ => Err(missing()),
-        }?;
+        };
+        let value = match simple() {
+            Ok(value) => value,
+            Err(error) => match self.measured(e)? {
+                Some(m) => Amount::Count(Box::new(Count::Measured(m))),
+                None => return Err(error),
+            },
+        };
         match e.operators.first() {
             None => Ok(value),
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
@@ -419,6 +427,10 @@ impl<'a> Lower<'a> {
             "LimitMax" => MathOp::Max(arg()?),
             _ => return Err(format!("math {name}")),
         })
+    }
+
+    pub(crate) fn in_trigger(self) -> bool {
+        self.trigger.is_some()
     }
 
     /// `GE3`, `EQX`, ...
@@ -779,12 +791,14 @@ impl<'a> Lower<'a> {
             }),
         };
         let op = self.op(a.api, r, target.is_some())?;
-        let mut conditions = self.conditions(r, "Condition")?;
-        if r.get("Condition").is_some_and(|c| c != "Kicked") {
-            return Err(format!("condition {}", r.get("Condition").unwrap_or_default()));
-        } else if r.get("Condition").is_some() {
-            let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
-            conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+        let mut conditions = self.conditions_of(r, "Condition", target.is_some())?;
+        match r.get("Condition") {
+            None => {}
+            Some("Kicked") => {
+                let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
+                conditions.push(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+            }
+            Some(word) => conditions.push(self.ability_word(word, true)?),
         }
         let unless = match r.get("UnlessCost") {
             None => None,
@@ -1022,23 +1036,116 @@ impl<'a> Lower<'a> {
 
     /// `IsPresent`/`CheckSVar` style requirements, or their `Condition...` forms.
     pub(crate) fn conditions(self, r: &Reader<'_>, prefix: &str) -> Lowered<Vec<Condition>> {
+        self.conditions_of(r, prefix, false)
+    }
+
+    /// The same for an effect that may have targets. Java: `CardTraitBase.meetsCommonRequirements`
+    /// without a prefix, `SpellAbilityCondition` with one.
+    fn conditions_of(self, r: &Reader<'_>, prefix: &str, targets: bool) -> Lowered<Vec<Condition>> {
         let mut out = Vec::new();
-        let names = match prefix {
-            "" => ["IsPresent", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare"],
-            _ => {
-                ["ConditionPresent", "ConditionCompare", "ConditionZone", "ConditionCheckSVar", "ConditionSVarCompare"]
-            }
+        let plain = prefix.is_empty();
+        let names = if plain {
+            ["IsPresent", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare", "PresentDefined"]
+        } else {
+            [
+                "ConditionPresent",
+                "ConditionCompare",
+                "ConditionZone",
+                "ConditionCheckSVar",
+                "ConditionSVarCompare",
+                "ConditionDefined",
+            ]
         };
-        if let Some(filter) = r.get(names[0]) {
-            let zone = r.get(names[2]).map_or(Ok(Zone::Battlefield), zone)?;
-            let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
-            out.push(Condition { value: Amount::Count(Box::new(Count::Cards(zone, self.filter(filter)?))), cmp, to });
+        let defined = r.get(names[5]).map(|d| self.defined_with(d, targets)).transpose()?;
+        let absent = if plain { None } else { r.get("ConditionNotPresent") };
+        if let Some(text) = r.get(names[0]).or(absent) {
+            let zones = r.get(names[2]).unwrap_or("Battlefield");
+            let compare = if absent.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
+            let (cmp, to) = self.compare(compare)?;
+            let mut filter = self.filter(text)?;
+            let only = if plain { r.get("PresentPlayer") } else { None };
+            let whose = match only {
+                None | Some("Any") => None,
+                Some("You") => Some(Prop::YouControl),
+                Some("Opponent") => Some(Prop::YouDontControl),
+                Some(p) => return Err(r.bad("PresentPlayer", p)),
+            };
+            if let Some(p) = whose {
+                filter.0.iter_mut().for_each(|a| a.props.push((false, p.clone())));
+            }
+            let value = match defined {
+                Some(d) => Count::Matching(d, filter),
+                None if zones.contains(',') => {
+                    let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
+                    Count::Measured(Measured::Cards(Group::In(zones, filter), Measure::Amount))
+                }
+                None => Count::Cards(zone(zones)?, filter),
+            };
+            out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
+        }
+        if plain && let Some(text) = r.get("IsPresent2") {
+            let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
+            let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
+            out.push(Condition { value: Amount::Count(Box::new(Count::Cards(from, self.filter(text)?))), cmp, to });
         }
         if let Some(value) = r.get(names[3]) {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
             out.push(Condition { value: self.amount(value)?, cmp, to });
         }
+        if plain {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent"] {
+                if let Some(value) = r.get(name) {
+                    out.push(self.ability_word(name, value.eq_ignore_ascii_case("True"))?);
+                }
+            }
+            if let Some(who) = r.get("LifeTotal") {
+                let who = match who {
+                    "You" => Defined::You,
+                    // with one opponent they are the same
+                    "OpponentSmallest" | "OpponentGreatest" => Defined::Opponents,
+                    _ => return Err(r.bad("LifeTotal", who)),
+                };
+                let (cmp, to) = self.compare(r.get("LifeAmount").unwrap_or("GE1"))?;
+                out.push(Condition { value: Amount::Count(Box::new(Count::Life(who))), cmp, to });
+            }
+            if let Some(who) = r.get("CheckDefinedPlayer") {
+                let (cmp, to) = self.compare(r.get("DefinedPlayerCompare").unwrap_or("GE1"))?;
+                let anyone = Filter(vec![alternative(Base::Player)]);
+                let value = Count::Matching(self.defined(who)?, anyone);
+                out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
+            }
+        } else {
+            let turn = |yours: bool| Condition {
+                value: Amount::Count(Box::new(Count::YourTurn)),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(i32::from(yours)),
+            };
+            if let Some(yours) = r.get("ConditionPlayerTurn") {
+                out.push(turn(yours != "False"));
+            }
+            if r.get("ConditionOpponentTurn").is_some() {
+                out.push(turn(false));
+            }
+        }
         Ok(out)
+    }
+
+    /// `Threshold` and the like, which have names of their own.
+    fn ability_word(self, name: &str, on: bool) -> Lowered<Condition> {
+        let (value, n) = match name {
+            "Threshold" => (Count::Cards(Zone::Graveyard, self.filter("Card.YouOwn")?), 7),
+            "Metalcraft" => (Count::Cards(Zone::Battlefield, self.filter("Artifact.YouCtrl")?), 3),
+            "Delirium" => (Count::TypesAmong(Zone::Graveyard, self.filter("Card.YouOwn")?), 4),
+            // true with an empty hand
+            "Hellbent" => {
+                let cmp = if on { Cmp::Eq } else { Cmp::Ne };
+                let value = Amount::Count(Box::new(Count::CardsInHand(Defined::You)));
+                return Ok(Condition { value, cmp, to: Amount::Fixed(0) });
+            }
+            _ => return Err(format!("condition {name}")),
+        };
+        let cmp = if on { Cmp::Ge } else { Cmp::Lt };
+        Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(n) })
     }
 
     // --- abilities ---
@@ -1223,7 +1330,12 @@ impl<'a> Lower<'a> {
                 cmp: Cmp::Eq,
                 to: Amount::Fixed(1),
             }),
-            Some(c) => return Err(format!("condition {c}")),
+            Some("NotPlayerTurn") => conditions.push(Condition {
+                value: Amount::Count(Box::new(Count::YourTurn)),
+                cmp: Cmp::Eq,
+                to: Amount::Fixed(0),
+            }),
+            Some(c) => conditions.push(self.ability_word(c, true)?),
         }
         let out = match mode {
             StaticMode::Continuous => {
