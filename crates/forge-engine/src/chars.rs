@@ -588,6 +588,9 @@ impl Game {
                 }
                 root.map(|s| Target::Card(s.obj)).into_iter().collect()
             }
+            Defined::Valid(zone, f) => {
+                self.find(*zone, f, ctx).into_iter().map(|id| Target::Card(self.obj(id))).collect()
+            }
             Defined::Recalled => ctx.recalled.clone(),
             Defined::Imprinted => self.chosen(ctx).imprinted.into_iter().map(Target::Card).collect(),
             Defined::ChosenCard => self.chosen(ctx).cards.into_iter().map(Target::Card).collect(),

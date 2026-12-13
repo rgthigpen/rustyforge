@@ -18,6 +18,7 @@ mod effect;
 mod entering;
 mod fight;
 mod replacing;
+mod sacrifice;
 mod shield;
 mod turns;
 mod untap;
@@ -26,6 +27,7 @@ pub(crate) use choose::forget_chosen;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
 pub(crate) use replacing::shield_of;
+pub(crate) use sacrifice::then_later;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -48,8 +50,16 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] =
-    &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower, untap::lower, counter::lower];
+const FAMILIES: &[Family] = &[
+    fight::lower,
+    effect::lower,
+    shield::lower,
+    turns::lower,
+    choose::lower,
+    untap::lower,
+    counter::lower,
+    sacrifice::lower,
+];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {

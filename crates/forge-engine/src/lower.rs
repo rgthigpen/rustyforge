@@ -634,6 +634,10 @@ impl<'a> Lower<'a> {
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
                 controller(Defined::ReplacedSource)
             }
+            _ if text.starts_with("Valid ") || count_zone(text).is_some() => {
+                let (zone, filter) = count_zone(text).ok_or_else(|| format!("defined {text}"))?;
+                Defined::Valid(zone, self.filter(filter)?)
+            }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
             "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
@@ -853,17 +857,24 @@ impl<'a> Lower<'a> {
             ApiType::Scry => Op::Scry { who: who("You")?, amount: amount("ScryNum", "1")? },
             ApiType::GainLife => Op::GainLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
             ApiType::LoseLife => Op::LoseLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
-            ApiType::Pump => Op::Pump {
-                what: who("Self")?,
-                power: self.change(r.get("NumAtt").unwrap_or("0"))?,
-                toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
-                kws: keywords(r.get("KW").unwrap_or_default())?,
-                duration: match r.get("Duration") {
-                    None => Duration::EndOfTurn,
-                    Some("Permanent") => Duration::Permanent,
-                    Some(d) => return Err(r.bad("Duration", d)),
-                },
-            },
+            ApiType::Pump => {
+                let what = who("Self")?;
+                let pump = Op::Pump {
+                    what: what.clone(),
+                    power: self.change(r.get("NumAtt").unwrap_or("0"))?,
+                    toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
+                    kws: keywords(r.get("KW").unwrap_or_default())?,
+                    duration: match r.get("Duration") {
+                        None => Duration::EndOfTurn,
+                        Some("Permanent") => Duration::Permanent,
+                        Some(d) => return Err(r.bad("Duration", d)),
+                    },
+                };
+                match r.get("AtEOT") {
+                    Some(when) => crate::effects::then_later(self, pump, what, when, r.get("AtEOTDesc"))?,
+                    None => pump,
+                }
+            }
             ApiType::PumpAll => Op::PumpAll {
                 whose: whose()?,
                 filter: self.filter(r.need("ValidCards")?)?,

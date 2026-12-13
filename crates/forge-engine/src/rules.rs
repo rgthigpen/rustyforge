@@ -355,6 +355,8 @@ pub enum Defined {
     ReplacedSource,
     /// The card an effect in the command zone comes from.
     EffectSource,
+    /// Cards in this zone that match.
+    Valid(Zone, Filter),
     /// What a delayed trigger remembers, as it was then.
     Recalled,
     ChosenPlayer,
