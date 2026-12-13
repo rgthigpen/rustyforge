@@ -6,7 +6,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
-use crate::decide::{Agent, Choice, Question, Refusal};
+use crate::decide::{Agent, Choice, Question, Refusal, Then};
 use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -100,7 +100,7 @@ impl Game {
             }
             let (allowed, why) = self.allowed_attack(p, &attacks);
             if let Some(why) = why.filter(|_| refused < MOST_REFUSALS)
-                && io[self.who_decides(declares)].refused(self, &why)
+                && io[self.who_decides(declares)].refused(self, &why) == Then::AskAgain
             {
                 refused += 1;
                 continue;
@@ -409,8 +409,20 @@ impl Game {
             let declares = self.player(p).blocks_by.unwrap_or(p);
             for refused in 0..=MOST_REFUSALS {
                 self.ask_for_blocks(io, p, declares, &mut combat)?;
-                let why = self.allow_blocks(p, &mut combat).filter(|_| refused < MOST_REFUSALS);
-                if !why.is_some_and(|why| io[self.who_decides(declares)].refused(self, &why)) {
+                let declared = combat.clone();
+                let mut then = Then::Change;
+                while let Some(why) = self.allow_blocks(p, &mut combat).filter(|_| refused < MOST_REFUSALS) {
+                    then = io[self.who_decides(declares)].refused(self, &why);
+                    let (Then::LeaveUnblocked, Refusal::MustBlock { attacker, .. }) = (then, why) else { break };
+                    // everything else still has to be right
+                    let mut excused = std::mem::take(&mut combat.excused);
+                    if excused.contains(&attacker) {
+                        break;
+                    }
+                    excused.push(attacker);
+                    combat = Combat { excused, ..declared.clone() };
+                }
+                if then != Then::AskAgain {
                     break;
                 }
                 combat.clone_from(&before);
@@ -526,7 +538,8 @@ impl Game {
                 || self.has(a.attacker.id, Kw::Lure)
                 || self.has(a.attacker.id, Kw::MustBeBlocked);
             let (min, _) = self.blocker_limits(a.attacker.id);
-            if !a.blockers.contains(&o) || !has_to || a.blockers.len() >= min {
+            let excused = combat.excused.contains(&a.attacker.id);
+            if !a.blockers.contains(&o) || !has_to || excused || a.blockers.len() >= min {
                 continue;
             }
             let all: BTreeSet<_> = combat.attacks.iter().flat_map(|a| &a.blockers).map(|b| b.id).collect();
@@ -537,6 +550,11 @@ impl Game {
                 combat.attacks[i].blockers.extend(free);
             }
         }
+    }
+
+    /// Whether this attacker can only be blocked by several creatures together.
+    pub fn needs_several_blockers(&self, attacker: CardId) -> bool {
+        self.blocker_limits(attacker).0 > 1
     }
 
     /// What does not block yet and could block this attacker for nothing, without one of them.
@@ -566,6 +584,8 @@ impl Game {
                 && self.on_battlefield(a.attacker)
                 && self.can_block(id, a.attacker.id)
         };
+        let excused = combat.excused.clone();
+        let open = |a: &Attack| open(a) && !excused.contains(&a.attacker.id);
         let must: Vec<_> = (0..combat.attacks.len())
             .filter(|i| open(&combat.attacks[*i]) && self.must_block(id, combat.attacks[*i].attacker))
             .collect();
@@ -612,6 +632,7 @@ impl Game {
                 && self.on_battlefield(a.attacker)
                 && self.can_block(blocker, a.attacker.id)
                 && enough
+                && !combat.excused.contains(&a.attacker.id)
         };
         // one that cannot block alone does not have to if nothing can block with it
         let helps = |id: &CardId| {
