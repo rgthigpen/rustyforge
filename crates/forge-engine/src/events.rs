@@ -1082,10 +1082,14 @@ impl Game {
         }
     }
 
+    /// The spell or ability that is resolving.
+    pub(crate) fn cause_now(&self) -> Option<Arc<Spell>> {
+        self.resolving_item.as_ref().map(|by| Arc::new(Spell::of(by, Arc::clone(&by.ctx.source))))
+    }
+
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
-        let by = self.resolving_item.clone();
-        let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
+        let by = self.cause_now().map(Thing::Spell);
         let spell = Spell::of(item, Arc::clone(&card));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
             .with(Key::Card, [Thing::Card(card)])

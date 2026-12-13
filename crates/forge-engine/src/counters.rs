@@ -54,7 +54,15 @@ pub(crate) static SHIELD: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
     let lose = simple(Op::Act(Arc::new(LoseShield)));
     let itself =
         || Some(Filter(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }]));
-    let damaged = Occasion::Damaged { source: None, target: itself(), combat: None, amount: None, to: None };
+    let damaged = Occasion::Damaged {
+        source: None,
+        target: itself(),
+        combat: None,
+        amount: None,
+        to: None,
+        cause: None,
+        like_source: None,
+    };
     let text = "If damage would be dealt to this permanent, prevent that damage and remove a shield counter from it.";
     let damage = Replacement {
         after: Some(Arc::clone(&lose)),

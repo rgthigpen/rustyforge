@@ -28,6 +28,8 @@ struct MakeEffect {
     unique: bool,
     number: Option<Amount>,
     imprint: Option<Defined>,
+    /// The source keeps it in mind as well.
+    on_host: bool,
 }
 
 /// Takes the triggering card out of what an effect remembers, and ends the effect once no card is
@@ -109,6 +111,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
             Arc::make_mut(a).zone = Zone::Command;
         }
     }
+    let phased_in = r.get("ForgetOnPhasedIn").is_some();
     let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
     let remember = remembered(l, r, targets)?;
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
@@ -132,16 +135,22 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     } else if let Some(card) = on_cast.filter(|_| !known) {
         watch(Event::SpellCast { card: Some(inside.filter(card)?), player: None }, Arc::new(Forget));
     }
+    if phased_in && known {
+        let card = Some(inside.filter("Card.IsRemembered")?);
+        let trigger = Trigger::new(Event::PhasedIn { card }, simple(Op::Act(Arc::new(Forget))), String::new());
+        rules.triggers.push(Arc::new(Trigger { zones: here(), immediate: true, ..trigger }));
+    }
     rules.complete();
     Ok(MakeEffect {
         rules: Arc::new(rules),
         owner: r.get("EffectOwner").map_or(Ok(Defined::You), |d| l.defined(d))?,
         remember,
-        needs_memory: forget.is_some() || exile.is_some() || needs_counter.is_some(),
+        needs_memory: forget.is_some() || exile.is_some() || needs_counter.is_some() || phased_in && known,
         needs_counter,
         duration: l.duration(r)?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
+        on_host: r.get("ImprintOnHost").is_some(),
         imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
     })
 }
@@ -250,6 +259,10 @@ impl Act for MakeEffect {
             card.chosen = chosen.clone();
             card.chosen.number = number.or(card.chosen.number);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
+            if self.on_host {
+                let effect = g.obj(id);
+                g.imprint(ctx, [effect]);
+            }
         }
         Ok(())
     }

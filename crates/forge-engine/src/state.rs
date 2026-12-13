@@ -267,6 +267,8 @@ pub struct Chosen {
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.
     pub numbers: Vec<i32>,
+    /// The direction: left, as turns usually go, or right.
+    pub left: Option<bool>,
     /// Whether odd was chosen, or even.
     pub odd: Option<bool>,
 }
@@ -747,6 +749,8 @@ pub struct PhasedOut {
     /// It phases in as this player's turn begins, or with what it is attached to.
     pub by: PlayerId,
     pub direct: bool,
+    /// Only an effect brings it back.
+    pub stays: bool,
     /// The permanents that entered after it.
     pub after: Vec<CardId>,
 }
@@ -830,6 +834,8 @@ pub struct Game {
     pub stack: Vec<StackItem>,
     /// What the spell that is leaving the stack can do instead of that.
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
+    /// Whether turns go around to the right.
+    pub reversed: bool,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -946,6 +952,7 @@ impl Game {
             phased: Vec::new(),
             stack: Vec::new(),
             exits: Vec::new(),
+            reversed: false,
             resolving_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1187,7 +1194,8 @@ impl Game {
     /// Players still in the game, the active player first.
     pub fn alive(&self) -> Vec<PlayerId> {
         let n = self.players.len();
-        let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i) % n) as u8));
+        let step = if self.reversed { n - 1 } else { 1 };
+        let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i * step) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
     }
 
@@ -1202,9 +1210,15 @@ impl Game {
     }
 
     pub fn next_player(&self, after: PlayerId) -> PlayerId {
+        self.next_to(after, !self.reversed)
+    }
+
+    /// The player next to one, to the left or to the right. Java: `Game.getNextPlayerAfter`.
+    pub(crate) fn next_to(&self, after: PlayerId, left: bool) -> PlayerId {
         let n = self.players.len();
+        let step = if left { 1 } else { n - 1 };
         (1..=n)
-            .map(|i| PlayerId(((usize::from(after.0) + i) % n) as u8))
+            .map(|i| PlayerId(((usize::from(after.0) + i * step) % n) as u8))
             .find(|p| !self.player(*p).lost)
             .unwrap_or(after)
     }

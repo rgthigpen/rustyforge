@@ -225,6 +225,12 @@ impl Lower<'_> {
             let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
             gain.statics.extend(self.static_ability(s)?.into_iter().map(Arc::new));
         }
+        for name in names("AddReplacementEffect") {
+            let Some(SVar::Replacement(s)) = self.face.svars.get(name) else {
+                return Err(format!("replacement {name}"));
+            };
+            gain.replacements.push(Arc::new(self.replacement(s)?));
+        }
         r.finish()?;
         let effect = simple(Op::Act(named::level_up(level, gain)));
         let up = activated(self.cost(&cost)?, effect, format!("Level {level}"));

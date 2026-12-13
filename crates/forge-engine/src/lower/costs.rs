@@ -38,6 +38,11 @@ impl Lower<'_> {
         match c.mana_restriction.as_deref() {
             None => {}
             Some(name) if self.x_names.contains(&name) => out.times_x = Some(std::mem::take(&mut out.mana)),
+            // or something counts how often
+            Some(name) if self.face.svars.get(name).is_some() => {
+                out.times_x = Some(std::mem::take(&mut out.mana));
+                out.x = Some(self.amount(name)?);
+            }
             Some(_) => return Err("cost special mana".to_owned()),
         }
         if let Some(water) = &c.waterbend {

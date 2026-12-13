@@ -210,7 +210,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
-            who: aim.who("You")?,
+            who: aim.targets_first("You")?,
             choices: l.defined_with(r.get("Choices").unwrap_or("Player"), aim.targets)?,
             at_random: r.get("Random").is_some(),
             optional: r.get("Optional").is_some(),

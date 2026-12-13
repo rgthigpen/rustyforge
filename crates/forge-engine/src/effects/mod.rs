@@ -50,6 +50,7 @@ mod manifest;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
+mod odds;
 mod phasing;
 pub(crate) mod play;
 mod poison;
@@ -120,6 +121,7 @@ const FAMILIES: &[Family] = &[
     // before what else is kept in mind
     notes::lower,
     small::lower,
+    odds::lower,
     actions::lower,
     animate::lower,
     assimilate::lower,
@@ -768,7 +770,9 @@ impl Game {
         // what each Aura is attached to is settled before any of them is there
         let mut entering = Vec::new();
         for id in here {
-            let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
+            let attached = how.attach_to.is_some()
+                || how.hosts.iter().any(|(c, _)| *c == id)
+                || how.enchants.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
                 // a copy can be a creature, and those are never attached
                 let creature = match how.face {

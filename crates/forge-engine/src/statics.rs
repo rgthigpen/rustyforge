@@ -33,6 +33,8 @@ pub enum Rule {
         whom: Option<Filter>,
         /// Not if this describes the defending player.
         unless: Option<Filter>,
+        /// Not if it is the next opponent in the chosen direction, or if no direction was chosen.
+        unless_nearest: bool,
     },
     CantBlock(Option<Filter>),
     /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
@@ -318,6 +320,7 @@ impl Lower<'_> {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
                     unless: r.get("UnlessDefender").map(|p| self.filter(&format!("Player.{p}"))).transpose()?,
+                    unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
@@ -678,8 +681,13 @@ impl Game {
         // that is always about a player: whose planeswalker it is, or who protects the battle
         let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantAttack { card: c, whom, unless } => {
+            Rule::CantAttack { card: c, whom, unless, unless_nearest } => {
+                let next = || self.chosen(ctx).left.map(|left| Target::Player(self.next_to(card.controller, left)));
+                let battle =
+                    matches!(defender, Target::Card(o) if self.card(o.id).rules.is(forge_cards::CoreType::Battle));
+                let near = || battle || next().is_none_or(|next| player == Some(next));
                 self.fits(c, &card, ctx)
+                    && !(*unless_nearest && near())
                     && self.fits_target(whom, defender, ctx)
                     && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }

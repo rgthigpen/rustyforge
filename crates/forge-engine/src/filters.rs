@@ -91,6 +91,13 @@ pub enum Fact {
     Keyword(String),
     /// About players: nobody has more life.
     MostLife,
+    /// About players: how many such cards they have there.
+    Holds {
+        zone: Zone,
+        what: Filter,
+        cmp: Cmp,
+        n: Amount,
+    },
     /// About players: how much more or less they have than another one.
     Compared {
         what: Owned,
@@ -298,6 +305,7 @@ impl Game {
             Fact::LostLife
             | Fact::Criminal
             | Fact::MostLife
+            | Fact::Holds { .. }
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }

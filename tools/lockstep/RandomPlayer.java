@@ -1325,6 +1325,11 @@ class RandomPlayer extends PlayerControllerAi {
     }
 
     @Override
+    public boolean confirmBidAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, int bid, Player winner) {
+        return isRandom() ? bid < player.getLife() && chance(0.4) : super.confirmBidAction(sa, mode, message, bid, winner);
+    }
+
+    @Override
     public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
         return isRandom() ? chance(0.5) : super.confirmStaticApplication(host, mode, message, logic);
     }

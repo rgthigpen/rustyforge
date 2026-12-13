@@ -1,0 +1,439 @@
+//! Cards that were among the last to become playable, one or a few for each thing that only they need.
+
+mod common;
+
+use common::{ME, Position, YOU};
+use forge_engine::rules::Zone;
+
+fn with_lands() -> Position {
+    let mut p = Position::new();
+    for who in [ME, YOU] {
+        for land in ["Plains", "Island", "Swamp", "Mountain", "Forest"] {
+            p.field(who, &[land, land, land]);
+        }
+    }
+    p
+}
+
+fn counters(p: &Position, id: forge_engine::state::CardId) -> i32 {
+    p.game.card(id).counters.iter().map(|(_, n)| n).sum()
+}
+
+// --- effects that count effects ---
+
+#[test]
+fn a_second_approach_of_the_second_sun_wins() {
+    let mut p = with_lands();
+    p.hand(ME, &["Approach of the Second Sun", "Approach of the Second Sun"]);
+    p.moves(ME, &["cast Approach of the Second Sun"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 27, "{}", p.log());
+    assert_eq!(p.game.name(p.game.player(ME).library[6]), "Approach of the Second Sun", "{}", p.log());
+    p.run(1);
+    p.moves(ME, &["cast Approach of the Second Sun"]);
+    p.run(1);
+    assert!(p.log().contains("me wins"), "{}", p.log());
+}
+
+#[test]
+fn a_gollum_remembers_whom_it_has_hurt() {
+    for attacks in [true, false] {
+        let mut p = with_lands();
+        p.field(ME, &["Gollum, Obsessed Stalker", "Ajani's Welcome"]);
+        p.hand(ME, &["Grizzly Bears"]);
+        if attacks {
+            p.moves(ME, &["attack Gollum, Obsessed Stalker"]);
+        }
+        p.moves(ME, &["main2", "cast Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), if attacks { 18 } else { 20 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_rainbow_dash_cashes_in_her_badges() {
+    let mut p = with_lands();
+    p.field(ME, &["Rainbow Dash", "Wind Drake", "Wind Drake", "Wind Drake", "Wind Drake"]);
+    for _ in 0..3 {
+        p.moves(ME, &["attack Rainbow Dash", "attack Wind Drake", "attack Wind Drake"]);
+        p.run(2);
+    }
+    let badges = p.game.player(ME).command.len();
+    assert_eq!(badges, 9, "{}", p.log());
+}
+
+#[test]
+fn a_fourth_yidaro_comes_to_the_battlefield() {
+    let mut p = with_lands();
+    p.hand(ME, &["Yidaro, Wandering Monster"; 4]);
+    p.field(ME, &["Mountain"]);
+    p.moves(ME, &["use Yidaro, Wandering Monster"; 4]);
+    p.run(1);
+    let here = p.game.battlefield.iter().filter(|id| p.game.name(**id).starts_with("Yidaro")).count();
+    assert_eq!(here, 1, "{}", p.log());
+}
+
+// --- exiled with the source of an effect ---
+
+#[test]
+fn a_rod_of_absorption_gives_back_what_it_took() {
+    let mut p = with_lands();
+    let rod = p.field(ME, &["Rod of Absorption"])[0];
+    let shock = p.hand(ME, &["Shock"])[0];
+    p.moves(ME, &["cast Shock", "you", "main2", "use Rod of Absorption", "1", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(rod)), (16, Zone::Graveyard), "{}", p.log());
+    assert_ne!(p.zone(shock), Zone::Library);
+}
+
+#[test]
+fn a_forgers_foundry_can_keep_what_it_paid_for() {
+    let mut p = Position::new();
+    p.field(ME, &["Forger's Foundry"]);
+    let opt = p.hand(ME, &["Opt"])[0];
+    p.moves(ME, &["cast Opt", "then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(opt), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_river_songs_diary_fills_up() {
+    let mut p = with_lands();
+    p.field(ME, &["River Song's Diary", "Mountain"]);
+    let shocks = p.hand(ME, &["Shock"; 4]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you", "cast Shock", "you", "cast Shock", "you"]);
+    p.run(2);
+    assert!(shocks.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 10, "{}", p.log());
+}
+
+// --- phasing for longer ---
+
+#[test]
+fn an_oubliette_lets_go_when_it_leaves() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Oubliette"]);
+    p.moves(ME, &["cast Oubliette"]);
+    p.run(3);
+    assert_eq!(p.zone(bears), Zone::PhasedOut, "{}", p.log());
+    p.hand(YOU, &["Naturalize"]);
+    p.moves(YOU, &["cast Naturalize", "Oubliette"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.card(bears).tapped), (Zone::Battlefield, true), "{}", p.log());
+    assert!(p.game.player(ME).command.is_empty());
+}
+
+#[test]
+fn an_out_of_time_counts_whom_it_takes() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let spell = p.hand(ME, &["Out of Time"])[0];
+    p.moves(ME, &["cast Out of Time"]);
+    p.run(2);
+    assert_eq!(
+        (p.zone(wurm), p.zone(bears), counters(&p, spell)),
+        (Zone::PhasedOut, Zone::PhasedOut, 2),
+        "{}",
+        p.log()
+    );
+    p.run(3);
+    assert_eq!((p.zone(wurm), p.zone(bears)), (Zone::Battlefield, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn a_pandorica_keeps_it_while_it_is_tapped() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["The Pandorica"]);
+    p.moves(ME, &["use The Pandorica", "Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.zone(wurm), Zone::PhasedOut, "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Craw Wurm"));
+}
+
+// --- attached to players ---
+
+#[test]
+fn a_bitterheart_witch_curses() {
+    let mut p = with_lands();
+    p.field(ME, &["Bitterheart Witch"]);
+    p.hand(ME, &["Shock"]);
+    let curse = p.put(ME, Zone::Library, &["Curse of the Pierced Heart"])[0];
+    p.moves(ME, &["cast Shock", "Bitterheart Witch", "then you", "then yes", "then Curse of the Pierced Heart"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).marks.enchants, Some(YOU), "{}", p.log());
+}
+
+#[test]
+fn a_lynde_hands_curses_on() {
+    let mut p = with_lands();
+    p.field(ME, &["Lynde, Cheerful Tormentor"]);
+    let curse = p.hand(YOU, &["Curse of the Pierced Heart"])[0];
+    p.run(1);
+    p.moves(YOU, &["cast Curse of the Pierced Heart", "me"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).marks.enchants, Some(ME), "{}", p.log());
+    p.moves(ME, &["then yes", "then Curse of the Pierced Heart"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).marks.enchants, Some(YOU), "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
+}
+
+#[test]
+fn an_enchantment_alteration_moves_an_aura() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Grizzly Bears", "Craw Wurm", "Holy Strength"]);
+    p.game.card_mut(ids[2]).attached_to = Some(ids[0]);
+    p.hand(ME, &["Enchantment Alteration"]);
+    p.moves(ME, &["cast Enchantment Alteration", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.game.card(ids[2]).attached_to, Some(ids[1]), "{}", p.log());
+}
+
+// --- classes ---
+
+#[test]
+fn an_artists_talent_adds_to_damage() {
+    let mut p = with_lands();
+    p.field(ME, &["Artist's Talent"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["use Artist's Talent", "use Artist's Talent", "main2", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
+
+#[test]
+fn an_innkeepers_talent_doubles_counters_on_players_too() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Innkeeper's Talent", "Grizzly Bears"])[1];
+    p.moves(ME, &["use Innkeeper's Talent", "use Innkeeper's Talent"]);
+    p.run(1);
+    assert_eq!(counters(&p, bears), 2, "{}", p.log());
+}
+
+// --- what causes damage ---
+
+#[test]
+fn a_bronze_horse_shrugs_off_spells_that_target_it() {
+    for (others, dies) in [(true, false), (false, true)] {
+        let mut p = with_lands();
+        let horse = p.field(YOU, &["Bronze Horse"])[0];
+        if others {
+            p.field(YOU, &["Grizzly Bears"]);
+        }
+        p.hand(ME, &["Char"]);
+        p.moves(ME, &["cast Char", "Bronze Horse"]);
+        p.run(1);
+        assert_eq!(p.zone(horse) == Zone::Graveyard, dies, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_imodane_repeats_what_a_spell_did_to_its_only_target() {
+    let mut p = with_lands();
+    p.field(ME, &["Imodane, the Pyrohammer"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Shock", "Pyroclasm"]);
+    p.moves(ME, &["cast Shock", "Craw Wurm", "cast Pyroclasm"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn a_silhouette_is_safe_from_what_targets_it() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(YOU, &["Silhouette"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Silhouette"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+// --- choosing players by targeting them ---
+
+#[test]
+fn a_cruel_entertainment_lets_them_play_each_other() {
+    let mut p = with_lands();
+    p.hand(ME, &["Cruel Entertainment"]);
+    p.moves(ME, &["cast Cruel Entertainment", "me", "you"]);
+    p.run(1);
+    assert!(p.game.player_ids().all(|q| p.game.player(q).reigns.iter().any(|r| r.by != q)), "{}", p.log());
+}
+
+#[test]
+fn a_captains_maneuver_sends_damage_elsewhere() {
+    let mut p = with_lands();
+    p.hand(ME, &["Captain's Maneuver"]);
+    p.hand(YOU, &["Char"]);
+    p.run(1);
+    p.moves(YOU, &["cast Char", "me"]);
+    p.moves(ME, &["respond", "cast Captain's Maneuver", "3", "me", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 15), "{}", p.log());
+}
+
+// --- regeneration with more to it ---
+
+#[test]
+fn a_matopi_golem_comes_back_smaller() {
+    let mut p = with_lands();
+    let golem = p.field(ME, &["Matopi Golem"])[0];
+    p.hand(ME, &["Char"]);
+    p.moves(ME, &["use Matopi Golem", "main2", "cast Char", "Matopi Golem"]);
+    p.run(1);
+    assert_eq!((p.zone(golem), counters(&p, golem)), (Zone::Battlefield, 1), "{}", p.log());
+}
+
+#[test]
+fn a_skeleton_scavengers_pays_for_each_counter() {
+    let mut p = with_lands();
+    let bones = p.hand(ME, &["Skeleton Scavengers"])[0];
+    p.hand(ME, &["Char"]);
+    p.moves(ME, &["cast Skeleton Scavengers", "use Skeleton Scavengers", "main2", "cast Char", "Skeleton Scavengers"]);
+    p.run(1);
+    assert_eq!((p.zone(bones), counters(&p, bones)), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+#[test]
+fn a_debt_of_loyalty_takes_whom_it_saves() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Debt of Loyalty", "Doom Blade"]);
+    p.moves(ME, &["cast Debt of Loyalty", "main2", "cast Doom Blade"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.card(wurm).controller), (Zone::Battlefield, ME), "{}", p.log());
+}
+
+// --- effects that their source keeps in mind ---
+
+#[test]
+fn an_unstable_amulet_only_allows_the_last_card() {
+    let mut p = with_lands();
+    p.hand(ME, &["Unstable Amulet"]);
+    let cards = p.put(ME, Zone::Library, &["Shock", "Grizzly Bears"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["cast Unstable Amulet", "use Unstable Amulet"]);
+    p.run(1);
+    assert_eq!((p.zone(cards[0]), p.game.player(ME).command.len()), (Zone::Exile, 1), "{}", p.log());
+}
+
+// --- bidding life ---
+
+#[test]
+fn an_illicit_auction_goes_to_who_pays_more() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Illicit Auction"]);
+    p.moves(ME, &["cast Illicit Auction", "yes", "2", "yes", "1", "no"]);
+    p.moves(YOU, &["yes", "1", "no", "no"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU), p.game.card(wurm).controller), (16, 20, ME), "{}", p.log());
+}
+
+#[test]
+fn a_mages_contest_counters_if_you_win() {
+    for (theirs, lives) in [(&["then no"][..], (19, 20)), (&["then yes", "then 3", "then no"][..], (18, 16))] {
+        let mut p = with_lands();
+        p.hand(ME, &["Mages' Contest"]);
+        p.hand(YOU, &["Shock"]);
+        p.run(1);
+        p.moves(YOU, &["cast Shock", "me"]);
+        p.moves(YOU, theirs);
+        p.moves(ME, &["respond", "cast Mages' Contest", "then no", "then no"][..theirs.len().min(2) + 2]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.life(YOU)), lives, "{}", p.log());
+    }
+}
+
+// --- paying life on the way in ---
+
+#[test]
+fn a_minion_of_the_wastes_is_as_large_as_what_was_paid() {
+    let mut p = with_lands();
+    let minion = p.hand(ME, &["Minion of the Wastes"])[0];
+    p.moves(ME, &["cast Minion of the Wastes", "7"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.card(minion).now.power), (13, 7), "{}", p.log());
+}
+
+#[test]
+fn a_nameless_race_is_limited_by_white_cards() {
+    let mut p = with_lands();
+    p.field(YOU, &["Savannah Lions"]);
+    p.put(YOU, Zone::Graveyard, &["Savannah Lions"]);
+    let race = p.hand(ME, &["Nameless Race"])[0];
+    p.moves(ME, &["cast Nameless Race", "2"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.card(race).now.power), (18, 2), "{}", p.log());
+}
+
+// --- tapping by whoever controls it ---
+
+#[test]
+fn a_power_sink_drains_who_does_not_pay() {
+    let mut p = with_lands();
+    p.hand(ME, &["Power Sink"]);
+    let bears = p.hand(YOU, &["Grizzly Bears"])[0];
+    p.run(1);
+    p.moves(YOU, &["cast Grizzly Bears", "then no"]);
+    p.moves(ME, &["respond", "cast Power Sink", "3"]);
+    p.run(1);
+    let untapped = p.game.battlefield.iter().filter(|id| {
+        let c = p.game.card(**id);
+        c.controller == YOU && !c.tapped
+    });
+    assert_eq!((p.zone(bears), untapped.count()), (Zone::Graveyard, 0), "{}", p.log());
+}
+
+#[test]
+fn a_sands_of_time_turns_everything_over() {
+    let mut p = Position::new();
+    let ids = p.field(ME, &["Grizzly Bears", "Craw Wurm", "Sands of Time"]);
+    p.game.card_mut(ids[0]).tapped = true;
+    p.run(1);
+    let tapped: Vec<_> = ids.iter().map(|id| p.game.card(*id).tapped).collect();
+    assert_eq!(tapped, [false, true, true], "{}", p.log());
+}
+
+// --- directions ---
+
+#[test]
+fn a_mystic_barrier_protects_all_but_the_next() {
+    for (way, safe) in [("left", true), ("right", false)] {
+        let mut p = Position::with_players(3);
+        p.field(ME, &["Raging Goblin", "Mystic Barrier"]);
+        // whom I may attack is the player next to me on that side
+        p.moves(ME, &["then left"]);
+        if way == "right" {
+            p = Position::with_players(3);
+            p.field(ME, &["Raging Goblin", "Mystic Barrier"]);
+            p.moves(ME, &["then right"]);
+        }
+        let to = if safe { "attack Raging Goblin" } else { "attack Raging Goblin at third" };
+        p.moves(ME, &[to]);
+        p.run(1);
+        assert!(p.log().contains("Raging Goblin attacks"), "{way} {}", p.log());
+    }
+}
+
+#[test]
+fn an_order_of_succession_goes_around() {
+    let mut p = Position::with_players(3);
+    for land in ["Island", "Island", "Island", "Island"] {
+        p.field(ME, &[land]);
+    }
+    let mine = p.field(ME, &["Grizzly Bears"])[0];
+    let yours = p.field(YOU, &["Craw Wurm"])[0];
+    let theirs = p.field(common::THIRD, &["Raging Goblin"])[0];
+    p.hand(ME, &["Order of Succession"]);
+    p.moves(ME, &["cast Order of Succession", "left"]);
+    p.run(1);
+    let who = [mine, yours, theirs].map(|id| p.game.card(id).controller);
+    assert_eq!(who, [common::THIRD, ME, YOU], "{}", p.log());
+}

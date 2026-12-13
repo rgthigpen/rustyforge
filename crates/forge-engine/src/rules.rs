@@ -259,6 +259,8 @@ pub enum Base {
     Card,
     /// An effect in the command zone that lasts for the rest of the game.
     Emblem,
+    /// Anything that is only there to have an effect, emblems included.
+    Effect,
     Permanent,
     Spell,
     /// Anything damage can be dealt to.

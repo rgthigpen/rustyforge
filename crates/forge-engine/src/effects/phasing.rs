@@ -16,6 +16,11 @@ use crate::turn::Stop;
 struct Phases {
     what: What,
     remember: bool,
+    /// What is phased out phases in instead.
+    in_or_out: bool,
+    stays: bool,
+    /// How it phases in, if that changes it.
+    tapped: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -32,7 +37,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(f) => What::All(aim.whose()?, l.filter_by_type(f)?),
         None => What::These(aim.defined_first("Self")?),
     };
-    Ok(Some(Op::Act(Arc::new(Phases { what, remember: r.flag("RememberAffected")? }))))
+    let tapped = match (r.get("Tapped"), r.get("Untapped")) {
+        (Some(_), _) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    };
+    Ok(Some(Op::Act(Arc::new(Phases {
+        what,
+        remember: r.flag("RememberAffected")?,
+        in_or_out: r.get("PhaseInOrOut").is_some(),
+        stays: r.get("WontPhaseInNormal").is_some(),
+        tapped,
+    }))))
 }
 
 impl Act for Phases {
@@ -40,17 +56,38 @@ impl Act for Phases {
         let cards: Vec<Obj> = match &self.what {
             What::These(d) => g.defined_cards(d, ctx, steps),
             What::All(whose, f) => {
-                g.find_of(Zone::Battlefield, whose, f, ctx, steps).into_iter().map(|id| g.obj(id)).collect()
+                let mut found = g.find_of(Zone::Battlefield, whose, f, ctx, steps);
+                if self.in_or_out {
+                    let gone = g.phased.iter().map(|p| p.card).filter(|id| g.matches(f, &g.snap(*id), ctx));
+                    found.extend(gone);
+                }
+                found.into_iter().map(|id| g.obj(id)).collect()
             }
         };
-        for o in cards {
-            if !g.on_battlefield(o) {
-                continue;
+        // what can be moved is settled before anything does
+        let here = |g: &Game, o: &Obj| {
+            let back = self.in_or_out && g.phased.iter().any(|p| p.card == o.id) && !g.cant_phase_in(o.id);
+            g.is_current(*o) && (g.on_battlefield(*o) || back)
+        };
+        for o in cards.into_iter().filter(|o| here(g, o)).collect::<Vec<_>>() {
+            if g.on_battlefield(o) {
+                g.phase_out(o.id, true);
+                if let Some(gone) = g.phased.iter_mut().find(|p| p.card == o.id) {
+                    gone.stays = self.stays;
+                }
+                if self.remember {
+                    g.remember(ctx, [Target::Card(o)]);
+                }
+            } else {
+                g.phase_in(o.id);
+                // nothing triggers because of that
+                if let Some(tapped) = self.tapped {
+                    g.card_mut(o.id).tapped = tapped;
+                }
             }
-            g.phase_out(o.id, true);
-            if self.remember {
-                g.remember(ctx, [Target::Card(o)]);
-            }
+        }
+        if self.in_or_out {
+            g.refresh();
         }
         Ok(())
     }
@@ -81,7 +118,7 @@ impl Game {
             combat.withdraw(o);
         }
         self.end(|u| *u == Until::PhasesOut(o));
-        self.phased.push(PhasedOut { card: id, by, direct, after });
+        self.phased.push(PhasedOut { card: id, by, direct, stays: false, after });
         let attached = |g: &Self, c: &CardId| g.card(*c).attached_to == Some(id);
         for c in self.battlefield.iter().copied().filter(|c| attached(self, c)).collect::<Vec<_>>() {
             self.phase_out(c, false);
@@ -114,7 +151,7 @@ impl Game {
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.
     pub(crate) fn do_phasing(&mut self, p: PlayerId) {
-        let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct).map(|c| c.card).collect();
+        let back: Vec<_> = self.phased.iter().filter(|c| c.by == p && c.direct && !c.stays).map(|c| c.card).collect();
         let phasing = |id: &CardId| self.card(*id).controller == p && self.has(*id, Kw::Phasing);
         let away: Vec<_> = self.battlefield.iter().copied().filter(phasing).collect();
         for id in back.into_iter().filter(|id| !self.cant_phase_in(*id)).collect::<Vec<_>>() {

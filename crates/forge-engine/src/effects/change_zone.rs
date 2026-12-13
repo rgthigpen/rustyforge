@@ -43,6 +43,10 @@ struct Landing {
     /// Whether a spell that is moved is taken off the stack. Java: `ChangeZoneEffect` only does that
     /// for cards in known zones. One that is moved by a search still resolves.
     ends_spell: bool,
+    /// The card that made the effect is what it is exiled with.
+    with_effect_source: bool,
+    /// The player that an Aura is attached to.
+    attach_to_player: Option<Defined>,
     other: Option<OtherPlace>,
     memory: Memory,
     at_end: Option<AtEnd>,
@@ -234,6 +238,8 @@ impl Landing {
                 Some(d) => return Err(r.bad("Duration", d)),
             },
             ends_spell: true,
+            with_effect_source: r.flag("ExiledWithEffectSource")?,
+            attach_to_player: r.get("AttachedToPlayer").map(|d| l.defined(d)).transpose()?,
             other,
             memory: Memory::read(r)?,
             face_down: match r.flag("FaceDown")? {
@@ -313,7 +319,11 @@ impl Landing {
             } else {
                 self.counters.iter().map(|k| (k.clone(), amount)).collect()
             },
-            exiled_with: g.exiling(ctx, to),
+            exiled_with: if self.with_effect_source {
+                g.card(ctx.source.obj.id).effect_of.as_ref().and_then(|s| g.exiling_with(s.obj, to))
+            } else {
+                g.exiling(ctx, to)
+            },
             spell_goes_on: !self.ends_spell,
             face: match (self.transformed, self.face_down) {
                 (true, _) => Some(Face::Backside),
@@ -366,6 +376,15 @@ impl Landing {
                 let choices = hosts.into_iter().map(Choice::Card).collect();
                 let host = g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
                 how.hosts.extend(host.first().map(|h| (*id, *h)));
+            } else if let Some(d) = self.attach_to_player.as_ref().filter(|_| to == Zone::Battlefield) {
+                let open = g.defined_players(d, ctx, steps).into_iter().map(Target::Player).collect::<Vec<_>>();
+                // without a player it fails
+                let Some(&Target::Player(p)) = g.choose_objects(io, ctx.you, *id, &open, (1, 1))?.first() else {
+                    continue;
+                };
+                if g.can_enchant(control.unwrap_or(there.owner), *id, how.face, p) {
+                    how.enchants.push((*id, p));
+                }
             } else if to == Zone::Battlefield
                 && let Some(enchant) = self.effect.as_ref().and_then(|rules| made_to_enchant(rules))
             {
@@ -1104,7 +1123,11 @@ impl Game {
     /// What cards count as exiled with, if they go to exile now. Forge does not note that for
     /// something that is not there any more.
     pub(super) fn exiling(&self, ctx: &Ctx, to: Zone) -> Option<Obj> {
-        let o = ctx.source.obj;
+        self.exiling_with(ctx.source.obj, to)
+    }
+
+    /// Java: `SpellAbilityEffect.handleExiledWith`.
+    fn exiling_with(&self, o: Obj, to: Zone) -> Option<Obj> {
         let here = self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
         (to == Zone::Exile && here).then_some(o)
     }
