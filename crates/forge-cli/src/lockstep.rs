@@ -756,7 +756,11 @@ impl Follower {
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
         let own = |k: &Kw| {
-            let compared = !matches!(k, Kw::Ascend | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist);
+            // nor does the recorder write down these
+            let compared = !matches!(
+                k,
+                Kw::Ascend | Kw::Storied | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist
+            );
             compared && k.name().starts_with(char::is_uppercase)
         };
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
@@ -864,10 +868,23 @@ impl Follower {
 
     // --- answering ---
 
+    /// The copy of a card that has to be cast, which nobody asks about before it is: Java numbers it when it is cast.
+    fn match_cast_copy(&mut self, g: &Game, d: &Decision) {
+        let Some(id) = d.source.filter(|id| self.java(*id).is_none() && g.card(*id).zone == Zone::Stack) else {
+            return;
+        };
+        let new = |r: &Record| r.get(2) == "None" && r.get(3) == "Stack" && !self.ids.contains_key(&r.id(1));
+        let called = |r: &Record| r.get(4) == g.name(id) || r.get(4) == g.card(id).whole.name;
+        if let Some(i) = self.find("move", |r| new(r) && called(r)) {
+            self.ids.insert(self.records[i].id(1), id);
+        }
+    }
+
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         self.acting = Some(d.player);
         self.match_new_tokens(g);
         self.match_entering_token(g, d);
+        self.match_cast_copy(g, d);
         let source = d.source.and_then(|id| self.java(id));
         let yes_no = |yes: bool| Some(vec![usize::from(!yes)]);
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);

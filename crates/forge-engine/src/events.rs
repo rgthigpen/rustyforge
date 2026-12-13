@@ -1780,7 +1780,7 @@ impl Game {
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
             mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
-                let choices = mine.iter().map(|t| t.as_choice());
+                let choices = mine.iter().map(|t| t.as_choice(self));
                 let order =
                     self.ask(io, p, Question::OrderTriggers, None, choices.collect(), mine.len(), mine.len())?;
                 mine = order.into_iter().map(|i| mine[i].clone()).collect();

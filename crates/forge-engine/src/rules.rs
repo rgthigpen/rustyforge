@@ -349,6 +349,7 @@ pub enum Prop {
     Counters(CounterKind, Cmp, i32),
     HasCounters,
     ChosenType,
+    CopiedSpell,
     /// This player and no other. Only written by the engine itself.
     Seat(u8),
     /// Its mode with this name was chosen as it entered.
@@ -2748,6 +2749,7 @@ impl Event {
     pub fn looks_back(&self) -> bool {
         match self {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
+            Self::Watched(TriggerType::Destroyed | TriggerType::SacrificedOnce) => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)

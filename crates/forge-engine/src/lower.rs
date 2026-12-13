@@ -1300,6 +1300,8 @@ impl<'a> Lower<'a> {
             // copies of permanent spells become tokens without having been created as such
             "tokenCreated" => return yes(Prop::Fact(Fact::CreatedToken)),
             "token" => return yes(Prop::Token),
+            "copiedSpell" => return yes(Prop::CopiedSpell),
+            "nonCopiedSpell" => return no(Prop::CopiedSpell),
             "nonToken" => return no(Prop::Token),
             "attacking" => return yes(Prop::Attacking),
             // not a number to compare the power with
@@ -2535,6 +2537,13 @@ impl<'a> Lower<'a> {
             "Solved" => {
                 (Count::SourceIs(self.filter("Card.IsSolved")?, Amount::Fixed(1), Amount::Fixed(0)), Cmp::Ge, 1)
             }
+            "Kicked" => {
+                return Ok(Condition {
+                    value: Amount::Count(Box::new(Count::TimesKicked)),
+                    cmp: Cmp::Ge,
+                    to: Amount::Fixed(1),
+                });
+            }
             _ => return Err(format!("condition {name}")),
         };
         Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(to) })
@@ -2881,7 +2890,7 @@ impl<'a> Lower<'a> {
                 cmp: Cmp::Eq,
                 to: Amount::Fixed(1),
             }),
-            Some(c) => return Err(format!("condition {c}")),
+            Some(c) => conditions.push(cx.named_condition(c)?),
         }
         let controller = r.get("TriggerController").map(|d| cx.defined(d)).transpose()?;
         // they are about who controls the source, and are checked again as the ability resolves

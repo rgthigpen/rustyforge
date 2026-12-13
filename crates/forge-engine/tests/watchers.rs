@@ -320,3 +320,120 @@ fn a_random_type_out_of_a_deck() {
     p.field(YOU, &["Grizzly Bears"]);
     gains(p, 1);
 }
+
+/// Java: `Trigger.looksBackInTime`.
+#[test]
+fn some_triggers_see_their_own_source_go() {
+    for moves in [&["cast Break It"][..], &["cast Give Up All"]] {
+        let spell = moves[0].trim_start_matches("cast ");
+        gains(watched("Fights", &["Last Witness"], &[spell], moves), 1);
+    }
+}
+
+/// Java: `TriggerType.Always` runs with the static abilities, before what waits is counted.
+#[test]
+fn an_enduring_story_counts_for_what_began_it() {
+    for (others, life) in [(&["Ornithopter"][..], 1), (&["Ornithopter", "Ornithopter"][..], 2)] {
+        gains(watched("Fights", others, &["Story Doubler"], &["cast Story Doubler"]), life);
+    }
+}
+
+/// Java: `StaticAbilityCantPutCounter.applyCantPutCounter` for players.
+#[test]
+fn some_players_get_no_counters() {
+    let mut p = watched("Fights", &["Poison Ward"], &["Poison Both"], &["cast Poison Both"]);
+    p.run(1);
+    let poison = |p: &Position, who| p.game.player(who).counters.iter().map(|(_, n)| *n).sum::<i32>();
+    assert_eq!((poison(&p, ME), poison(&p, YOU)), (0, 2), "{}", p.log());
+}
+
+/// Java: `ReplaceTokenEffect` with `TokenScript$ Chosen`. Nothing changes if there is nothing to copy.
+#[test]
+fn tokens_become_copies_of_a_creature() {
+    for (others, made) in [(&["Hill Giant"][..], "Hill Giant"), (&[], "Goblin Token")] {
+        let mut p = watched("Fights", &["Token Bloom"], &["Two Sprouts"], &["cast Two Sprouts"]);
+        p.field(ME, others);
+        p.run(1);
+        let tokens = p.game.battlefield.iter().filter(|id| p.game.card(**id).token);
+        let names: Vec<_> = tokens.map(|id| p.game.name(*id)).collect();
+        assert_eq!(names, [made, made], "{}", p.log());
+    }
+}
+
+/// Java: `ChooseNumberEffect` with `MatchedAbility$` and `UnmatchedAbility$`.
+#[test]
+fn players_choose_the_same_number_or_not() {
+    for (mine, yours, life) in [("2", "2", 1), ("2", "3", 5)] {
+        let mut p = watched("Fights", &[], &["Same Number"], &["cast Same Number", mine]);
+        p.moves(YOU, &[yours]);
+        gains(p, life);
+    }
+}
+
+/// Java: `Highest$` for each of them, and then `RememberHighest$`.
+#[test]
+fn the_highest_number_is_remembered() {
+    for (mine, yours, lives) in [("3", "1", (24, 20)), ("1", "2", (20, 18)), ("2", "2", (25, 18))] {
+        let mut p = watched("Fights", &[], &["Highest Number"], &["cast Highest Number", mine]);
+        p.moves(YOU, &[yours]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.life(YOU)), lives, "{}", p.log());
+    }
+}
+
+/// Java: `Guesser$`, `GuessWrong$` with the number that was guessed, and `RemoveChoices$`.
+#[test]
+fn an_opponent_guesses_a_number() {
+    let mut p = watched("Fights", &["Guessing Trap"], &[], &["use Guessing Trap", "2"]);
+    // what was chosen before cannot be chosen again, so only one and three are left
+    p.moves(ME, &["use Guessing Trap", "1"]);
+    p.moves(YOU, &["3", "1"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+    assert!(!p.board(ME).contains(&"Guessing Trap"), "{}", p.log());
+}
+
+/// Java: `NumRandomChoices$`, which takes some away at random before anybody chooses.
+#[test]
+fn only_some_choices_are_offered() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..24 {
+        // the second of the two that are left
+        let mut p = watched("Fights", &[], &["Two Of Three"], &["cast Two Of Three"]);
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.run(1);
+        seen.insert(p.life(ME) - 20);
+    }
+    // it takes the first one, which is never the last of all three
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2]);
+}
+
+/// Java: `ColorsFrom$` and `ExcludeColorsFrom$` of `ChooseColorEffect`.
+#[test]
+fn colors_of_certain_cards_only() {
+    let mut p = watched("Fights", &["Missing Color"], &["Shock"], &["use Missing Color"]);
+    let id = *p.game.battlefield.last().expect("it is there");
+    p.run(1);
+    let red = forge_cards::mana::Colors::from_name("red").expect("a color");
+    assert_eq!(p.game.card(id).rules.colors, red, "{}", p.log());
+}
+
+/// Java: `Card.isTokenCard`, which counts as a token and stays where a token would not.
+#[test]
+fn a_card_can_count_as_a_token() {
+    let mut p = watched("Fights", &[], &["Card Of Tokens"], &["cast Card Of Tokens"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 21, "{}", p.log());
+    assert!(p.game.player(ME).hand.iter().any(|id| p.game.name(*id) == "Grizzly Bears"));
+}
+
+/// Java: `Condition$ Kicked` of a delayed trigger, and `ClearTriggered$`.
+#[test]
+fn delayed_triggers_with_a_condition_or_taken_back() {
+    for (kicks, life) in [("yes", 6), ("no", 1)] {
+        gains(watched("Fights", &[], &["Late Regret"], &["cast Late Regret", kicks]), life);
+    }
+    for (kicks, life) in [("yes", 0), ("no", 5)] {
+        gains(watched("Fights", &[], &["Changed Mind"], &["cast Changed Mind", kicks]), life);
+    }
+}

@@ -12,7 +12,7 @@ use crate::damage::{Damage, can_take};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::{Arrival, By};
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
+use crate::lower::{Lower, Lowered, Reader, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -879,7 +879,7 @@ impl Lower<'_> {
             },
             T::AddCounter => Occasion::CountersPut {
                 on_card: filter("ValidCard")?,
-                kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
+                kind: r.get("ValidCounterType").map(crate::effects::counters::player_or_card).transpose()?,
                 by: filter("ValidSource")?,
                 effect: r.flag("EffectOnly")?,
             },

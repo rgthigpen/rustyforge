@@ -7,7 +7,7 @@ use forge_cards::{StaticMode, TriggerType};
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
+use crate::lower::{Lower, Lowered, Reader, any_zones};
 use crate::quirks::Quirk;
 use crate::rules::{
     Activated, Amount, Condition, Cost, CounterKind, Defined, Event, Extra, Face, Filter, Kw, Pip, SaFilter, SpendAs,
@@ -139,6 +139,7 @@ pub enum Rule {
     },
     CantPutCounter {
         card: Option<Filter>,
+        player: Option<Filter>,
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
@@ -402,9 +403,13 @@ impl Lower<'_> {
                 }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
                 M::CantPutCounter => {
-                    // players do not get counters yet
-                    let kind = r.get("CounterType").map(counter_kind).transpose()?;
-                    vec![Rule::CantPutCounter { card: Some(self.filter(r.need("ValidCard")?)?), kind }]
+                    let kind = r.get("CounterType").map(crate::effects::counters::player_or_card).transpose()?;
+                    let (card, player) = (filter("ValidCard")?, filter("ValidPlayer")?);
+                    // Java: one that names both applies to neither, and one that names none to all
+                    if card.is_some() == player.is_some() {
+                        return Err("param CantPutCounter ValidPlayer with ValidCard".to_owned());
+                    }
+                    vec![Rule::CantPutCounter { card, player, kind }]
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
@@ -837,13 +842,24 @@ impl Game {
         })
     }
 
+    /// The same for a player.
+    pub(crate) fn player_cant_get_counter(&self, p: PlayerId, kind: &CounterKind) -> bool {
+        self.knows(|r| matches!(r, Rule::CantPutCounter { .. }))
+            && self.any_law(None, |rule, ctx| match rule {
+                Rule::CantPutCounter { player: Some(f), kind: k, .. } => {
+                    k.as_ref().is_none_or(|k| k == kind) && self.player_matches(f, p, ctx)
+                }
+                _ => false,
+            })
+    }
+
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantPutCounter { .. })) {
             return false;
         }
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPutCounter { card: c, kind: k } => {
-                k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
+            Rule::CantPutCounter { card: Some(c), kind: k, .. } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.matches(c, card, ctx)
             }
             _ => false,
         })

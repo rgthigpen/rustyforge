@@ -84,6 +84,8 @@ struct Generic {
     remember_chooser: bool,
     /// Nobody chooses.
     at_random: bool,
+    /// Only so many of them can be chosen, which is up to chance.
+    offered: Option<Amount>,
     /// The source keeps what was chosen, for abilities that only it has then.
     sets_mode: bool,
     together: Together,
@@ -201,6 +203,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             // for what people see
             r.get("ShowChoice");
             r.get("ShowCurrentCard");
+            r.get("Secretly");
+            r.get("Guess");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -224,6 +228,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     other => other.is_some(),
                 },
                 sets_mode: r.get("SetChosenMode").is_some(),
+                offered: r.get("NumRandomChoices").map(|n| l.amount(n)).transpose()?,
                 together: together(r)?,
             })
         }
@@ -460,6 +465,13 @@ impl Act for Generic {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         let source = Some(ctx.source.obj.id);
+        let mut choices: Vec<_> = self.choices.iter().collect();
+        if let Some(most) = &self.offered {
+            let most = usize::try_from(g.amount(most, ctx, steps)).unwrap_or(0);
+            while choices.len() > most {
+                choices.remove(g.roll("ChooseGenericEffect", choices.len()));
+            }
+        }
         g.together(io, ctx, self.together, |g, io, ctx| {
             for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
                 // What cannot be paid for cannot be chosen, but Java does not look at mana here.
@@ -468,7 +480,7 @@ impl Act for Generic {
                     cost.mana = Default::default();
                     g.can_pay(&cost, &Bill { ctx, payer: p, of: Of::Effect, steps: Some(steps) })
                 };
-                let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
+                let open: Vec<_> = choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
                 let n = n.min(open.len());
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let picked = if self.at_random {

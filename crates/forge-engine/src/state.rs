@@ -194,6 +194,9 @@ pub struct Card {
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// What was chosen for its abilities. Lasts as long.
+    /// A card made by an effect that counts as a token wherever that matters, and stays a card. Java:
+    /// `Card.isTokenCard`.
+    pub token_card: bool,
     pub chosen: Chosen,
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
@@ -731,11 +734,15 @@ impl StackItem {
 }
 
 impl PendingTrigger {
-    pub(crate) fn as_choice(&self) -> crate::Choice {
+    pub(crate) fn as_choice(&self, g: &Game) -> crate::Choice {
         let cause = self.ctx.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let others = cause.into_iter().flat_map(|c| c.singles());
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
+        // ward can trigger for several spells and abilities at once
+        let item = cause.and_then(|c| c.item);
+        let on_stack = item.and_then(|n| g.stack.iter().find(|i| i.ctx.item == n));
+        about.extend(on_stack.map(|i| Target::Card(i.ctx.source.obj)));
         if about.is_empty() {
             about.extend(self.ctx.recalled.iter().copied());
         }
@@ -1145,6 +1152,7 @@ impl Game {
             specialized: None,
             transformed: 0,
             remembered: Vec::new(),
+            token_card: false,
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,

@@ -320,3 +320,97 @@ T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.S
 SVar:TrigChooseCT:DB$ ChooseType | ValidTgts$ Opponent | AtRandom$ True | Type$ CreatureInTargetedDeck | SubAbility$ DBGain
 SVar:DBGain:DB$ GainLife | LifeAmount$ X
 SVar:X:Count$Valid Creature.ChosenType
+
+Name:Last Witness
+ManaCost:1
+Types:Creature Spirit
+PT:1/1
+T:Mode$ Destroyed | ValidCard$ Creature.YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control is destroyed, you gain 1 life.
+T:Mode$ SacrificedOnce | ValidCard$ Creature | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you sacrifice one or more creatures, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Story Doubler
+ManaCost:1
+Types:Legendary Creature Dwarf
+PT:4/5
+K:Storied
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+S:Mode$ Panharmonicon | ValidCard$ Dwarf.YouCtrl | Condition$ EnduringStory | Description$ As long as you have an enduring story, if an ability of a Dwarf you control triggers, that ability triggers an additional time.
+
+Name:Poison Ward
+ManaCost:1
+Types:Enchantment
+S:Mode$ CantPutCounter | ValidPlayer$ You | CounterType$ POISON | Description$ You can't get poison counters.
+
+Name:Poison Both
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | Defined$ Player | CounterType$ POISON | CounterNum$ 2 | SpellDescription$ Each player gets two poison counters.
+
+Name:Token Bloom
+ManaCost:1
+Types:Creature Fractal
+PT:4/4
+R:Event$ CreateToken | ActiveZones$ Battlefield | ValidPlayer$ You | Layer$ Copy | ReplaceWith$ DBCopy | Description$ If you would create one or more tokens, they're copies of another creature you control instead.
+SVar:DBCopy:DB$ ReplaceToken | Type$ ReplaceToken | ValidChoices$ Creature.Other+YouCtrl | TokenScript$ Chosen
+
+Name:Same Number
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Min$ 1 | Max$ 3 | Secretly$ True | MatchedAbility$ GainOne | UnmatchedAbility$ GainFive | SpellDescription$ Each player secretly chooses a number between 1 and 3. You gain 1 life if they are the same, and 5 otherwise.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+
+Name:Highest Number
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Min$ 1 | Max$ 3 | Secretly$ True | Highest$ LoseThat | RememberHighest$ True | SubAbility$ DBGain | SpellDescription$ Each player secretly chooses a number. Each player with the highest number loses that much life. If you are one of them, you gain 7 life.
+SVar:LoseThat:DB$ LoseLife | Defined$ Remembered | LifeAmount$ X
+SVar:X:Count$ChosenNumber
+SVar:DBGain:DB$ GainLife | LifeAmount$ 7 | ConditionPlayerDefined$ Remembered | ConditionPlayerContains$ You
+
+Name:Guessing Trap
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseNumber | Cost$ 0 | Secretly$ True | Min$ 1 | Max$ 3 | RemoveChoices$ Remembered | Guesser$ Opponent | GuessWrong$ DBLoseLife | GuessCorrect$ DBSac | RememberChosen$ True | SpellDescription$ Secretly choose a number between 1 and 3 that hasn't been chosen. An opponent guesses which. If they guess wrong, they lose life equal to the number they guessed. If they guess right, sacrifice CARDNAME.
+SVar:DBLoseLife:DB$ LoseLife | Defined$ RememberedPlayer | LifeAmount$ Count$ChosenNumber
+SVar:DBSac:DB$ Sacrifice
+
+Name:Two Of Three
+ManaCost:1
+Types:Sorcery
+A:SP$ GenericChoice | NumRandomChoices$ 2 | Choices$ GainOne,GainTwo,GainFour | SpellDescription$ You gain 1, 2 or 4 life, out of two of these at random.
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainTwo:DB$ GainLife | LifeAmount$ 2 | SpellDescription$ Two
+SVar:GainFour:DB$ GainLife | LifeAmount$ 4 | SpellDescription$ Four
+
+Name:Missing Color
+ManaCost:1
+Types:Artifact
+A:AB$ ChooseColor | Cost$ 0 | Defined$ You | ColorsFrom$ ValidHand Card.YouOwn | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color of a card in your hand.
+SVar:DBAnimate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | Duration$ Permanent
+A:AB$ ChooseColor | Cost$ 1 | Random$ True | ExcludeColorsFrom$ Self | SubAbility$ DBAnimate | SpellDescription$ CARDNAME becomes a color that it isn't, at random.
+
+Name:Card Of Tokens
+ManaCost:1
+Types:Sorcery
+A:SP$ MakeCard | Name$ Grizzly Bears | TokenCard$ True | Zone$ Hand | SubAbility$ DBGain | SpellDescription$ Put a Grizzly Bears token card into your hand. You gain 1 life for each token in your hand.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidHand Card.token+YouOwn
+
+Name:Late Regret
+ManaCost:1
+Types:Sorcery
+K:Kicker:1
+A:SP$ GainLife | LifeAmount$ 1 | SubAbility$ DelTrig | SpellDescription$ You gain 1 life. If this spell was kicked, you gain 5 life at the beginning of the next end step.
+SVar:DelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | ValidPlayer$ Player | Condition$ Kicked | Execute$ GainFive | TriggerDescription$ At the beginning of the next end step, you gain 5 life.
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+
+Name:Changed Mind
+ManaCost:1
+Types:Sorcery
+K:Kicker:1
+A:SP$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ GainFive | SubAbility$ DBCleanup | SpellDescription$ You gain 5 life at the beginning of the next end step, unless this spell was kicked.
+SVar:GainFive:DB$ GainLife | LifeAmount$ 5
+SVar:DBCleanup:DB$ Cleanup | ClearTriggered$ True | Condition$ Kicked

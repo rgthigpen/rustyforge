@@ -177,7 +177,7 @@ impl Except {
 /// something had when it left as if they were printed on it.
 ///
 /// Java: `CardFactory.getCloneStates`. Only tokens that are copies have both sides of what transforms.
-fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
+pub(super) fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     let shown = s.base.face;
     let all = match s.original.layout {
         _ if shown.is_down() => false,

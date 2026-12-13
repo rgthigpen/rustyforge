@@ -100,6 +100,9 @@ enum TypesOf {
 struct ChooseColor {
     who: Defined,
     colors: Vec<&'static str>,
+    /// Only colours of these cards, or none of theirs.
+    of: Option<Defined>,
+    not_of: Option<Defined>,
     min: usize,
     max: usize,
     at_random: bool,
@@ -112,6 +115,8 @@ struct ChooseNumber {
     min: Amount,
     max: Amount,
     at_random: bool,
+    /// None of the numbers that the source remembers.
+    new: bool,
     secretly: Option<Secretly>,
 }
 
@@ -122,6 +127,20 @@ struct Secretly {
     lowest: Option<Arc<Effect>>,
     others: Option<Arc<Effect>>,
     highest: Option<Arc<Effect>>,
+    remember_highest: bool,
+    /// If all numbers are the same, or if they are not.
+    same: Option<Arc<Effect>>,
+    different: Option<Arc<Effect>>,
+    /// One of these players guesses the number, and is right or wrong.
+    guess: Option<Guess>,
+    remember: bool,
+}
+
+#[derive(Debug)]
+struct Guess {
+    who: Defined,
+    right: Option<Arc<Effect>>,
+    wrong: Option<Arc<Effect>>,
 }
 
 /// Java: `ChooseEvenOddEffect`.
@@ -193,6 +212,8 @@ struct Cleanup {
     types: bool,
     colors: bool,
     names: bool,
+    /// Delayed triggers of the source.
+    delayed: bool,
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -301,6 +322,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 types: on("ClearChosenType"),
                 colors: on("ClearChosenColor"),
                 names: on("ClearNamedCard"),
+                delayed: on("ClearTriggered"),
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
@@ -369,18 +391,41 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             } else {
                 1
             };
-            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max, at_random: r.get("Random").is_some() })
+            Arc::new(ChooseColor {
+                who: aim.who("You")?,
+                colors,
+                of: r.get("ColorsFrom").map(|d| l.defined(d)).transpose()?,
+                not_of: r.get("ExcludeColorsFrom").map(|d| l.defined(d)).transpose()?,
+                min,
+                max,
+                at_random: r.get("Random").is_some(),
+            })
         }
         ApiType::ChooseNumber => {
             r.get("ListTitle");
             // Forge asks in another way then, and its AI looks at the mana it has
             r.get("ChooseAnyNumber");
-            let secretly = r.flag("Secretly")?.then(|| -> Lowered<Secretly> {
+            r.get("Notify");
+            // then it is only a secret for people
+            let kept = r.get("KeepSecret").is_some();
+            let secretly = (r.flag("Secretly")? && !kept).then(|| -> Lowered<Secretly> {
                 Ok(Secretly {
                     each: nested("ChooseNumberSubAbility")?,
                     lowest: nested("Lowest")?,
                     others: nested("NotLowest")?,
                     highest: nested("Highest")?,
+                    remember_highest: r.get("RememberHighest").is_some(),
+                    same: nested("MatchedAbility")?,
+                    different: nested("UnmatchedAbility")?,
+                    guess: match r.get("Guesser") {
+                        Some(d) => Some(Guess {
+                            who: l.defined(d)?,
+                            right: nested("GuessCorrect")?,
+                            wrong: nested("GuessWrong")?,
+                        }),
+                        None => None,
+                    },
+                    remember: r.get("RememberChosen").is_some(),
                 })
             });
             Arc::new(ChooseNumber {
@@ -389,6 +434,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 min: l.amount(r.get("Min").unwrap_or("0"))?,
                 max: l.amount(r.get("Max").unwrap_or("99"))?,
                 at_random: r.get("Random").is_some(),
+                // Java: whatever it says, what is left out are the numbers that the source remembers
+                new: r.get("RemoveChoices").is_some(),
             })
         }
         _ => return Ok(None),
@@ -719,6 +766,10 @@ impl Act for Cleanup {
             g.card_mut(ctx.source.obj.id).imprinted.clear();
             g.change_memory(ctx, |_, imprinted| imprinted.clear());
         }
+        if self.delayed {
+            let id = ctx.source.obj.id;
+            g.delayed.retain(|d| d.from.source.obj.id != id);
+        }
         let chosen = g.chosen_mut(ctx);
         if self.cards {
             chosen.cards.clear();
@@ -839,14 +890,31 @@ impl Act for ChooseColor {
     }
 
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let of = |g: &Game, d: &Defined, ctx: &Ctx| {
+            let cards = g.as_they_were(d, ctx, steps);
+            cards.iter().fold(Colors::NONE, |all, c| all.union(c.rules.colors))
+        };
+        let has = |set: Colors, name: &str| COLORS.iter().position(|c| *c == name).is_some_and(|k| set.0 >> k & 1 == 1);
+        let mut colors = self.colors.clone();
+        if let Some(d) = &self.of {
+            let set = of(g, d, ctx);
+            colors = COLORS.into_iter().filter(|c| has(set, c)).collect();
+        }
+        if let Some(d) = &self.not_of {
+            let set = of(g, d, ctx);
+            colors.retain(|c| !has(set, c));
+        }
+        if colors.is_empty() {
+            return Ok(());
+        }
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             if self.at_random {
-                let mut open: Vec<usize> = (0..self.colors.len()).collect();
+                let mut open: Vec<usize> = (0..colors.len()).collect();
                 let mut mask = 0;
                 for _ in 0..self.min {
                     let Some(i) = g.random_one("ChooseColorEffect", &open) else { break };
                     open.retain(|o| *o != i);
-                    mask |= COLORS.iter().position(|c| *c == self.colors[i]).map_or(0, |k| 1 << k);
+                    mask |= COLORS.iter().position(|c| *c == colors[i]).map_or(0, |k| 1 << k);
                 }
                 if mask == 0 {
                     return Ok(());
@@ -854,16 +922,16 @@ impl Act for ChooseColor {
                 g.chosen_mut(ctx).colors = Some(Colors(mask));
                 continue;
             }
-            let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+            let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
             // for mana it can be settled already
             let kind = ctx.choose.first().copied();
-            let settled = kind.and_then(|k| self.colors.iter().position(|c| COLORS.get(k) == Some(c)));
+            let settled = kind.and_then(|k| colors.iter().position(|c| COLORS.get(k) == Some(c)));
             let question = Question::Choose(Wanted::Colors);
             let picked = match settled {
                 Some(i) => vec![i],
                 None => g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?,
             };
-            let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == self.colors[*i]));
+            let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == colors[*i]));
             let mask = chosen.fold(0, |mask, i| mask | 1 << i);
             if mask == 0 {
                 return Ok(());
@@ -878,16 +946,32 @@ impl Act for ChooseNumber {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let (min, max) = (g.amount(&self.min, ctx, steps), g.amount(&self.max, ctx, steps));
         let mut chosen = Vec::new();
+        let mut open: Vec<i32> = (min..=max).collect();
+        if self.new {
+            let known = g.chosen(ctx).numbers.clone();
+            open.retain(|n| !known.contains(n));
+        }
+        let mut guessed: Option<(PlayerId, i32)> = None;
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            if open.is_empty() {
+                continue;
+            }
             let n = if self.at_random {
                 g.roll("ChooseNumberEffect", usize::try_from(max - min + 1).unwrap_or(1).max(1)) as i32 + min
             } else {
-                g.choose_number(io, p, ctx.source.obj.id, (min..=max).collect())?
+                g.choose_number(io, p, ctx.source.obj.id, open.clone())?
             };
             if self.secretly.is_none() {
                 g.chosen_mut(ctx).number = Some(n);
             }
             chosen.push((p, n));
+            if let Some(Guess { who, .. }) = self.secretly.as_ref().and_then(|s| s.guess.as_ref()) {
+                let who: Vec<_> = g.defined_players(who, ctx, steps).into_iter().map(Target::Player).collect();
+                let by = g.choose_objects(io, p, ctx.source.obj.id, &who, (1, 1))?;
+                if let Some(Target::Player(q)) = by.first() {
+                    guessed = Some((*q, g.choose_number(io, *q, ctx.source.obj.id, open.clone())?));
+                }
+            }
         }
         let Some(then) = &self.secretly else { return Ok(()) };
         // Java keeps them in a map by player
@@ -908,6 +992,31 @@ impl Act for ChooseNumber {
                 g.run_nested(io, effect, ctx, steps)?;
                 g.forget_all(ctx);
             }
+        }
+        if then.remember_highest {
+            let best = chosen.iter().filter(|(_, n)| *n == highest).map(|(p, _)| Target::Player(*p));
+            g.remember(ctx, best.collect::<Vec<_>>());
+        }
+        if let (Some((q, n)), Some(Guess { right, wrong, .. })) = (guessed, &then.guess) {
+            if chosen.iter().any(|(_, c)| *c == n) {
+                if let Some(effect) = right {
+                    g.run_nested(io, effect, ctx, steps)?;
+                }
+            } else if let Some(effect) = wrong {
+                // the number that was guessed, and not the one that was chosen
+                g.chosen_mut(ctx).number = Some(n);
+                g.remember(ctx, [Target::Player(q)]);
+                g.run_nested(io, effect, ctx, steps)?;
+                g.chosen_mut(ctx).number = None;
+                g.forget(ctx, Target::Player(q));
+            }
+        }
+        let effect = if lowest == highest { &then.same } else { &then.different };
+        if let Some(effect) = effect.as_ref().filter(|_| !chosen.is_empty()) {
+            g.run_nested(io, effect, ctx, steps)?;
+        }
+        if then.remember {
+            g.chosen_mut(ctx).numbers.extend(chosen.iter().map(|(_, n)| *n));
         }
         Ok(())
     }

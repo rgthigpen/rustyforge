@@ -253,7 +253,7 @@ impl Game {
                     && self.card(o.id).zone != Zone::PhasedOut
                     && !self.cant_put_counter(&self.snap(o.id), kind)
             }
-            Target::Player(p) => !self.player(p).lost,
+            Target::Player(p) => !self.player(p).lost && !self.player_cant_get_counter(p, kind),
             Target::Ability(_) => false,
         }
     }

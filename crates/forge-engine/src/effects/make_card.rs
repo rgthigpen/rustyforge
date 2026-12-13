@@ -23,6 +23,7 @@ struct MakeCard {
     /// Where in a library. Without it, the library is shuffled.
     position: Option<Amount>,
     tapped: bool,
+    token_card: bool,
     counters: Option<(CounterKind, Amount)>,
     remember: bool,
     imprint: bool,
@@ -106,6 +107,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         },
         position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
         tapped: r.flag("Tapped")?,
+        token_card: r.get("TokenCard").is_some(),
         counters: match r.get("WithCounter") {
             None => None,
             Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCounterNum").unwrap_or("1"))?)),
@@ -204,6 +206,7 @@ impl Act for MakeCard {
                 .collect();
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
             for id in &made {
+                g.card_mut(*id).token_card = self.token_card;
                 g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };

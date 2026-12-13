@@ -212,6 +212,8 @@ impl Game {
         let fizzled = self.resolve_item(io, &mut item)?;
         self.resolving = before;
         self.refresh();
+        // Java: `resolveStack` ends with `checkStaticAbilities`, which runs `TriggerType.Always`
+        self.bless();
         self.reset_triggers();
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
