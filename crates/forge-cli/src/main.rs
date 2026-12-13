@@ -58,7 +58,7 @@ fn proven(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
         let mut blocks = BTreeSet::new();
         seen::blocks(&format!("{rules:?}"), &mut blocks);
         known += blocks.iter().filter(|b| seen.contains(*b)).count();
-        for b in blocks.into_iter().filter(|b| !seen.contains(b)) {
+        for b in blocks.into_iter().filter(|b| !seen.contains(b) && seen::is_noted(b)) {
             missing.entry(b).or_default().push(rules.name.clone());
         }
     }

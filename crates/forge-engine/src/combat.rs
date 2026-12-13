@@ -122,6 +122,7 @@ impl Game {
             for s in &statics {
                 let Static::ExertToAttack { then, conditions } = &**s else { continue };
                 if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                    crate::seen::worked(&**s);
                     exerting.push((*id, then.clone()));
                 }
             }

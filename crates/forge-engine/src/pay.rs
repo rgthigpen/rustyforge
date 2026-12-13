@@ -60,7 +60,11 @@ impl Game {
             self.card(s).rules.statics.iter().any(|st| match &**st {
                 Static::ActivateAsIfHaste(f, conditions) => {
                     let ctx = self.ctx(s);
-                    self.matches(f, &card, &ctx) && self.all_hold(conditions, &ctx)
+                    let awake = self.matches(f, &card, &ctx) && self.all_hold(conditions, &ctx);
+                    if awake {
+                        crate::seen::worked(&**st);
+                    }
+                    awake
                 }
                 _ => false,
             })

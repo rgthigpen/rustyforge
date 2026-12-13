@@ -605,18 +605,18 @@ impl Game {
     pub(crate) fn blocker_limits(&self, attacker: CardId) -> (usize, usize) {
         let card = self.snap(attacker);
         let mut limits = (if card.now.kws.has(Kw::Menace) { 2 } else { 1 }, usize::MAX);
-        let found = std::cell::RefCell::new(&mut limits);
         let size = |n: i32| usize::try_from(n).unwrap_or(0);
-        self.any_law(None, |rule, ctx| {
-            if let Rule::MinMaxBlockers { card: c, min, max } = rule
-                && self.fits(c, &card, ctx)
-            {
-                let mut limits = found.borrow_mut();
-                min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
-                max.iter().for_each(|n| limits.1 = size(self.amount(n, ctx, &[])));
-            }
-            false
-        });
+        self.each_law(
+            |r| matches!(r, Rule::MinMaxBlockers { .. }),
+            |rule, ctx| {
+                if let Rule::MinMaxBlockers { card: c, min, max } = rule
+                    && self.fits(c, &card, ctx)
+                {
+                    min.iter().for_each(|n| limits.0 = size(self.amount(n, ctx, &[])));
+                    max.iter().for_each(|n| limits.1 = size(self.amount(n, ctx, &[])));
+                }
+            },
+        );
         limits
     }
 
@@ -730,13 +730,18 @@ impl Game {
                     continue;
                 }
                 let ctx = self.ctx_of(Arc::clone(host));
-                match &law.rule {
-                    Rule::NoTriggers(about) => silent |= concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx),
+                let counts = match &law.rule {
+                    Rule::NoTriggers(about) => concerns(about, &ctx),
                     // Java: ValidZone is the battlefield unless it says otherwise
-                    Rule::TriggersAgain(about) if source.zone == Zone::Battlefield => {
-                        more += usize::from(concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx));
+                    Rule::TriggersAgain(about) => source.zone == Zone::Battlefield && concerns(about, &ctx),
+                    _ => false,
+                };
+                if counts && self.all_hold(&law.conditions, &ctx) {
+                    crate::seen::worked(law);
+                    match &law.rule {
+                        Rule::NoTriggers(_) => silent = true,
+                        _ => more += 1,
                     }
-                    _ => {}
                 }
             }
         };
@@ -804,16 +809,18 @@ impl Game {
         if !self.knows(|r| matches!(r, Rule::DrawLimit { .. })) {
             return n;
         }
-        let left = std::cell::Cell::new(n);
-        self.any_law(None, |rule, ctx| {
-            if let Rule::DrawLimit { who, most } = rule
-                && self.fits_player(who, p, ctx)
-            {
-                left.set(left.get().min((most - self.player(p).drawn).max(0)));
-            }
-            false
-        });
-        left.get()
+        let mut left = n;
+        self.each_law(
+            |r| matches!(r, Rule::DrawLimit { .. }),
+            |rule, ctx| {
+                if let Rule::DrawLimit { who, most } = rule
+                    && self.fits_player(who, p, ctx)
+                {
+                    left = left.min((most - self.player(p).drawn).max(0));
+                }
+            },
+        );
+        left
     }
 
     pub(crate) fn blocks_shadow(&self, attacker: &Snap, blocker: &Snap) -> bool {

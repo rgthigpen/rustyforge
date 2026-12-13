@@ -334,7 +334,9 @@ impl Game {
 
     /// Whether something says that this can't happen.
     pub(crate) fn cant_happen(&self, event: &Attempt) -> bool {
-        !self.replacers(event, Layer::CantHappen).is_empty()
+        let never = self.replacers(event, Layer::CantHappen);
+        never.iter().for_each(|(_, r)| crate::seen::worked(&**r));
+        !never.is_empty()
     }
 
     fn replace_in(&mut self, io: Io<'_, '_>, event: &mut Attempt, layer: Layer) -> Result<Option<Outcome>, Stop> {
