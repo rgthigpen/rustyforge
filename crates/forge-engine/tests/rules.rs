@@ -1339,3 +1339,31 @@ fn x_is_known_when_it_is_turned_face_up() {
     p.run(1);
     assert_eq!((p.zone(bear), p.zone(bane)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
 }
+
+#[test]
+fn aluren_lets_everyone_cast_small_creatures_at_any_time() {
+    let mut p = with_lands();
+    p.field(ME, &["Aluren"]);
+    let bear = p.hand(YOU, &["Grizzly Bears"])[0];
+    // the lands stay untapped, as it is free
+    p.moves(YOU, &["main2", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Battlefield, "{}", p.log());
+    assert!(p.game.battlefield.iter().all(|id| !p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn a_card_without_plot_can_become_plotted() {
+    let mut p = with_lands();
+    let wurm = p.put(ME, Zone::Library, &["Craw Wurm"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|c| *c != wurm);
+    library.insert(0, wurm);
+    p.hand(ME, &["Make Your Own Luck"]);
+    p.moves(ME, &["cast Make Your Own Luck", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["cast Craw Wurm with Plotted"]);
+    p.run(2);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+}

@@ -1,13 +1,14 @@
-//! Permanents that become prepared. Java: `AlterAttributeEffect`.
+//! Permanents that become prepared, and cards in exile that become plotted. Java: `AlterAttributeEffect`.
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
 use forge_cards::ability::Ability;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::layers::{AbilityChange, Casting, Gained, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Face, Op, Zone};
+use crate::rules::{Alt, Defined, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step};
 use crate::turn::Stop;
 
@@ -22,6 +23,9 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Ok(None);
     }
     let attributes = r.need("Attributes")?;
+    if attributes == "Plotted" && r.get("Activate").is_none() {
+        return Ok(Some(Op::Act(Arc::new(Plot(aim.who("Self")?)))));
+    }
     if attributes != "Prepared" {
         return Err(r.bad("Attributes", attributes));
     }
@@ -33,6 +37,30 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 pub(crate) fn is_enters_prepared(a: &Ability) -> bool {
     let params = a.params.iter().filter(|(k, _)| !k.contains("Desc"));
     a.api == ApiType::AlterAttribute && params.eq([("DB", "AlterAttribute"), ("Attributes", "Prepared")])
+}
+
+#[derive(Debug)]
+struct Plot(Defined);
+
+impl Act for Plot {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            if !g.is_current(o) {
+                continue;
+            }
+            let card = g.card_mut(o.id);
+            card.plotted = true;
+            // a card without plot can be cast like this as well
+            let rules = &card.rules;
+            if !rules.is(CoreType::Land) && !rules.ways.iter().any(|way| way.alt == Alt::Plotted) {
+                let casting = Casting { ways: vec![Arc::new(crate::ways::plotted())], ..Casting::default() };
+                let gain = Gained { casting, ..Gained::default() };
+                let change = AbilityChange { gain, ..AbilityChange::default() };
+                g.alter(vec![o], vec![What::Abilities(Arc::new(change))], Vec::new());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Act for Prepare {

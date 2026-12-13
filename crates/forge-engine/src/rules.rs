@@ -1176,6 +1176,7 @@ pub struct MayPlay {
     pub affected: Filter,
     /// Where those cards have to be.
     pub zones: Vec<Zone>,
+    pub who: Permitted,
     /// Where the card with this ability has to be. `None` if that does not matter.
     pub active: Option<Zone>,
     /// Only when a sorcery could not be cast.
@@ -1197,6 +1198,14 @@ pub struct MayPlay {
     pub look: Option<bool>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
+}
+
+/// Who may play cards because of a [`MayPlay`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permitted {
+    You,
+    Anyone,
+    Owner,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.

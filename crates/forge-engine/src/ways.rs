@@ -13,7 +13,8 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
+    Event, Face, Kw, MayPlay, Mummy, Op, Pays, Permit, Permitted, Phase, Prop, Special, Static, TargetSpec, Trigger,
+    Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::turn::Stop;
@@ -88,7 +89,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         }
         Keyword::Plot => {
             rules.plot = Some(cost()?);
-            way(Alt::Plotted, Cost::default(), Pays::WithExtras, Zone::Exile)
+            plotted()
         }
         Keyword::JumpStart | Keyword::Retrace => {
             let (alt, what) =
@@ -298,6 +299,19 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
     Ok(true)
 }
 
+/// Casting a plotted card on a later turn.
+pub(crate) fn plotted() -> AltCast {
+    AltCast {
+        alt: Alt::Plotted,
+        cost: Cost::default(),
+        pays: Pays::WithExtras,
+        from: Zone::Exile,
+        face: None,
+        instead: None,
+        conditions: Vec::new(),
+    }
+}
+
 /// A static ability with which a card offers another cost for itself. Java:
 /// `StaticAbilityAlternativeCost`.
 pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCast> {
@@ -342,6 +356,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         affected: l.filter(r.get("ValidCard").unwrap_or("Card"))?,
         zones: vec![Zone::Hand],
         active: Some(Zone::Battlefield),
+        who: Permitted::You,
         untimely: false,
         elsewhere: false,
         conditions,
@@ -391,6 +406,7 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
         affected: l.filter("Card.Self")?,
         zones: vec![Zone::Exile, Zone::Graveyard, Zone::Hand, Zone::Library],
         active: None,
+        who: Permitted::You,
         untimely: true,
         elsewhere: false,
         conditions: Vec::new(),
@@ -420,6 +436,12 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         Some("All") if r.get("Affected").is_some_and(|f| f.contains("Self")) => None,
         Some(z) => Some(crate::lower::zone(z).map_err(|_| r.bad("EffectZone", z))?),
     };
+    let who = match r.get("MayPlayPlayer") {
+        None => Permitted::You,
+        Some("Player") => Permitted::Anyone,
+        Some("CardOwner") => Permitted::Owner,
+        Some(p) => return Err(r.bad("MayPlayPlayer", p)),
+    };
     let look = looker(r)?;
     r.get("MayPlayText");
     let cost = |key: &str| -> Lowered<Option<Cost>> {
@@ -436,6 +458,7 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         affected: l.filter(r.need("Affected")?)?,
         zones: affected_in,
         active,
+        who,
         untimely: r.flag("MayPlayNotSorcerySpeed")?,
         elsewhere: !r.flag("MayPlayDontGrantZonePermissions")?,
         conditions,
@@ -655,11 +678,16 @@ impl Game {
         let own = (card.zone != Zone::Battlefield).then_some(card.obj.id);
         for source in self.battlefield.iter().copied().chain(own) {
             let s = self.card(source);
-            if s.controller != p {
-                continue;
-            }
             for (i, static_) in s.rules.statics.iter().enumerate() {
                 let Static::MayPlay(m) = &**static_ else { continue };
+                let whom = match m.who {
+                    Permitted::You => s.controller == p,
+                    Permitted::Anyone => true,
+                    Permitted::Owner => card.owner == p,
+                };
+                if !whom {
+                    continue;
+                }
                 let ctx = self.ctx(source);
                 if m.active.is_none_or(|z| s.zone == z)
                     && !(m.untimely && self.sorcery_time(p))

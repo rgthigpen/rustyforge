@@ -840,3 +840,15 @@ Types:Creature Eldrazi Horror
 PT:5/6
 K:Haste
 K:Menace
+
+Name:Aluren
+ManaCost:2 G G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.nonLand+cmcLE3 | MayPlay$ True | MayPlayPlayer$ Player | MayPlayWithoutManaCost$ True | MayPlayWithFlash$ True | MayPlayDontGrantZonePermissions$ True | AffectedZone$ Hand,Graveyard,Library,Exile,Command | Description$ Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash.
+
+Name:Make Your Own Luck
+ManaCost:3 G U
+Types:Sorcery
+A:SP$ Dig | DigNum$ 3 | ChangeNum$ 1 | Optional$ True | ChangeValid$ Card.nonLand | ChangeValidDesc$ nonland | DestinationZone$ Exile | DestinationZone2$ Hand | RememberChanged$ True | SubAbility$ DBPlot | StackDescription$ SpellDescription | SpellDescription$ Look at the top three cards of your library. You may exile a nonland card from among them.
+SVar:DBPlot:DB$ AlterAttribute | Defined$ Remembered | Attributes$ Plotted | SubAbility$ DBCleanup | StackDescription$ SpellDescription | SpellDescription$ If you do, it becomes plotted. Put the rest into your hand. (You may cast it as a sorcery on a later turn without paying its mana cost.)
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True

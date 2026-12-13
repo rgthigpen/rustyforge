@@ -409,7 +409,8 @@ impl<'a> Lower<'a> {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
                 } else if let Some((what, rest)) = e.body.split_once('.')
-                    && (what.starts_with("wasCastFrom") || matches!(what, "Escaped" | "Foretold" | "Madness"))
+                    && (what.starts_with("wasCastFrom")
+                        || matches!(what, "Escaped" | "Foretold" | "Freerunning" | "Madness"))
                 {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     let name = what[..1].to_lowercase() + &what[1..];
