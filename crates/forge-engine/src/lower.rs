@@ -327,8 +327,7 @@ impl<'a> Lower<'a> {
         let (mut missing, mut rules) = (Vec::new(), self.blank());
         for t in &f.types.core {
             use CoreType as T;
-            if matches!(t, T::Battle | T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard)
-            {
+            if matches!(t, T::Battle | T::Conspiracy | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard) {
                 missing.push(format!("type {t}"));
             }
         }
@@ -633,6 +632,17 @@ impl<'a> Lower<'a> {
                 };
                 count(Count::PaidWith(how, what))
             }
+            "DungeonsCompleted" => {
+                let what = match e.body.trim() {
+                    "Amount" => OfCards::Number,
+                    "DifferentCardNames" => OfCards::DifferentNames,
+                    body => match body.strip_prefix("Valid ") {
+                        Some(f) => OfCards::Matching(self.filter(f)?),
+                        None => return Err(missing()),
+                    },
+                };
+                count(Count::Dungeons(what))
+            }
             "ReplaceCount" => match (self.replacing, e.body.as_str()) {
                 (Some(ReplacementType::DamageDone), "DamageAmount")
                 | (Some(ReplacementType::GainLife), "LifeGained")
@@ -801,6 +811,7 @@ impl<'a> Lower<'a> {
             "Delirium" => either(Milestone::Delirium, rest),
             "Hellbent" => either(Milestone::Hellbent, rest),
             "Monarch" => either(Milestone::Monarch, rest),
+            "Initiative" => either(Milestone::Initiative, rest),
             "Blessing" => either(Milestone::Blessing, rest),
             "MaxSpeed" => either(Milestone::MaxSpeed, rest),
             "Night" => either(Milestone::Night, rest),
@@ -1235,6 +1246,8 @@ impl<'a> Lower<'a> {
             "CardOwner" => Prop::OwnsSource,
             "Activator" => Prop::ControlsSource,
             "isMonarch" => Prop::Monarch,
+            "hasInitiative" => Prop::Initiative,
+            "VenturedThisTurn" => Prop::Ventured,
             "hasBlessing" => Prop::Blessed,
             "IsPoisoned" => Prop::HasPoison(1),
             "IsCorrupted" => Prop::HasPoison(3),
@@ -1518,6 +1531,11 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
+        if self.face.types.core.contains(&CoreType::Dungeon) {
+            // see `Lower::rooms`
+            r.get("RoomName");
+            r.get("NextRoom");
+        }
         let target = self.target_spec(a.api, r)?;
         // read with the keyword that makes them count
         let has = |k| self.face.keywords.iter().any(|line| line.keyword == Some(k));
@@ -1575,6 +1593,7 @@ impl<'a> Lower<'a> {
                 divide: None,
                 chooser: None,
                 targeting: None,
+                spells: None,
             }));
         }
         // Java: `EarthbendEffect.buildSpellAbility`
@@ -1629,9 +1648,7 @@ impl<'a> Lower<'a> {
         if let Some(n) = r.get("MaxTotalTargetPower") {
             limits.push(TargetLimit::TotalPower(self.amount(n)?));
         }
-        if (moves || api == ApiType::ChangeTargets)
-            && let Some(kind) = r.get("TargetType")
-        {
+        if moves && let Some(kind) = r.get("TargetType") {
             limits.push(TargetLimit::Kind(self.filter(kind)?));
         }
         Ok(Some(TargetSpec {
@@ -1644,6 +1661,11 @@ impl<'a> Lower<'a> {
             divide,
             chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
             targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
+            spells: r
+                .get("TargetType")
+                .filter(|t| !moves && *t != "Spell")
+                .map(|t| self.spell_filter(t))
+                .transpose()?,
         }))
     }
 
@@ -1762,9 +1784,12 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "DestroyPermanent",
+                    "DestinationChoice",
                 ]
                 .iter()
-                .any(|key| r.peek(key).is_some()) =>
+                .any(|key| r.peek(key).is_some())
+                    || r.peek("TargetType").is_some_and(|t| t != "Spell") =>
             {
                 crate::effects::richer(self, api, r, &aim)?.ok_or("effect Counter")?
             }
@@ -1787,6 +1812,14 @@ impl<'a> Lower<'a> {
                     Some(other) => return Err(r.bad("ChoiceRestriction", other)),
                 };
                 let repeat = r.flag("CanRepeatModes")?;
+                let random = match r.get("Random") {
+                    None => None,
+                    Some("Compare") => {
+                        let (cmp, to) = self.compare(r.need("RandomCompare")?)?;
+                        Some(vec![Condition { value: self.amount(r.need("RandomCompareSVar")?)?, cmp, to }])
+                    }
+                    Some(_) => Some(Vec::new()),
+                };
                 let modes = r.need("Choices")?.split(',').map(|name| match self.face.svars.get(name) {
                     Some(SVar::Ability(a)) => {
                         Ok((self.sub(name)?, a.params.get("SpellDescription").unwrap_or(name).to_owned()))
@@ -1799,6 +1832,7 @@ impl<'a> Lower<'a> {
                     max: self.amount(max)?,
                     repeat,
                     fresh,
+                    random,
                 }
             }
             ApiType::Mana | ApiType::ManaReflected => {
@@ -2584,6 +2618,9 @@ impl<'a> Lower<'a> {
     pub(crate) fn special_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let mut fields = raw.split(':');
         match fields.next().unwrap_or_default() {
+            "Dungeon" => self.rooms(raw.split_once(':').map_or("", |(_, rest)| rest), rules)?,
+            // only the effect that says so finds it
+            text if text.starts_with("You can't enter this dungeon unless") => {}
             "etbCounter" => {
                 let kind = counter_kind(fields.next().unwrap_or_default())?;
                 let amount = self.amount(fields.next().unwrap_or_default())?;
@@ -2692,6 +2729,7 @@ impl CardRules {
             divide: None,
             chooser: None,
             targeting: None,
+            spells: None,
         };
         self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
         self.enchant = Some(filter);

@@ -53,6 +53,15 @@ struct Investigate {
     remember: bool,
 }
 
+/// Java: `IncubateEffect`.
+#[derive(Debug)]
+struct Incubate {
+    incubator: Arc<CardRules>,
+    who: Defined,
+    amount: Amount,
+    times: Amount,
+}
+
 /// Java: `AmassEffect`.
 #[derive(Debug)]
 struct Amass {
@@ -147,6 +156,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             amount: l.amount(r.get("Num").unwrap_or("1"))?,
             optional: r.flag("Optional")?,
             remember: r.flag("RememberInvestigatingPlayers")?,
+        }),
+        ApiType::Incubate => Arc::new(Incubate {
+            incubator: l.token("incubator_c_0_0_a_phyrexian")?,
+            who: aim.targets_first("You")?,
+            amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+            times: l.amount(r.get("Times").unwrap_or("1"))?,
         }),
         ApiType::Amass => {
             let subtype = r.need("Type")?.to_owned();
@@ -317,6 +332,29 @@ impl Act for Make {
             }
         }
         g.at_end(&self.at_end, &all, ctx);
+        Ok(())
+    }
+}
+
+impl Act for Incubate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.times, ctx, steps);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            for _ in 0..n {
+                let counters = vec![(CounterKind::P1P1, g.amount(&self.amount, ctx, steps))];
+                let made = g.make_tokens(io, p, vec![(Arc::clone(&self.incubator), p, 1)])?;
+                // something can make other tokens as well, which get no counters
+                let rules = &self.incubator;
+                let (own, more): (Vec<_>, Vec<_>) =
+                    made.into_iter().partition(|id| Arc::ptr_eq(&g.card(*id).whole, rules));
+                for (made, counters) in [(own, counters), (more, Vec::new())] {
+                    let mut how = Arrival { counters, ..Arrival::default() };
+                    g.choose_entry(io, &made, &mut how)?;
+                    g.move_cards_with(io, &made, Zone::Battlefield, &how)?;
+                }
+                g.moves_event();
+            }
+        }
         Ok(())
     }
 }

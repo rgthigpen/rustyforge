@@ -46,9 +46,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 impl Act for ChangeTargets {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = Some(ctx.source.obj.id);
-        for spell in g.defined_cards(&self.what, ctx, steps) {
-            let Some(at) = g.stack.iter().position(|s| s.spell == Some(spell.id)) else { continue };
-            let question = Question::May(format!("change the targets of {}", g.name(spell.id)));
+        for at in g.stack_positions(&self.what, ctx, steps) {
+            let name = g.target_name(g.stack[at].as_target(g));
+            let question = Question::May(format!("change the targets of {name}"));
             if self.optional && !g.ask_yes(io, ctx.you, question, source)? {
                 continue;
             }
@@ -70,15 +70,13 @@ impl Act for ChangeTargets {
                             targets.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, t)| *t).collect();
                         let mut open = g.legal_targets(&spec, &item.ctx, &item.steps[..part]);
                         open.retain(|t| {
-                            let allowed = self.only.as_ref().is_none_or(|f| match t {
-                                Target::Player(p) => g.player_matches(f, *p, ctx),
-                                Target::Card(o) => g.matches(f, &g.snap(o.id), ctx),
-                            });
+                            let allowed = self.only.as_ref().is_none_or(|f| g.target_matches(f, *t, ctx));
                             allowed && !targets.contains(t) && legal(g, *t, &others)
                         });
                         let choices = open.iter().map(|t| match t {
                             Target::Card(o) => Choice::Card(o.id),
                             Target::Player(p) => Choice::Player(*p),
+                            Target::Ability(a) => g.ability_choice(*a),
                         });
                         let question = Question::NewTarget(g.target_name(targets[i]));
                         let picked = g.ask(io, ctx.you, question, source, choices.collect(), 0, 1)?;
@@ -89,7 +87,7 @@ impl Act for ChangeTargets {
                 }
                 let cards = targets.iter().filter_map(|t| match t {
                     Target::Card(o) => Some((o.id, g.card(o.id).controller)),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 let controllers = cards.collect();
                 let step = &mut g.stack[at].steps[part];
@@ -100,7 +98,7 @@ impl Act for ChangeTargets {
                 (step.targets, step.controllers) = (targets, controllers);
             }
             let names: Vec<_> = g.stack[at].steps.iter().flat_map(|s| &s.targets).map(|t| g.target_name(*t)).collect();
-            g.say(|g| format!("{} now targets {}", g.name(spell.id), names.join(", ")));
+            g.say(|_| format!("{name} now targets {}", names.join(", ")));
         }
         Ok(())
     }

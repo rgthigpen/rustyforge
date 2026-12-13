@@ -185,6 +185,13 @@ pub enum Choice {
         about: Vec<Target>,
         text: String,
     },
+    /// An ability on the stack.
+    Ability {
+        source: CardId,
+        /// How many spells and abilities are below it.
+        below: usize,
+        text: String,
+    },
     /// A replacement effect and the card it is on.
     Replacement {
         source: CardId,

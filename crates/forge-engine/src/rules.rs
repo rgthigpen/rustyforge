@@ -13,6 +13,7 @@ use forge_cards::{CoreType, Supertype, TriggerType};
 use crate::amounts::Measured;
 use crate::crew::Ridden;
 use crate::effects::Act;
+use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
@@ -21,7 +22,7 @@ use crate::protection::Guard;
 use crate::replace::Replacement;
 use crate::state::{CardId, Paid};
 use crate::statics::Law;
-use crate::watched::{Key, Test};
+use crate::watched::{Key, SpellFilter, Test};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -359,6 +360,9 @@ pub enum Prop {
     Paired,
     PairedWithSource,
     Monarch,
+    Initiative,
+    /// Has ventured into a dungeon this turn.
+    Ventured,
     Blessed,
     /// A player with at least so many poison counters.
     HasPoison(i32),
@@ -496,6 +500,8 @@ pub enum Count {
     TypesInGraveyard(Defined),
     /// Something about the cards the cost was paid with.
     PaidWith(Paid, OfCards),
+    /// Something about the dungeons you have completed.
+    Dungeons(OfCards),
     /// The mana value of the source.
     SourceManaValue,
     /// Whether the source matches chooses between the two.
@@ -560,6 +566,7 @@ pub enum Milestone {
     Delirium,
     Hellbent,
     Monarch,
+    Initiative,
     Blessing,
     MaxSpeed,
     Night,
@@ -655,6 +662,7 @@ pub enum OfCards {
     Types,
     /// Colors of each, added up.
     Colors,
+    DifferentNames,
 }
 
 /// Something extra that can be paid while casting a spell.
@@ -860,8 +868,10 @@ pub struct TargetSpec {
     pub divide: Option<Amount>,
     /// Who chooses them, if that is not whoever the spell or ability belongs to.
     pub chooser: Option<Defined>,
-    /// A spell only counts if it targets something like this.
+    /// Spells and abilities on the stack only count if they target something like this.
     pub targeting: Option<Filter>,
+    /// What is targeted are spells and abilities like this.
+    pub spells: Option<SpellFilter>,
     pub limits: Vec<TargetLimit>,
 }
 
@@ -1138,6 +1148,8 @@ pub enum Op {
         repeat: bool,
         /// Not a mode that was chosen before, this turn or ever.
         fresh: Option<Fresh>,
+        /// Nobody chooses them, if these conditions hold.
+        random: Option<Vec<Condition>>,
     },
     /// Attach the source to the target.
     AttachSource,
@@ -2023,6 +2035,8 @@ pub struct CardRules {
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
+    /// For a dungeon.
+    pub rooms: Vec<Room>,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
     /// Whether a static ability functions somewhere else than on the battlefield.

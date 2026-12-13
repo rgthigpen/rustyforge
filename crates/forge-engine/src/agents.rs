@@ -155,6 +155,7 @@ fn defending(g: &Game, t: Target) -> PlayerId {
     match t {
         Target::Player(p) => p,
         Target::Card(o) => g.card(o.id).controller,
+        Target::Ability(a) => a.you,
     }
 }
 

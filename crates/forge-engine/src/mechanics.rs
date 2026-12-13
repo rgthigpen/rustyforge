@@ -34,6 +34,8 @@ pub struct Marks {
     pub suspected: bool,
     pub solved: bool,
     pub harnessed: bool,
+    /// The room of this dungeon that its owner is in.
+    pub room: Option<usize>,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// Attackers it has to block if able, and whether only in this combat.

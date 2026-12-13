@@ -21,7 +21,7 @@ use forge_engine::replace::Occasion;
 use forge_engine::rules::{
     Activated, Alt, Amount, Cmp, Count, CounterKind, Face, Kinds, Kw, Op, Pay, Permit, Phase, Prop, Way, What, Zone,
 };
-use forge_engine::state::{CardId, Obj, PlayerId, StackItem, Target};
+use forge_engine::state::{CardId, Obj, OnStack, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wanted};
 
 type JavaId = u32;
@@ -57,6 +57,9 @@ const UNDERASSIGNED: &str = "Forge's AI broke the rules: it did not assign letha
 const OTHER_X: &str = "it chose a target for another X than it paid";
 
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
+
+/// Where an ability is said to be that has left the stack.
+const GONE: u64 = u64::MAX;
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
@@ -141,6 +144,11 @@ impl Follower {
 
     fn target(&self, text: &str) -> Option<Target> {
         let text = text.split('*').next().unwrap_or(text);
+        // an ability, with how many things on the stack are below it
+        if let Some((id, below)) = text.split_once('@') {
+            let source = forge_engine::state::Obj { id: *self.ids.get(&id.parse().ok()?)?, stay: 0 };
+            return Some(Target::Ability(OnStack { item: below.parse().unwrap_or(GONE), you: PlayerId(0), source }));
+        }
         player(text).map(Target::Player).or_else(|| {
             let id = self.ids.get(&text.parse().ok()?)?;
             // only who and what matters here, not which stay in a zone
@@ -239,6 +247,8 @@ impl Follower {
             self.at = end;
             self.until =
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
+            let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
+            g.given.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
         } else if self.paid_twice(self.at, start) {
@@ -527,7 +537,7 @@ impl Follower {
             ));
         }
         let java: Vec<_> = targets.split([',', ';']).filter_map(|t| self.target(t)).collect();
-        let here: Vec<_> = s.steps.iter().flat_map(|s| &s.targets).map(|t| plain(*t)).collect();
+        let here: Vec<_> = s.steps.iter().flat_map(|s| &s.targets).map(|t| plain(g, *t)).collect();
         let unique = |s: &&forge_engine::state::Step| s.effect.target.as_ref().is_some_and(|t| t.unique);
         let apart = s.steps.iter().filter(unique).count();
         if java != here
@@ -685,9 +695,7 @@ impl Follower {
                 let wanted = named.skip(left.0).take(left.1).map(|t| {
                     let t = self.target(t)?;
                     d.choices.iter().position(|c| match (c, t) {
-                        (Choice::Card(id), Target::Card(o)) => *id == o.id,
-                        (Choice::Player(p), Target::Player(q)) => *p == q,
-                        _ => false,
+                        (c, t) => is_choice(c, t),
                     })
                 });
                 let wanted: Option<Vec<_>> = wanted.collect();
@@ -730,7 +738,7 @@ impl Follower {
                             let Choice::Trigger { source, about, text: t } = c else { return false };
                             self.is(r.id(2), *source)
                                 && (!text || same_text(g, *source, t, r.get(7)))
-                                && (!cause || about.iter().all(|t| causes.contains(&plain(*t))))
+                                && (!cause || about.iter().all(|t| causes.contains(&plain(g, *t))))
                         };
                         let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
                         places[place] = (0..d.choices.len()).find(open);
@@ -1999,6 +2007,7 @@ fn is_choice(c: &Choice, t: Target) -> bool {
     match (c, t) {
         (Choice::Card(id), Target::Card(o)) => *id == o.id,
         (Choice::Player(p), Target::Player(q)) => *p == q,
+        (Choice::Ability { below, .. }, Target::Ability(a)) => *below as u64 == a.item,
         _ => false,
     }
 }
@@ -2126,9 +2135,14 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
 }
 
 /// Only who and what, not which stay in a zone.
-fn plain(t: Target) -> Target {
+fn plain(g: &Game, t: Target) -> Target {
+    let anywhere = |o: Obj| Obj { id: o.id, stay: 0 };
     match t {
-        Target::Card(o) => Target::Card(forge_engine::state::Obj { id: o.id, stay: 0 }),
+        Target::Card(o) => Target::Card(anywhere(o)),
+        Target::Ability(a) => {
+            let item = g.place_on_stack(a).map_or(GONE, |n| n as u64);
+            Target::Ability(OnStack { item, you: PlayerId(0), source: anywhere(a.source) })
+        }
         t => t,
     }
 }

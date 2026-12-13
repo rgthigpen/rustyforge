@@ -762,7 +762,7 @@ impl Game {
                     && f.as_ref().is_none_or(|f| match (target, snap) {
                         (Target::Player(p), _) => self.player_matches(f, *p, ctx),
                         (Target::Card(_), Some(snap)) => self.matches(f, snap, ctx),
-                        (Target::Card(_), None) => false,
+                        (Target::Card(_), None) | (Target::Ability(_), _) => false,
                     })
             }
             (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
@@ -888,6 +888,18 @@ impl Game {
         }
     }
 
+    /// Java: the end of `CounterEffect.removeFromStack`.
+    pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
+        let by = self.resolving_item.clone();
+        let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
+        let spell = Spell::of(item, Arc::clone(&card));
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
+            .with(Key::Card, [Thing::Card(card)])
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
+            .with(Key::Cause, by);
+        self.happen_watched(TriggerType::Countered, cause);
+    }
+
     /// Whatever is on top of the stack was just cast or copied.
     pub(crate) fn copied_event(&mut self) {
         let Some(item) = self.stack.last() else { return };
@@ -967,6 +979,7 @@ impl Game {
     fn is_crime(&self, you: PlayerId, t: Target) -> bool {
         match t {
             Target::Player(p) => p != you,
+            Target::Ability(a) => a.you != you,
             Target::Card(o) => {
                 let c = self.card(o.id);
                 c.controller != you && matches!(c.zone, Zone::Battlefield | Zone::Graveyard | Zone::Stack)
@@ -1171,6 +1184,7 @@ impl Game {
         match defender {
             Target::Player(p) => Some(p),
             Target::Card(o) => self.known(o).map(|s| s.controller),
+            Target::Ability(_) => None,
         }
     }
 

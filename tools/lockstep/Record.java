@@ -181,7 +181,14 @@ public final class Record {
     }
 
     private static void play(Recorder recorder, List<Deck> decks, long seed) {
-        MyRandom.setRandom(new Random(seed));
+        MyRandom.setRandom(new Random(seed) {
+            @Override
+            public int nextInt() {
+                int drawn = super.nextInt();
+                recorder.drew(drawn);
+                return drawn;
+            }
+        });
         GameRules rules = new GameRules(GameType.Constructed);
         rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
         List<RegisteredPlayer> players = new ArrayList<>();
@@ -225,6 +232,29 @@ public final class Record {
             lines.add(Arrays.stream(fields).map(String::valueOf).collect(Collectors.joining("\t")));
         }
 
+        /** Writes down random numbers that effects use, but not those for what the AI thinks about. */
+        void drew(int number) {
+            String by = StackWalker.getInstance().walk(frames -> {
+                var names = frames.limit(40).map(StackWalker.StackFrame::getClassName)
+                        .filter(c -> c.startsWith("forge.") && !c.startsWith("forge.util.")).iterator();
+                if (!names.hasNext()) {
+                    return null;
+                }
+                String first = names.next();
+                if (first.equals("forge.game.ability.AbilityUtils")) {
+                    String caller = first;
+                    while (caller.equals(first) && names.hasNext()) {
+                        caller = names.next();
+                    }
+                    return caller.startsWith("forge.game.ability.effects.") ? "Count" : null;
+                }
+                return first.startsWith("forge.game.ability.effects.") ? first.substring(first.lastIndexOf('.') + 1) : null;
+            });
+            if (by != null) {
+                line("draw", by, number);
+            }
+        }
+
         static String who(Player p) {
             return p == null ? "-" : p.getName();
         }
@@ -239,9 +269,24 @@ public final class Record {
             } else if (o instanceof Player p) {
                 return who(p);
             } else if (o instanceof SpellAbility sa) {
-                return String.valueOf(sa.getHostCard().getId());
+                String host = String.valueOf(sa.getHostCard().getId());
+                return sa.isSpell() ? host : host + "@" + below(sa);
             }
             return "?" + o;
+        }
+
+        /** How many spells and abilities are below this one, or {@code -} if it has left the stack. */
+        static String below(SpellAbility sa) {
+            forge.game.zone.MagicStack stack = sa.getHostCard().getGame().getStack();
+            SpellAbilityStackInstance wanted = stack.getInstanceMatchingSpellAbilityID(sa);
+            int above = 0;
+            for (SpellAbilityStackInstance si : stack) {
+                if (si == wanted) {
+                    return String.valueOf(stack.size() - 1 - above);
+                }
+                above++;
+            }
+            return "-";
         }
 
         /** Targets of each targeting part in order: {@code 12,p1;7}, with {@code *n} for shares. */
@@ -569,6 +614,16 @@ public final class Record {
         public List<SpellAbility> chooseSpellAbilitiesForEffect(List<SpellAbility> options, SpellAbility sa, String title, int num, Map<String, Object> params) {
             return chose(sa, "ability", () -> super.chooseSpellAbilitiesForEffect(options, sa, title, num, params),
                     chosen -> chosen.stream().map(s -> String.valueOf(options.indexOf(s))).collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public SpellAbility chooseSingleSpellForEffect(List<SpellAbility> spells, SpellAbility sa, String title, Map<String, Object> params) {
+            return chose(sa, "ability", () -> super.chooseSingleSpellForEffect(spells, sa, title, params), spells::indexOf);
+        }
+
+        @Override
+        public ICardFace chooseSingleCardFace(SpellAbility sa, List<ICardFace> faces, String message) {
+            return chose(sa, "name", () -> super.chooseSingleCardFace(sa, faces, message), ICardFace::getName);
         }
 
         @Override

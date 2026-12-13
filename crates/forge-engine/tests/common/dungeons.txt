@@ -1,0 +1,64 @@
+Name:Delver
+ManaCost:1
+Types:Artifact
+A:AB$ Venture | Cost$ T | SpellDescription$ Venture into the dungeon.
+
+Name:Claimant
+ManaCost:1
+Types:Creature Human
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Take | TriggerDescription$ When CARDNAME enters, you take the initiative.
+SVar:Take:DB$ TakeInitiative
+
+Name:Dungeon Crawler
+ManaCost:B
+Types:Creature Human
+PT:2/1
+T:Mode$ DungeonCompleted | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Gain | TriggerDescription$ Whenever you complete a dungeon, you gain 1 life.
+SVar:Gain:DB$ GainLife | LifeAmount$ X
+SVar:X:DungeonsCompleted$Amount
+
+Name:Egg Layer
+ManaCost:1
+Types:Sorcery
+A:SP$ Incubate | Amount$ 2 | Times$ 2 | SpellDescription$ Incubate 2 twice.
+
+Name:Incubator Token
+ManaCost:no cost
+Types:Artifact Incubator
+A:AB$ SetState | Cost$ 2 | Mode$ Transform | SpellDescription$ Transform this token.
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Phyrexian Token
+ManaCost:no cost
+Types:Artifact Creature Phyrexian
+PT:0/0
+
+Name:Lost Mine of Phandelver
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBEntrance,DBLair,DBTunnels,DBTemple
+SVar:DBEntrance:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Cave Entrance | SpellDescription$ You gain 1 life. | NextRoom$ DBLair,DBTunnels
+SVar:DBLair:DB$ GainLife | Defined$ You | LifeAmount$ 10 | RoomName$ Goblin Lair | SpellDescription$ You gain 10 life. | NextRoom$ DBTemple
+SVar:DBTunnels:DB$ GainLife | Defined$ You | LifeAmount$ 100 | RoomName$ Mine Tunnels | SpellDescription$ You gain 100 life. | NextRoom$ DBTemple
+SVar:DBTemple:DB$ GainLife | Defined$ You | LifeAmount$ 1000 | RoomName$ Temple of Dumathoin | SpellDescription$ You gain 1000 life.
+
+Name:Dungeon of the Mad Mage
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBPortal
+SVar:DBPortal:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Yawning Portal | SpellDescription$ You gain 1 life.
+
+Name:Tomb of Annihilation
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBEntry
+SVar:DBEntry:DB$ LoseLife | Defined$ Player | LifeAmount$ 1 | RoomName$ Trapped Entry | SpellDescription$ Each player loses 1 life.
+
+Name:Undercity
+ManaCost:no cost
+Types:Dungeon Undercity
+K:You can't enter this dungeon unless you "venture into Undercity."
+K:Dungeon:Entrance,Forge
+SVar:Entrance:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Secret Entrance | NextRoom$ Forge | SpellDescription$ You gain 1 life.
+SVar:Forge:DB$ GainLife | Defined$ You | LifeAmount$ 10 | RoomName$ Forge | SpellDescription$ You gain 10 life.

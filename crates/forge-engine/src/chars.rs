@@ -116,7 +116,7 @@ impl Game {
             | Prop::HasCardsIn(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
-            Prop::Monarch | Prop::Blessed => false,
+            Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed => false,
             Prop::Tributed => card.marks.tributed,
             Prop::Paired => self.pair_of(card.obj.id).is_some(),
             Prop::PairedWithSource => self.pair_of(card.obj.id) == Some(ctx.source.obj.id),
@@ -224,7 +224,7 @@ impl Game {
             Prop::About(d, f) => {
                 let source = self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
                     Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
@@ -234,7 +234,7 @@ impl Game {
             Prop::Shares(what, Some(d)) => {
                 let cards = self.defined(d, ctx, &[]).into_iter().filter_map(|t| match t {
                     Target::Card(o) => self.known(o),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 cards.into_iter().any(|c| shares(*what, card, &c))
             }
@@ -292,6 +292,8 @@ impl Game {
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
                     Prop::Monarch => self.monarch == Some(p),
+                    Prop::Initiative => self.initiative == Some(p),
+                    Prop::Ventured => self.player(p).ventured > 0,
                     Prop::Blessed => self.player(p).standing.blessed,
                     Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
@@ -309,6 +311,7 @@ impl Game {
         match t {
             Target::Player(p) => self.player_matches(f, p, ctx),
             Target::Card(o) => self.known(o).is_some_and(|s| self.matches(f, &s, ctx)),
+            Target::Ability(_) => false,
         }
     }
 
@@ -513,6 +516,10 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::Dungeons(what) => {
+                let cards: Vec<_> = self.completed_dungeons(ctx.you).iter().map(|c| &**c).collect();
+                self.count_cards(what, &cards, ctx)
+            }
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)
@@ -601,6 +608,7 @@ impl Game {
                 card_types(&cards, false) >= 4
             }
             Milestone::Monarch => self.monarch == Some(p),
+            Milestone::Initiative => self.initiative == Some(p),
             Milestone::Night => self.night == Some(true),
             Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
@@ -629,6 +637,7 @@ impl Game {
                     match t {
                         Target::Card(o) => cards.extend(self.known(o)),
                         Target::Player(p) => players.push(p),
+                        Target::Ability(a) => cards.extend(self.known(a.source)),
                     }
                 }
                 (cards, players)
@@ -729,6 +738,12 @@ impl Game {
                 let has = |t: &&CoreType| cards.iter().any(|c| c.types().is(**t));
                 len(&CoreType::ALL.iter().filter(has).collect::<Vec<_>>())
             }
+            OfCards::DifferentNames => len(&cards
+                .iter()
+                .map(|c| &c.rules.name)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()),
             OfCards::Colors => cards.iter().map(|c| c.rules.colors.count() as i32).sum(),
         }
     }
@@ -862,7 +877,7 @@ impl Game {
         };
         let snap = |t: &Target| match t {
             Target::Card(o) => self.known(*o),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         };
         let host = || {
             let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
@@ -924,10 +939,7 @@ impl Game {
             }
             Defined::Where(d, f) => {
                 let mut found = self.defined(d, ctx, steps);
-                found.retain(|t| match t {
-                    Target::Card(o) => self.known(*o).is_some_and(|s| self.matches(f, &s, ctx)),
-                    Target::Player(p) => self.player_matches(f, *p, ctx),
-                });
+                found.retain(|t| self.target_matches(f, *t, ctx));
                 found
             }
             Defined::All(list) => unique(list.iter().flat_map(|d| self.defined(d, ctx, steps)).collect()),
@@ -1026,7 +1038,21 @@ impl Game {
                     Defined::TriggerTarget => {
                         cause.map_or_else(Vec::new, |c| c.target_snap.iter().chain(&c.more_targets).cloned().collect())
                     }
-                    d => self.defined(d, ctx, steps).iter().filter_map(snap).collect(),
+                    d => {
+                        let found = self.defined(d, ctx, steps);
+                        // whoever put an ability on the stack, which need not be who controls its source
+                        let abilities = found.iter().filter_map(|t| match t {
+                            Target::Ability(a) if matches!(d_kind, Defined::ControllerOf(_)) => {
+                                Some(Target::Player(a.you))
+                            }
+                            _ => None,
+                        });
+                        let abilities: Vec<_> = abilities.collect();
+                        if !abilities.is_empty() {
+                            return abilities;
+                        }
+                        found.iter().filter_map(snap).collect()
+                    }
                 };
                 let controller = matches!(d_kind, Defined::ControllerOf(_));
                 let players = cards.iter().map(|c| Target::Player(if controller { c.controller } else { c.owner }));

@@ -522,6 +522,7 @@ impl Act for Vote {
                 let choice = |t: &Target| match t {
                     Target::Card(o) => Choice::Card(o.id),
                     Target::Player(p) => Choice::Player(*p),
+                    Target::Ability(a) => g.ability_choice(*a),
                 };
                 objects.iter().map(choice).collect()
             }
@@ -653,8 +654,7 @@ impl Act for Piles {
             };
             let text = |g: &Game, pile: &[Target]| {
                 let names = pile.iter().map(|t| match t {
-                    Target::Card(o) => g.name(o.id).to_owned(),
-                    Target::Player(p) => g.player(*p).name.clone(),
+                    t => g.target_name(*t),
                 });
                 Choice::Text(format!("[{}]", names.collect::<Vec<_>>().join(", ")))
             };

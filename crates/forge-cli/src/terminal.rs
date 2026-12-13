@@ -137,6 +137,7 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Text(text) | Choice::Mode(text) => text.clone(),
         Choice::Trigger { source, text, .. } => format!("{}: {text}", game.name(*source)),
         Choice::Replacement { source, text } => format!("{}: {text}", game.name(*source)),
+        Choice::Ability { source, below, text } => format!("{}: {text} (number {})", game.name(*source), below + 1),
         Choice::Yes => "Yes".to_owned(),
         Choice::No => "No".to_owned(),
     }

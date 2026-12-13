@@ -585,7 +585,7 @@ impl Act for Known {
         let mut cards = g.defined_cards(&self.what, ctx, steps);
         let owners = g.defined(&self.what, ctx, steps).into_iter().filter_map(|t| match t {
             Target::Card(o) => Some(g.card(o.id).owner),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         });
         let mut owners: Vec<_> = owners.collect();
         self.landing.memory.clear(g, ctx);
@@ -710,7 +710,7 @@ impl Act for Search {
 pub(super) fn player_of(t: Target) -> Option<PlayerId> {
     match t {
         Target::Player(p) => Some(p),
-        Target::Card(_) => None,
+        Target::Card(_) | Target::Ability(_) => None,
     }
 }
 

@@ -419,6 +419,7 @@ impl Game {
             let gone = match t {
                 Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
                 Target::Player(p) => self.player(p).lost,
+                Target::Ability(_) => true,
             };
             if !gone && !all.contains(&t) {
                 all.push(t);
@@ -546,6 +547,7 @@ impl Act for Remove {
             let take = |g: &mut Game, kind: &CounterKind, n: i32| match t {
                 Target::Card(o) => g.remove_counters(o.id, kind, n),
                 Target::Player(p) => g.remove_player_counters(p, kind, n),
+                Target::Ability(_) => Default::default(),
             };
             let has = g.counters_on(t).to_vec();
             match &self.kind {

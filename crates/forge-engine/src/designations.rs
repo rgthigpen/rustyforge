@@ -8,7 +8,7 @@ use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
 
 use crate::effects::{Act, named};
-use crate::lower::{Lower, simple};
+use crate::lower::{Lower, Lowered, Tokens, simple};
 use crate::poison::rad;
 use crate::rules::{CardRules, Deed, Kw, Op, Zone};
 use crate::state::{CardId, Game, PendingTrigger, PlayerId, Target};
@@ -73,10 +73,20 @@ enum Kind {
     Blessing,
     Speed,
     Radiation,
+    Initiative,
 }
 
 /// CR 702.179e
 pub(crate) const MAX: i32 = 4;
+
+/// Rules for an object in the command zone that needs tokens.
+pub(crate) fn scripted(script: &str, types: &TypeLists, tokens: Tokens<'_>) -> Lowered<Arc<CardRules>> {
+    let (raw, _) = RawCard::parse(script);
+    let (card, _) = compile(&raw, types, |_| None);
+    let face = card.face(0).ok_or("object without a face")?;
+    let l = Lower { in_effect: true, ..Lower::new(face, types, tokens) };
+    l.face().map(Arc::new).map_err(|missing| missing.join(", "))
+}
 
 /// Rules for an object in the command zone, maybe with a trigger whose effect is not in the script.
 fn rules(script: &str, extra: Option<(&str, Arc<dyn Act>)>) -> Arc<CardRules> {
@@ -151,6 +161,13 @@ impl Game {
             self.card_mut(id).zone = Zone::Nowhere;
             self.player_mut(p).command.retain(|c| *c != id);
         }
+    }
+
+    pub(crate) fn pass_initiative(&mut self, p: PlayerId, rules: Arc<CardRules>) {
+        if let Some(previous) = self.initiative {
+            self.lose_designation(previous, Kind::Initiative);
+        }
+        self.designate(p, Kind::Initiative, rules);
     }
 
     /// Java: `GameAction.becomeMonarch`.

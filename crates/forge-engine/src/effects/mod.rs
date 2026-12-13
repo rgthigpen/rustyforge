@@ -28,6 +28,7 @@ mod copy;
 mod counters;
 mod damage;
 mod dig;
+pub(crate) mod dungeon;
 mod dying;
 mod earthbend;
 mod effect;
@@ -76,6 +77,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// Whether no effect can copy a spell or ability with this.
+    fn cant_be_copied(&self) -> bool {
+        false
+    }
+
     /// For effects that change damage: how much of it at most.
     fn shield(&self) -> Option<Amount> {
         None
@@ -115,6 +121,7 @@ const FAMILIES: &[Family] = &[
     turns::lower,
     choose::lower,
     dig::lower,
+    dungeon::lower,
     reveal::lower,
     set_state::lower,
     stack::lower,
@@ -597,7 +604,7 @@ impl Game {
     }
 
     /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.
-    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<bool, Stop> {
+    pub(crate) fn can_be_countered(&self, o: Obj) -> bool {
         let event = Attempt {
             what: replace::What::Counter,
             affected: Target::Card(o),
@@ -606,15 +613,24 @@ impl Game {
             counting: None,
         };
         // the mana spent on a spell can keep it from being countered too
-        if self.cant_happen(&event) || self.card(o.id).cant_be_countered {
+        !self.cant_happen(&event) && !self.card(o.id).cant_be_countered
+    }
+
+    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<bool, Stop> {
+        if !self.can_be_countered(o) {
             return Ok(false);
         }
+        let card = self.snap(o.id);
+        let item = self.stack.iter().find(|s| s.spell == Some(o.id)).cloned();
         self.say(|g| format!("{} is countered", g.name(o.id)));
         self.stack.retain(|s| s.spell != Some(o.id));
         if self.card(o.id).token {
             self.end_spell_copy(o.id);
         } else {
             self.leave_stack(io, o.id, to, true, how)?;
+        }
+        if let Some(item) = item {
+            self.countered_event(&item, card);
         }
         Ok(true)
     }

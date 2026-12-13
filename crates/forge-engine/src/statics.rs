@@ -120,6 +120,7 @@ pub enum Rule {
         kind: Option<CounterKind>,
     },
     CantGainLife(Option<Filter>),
+    CantVenture(Option<Filter>),
     /// They can't draw more than this many cards in a turn.
     DrawLimit {
         who: Option<Filter>,
@@ -170,6 +171,8 @@ pub struct AboutTriggers {
     pub cause: Option<Filter>,
     pub from: Option<Vec<Zone>>,
     pub to: Option<Vec<Zone>>,
+    /// Where the card with the ability is.
+    pub zones: Vec<Zone>,
 }
 
 /// Which spells and abilities something is about.
@@ -287,6 +290,7 @@ impl Lower<'_> {
                         from: zones("Origin")?,
                         to: zones("Destination")?,
                         modes,
+                        zones: zones("ValidZone")?.unwrap_or_else(|| vec![Zone::Battlefield]),
                     };
                     vec![if *mode == M::Panharmonicon { Rule::TriggersAgain(about) } else { Rule::NoTriggers(about) }]
                 }
@@ -348,6 +352,7 @@ impl Lower<'_> {
                 M::NoCleanupDamage => vec![Rule::KeepsDamage(filter("ValidCard")?)],
                 M::IgnoreLegendRule => vec![Rule::NoLegendRule(filter("ValidCard")?)],
                 M::CantGainLife => vec![Rule::CantGainLife(filter("ValidPlayer")?)],
+                M::CantVenture => vec![Rule::CantVenture(filter("ValidPlayer")?)],
                 M::CantLoseLife => {
                     vec![Rule::CantLoseLife(filter("ValidPlayer")?), Rule::CantPayLife(filter("ValidPlayer")?)]
                 }
@@ -458,6 +463,7 @@ impl Game {
         match t {
             Target::Player(p) => self.fits_player(f, p, ctx),
             Target::Card(o) => self.known(o).is_some_and(|s| self.fits(f, &s, ctx)),
+            Target::Ability(_) => false,
         }
     }
 
@@ -662,7 +668,7 @@ impl Game {
                 match &law.rule {
                     Rule::NoTriggers(about) => silent |= concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx),
                     // Java: ValidZone is the battlefield unless it says otherwise
-                    Rule::TriggersAgain(about) if source.zone == Zone::Battlefield => {
+                    Rule::TriggersAgain(about) if about.zones.contains(&source.zone) => {
                         more += usize::from(concerns(about, &ctx) && self.all_hold(&law.conditions, &ctx));
                     }
                     _ => {}
@@ -764,6 +770,7 @@ impl Game {
                     && match what {
                         Target::Card(o) => self.fits(f, &self.snap(o.id), ctx),
                         Target::Player(q) => self.fits_player(f, q, ctx),
+                        Target::Ability(_) => false,
                     }
             })
     }
@@ -830,7 +837,7 @@ impl Game {
                     let there = zones.as_ref().map_or(card.zone == Zone::Battlefield, |z| z.contains(&card.zone));
                     there && self.fits(what, card, ctx)
                 }
-                (Target::Card(_), None) => false,
+                (Target::Card(_), None) | (Target::Ability(_), _) => false,
             };
             affected
                 && self.fits(source, &by.source, ctx)
@@ -846,6 +853,10 @@ impl Game {
             return false;
         }
         self.any_law(None, |r, ctx| matches!(r, Rule::CantGainLife(f) if self.fits_player(f, p, ctx)))
+    }
+
+    pub(crate) fn cant_venture(&self, p: PlayerId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantVenture(f) if self.fits_player(f, p, ctx)))
     }
 
     pub(crate) fn cant_lose_life(&self, p: PlayerId) -> bool {
@@ -875,6 +886,7 @@ impl Game {
             let hit = || match to {
                 Target::Player(p) => self.fits_player(whom, p, ctx),
                 Target::Card(o) => self.fits(whom, &self.snap(o.id), ctx),
+                Target::Ability(_) => false,
             };
             c.is_none_or(|c| c == combat) && self.fits(source, from, ctx) && hit()
         })

@@ -14,15 +14,16 @@ use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
     Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 6] = [
+const CARDS: [&str; 7] = [
     include_str!("cards.txt"),
     include_str!("costs.txt"),
     include_str!("crew.txt"),
+    include_str!("dungeons.txt"),
     include_str!("lasting.txt"),
     include_str!("layers.txt"),
     include_str!("mechanics.txt"),
@@ -52,6 +53,11 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
+            "incubator_c_0_0_a_phyrexian" => "Incubator Token",
+            "undercity" => "Undercity",
+            "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
+            "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
+            "tomb_of_annihilation" => "Tomb of Annihilation",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
         }))
@@ -89,11 +95,13 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
         Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
-        Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
+        Choice::Attack(id, to) => format!("attack {} at {}", g.name(*id), g.target_name(*to)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
-            t.clone()
-        }
+        Choice::Ability { text: t, .. }
+        | Choice::Text(t)
+        | Choice::Mode(t)
+        | Choice::Trigger { text: t, .. }
+        | Choice::Replacement { text: t, .. } => t.clone(),
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

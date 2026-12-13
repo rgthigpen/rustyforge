@@ -17,10 +17,11 @@ use crate::rules::{
     Prop, Shared, Tag, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
+    AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
+    Step, Target,
 };
 use crate::turn::Stop;
-use crate::watched::{Key, Thing};
+use crate::watched::{Key, Spell, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -639,6 +640,9 @@ impl Game {
         for zone in &spec.zones {
             out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
+        if spec.spells.is_some() {
+            out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
+        }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
         out
     }
@@ -708,7 +712,6 @@ impl Game {
         })
     }
 
-    /// `others` are targets of the same effect, which can rule this one out.
     /// Whether the spell on this card could have this as its first target, if it has targets.
     pub fn could_target(&self, p: PlayerId, card: CardId, t: Target) -> bool {
         let ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx(card) };
@@ -716,6 +719,7 @@ impl Game {
         spec.is_none_or(|spec| self.is_legal(t, &spec, &ctx, &[], &[]))
     }
 
+    /// `others` are targets of the same effect, which can rule this one out.
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;
@@ -753,18 +757,55 @@ impl Game {
                         || card.now.kws.has(Kw::Hexproof)
                             && card.controller != ctx.you
                             && !self.ignores_hexproof(ctx.you, t));
-                let aims = spec.targeting.as_ref().is_none_or(|f| {
-                    let item = self.stack.iter().find(|i| i.spell == Some(o.id));
-                    let mut targets = item.into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
-                    targets.any(|t| self.target_matches(f, *t, ctx))
-                });
+                let fits = spec.targeting.is_none() && spec.spells.is_none()
+                    || self.stack.iter().find(|i| i.spell == Some(o.id)).is_some_and(|i| self.is_wanted(i, spec, ctx));
                 !protected
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
-                    && aims
+                    && fits
                     && self.matches(&spec.filter, &card, ctx)
                     && !self.cant_target(t, Some(&card), ctx)
             }
+            // Java: `SpellAbility.canTargetSpellAbility`
+            Target::Ability(a) => {
+                let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
+                let Some(item) = item.filter(|_| a.item != ctx.item && spec.spells.is_some()) else { return false };
+                if !self.is_wanted(item, spec, ctx) {
+                    return false;
+                }
+                let mut host = self.known(a.source).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+                if host.effect && !host.rules.name.starts_with("Emblem") {
+                    match &self.card(a.source.id).effect_of {
+                        Some(from) => host = self.known(from.obj).unwrap_or_else(|| Arc::clone(from)),
+                        // it could be the monarch, which anything can target that does not ask for a source
+                        None => return spec.filter.0.iter().any(|a| a.base == Base::Card && a.props.is_empty()),
+                    }
+                }
+                self.matches(&spec.filter, &host, ctx)
+            }
         }
+    }
+
+    /// Whether what is on the stack is the kind of thing to target.
+    fn is_wanted(&self, item: &StackItem, spec: &TargetSpec, ctx: &Ctx) -> bool {
+        let aims = spec
+            .targeting
+            .as_ref()
+            .is_none_or(|f| item.steps.iter().flat_map(|s| &s.targets).any(|t| self.target_matches(f, *t, ctx)));
+        aims && spec.spells.as_ref().is_none_or(|f| {
+            let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| self.snap(id));
+            self.spell_matches(f, &Spell::of(item, source), ctx)
+        })
+    }
+
+    pub(crate) fn ability_choice(&self, a: OnStack) -> Choice {
+        let below = self.place_on_stack(a).unwrap_or(0);
+        let text = self.stack.get(below).map_or_else(String::new, |i| i.text.clone());
+        Choice::Ability { source: a.source.id, below, text }
+    }
+
+    /// How many spells and abilities are below this one, if it is still there.
+    pub fn place_on_stack(&self, a: OnStack) -> Option<usize> {
+        self.stack.iter().position(|i| i.spell.is_none() && i.ctx.item == a.item)
     }
 
     /// Chooses modes and targets. `None` if a required target does not exist.
@@ -813,8 +854,13 @@ impl Game {
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
                 // entwined spells have every mode without asking
+                let by_chance =
+                    matches!(&e.op, Op::Charm { random: Some(conditions), .. } if self.all_hold(conditions, ctx));
                 let mut picked = if e.is_all_modes() {
                     (0..min).collect()
+                } else if by_chance {
+                    let all: Vec<_> = (0..open.len()).collect();
+                    self.random_some("CharmEffect", &all, max.min(open.len()))
                 } else {
                     self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
                 };
@@ -835,7 +881,7 @@ impl Game {
     pub(crate) fn controllers(&self, targets: &[Target]) -> Vec<(CardId, PlayerId)> {
         let cards = targets.iter().filter_map(|t| match t {
             Target::Card(o) => Some((o.id, self.card(o.id).controller)),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         });
         cards.collect()
     }
@@ -876,6 +922,7 @@ impl Game {
             let choice = |t: &Target| match t {
                 Target::Card(o) => Choice::Card(o.id),
                 Target::Player(p) => Choice::Player(*p),
+                Target::Ability(a) => self.ability_choice(*a),
             };
             legal.iter().map(choice).collect::<Vec<_>>()
         };

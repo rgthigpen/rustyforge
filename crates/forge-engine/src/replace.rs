@@ -378,6 +378,7 @@ impl Game {
             (Target::Player(p), _) => p,
             (Target::Card(_), Some(card)) => card.controller,
             (Target::Card(o), None) => self.card(o.id).controller,
+            (Target::Ability(a), _) => a.you,
         }
     }
 
@@ -468,7 +469,7 @@ impl Game {
         let player = |f: &Option<Filter>| match (f, event.affected) {
             (None, _) => true,
             (Some(f), Target::Player(p)) => self.player_matches(f, p, ctx),
-            (Some(_), Target::Card(_)) => false,
+            (Some(_), Target::Card(_) | Target::Ability(_)) => false,
         };
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {

@@ -185,6 +185,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 divide: None,
                 chooser: None,
                 targeting: None,
+                spells: None,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,

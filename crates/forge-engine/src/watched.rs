@@ -20,6 +20,8 @@ pub enum Key {
     Activator,
     Card,
     Cards,
+    /// What did it, where that is a spell or ability.
+    Cause,
     Player,
     Source,
     Sources,
@@ -47,6 +49,7 @@ impl Key {
             "Activator" => Self::Activator,
             "Card" => Self::Card,
             "Cards" => Self::Cards,
+            "Cause" => Self::Cause,
             "Player" => Self::Player,
             "Source" => Self::Source,
             "Sources" => Self::Sources,
@@ -126,6 +129,8 @@ enum SpellProp {
     YouControl,
     TheyControl,
     SingleTarget,
+    /// One of its targets is one of these.
+    Targeting(Defined),
     Loyalty,
     /// Which nothing on the stack is.
     ManaAbility,
@@ -201,6 +206,10 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
+        T::DamageDoneOnceByController => &[Key::Source, Key::Target],
+        T::RoomEntered => &[],
+        T::DungeonCompleted | T::TakesInitiative => &[Key::Player],
+        T::Countered => &[Key::Card, Key::Cause, Key::SpellAbility],
         T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
         _ => return None,
     })
@@ -321,6 +330,28 @@ impl Lower<'_> {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
             }
+            T::Countered => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                for (param, key) in [("ValidCause", Key::Cause), ("ValidSA", Key::SpellAbility)] {
+                    if let Some(f) = r.get(param) {
+                        tests.push(Test::Spell(key, self.spell_filter(f)?));
+                    }
+                }
+            }
+            T::DamageDoneOnceByController => {
+                any(&mut tests, "ValidTarget", Key::Target)?;
+                any(&mut tests, "ValidSource", Key::Source)?;
+                if let Some(c) = r.get("CombatDamage") {
+                    tests.push(Test::Combat(c == "True"));
+                }
+            }
+            T::RoomEntered => {
+                any(&mut tests, "ValidCard", Key::Card)?;
+                // `Lower::rooms` has the number of the room there
+                let room = r.need("ValidRoom")?;
+                tests.push(Test::Amount(Cmp::Eq, room.parse().map_err(|_| r.bad("ValidRoom", room))?));
+            }
+            T::DungeonCompleted | T::TakesInitiative => any(&mut tests, "ValidPlayer", Key::Player)?,
             T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
             T::CounterPlayerAddedAll => {
                 any(&mut tests, "ValidSource", Key::Source)?;
@@ -462,10 +493,13 @@ impl Lower<'_> {
                 let (negated, name) = p.strip_prefix('!').map_or((false, p), |rest| (true, rest));
                 let prop = match name {
                     "YouCtrl" => SpellProp::YouControl,
-                    "OppCtrl" => SpellProp::TheyControl,
+                    "OppCtrl" | "YouDontCtrl" => SpellProp::TheyControl,
                     "singleTarget" => SpellProp::SingleTarget,
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
+                    _ if name.starts_with("IsTargeting ") => {
+                        SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
+                    }
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),
@@ -584,6 +618,10 @@ impl Game {
         match t {
             Target::Player(p) => Some(Thing::Player(p)),
             Target::Card(o) => self.known(o).map(Thing::Card),
+            Target::Ability(a) => {
+                let item = self.stack.iter().find(|i| i.ctx.item == a.item)?;
+                Some(Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&item.ctx.source)))))
+            }
         }
     }
 
@@ -610,6 +648,10 @@ impl Game {
                     SpellProp::YouControl => s.you == ctx.you,
                     SpellProp::TheyControl => s.you != ctx.you,
                     SpellProp::SingleTarget => s.targets.len() == 1,
+                    SpellProp::Targeting(d) => {
+                        let wanted = self.defined(d, ctx, &[]);
+                        s.targets.iter().any(|t| wanted.iter().any(|w| crate::chars::same(*w, *t)))
+                    }
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => false,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),

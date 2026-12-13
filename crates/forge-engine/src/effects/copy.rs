@@ -297,7 +297,7 @@ impl Act for CopyTokens {
                 .into_iter()
                 .filter_map(|t| match t {
                     Target::Card(o) => g.known(o),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 })
                 .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
                 .collect();
@@ -334,7 +334,7 @@ impl Act for Become {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
         let first = g.defined(&self.of, ctx, steps).into_iter().find_map(|t| match t {
             Target::Card(o) => g.known(o),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         });
         let Some(of) = first else { return Ok(()) };
         let host = g.card(ctx.source.obj.id).controller;

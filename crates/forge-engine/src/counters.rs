@@ -141,6 +141,7 @@ impl Game {
         match t {
             Target::Card(o) => &self.card(o.id).counters,
             Target::Player(p) => &self.player(p).counters,
+            Target::Ability(_) => &[],
         }
     }
 
@@ -186,6 +187,7 @@ impl Game {
             match t {
                 Target::Card(o) => self.raise_counters(o.id, kind, *n),
                 Target::Player(p) => change(&mut self.player_mut(*p).counters, kind, *n),
+                Target::Ability(_) => {}
             }
             self.say(|g| format!("{n} {} on {}", kind.name(), g.target_name(*t)));
             self.counters_added(*t, kind, *n, by);
@@ -234,6 +236,7 @@ impl Game {
         match t {
             Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
             Target::Player(p) => !self.player(p).lost,
+            Target::Ability(_) => false,
         }
     }
 
@@ -259,7 +262,7 @@ impl Game {
                 card.got_counters.push(kind.clone());
                 first
             }
-            Target::Player(_) => false,
+            Target::Player(_) | Target::Ability(_) => false,
         };
         let once = cause(self, n).flag(Flag::FirstTime, first);
         self.happen_watched(TriggerType::CounterAddedOnce, once);

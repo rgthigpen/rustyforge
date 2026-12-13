@@ -1481,3 +1481,41 @@ fn a_spell_countered_by_ward_is_still_exiled() {
     p.run(1);
     assert_eq!((p.zone(djinn), p.zone(bolt)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
 }
+
+/// Java: `CounterEffect.removeFromStack`. An ability goes nowhere, and who had it is still known.
+#[test]
+fn an_ability_can_be_countered() {
+    let mut p = with_lands();
+    let sorcerer = p.field(ME, &["Prodigal Sorcerer"])[0];
+    p.field(YOU, &["Island", "Island", "Island", "Island", "Island", "Island", "Forest"]);
+    p.hand(YOU, &["Deny the Witch"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "cast Deny the Witch", "CARDNAME deals 1 damage to any target."]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (17, 20), "{}", p.log());
+    assert_eq!(p.zone(sorcerer), Zone::Battlefield);
+}
+
+#[test]
+fn an_ability_can_be_copied_with_another_target() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer", "Lithoform Engine"]);
+    let ability = "CARDNAME deals 1 damage to any target.";
+    p.moves(ME, &["use Prodigal Sorcerer", "you", "use Lithoform Engine", ability, "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 19), "{}", p.log());
+}
+
+/// CR 608.2b: with its only target gone it does nothing.
+#[test]
+fn countering_an_ability_that_is_gone_does_nothing() {
+    let mut p = with_lands();
+    p.field(ME, &["Prodigal Sorcerer"]);
+    let ability = "Prodigal Sorcerer deals 1 damage to any target.";
+    p.field(YOU, &["Island", "Island", "Island", "Island", "Island", "Island", "Forest"]);
+    p.hand(YOU, &["Deny the Witch", "Voidslime"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you"]);
+    p.moves(YOU, &["respond", "cast Deny the Witch", "cast Voidslime", ability]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 20), "{}", p.log());
+}

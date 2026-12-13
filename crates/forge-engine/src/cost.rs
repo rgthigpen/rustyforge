@@ -12,7 +12,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
     Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
 
 /// What is being paid for.
 #[derive(Clone, Copy, Debug)]
@@ -308,8 +308,7 @@ impl Game {
         let Some((filter, wanted)) = &p.target else { return true };
         let Some(steps) = bill.steps else { return hopeful };
         let hit = steps.iter().flat_map(|s| &s.targets).any(|t| match t {
-            Target::Player(p) => self.player_matches(filter, *p, &ctx),
-            Target::Card(o) => self.known(*o).is_some_and(|c| self.matches(filter, &c, &ctx)),
+            t => self.target_matches(filter, *t, &ctx),
         });
         hit == *wanted
     }

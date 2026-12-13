@@ -15,7 +15,7 @@ use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
-use crate::rng::JavaRandom;
+use crate::rng::{Given, JavaRandom};
 use crate::rules::{
     Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, Way, Zone,
 };
@@ -39,6 +39,17 @@ pub struct Obj {
 pub enum Target {
     Card(Obj),
     Player(PlayerId),
+    /// An activated or triggered ability on the stack. Spells are cards.
+    Ability(OnStack),
+}
+
+/// An ability on the stack, and what is still known about it once it has left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OnStack {
+    /// See [`Ctx::item`].
+    pub item: u64,
+    pub you: PlayerId,
+    pub source: Obj,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -398,6 +409,10 @@ pub struct Player {
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
     pub lands_played: u32,
+    /// How often they ventured into a dungeon this turn.
+    pub ventured: u32,
+    /// Dungeons they have completed.
+    pub completed: Vec<Arc<Snap>>,
     /// Mana spent on spells this turn.
     pub expended: i32,
     /// Life lost this turn, damage included.
@@ -581,6 +596,16 @@ pub struct PendingTrigger {
     pub ask_first: bool,
 }
 
+impl StackItem {
+    /// This as a target.
+    pub(crate) fn as_target(&self, g: &Game) -> Target {
+        match self.spell {
+            Some(id) => Target::Card(g.obj(id)),
+            None => Target::Ability(OnStack { item: self.ctx.item, you: self.ctx.you, source: self.ctx.source.obj }),
+        }
+    }
+}
+
 impl PendingTrigger {
     pub(crate) fn as_choice(&self) -> crate::Choice {
         let cause = self.ctx.cause.as_deref();
@@ -674,6 +699,7 @@ pub struct Game {
     pub at_end_of_combat: Vec<PendingTrigger>,
     pub leave_watches: Vec<LeaveWatch>,
     pub monarch: Option<PlayerId>,
+    pub initiative: Option<PlayerId>,
     /// `None` while it is neither day nor night.
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
@@ -743,6 +769,8 @@ pub struct Game {
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
+    /// What a recording says about chance.
+    pub given: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
     /// What happened, for people. Off in automatic games.
@@ -768,6 +796,7 @@ impl Game {
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),
             monarch: None,
+            initiative: None,
             night: None,
             casts: Vec::new(),
             last_active: None,
@@ -804,6 +833,7 @@ impl Game {
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
+            given: Given::default(),
             timestamp: 0,
             winner: None,
             log: keep_log.then(Vec::new),
@@ -1115,6 +1145,7 @@ impl Game {
         match t {
             Target::Card(o) => self.name(o.id).to_owned(),
             Target::Player(p) => self.player(p).name.clone(),
+            Target::Ability(a) => format!("an ability of {}", self.name(a.source.id)),
         }
     }
 

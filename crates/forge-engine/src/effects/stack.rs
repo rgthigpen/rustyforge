@@ -6,11 +6,11 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::chars::mana_value;
-use crate::decide::Question;
+use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Thing;
 
@@ -23,6 +23,8 @@ struct Copy {
     new_targets: bool,
     optional: bool,
     remember: bool,
+    /// Nothing can copy this itself.
+    cant_be_copied: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -44,15 +46,15 @@ struct Counter {
     /// Whether it can be countered or not.
     remember_anyway: bool,
     remember_cost: bool,
+    /// Destroys what a countered ability came from.
+    destroy: bool,
+    /// One of these is chosen instead of `to`.
+    places: Vec<(String, Zone, bool)>,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let op: Arc<dyn Act> = match api {
         ApiType::CopySpellAbility => {
-            let kinds = r.get("TargetType").unwrap_or("Spell");
-            if aim.targets && kinds != "Spell" {
-                return Err(r.bad("TargetType", kinds));
-            }
             let what = match r.get("Defined") {
                 Some("Parent") => What::Itself,
                 Some(d @ ("TriggeredSpellAbility" | "Targeted")) => {
@@ -68,6 +70,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 new_targets: r.get("MayChooseTarget").is_some(),
+                cant_be_copied: r.get("CantCopy").is_some(),
                 optional: r.get("Optional").is_some(),
                 remember: r.get("RememberNewCard").is_some(),
             })
@@ -83,20 +86,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     if !aim.targets {
                         return Err("param Counter without Defined".to_owned());
                     }
-                    if r.get("TargetType").is_some_and(|t| t != "Spell") {
-                        return Err("value Counter TargetType".to_owned());
-                    }
                     aim.who("Self")?
                 }
             };
-            let (to, bottom) = match r.get("Destination").unwrap_or("Graveyard") {
-                "Graveyard" => (Zone::Graveyard, false),
-                "Exile" => (Zone::Exile, false),
-                "Hand" => (Zone::Hand, false),
-                "TopOfLibrary" => (Zone::Library, false),
-                "BottomOfLibrary" => (Zone::Library, true),
-                z => return Err(r.bad("Destination", z)),
+            let place = |name: &str| {
+                Ok(match name {
+                    "Graveyard" => (Zone::Graveyard, false),
+                    "Exile" => (Zone::Exile, false),
+                    "Hand" => (Zone::Hand, false),
+                    "TopOfLibrary" => (Zone::Library, false),
+                    "BottomOfLibrary" => (Zone::Library, true),
+                    z => return Err(r.bad("Destination", z)),
+                })
             };
+            let (to, bottom) = place(r.get("Destination").unwrap_or("Graveyard"))?;
+            let places = r.get("DestinationChoice").into_iter().flat_map(|t| t.split(','));
+            let places = places.map(|name| place(name).map(|(zone, last)| (name.to_owned(), zone, last)));
+            let places = places.collect::<Lowered<_>>()?;
             Arc::new(Counter {
                 what,
                 to,
@@ -105,6 +111,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.get("RememberCountered").is_some(),
                 remember_anyway: r.get("RememberForCounter").is_some(),
                 remember_cost: r.get("RememberCounteredCMC").is_some(),
+                destroy: r.get("DestroyPermanent").is_some(),
+                places,
             })
         }
         _ => return Ok(None),
@@ -127,9 +135,19 @@ impl Game {
             let things = ctx.cause.iter().flat_map(|c| c.under(*key));
             return things.filter_map(spell_item).collect();
         }
-        let cards = self.defined_cards(d, ctx, steps);
-        let on_stack = cards.iter().filter_map(|o| self.stack.iter().find(|i| i.spell == Some(o.id)));
-        on_stack.cloned().collect()
+        self.stack_positions(d, ctx, steps).into_iter().map(|at| self.stack[at].clone()).collect()
+    }
+
+    /// Where on the stack the spells and abilities are that this refers to.
+    pub(super) fn stack_positions(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<usize> {
+        let at = |t: Target| {
+            self.stack.iter().position(|i| match t {
+                Target::Card(o) => self.is_current(o) && i.spell == Some(o.id),
+                Target::Ability(a) => i.spell.is_none() && i.ctx.item == a.item,
+                Target::Player(_) => false,
+            })
+        };
+        self.defined(d, ctx, steps).into_iter().filter_map(at).collect()
     }
 
     /// Puts a copy of a spell on the stack. Java: `CardFactory.copySpellAbilityAndPossiblyHost`.
@@ -203,7 +221,8 @@ fn spell_item(t: &Thing) -> Option<StackItem> {
 impl Act for Copy {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
-        let spells = g.spells(&self.what, ctx, steps);
+        let mut spells = g.spells(&self.what, ctx, steps);
+        spells.retain(|i| !i.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.cant_be_copied())));
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             for item in &spells {
                 if self.optional
@@ -222,39 +241,53 @@ impl Act for Copy {
         }
         Ok(())
     }
+
+    fn cant_be_copied(&self) -> bool {
+        self.cant_be_copied
+    }
 }
 
 impl Act for Counter {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for item in g.spells(&What::Spells(self.what.clone()), ctx, steps) {
-            let Some(id) = item.spell else {
-                let same = |s: &StackItem| s.ctx.item != 0 && s.ctx.item == item.ctx.item;
-                if let Some(at) = g.stack.iter().position(same) {
-                    let gone = g.stack.remove(at);
-                    g.say(|_| format!("{} is countered", gone.text));
-                }
-                continue;
-            };
+            let host = item.spell.unwrap_or(item.ctx.source.obj.id);
             if self.optional
                 && !g.ask_yes(io, ctx.you, Question::May("Counter it".to_owned()), Some(ctx.source.obj.id))?
             {
                 return Ok(());
             }
             if self.remember_cost {
-                let cost = mana_value(&g.snap(id));
+                let cost = mana_value(&g.snap(host));
                 g.chosen_mut(ctx).numbers.push(cost);
             }
             if self.remember_anyway {
-                let card = Target::Card(g.obj(id));
+                let card = Target::Card(g.obj(host));
                 g.remember(ctx, [card]);
             }
-            let there = g.stack.iter().any(|s| s.spell == Some(id));
-            let how = Arrival { position: if self.bottom { -1 } else { 0 }, ..Arrival::default() };
-            if !there || !g.counter_spell(io, g.obj(id), self.to, &how)? {
+            let countered = match item.spell {
+                Some(id) => {
+                    let there = g.stack.iter().any(|s| s.spell == Some(id));
+                    there && self.counter(g, io, g.obj(id), ctx)?
+                }
+                None => {
+                    let same = |s: &StackItem| s.ctx.item != 0 && s.ctx.item == item.ctx.item;
+                    let gone = g.stack.iter().position(same).map(|at| g.stack.remove(at));
+                    if let Some(gone) = &gone {
+                        g.say(|_| format!("{} is countered", gone.text));
+                        let source = g.known(gone.ctx.source.obj).unwrap_or_else(|| Arc::clone(&gone.ctx.source));
+                        g.countered_event(gone, source);
+                    }
+                    gone.is_some()
+                }
+            };
+            if !countered {
                 continue;
             }
+            if self.destroy && item.spell.is_none() && g.on_battlefield(item.ctx.source.obj) {
+                g.destroy(io, &[host], true)?;
+            }
             if self.remember {
-                let card = Target::Card(g.obj(id));
+                let card = Target::Card(g.obj(host));
                 g.remember(ctx, [card]);
             }
         }
@@ -263,5 +296,18 @@ impl Act for Counter {
 
     fn is_harmful(&self) -> bool {
         true
+    }
+}
+
+impl Counter {
+    fn counter(&self, g: &mut Game, io: Io<'_, '_>, spell: Obj, ctx: &Ctx) -> Result<bool, Stop> {
+        let (mut to, mut bottom) = (self.to, self.bottom);
+        if !self.places.is_empty() && g.can_be_countered(spell) {
+            let choices = self.places.iter().map(|(name, ..)| Choice::Text(name.clone())).collect();
+            let picked = g.ask(io, ctx.you, Question::Choose(Wanted::Type), Some(spell.id), choices, 1, 1)?;
+            (to, bottom) = picked.first().map_or((to, bottom), |i| (self.places[*i].1, self.places[*i].2));
+        }
+        let how = Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() };
+        g.counter_spell(io, spell, to, &how)
     }
 }

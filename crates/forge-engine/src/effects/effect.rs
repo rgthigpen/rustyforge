@@ -260,7 +260,7 @@ impl Act for Forget {
         let effect = ctx.source.obj.id;
         let is_gone = |t: &Target| match t {
             Target::Card(o) => gone.iter().any(|t| matches!(t, Target::Card(g) if g.id == o.id)),
-            Target::Player(_) => false,
+            Target::Player(_) | Target::Ability(_) => false,
         };
         let card = g.card_mut(effect);
         card.remembered.retain(|t| !is_gone(t));

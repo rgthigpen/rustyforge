@@ -106,7 +106,7 @@ impl MakeCard {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                     // a token has no card to make another one of
                     Target::Card(o) => Some(g.card(o.id)).filter(|c| !c.token),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 cards.map(|c| Arc::clone(&c.whole)).collect()
             }

@@ -152,7 +152,7 @@ impl Game {
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
-            (p.drawn, p.drawn_in_step, p.crimes) = (0, 0, 0);
+            (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
@@ -555,6 +555,7 @@ impl Game {
             return Ok(true);
         }
 
+        self.complete_dungeons();
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
         let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.cards_in(Zone::Battlefield) {
@@ -733,6 +734,7 @@ impl Game {
             }
         }
         self.replace_lost_monarch();
+        self.replace_lost_initiative();
     }
 
     // --- asking players ---
