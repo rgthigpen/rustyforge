@@ -334,7 +334,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         | T::DiscardedAll
         | T::MilledOnce => "Amount",
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost => "LifeAmount",
+        T::LifeLost | T::AbilityCast => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,

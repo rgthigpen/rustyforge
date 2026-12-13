@@ -760,3 +760,191 @@ fn only_kinds_that_are_not_there_yet_are_moved() {
     assert_eq!((counters(&p, it, &CounterKind::P1P1), kw(&p, it, Kw::Flying)), (1, 1), "{}", p.log());
     assert_eq!((counters(&p, bears, &CounterKind::P1P1), kw(&p, bears, Kw::Flying)), (2, 1), "{}", p.log());
 }
+
+// --- counts ---
+
+#[test]
+fn it_costs_less_if_the_spell_targets_something_big() {
+    for (mine, countered) in [("Shivan Dragon", false), ("Craw Wurm", false), ("Siege Wurm", true)] {
+        let mut p = Position::new();
+        let target = p.field(ME, &[mine])[0];
+        p.field(YOU, &["Swamp"; 3]);
+        p.hand(ME, &["Not of This World"]);
+        p.hand(YOU, &["Murder"]);
+        p.moves(YOU, &["cast Murder", mine]);
+        if countered {
+            p.moves(ME, &["respond", "cast Not of This World", "Murder"]);
+        }
+        p.game.card_mut(target).counters.extend((mine == "Siege Wurm").then_some((CounterKind::P1P1, 2)));
+        p.run(2);
+        assert_eq!(p.zone(target) == Zone::Battlefield, countered, "{mine} {}", p.log());
+    }
+}
+
+#[test]
+fn there_is_a_token_for_each_toughness_of_what_it_emerged_from() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Adipose Offspring"]);
+    p.moves(ME, &["cast Adipose Offspring with Emerge"]);
+    p.run(1);
+    assert_eq!(named(&p, "w_2_2_alien"), 4, "{}", p.log());
+}
+
+#[test]
+fn whoever_crewed_it_is_looked_at() {
+    for (pilot, drawn) in [("Grizzly Bears", 0), ("Nekrataal", 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Adrestia", pilot]);
+        let before = p.game.player(ME).library.len();
+        p.moves(ME, &["use Adrestia", "attack Adrestia"]);
+        p.run(1);
+        assert_eq!(before - p.game.player(ME).library.len(), drawn, "{}", p.log());
+    }
+}
+
+#[test]
+fn mana_of_these_colors_in_the_upkeep_is_power() {
+    for (land, power) in [("Swamp", 4), ("Forest", 3)] {
+        let mut p = Position::new();
+        p.field(ME, &[land]);
+        let it = p.field(ME, &["Balduvian Fallen"])[0];
+        p.moves(ME, &["then yes", "attack Balduvian Fallen"]);
+        p.run(1);
+        assert_eq!(p.life(YOU), 20 - power, "{} {}", p.game.snap(it).now.power, p.log());
+    }
+}
+
+#[test]
+fn bushido_of_others_is_added_up() {
+    let mut p = Position::new();
+    p.field(ME, &["Takeno, Samurai General"]);
+    let fumiko = p.field(ME, &["Fumiko the Lowblood"])[0];
+    p.field(ME, &["Craw Wurm"]);
+    p.run(1);
+    assert_eq!(size(&p, fumiko), (3, 2), "{}", p.log());
+    let mut p = Position::new();
+    p.field(ME, &["Takeno, Samurai General", "Fumiko the Lowblood", "Craw Wurm"]);
+    p.moves(ME, &["attack Fumiko the Lowblood", "attack Craw Wurm"]);
+    p.run(1);
+    // her bushido is two while two creatures attack
+    assert_eq!(p.life(YOU), 20 - 5 - 6, "{}", p.log());
+}
+
+#[test]
+fn as_many_cards_as_the_chosen_creature_is_toxic() {
+    for (poison, drawn) in [(2, 0), (3, 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Goliath Hatchery"]);
+        p.put(ME, Zone::Battlefield, &["g_3_3_phyrexian_beast_toxic"]);
+        p.game.player_mut(YOU).counters.push((CounterKind::Named("POISON".into()), poison));
+        let before = p.game.player(ME).library.len();
+        p.run(1);
+        assert_eq!(before - p.game.player(ME).library.len(), drawn, "{}", p.log());
+    }
+}
+
+#[test]
+fn it_comes_back_with_one_counter_less() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 8]);
+    p.hand(ME, &["Nine-Lives Familiar", "Murder"]);
+    p.moves(ME, &["cast Nine-Lives Familiar", "main2", "cast Murder"]);
+    p.run(1);
+    let revival = CounterKind::Named("REVIVAL".into());
+    let all: Vec<_> = p.game.battlefield.iter().map(|id| counters(&p, *id, &revival)).filter(|n| *n > 0).collect();
+    assert_eq!(all, [7], "{}", p.log());
+}
+
+#[test]
+fn excess_damage_becomes_energy() {
+    let mut p = Position::new();
+    p.field(ME, &["Overclocked Electromancer"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let it = p.game.battlefield[0];
+    let damage = size(&p, it).0 * 2;
+    p.moves(ME, &["attack Overclocked Electromancer"]);
+    p.moves(YOU, &["Grizzly Bears blocks Overclocked Electromancer"]);
+    p.run(1);
+    assert_eq!(energy(&p), damage - 2, "{}", p.log());
+}
+
+#[test]
+fn it_is_copied_as_often_as_something_was_sacrificed() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.field(ME, &["Grizzly Bears"; 2]);
+    p.hand(ME, &["Plumb the Forbidden"]);
+    let before = p.game.player(ME).library.len();
+    p.moves(ME, &["cast Plumb the Forbidden", "then 2"]);
+    p.run(1);
+    assert_eq!((before - p.game.player(ME).library.len(), p.life(ME)), (3, 17), "{}", p.log());
+}
+
+#[test]
+fn it_stays_tapped_for_two_untap_steps() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Telekinesis"]);
+    p.moves(ME, &["cast Telekinesis", "Craw Wurm"]);
+    for (turns, tapped) in [(2, true), (2, true), (2, false)] {
+        p.run(turns);
+        assert_eq!(p.game.card(wurm).tapped, tapped, "{}", p.log());
+    }
+}
+
+#[test]
+fn life_that_was_paid_can_be_paid_again_for_a_copy() {
+    let mut p = Position::new();
+    p.field(ME, &["Verrak, Warped Sengir", "Greed", "Swamp"]);
+    let before = p.game.player(ME).library.len();
+    p.moves(ME, &["use Greed", "then yes"]);
+    p.run(1);
+    assert_eq!((before - p.game.player(ME).library.len(), p.life(ME)), (2, 16), "{}", p.log());
+}
+
+#[test]
+fn a_card_for_each_target_of_the_spell() {
+    let mut p = Position::new();
+    p.field(ME, &["Voracious Bibliophile", "Forest"]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.hand(ME, &["Giant Growth"]);
+    let before = p.game.player(ME).library.len();
+    p.moves(ME, &["cast Giant Growth", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(before - p.game.player(ME).library.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn colors_of_the_commander_are_life_in_such_a_game_only() {
+    for commanders in [false, true] {
+        let mut p = Position::new();
+        if commanders {
+            p.game.add_commanders(ME, vec![common::rules("Kathril, Aspect Warper")]);
+        }
+        p.field(ME, &["War Room", "Plains", "Plains", "Plains"]);
+        if commanders {
+            p.moves(ME, &["use War Room"]);
+        }
+        let before = p.game.player(ME).library.len();
+        p.run(1);
+        let drawn = before - p.game.player(ME).library.len();
+        let expected = if commanders { (1, 37) } else { (0, 20) };
+        assert_eq!((drawn, p.life(ME)), expected, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_spell_that_was_not_countered_can_still_be_free_for_what_the_other_one_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 4]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    let opt = p.hand(ME, &["Opt"])[0];
+    p.hand(ME, &["Press the Enemy", "Lava Axe"]);
+    p.moves(ME, &["cast Press the Enemy", "then cast Opt"]);
+    p.run(1);
+    // the Axe costs five, which is more than two
+    assert_eq!((p.zone(bears), p.zone(opt), p.life(YOU)), (Zone::Hand, Zone::Graveyard, 20), "{}", p.log());
+}

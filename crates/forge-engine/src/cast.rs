@@ -729,6 +729,7 @@ impl Game {
         ctx.paid = receipt.cards;
         self.card_mut(id).paid_when_cast.clone_from(&ctx.paid);
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem {
@@ -817,6 +818,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);

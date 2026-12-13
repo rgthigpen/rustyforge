@@ -1087,10 +1087,11 @@ impl Game {
             card = Arc::new(Snap { zone, ..Snap::clone(&card) });
         }
         let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
-        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
-            .with(Key::Activator, [Thing::Player(item.ctx.you)])
-            .with(Key::Card, [Thing::Card(card)]);
+        let cause =
+            Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), amount: item.ctx.life_paid, ..Cause::default() }
+                .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
+                .with(Key::Activator, [Thing::Player(item.ctx.you)])
+                .with(Key::Card, [Thing::Card(card)]);
         self.activated_this_turn.push(ability);
         self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
@@ -1112,6 +1113,7 @@ impl Game {
 
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
+        self.countered.push(Arc::new(item.clone()));
         let by = self.resolving_item.clone();
         let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
         let spell = Spell::of(item, Arc::clone(&card));

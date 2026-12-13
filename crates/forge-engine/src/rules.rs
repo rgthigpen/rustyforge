@@ -2242,6 +2242,8 @@ pub enum Times {
     Fixed(Amount),
     /// Worked out for the spell or ability, but still with the source of the change.
     Relative(Amount),
+    /// The same, where it matters what is targeted. Before that is known it is the best there could be.
+    AboutTarget(Amount),
     /// Worked out for the card that costs more or less.
     Affected(Amount),
     /// Once for each card type that it shares with these.

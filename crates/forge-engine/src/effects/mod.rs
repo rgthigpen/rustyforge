@@ -206,6 +206,7 @@ impl Game {
     pub(crate) fn resolve_top(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let Some(mut item) = self.stack.pop() else { return Ok(()) };
         self.frozen = true;
+        self.countered.clear();
         self.reset_triggers();
         let this = self.tick();
         let before = self.resolving.replace(this);

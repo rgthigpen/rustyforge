@@ -580,6 +580,10 @@ pub struct Cause {
     pub damage: Vec<(Arc<Snap>, Thing, i32)>,
     /// The kinds of mana that were made, as a set.
     pub made: u8,
+    /// The kinds of mana that something was paid with.
+    pub spent: Vec<usize>,
+    /// For a delayed trigger: the event that led to it.
+    pub spawner: Option<Arc<Cause>>,
     /// Who voted for each choice that got votes.
     pub votes: Vec<Vec<PlayerId>>,
     /// The spell or ability on the stack that did it. See [`Ctx::item`].
@@ -642,6 +646,8 @@ pub struct Ctx {
     pub before_event: bool,
     /// Counters that were removed to pay for it.
     pub counters_paid: i32,
+    /// Life that was paid for it. Java only knows of the last time, if there were several.
+    pub life_paid: i32,
     /// A color that might still be chosen, to find out what would happen then.
     pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
@@ -845,6 +851,8 @@ pub struct Game {
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// What has been countered since something began to resolve.
+    pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
     pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -970,6 +978,7 @@ impl Game {
             stack: Vec::new(),
             exits: Vec::new(),
             resolving_item: None,
+            countered: Vec::new(),
             paying_item: None,
             turn: 0,
             active: PlayerId(0),

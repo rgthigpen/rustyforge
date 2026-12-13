@@ -48,6 +48,7 @@ impl Game {
             votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
+            life_paid: 0,
             if_chosen: None,
             before_event: false,
             root: None,

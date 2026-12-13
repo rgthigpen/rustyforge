@@ -39,6 +39,7 @@ pub mod players;
 mod poison;
 pub mod protection;
 pub mod quirks;
+pub mod rarities;
 pub mod replace;
 pub mod rng;
 pub mod rules;

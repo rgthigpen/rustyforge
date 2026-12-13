@@ -343,7 +343,14 @@ impl Game {
         let steps = bill.steps.unwrap_or_default();
         match times {
             Times::Fixed(a) => self.amount(a, &self.ctx(id), &[]),
-            Times::Relative(a) => {
+            Times::AboutTarget(a) if bill.steps.is_none() => {
+                let each = self.stack.iter().map(|item| {
+                    let ctx = Ctx { you: bill.payer, targets: vec![item.as_target(self)], ..self.ctx(id) };
+                    self.amount(a, &ctx, &[])
+                });
+                each.max().unwrap_or(0)
+            }
+            Times::Relative(a) | Times::AboutTarget(a) => {
                 let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
                 let ctx = Ctx { x: bill.ctx.x, extras: bill.ctx.extras, targets, you: bill.payer, ..self.ctx(id) };
                 self.amount(a, &ctx, steps)

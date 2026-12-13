@@ -32,6 +32,7 @@ pub(crate) struct Receipt {
     pub mana: Vec<Mana>,
     /// How many counters were removed.
     pub counters: i32,
+    pub life: i32,
 }
 
 /// The two ways permanents are used for costs. Something can be tapped and then sacrificed, but
@@ -621,6 +622,7 @@ impl Game {
         let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
+        ctx.life_paid = receipt.life;
         ctx.spent = Arc::new(receipt.mana);
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
@@ -668,6 +670,7 @@ impl Game {
             }
             Pay::Life => {
                 self.lose_life(io, p, n)?;
+                receipt.life = n;
             }
             Pay::HalfLife => {
                 let half = (self.player(p).life + 1).div_euclid(2).max(0);

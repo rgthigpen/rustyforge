@@ -56,6 +56,8 @@ pub enum Measured {
     BlocksDeclared,
     /// How often this ability was activated this turn.
     ActivationsOfThis,
+    /// What hardly any card asks for.
+    Rare(crate::rarities::Rare),
     /// Open doors of your Rooms, or how many names they have.
     Doors {
         distinct: bool,
@@ -68,6 +70,10 @@ pub enum Measured {
 pub enum Group {
     In(Vec<Zone>, Filter),
     Of(Defined),
+    /// What the targets target themselves.
+    TargetsOfTargets,
+    /// Who has crewed the source this turn.
+    Crew,
     Chosen,
     /// Cards that went there this turn, and from where.
     Entered {
@@ -129,6 +135,10 @@ pub enum Stat {
     Colors,
     Counters(CounterKind),
     AllCounters,
+    /// The numbers that come with a keyword.
+    Magnitude(String),
+    /// Damage this turn beyond what it took to destroy it.
+    Excess,
 }
 
 /// How the values of several players become one.
@@ -172,6 +182,9 @@ impl Lower<'_> {
         let missing = || format!("count {}", e.head());
         if let Some(past) = self.past(e)? {
             return Ok(Some(Measured::Past(past)));
+        }
+        if let Some(rare) = self.rare(e)? {
+            return Ok(Some(rare));
         }
         if let Some(tally) = self.tally(e)? {
             return Ok(Some(tally));
@@ -284,8 +297,6 @@ impl Lower<'_> {
                 }
             }
             "Targeted" => cards(Group::Of(Defined::TargetedCards), body),
-            // the spell may be gone already
-            "SpellTargeted" if body == "CardManaCostLKI" => cards(Group::Of(Defined::TargetedCards), "CardManaCost"),
             "ParentTargeted" => cards(of("ParentTarget")?, body),
             "Remembered" => cards(Group::Of(Defined::Remembered), body),
             "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),
@@ -389,6 +400,8 @@ impl Lower<'_> {
             "CardManaCost" => Stat::ManaValue,
             "CardNumColors" => Stat::Colors,
             "CardCounters.ALL" => Stat::AllCounters,
+            "ExcessDamageReceivedThisTurn" => Stat::Excess,
+            _ if stat.starts_with("TotalValue ") => Stat::Magnitude(stat["TotalValue ".len()..].to_owned()),
             "CardBasePower" => Stat::BasePower,
             _ => match stat.strip_prefix("CardCounters.").map(counter_kind) {
                 Some(Ok(kind)) => Stat::Counters(kind),
@@ -475,6 +488,7 @@ impl Game {
     pub(crate) fn measured_value(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
         match m {
             Measured::Party => self.party(ctx.you),
+            Measured::Rare(rare) => self.rare_value(rare, ctx, steps),
             Measured::Past(past) => self.past_value(past, ctx, steps),
             Measured::Tally(tally) => self.tally(tally, ctx, steps),
             Measured::MoreDevotion => self.odd_sum(crate::quirks::Quirk::MoreDevotion, ctx.you).0,
@@ -631,6 +645,11 @@ impl Game {
                 all.map(|id| self.snap(id)).collect()
             }
             Group::Of(d) => self.as_they_were(d, ctx, steps),
+            Group::TargetsOfTargets => self.targets_of_targets(ctx, steps),
+            Group::Crew => {
+                let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+                source.marks.crewed.by.iter().filter_map(|o| self.known(*o)).collect()
+            }
             Group::Chosen => self.chosen(ctx).cards.iter().map(|o| self.snap(o.id)).collect(),
             Group::Entered { to, from, filter } => {
                 let moves = self.moves.iter().filter(|m| m.to == *to && from.is_none_or(|from| from == m.from));
@@ -697,7 +716,7 @@ impl Game {
         if cards.is_empty() {
             return 0;
         }
-        let stats = |stat: &Stat| cards.iter().map(|c| stat_of(c, stat)).collect::<Vec<_>>();
+        let stats = |stat: &Stat| cards.iter().map(|c| stat_of(self, c, stat)).collect::<Vec<_>>();
         let distinct = |mut list: Vec<i32>| {
             list.sort_unstable();
             list.dedup();
@@ -796,8 +815,10 @@ impl Game {
     }
 }
 
-fn stat_of(c: &Snap, stat: &Stat) -> i32 {
+fn stat_of(g: &Game, c: &Arc<Snap>, stat: &Stat) -> i32 {
     match stat {
+        Stat::Magnitude(keyword) => g.magnitude(c, keyword),
+        Stat::Excess => g.excess_this_turn.iter().filter(|(o, _)| *o == c.obj).map(|(_, n)| n).sum(),
         Stat::BasePower => c.now.own_size.0,
         Stat::Power => c.now.power,
         Stat::Toughness => c.now.toughness,
