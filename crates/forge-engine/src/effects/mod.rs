@@ -409,6 +409,7 @@ impl Game {
                 effect: Arc::clone(e),
                 targets: Vec::new(),
                 controllers: Vec::new(),
+                chooser: None,
                 shares: Vec::new(),
             });
             next = e.next.as_ref();
@@ -433,7 +434,13 @@ impl Game {
         let mut all = steps.to_vec();
         let mut next = Some(effect);
         while let Some(e) = next {
-            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new(), controllers: Vec::new() });
+            all.push(Step {
+                effect: Arc::clone(e),
+                targets: Vec::new(),
+                shares: Vec::new(),
+                controllers: Vec::new(),
+                chooser: None,
+            });
             next = e.next.as_ref();
         }
         self.refresh();
@@ -734,17 +741,32 @@ impl Game {
         p: PlayerId,
         list: Vec<(Arc<CardRules>, PlayerId, i32)>,
     ) -> Result<Vec<CardId>, Stop> {
+        let list = self.tokens_instead(io, p, list)?;
+        Ok(self.new_tokens(list))
+    }
+
+    /// What replacement effects leave of the tokens that a player would create.
+    pub(crate) fn tokens_instead(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        list: Vec<(Arc<CardRules>, PlayerId, i32)>,
+    ) -> Result<Vec<(Arc<CardRules>, PlayerId, i32)>, Stop> {
         let mut event = Attempt::about_player(p, replace::What::Tokens(list));
         if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
             return Ok(Vec::new());
         }
-        let replace::What::Tokens(list) = event.what else { return Ok(Vec::new()) };
+        Ok(if let replace::What::Tokens(list) = event.what { list } else { Vec::new() })
+    }
+
+    /// Tokens that are still nowhere.
+    pub(crate) fn new_tokens(&mut self, list: Vec<(Arc<CardRules>, PlayerId, i32)>) -> Vec<CardId> {
         let mut made = Vec::new();
         for (token, p, n) in list {
             self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
             made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
         }
-        Ok(made)
+        made
     }
 
     /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.

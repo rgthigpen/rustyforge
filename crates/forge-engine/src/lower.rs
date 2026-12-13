@@ -98,6 +98,15 @@ const UNREAD: &[(&str, &str)] = &[
     ("", "Ultimate"),
     // keeps effects that change words away from this one, and none of those are known here
     ("", "LockInText"),
+    // `Charm` reads what each of its modes costs
+    ("", "Pawprint"),
+    // `TokenEffect` and `ImmediateTriggerEffect` never ask for these
+    ("Token", "Destination"),
+    ("Token", "EffectZone"),
+    ("ImmediateTrigger", "Defined"),
+    // only for the text that people see
+    ("ChooseCard", "ChoiceTitleAppend"),
+    ("ChooseCard", "OrString"),
     ("AttackerBlockedByCreature", "ValidBlocked"),
     ("Attacks", "Mandatory"),
     ("Attacks", "TargetMin"),
@@ -575,7 +584,7 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles"];
+        let counted = ["EvenResults", "OddResults", "DifferentResults", "Doubles", "MaxRolls"];
         if matches!(text, "Wins" | "Losses" | "VoteNum" | "Votes") || counted.contains(&text) {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
@@ -806,6 +815,9 @@ impl<'a> Lower<'a> {
                 } else {
                     Err(missing())
                 }
+            }
+            "TriggerCount" if self.trigger == Some(TriggerType::Scry) && e.body == "ScryBottom" => {
+                count(Count::ScriedAway)
             }
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "TriggerCount"
@@ -1846,6 +1858,8 @@ impl<'a> Lower<'a> {
             "DefendingPlayer" => Defined::AttackedBySource,
             "TriggeredAttackerController" if blocks => controller(Defined::TriggerTarget),
             "TriggeredAttackerController" => controller(Defined::TriggerCard),
+            "TriggeredAttackerOwner" if !blocks => owner(Defined::TriggerCard),
+            "TriggeredEnlisted" if self.trigger == Some(T::Enlisted) => now(Defined::TriggerTarget),
             "TriggeredBlockerController" if blocks => controller(Defined::TriggerCard),
             "TriggeredDefender" if self.trigger == Some(T::Attacks) => now(Defined::TriggerTarget),
             _ => return Err(format!("defined {text}")),
@@ -2277,7 +2291,18 @@ impl<'a> Lower<'a> {
                     }
                     _ => Err(format!("sub-ability {name}")),
                 });
+                let names = r.need("Choices")?.split(',');
+                let cost = |name: &str| match self.face.svars.get(name) {
+                    Some(SVar::Ability(a)) => a.params.get("Pawprint").and_then(|n| n.parse().ok()).unwrap_or(0),
+                    _ => 0,
+                };
                 Op::Charm {
+                    budget: match r.get("Pawprint") {
+                        None => None,
+                        Some(n) => Some((self.amount(n)?, names.map(cost).collect())),
+                    },
+                    // Java: `CharmEffect.makeChoices`, where it always is an opponent
+                    by_opponent: r.get("Chooser").is_some(),
                     modes: modes.collect::<Lowered<_>>()?,
                     min: self.amount(min)?,
                     max: self.amount(max)?,

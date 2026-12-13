@@ -204,7 +204,7 @@ impl Landing {
             }
         };
         Ok(Self {
-            at_end: at_end::lower(r)?,
+            at_end: at_end::lower(l, r)?,
             to: zone(r.need("Destination")?)?,
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
             tapped: r.flag("Tapped")?,

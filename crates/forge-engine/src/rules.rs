@@ -515,6 +515,8 @@ pub enum Count {
     TriggerCardPower,
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
+    /// How many cards went to the bottom of the library in it.
+    ScriedAway,
     Remembered,
     /// A number an effect has given a name, and what the script says it is otherwise.
     Var(String, Option<Amount>),
@@ -1451,6 +1453,10 @@ pub enum Op {
         fresh: Option<Fresh>,
         /// Nobody chooses them, if these conditions hold.
         random: Option<Vec<Condition>>,
+        /// What all of them together may cost, and each of them does.
+        budget: Option<(Amount, Vec<i32>)>,
+        /// An opponent chooses them.
+        by_opponent: bool,
     },
     /// Attach the source to the target.
     AttachSource,

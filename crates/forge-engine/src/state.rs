@@ -572,6 +572,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// How many of the cards that were looked at went to the bottom.
+    pub away: i32,
     /// What the event is about, by the names Java has for it. See [`crate::watched`].
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
@@ -692,6 +694,8 @@ pub struct Step {
     pub controllers: Vec<(CardId, PlayerId)>,
     /// Shares of a divided effect, matching `targets`.
     pub shares: Vec<i32>,
+    /// Who chose the modes, if it has some and somebody did.
+    pub chooser: Option<PlayerId>,
 }
 
 #[derive(Clone, Debug)]

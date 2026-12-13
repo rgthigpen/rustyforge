@@ -546,6 +546,7 @@ impl Game {
                 .and_then(|c| c.card.as_ref())
                 .map_or(0, |c| self.known(c.obj).map_or(c.now.power, |k| k.now.power)),
             Count::HighestRoll => ctx.cause.as_ref().and_then(|c| c.die).map_or(0, |d| d.highest),
+            Count::ScriedAway => ctx.cause.as_ref().map_or(0, |c| c.away),
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
             Count::Remembered => {
                 len(&self.memory(ctx).iter().filter(|t| matches!(t, Target::Card(_))).collect::<Vec<_>>())

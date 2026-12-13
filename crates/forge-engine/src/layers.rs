@@ -1084,7 +1084,12 @@ impl Game {
             Layer::Types => {
                 let Some(change) = &m.types else { return };
                 let change = if m.chosen_type.is_some() {
-                    self.with_chosen_type(change, m.chosen_type, &self.ctx(l.host))
+                    let mut change = self.with_chosen_type(change, m.chosen_type, &self.ctx(l.host));
+                    // Java: `StaticAbilityContinuous`, nothing is overwritten if there is nothing new yet
+                    if change.add == TypeLine::default() {
+                        Arc::make_mut(&mut change).clear = Default::default();
+                    }
+                    change
                 } else {
                     Arc::clone(change)
                 };

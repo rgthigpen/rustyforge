@@ -1216,7 +1216,7 @@ impl Game {
         // each chosen mode is a step of its own after the choice
         let chose = matches!(&item.steps[..], [charm, _, ..] if matches!(charm.effect.op, Op::Charm { .. }));
         if chose {
-            let you = item.ctx.you;
+            let you = item.steps[0].chooser.unwrap_or(item.ctx.you);
             self.past_mut(you).dilemmas += 1;
             self.player_event(TriggerType::FacesDilemma, you, 0, None);
         }
@@ -1532,6 +1532,13 @@ impl Game {
         let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
         let cause = Cause { player: Some(player), amount: n, ..Cause::default() };
         self.happen(Happened::Did { deed, player, cards, first }, cause);
+    }
+
+    /// Somebody scried, and put so many of the cards on the bottom.
+    pub(crate) fn scry_event(&mut self, player: PlayerId, n: i32, away: i32) {
+        let cause = Cause { player: Some(player), amount: n, away, ..Cause::default() };
+        let event = Happened::Did { deed: Deed::Scry, player, cards: Vec::new(), first: true };
+        self.happen(event, cause.flag(Flag::ToBottom, away > 0));
     }
 
     pub(crate) fn used_event(&mut self, how: Use, by: &Arc<Snap>, card: &Arc<Snap>) {

@@ -123,7 +123,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration,
         ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
         remember: r.flag("RememberAnimated")?,
-        at_end: if api == ApiType::Animate { at_end::lower(r)? } else { None },
+        at_end: if api == ApiType::Animate { at_end::lower(l, r)? } else { None },
     }))))
 }
 

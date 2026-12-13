@@ -954,7 +954,13 @@ impl Game {
         let (effect, spec, min, legal) = part;
         if have.len() >= min {
             let controllers = self.controllers(&have);
-            steps.push(Step { effect: Arc::clone(effect), targets: have, controllers, shares: Vec::new() });
+            steps.push(Step {
+                effect: Arc::clone(effect),
+                targets: have,
+                controllers,
+                shares: Vec::new(),
+                chooser: None,
+            });
             let done = self.fill_targets(rest, ctx, steps, left);
             steps.pop();
             return done;
@@ -1240,14 +1246,22 @@ impl Game {
                 None => Default::default(),
             };
             let controllers = self.controllers(&targets);
-            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
-            if let Op::Charm { min, max, repeat, .. } = &e.op {
+            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares, chooser: None });
+            if let Op::Charm { min, max, repeat, budget, by_opponent, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
                 let mut open = self.open_modes(e, ctx);
                 if *repeat {
                     // each mode as often as it could be chosen, the same ones next to each other
-                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, max)).collect();
+                    let most = |m: &(Arc<Effect>, String)| match (budget, &e.op) {
+                        (Some((most, costs)), Op::Charm { modes, .. }) => {
+                            let cost =
+                                modes.iter().position(|n| Arc::ptr_eq(&n.0, &m.0)).map_or(1, |k| costs[k].max(1));
+                            max.min(usize::try_from(self.amount(most, ctx, &[]) / cost).unwrap_or(0))
+                        }
+                        _ => max,
+                    };
+                    open = open.into_iter().flat_map(|m| std::iter::repeat_n(m, most(m))).collect();
                 }
                 let (min, max) = if e.is_all_modes() { (open.len(), open.len()) } else { (min, max) };
                 if open.len() < min {
@@ -1264,8 +1278,29 @@ impl Game {
                     let all: Vec<_> = (0..open.len()).collect();
                     self.random_some("CharmEffect", &all, max.min(open.len()))
                 } else {
-                    self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
+                    let chooser = if *by_opponent {
+                        let open: Vec<_> = self.opponents(p).into_iter().map(Target::Player).collect();
+                        match self.choose_objects(io, p, ctx.source.obj.id, &open, (1, 1))?.first() {
+                            Some(Target::Player(q)) => *q,
+                            _ => p,
+                        }
+                    } else {
+                        p
+                    };
+                    if let Some(step) = steps.last_mut() {
+                        step.chooser = Some(chooser);
+                    }
+                    self.ask(io, chooser, Question::Mode, source, choices, min, max.min(open.len()))?
                 };
+                if let (Some((most, costs)), Op::Charm { modes, .. }) = (budget, &e.op) {
+                    let mut left = self.amount(most, ctx, &[]);
+                    picked.retain(|i| {
+                        let cost = modes.iter().position(|m| Arc::ptr_eq(&m.0, &open[*i].0)).map_or(0, |k| costs[k]);
+                        let fits = cost <= left;
+                        left -= if fits { cost } else { 0 };
+                        fits
+                    });
+                }
                 // modes happen in printed order
                 picked.sort_unstable();
                 for i in picked {

@@ -128,10 +128,12 @@ impl Game {
         let payer = self.player(bill.payer);
         match &part.pay {
             Pay::Tap => on_battlefield && !card.tapped && !self.sick(id),
-            // Java: `CostRevealChosen.canPay` with `Card.getTurnInController`
+            // Java: `CostRevealChosen.canPay` with `Card.getTurnInController`. The card can be gone by now, if it
+            // was sacrificed for the same cost.
             Pay::RevealChosen { player } => {
-                let chosen = if *player { card.chosen.player.is_some() } else { card.chosen.types.is_some() };
-                chosen && card.entered_under == bill.payer
+                let then = &bill.ctx.source;
+                let chosen = if *player { then.chosen.player.is_some() } else { then.chosen.types.is_some() };
+                chosen && then.entered_under == bill.payer
             }
             Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
             Pay::Life => n <= 0 || payer.life >= n && !self.cant_pay_life(bill.payer),

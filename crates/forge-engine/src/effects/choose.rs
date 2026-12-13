@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
+use forge_cards::ApiType;
 use forge_cards::mana::Colors;
-use forge_cards::{ApiType, CoreType};
+use forge_cards::script::Layout;
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{Amount, Defined, Effect, Filter, Op, Zone};
+use crate::rules::{Amount, Defined, Effect, Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -17,6 +18,8 @@ use crate::turn::Stop;
 struct ChooseCard {
     who: Defined,
     from: Vec<Zone>,
+    /// Out of every card in the game instead.
+    of_all: bool,
     filter: Option<Filter>,
     defined: Option<Defined>,
     /// Only what the chooser controls, or someone else does.
@@ -162,6 +165,8 @@ struct Name {
     at_random: bool,
     /// Any card that fits, and not only those in this game.
     all: Option<Vec<FaceFilter>>,
+    /// The names of these cards.
+    among: Option<Defined>,
 }
 
 /// `Creature.Legendary+cmcEQX`, for cards that are not in the game. Java: `CardFacePredicates.ValidPredicate`.
@@ -248,6 +253,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(ChooseCard {
                 who,
                 from,
+                of_all: r.get("AllCards").is_some(),
                 filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
                 defined: r.get("DefinedCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
                 controlled_by: match r.get("ControlledByPlayer") {
@@ -308,6 +314,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     }
                     _ => None,
                 },
+                among: r.get("ChooseFromDefinedCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
                 list,
             })
         }
@@ -359,6 +366,19 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 (Some(list), _) => list.split(',').map(str::to_owned).collect(),
                 (None, kind) => l.types_to_choose(kind).ok_or_else(|| r.bad("Type", kind))?,
             };
+            let at_random = r.get("AtRandom").is_some();
+            if at_random && r.get("ValidTypes").is_none() {
+                // Java: `CardType.Constant` keeps them in sets, and the order matters for what is picked
+                match r.need("Type")? {
+                    "Land" => {
+                        let basic = l.types_to_choose("Basic Land").unwrap_or_default().len();
+                        crate::rng::hash_set_order(&mut types[..basic]);
+                        crate::rng::hash_set_order(&mut types[basic..]);
+                    }
+                    "Card" => {}
+                    _ => crate::rng::hash_set_order(&mut types),
+                }
+            }
             if let Some(list) = r.get("InvalidTypes") {
                 types.retain(|t| !list.split(',').any(|i| i == t));
             }
@@ -366,7 +386,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 who: aim.who("You")?,
                 types,
                 from,
-                at_random: r.get("AtRandom").is_some(),
+                at_random,
                 second: r.get("ChooseType2").is_some(),
                 note: r.get("Note").map(|_| r.get("ChooseNoted").is_some()),
             })
@@ -524,6 +544,25 @@ impl Act for ChooseSource {
     }
 }
 
+impl Game {
+    /// Java: `Game.getCardsInGame`, in its order.
+    fn all_cards(&self) -> Vec<CardId> {
+        let zones = [Zone::Graveyard, Zone::Hand, Zone::Library, Zone::Battlefield, Zone::Exile, Zone::Command];
+        let mut all = Vec::new();
+        for p in self.player_ids() {
+            for zone in zones {
+                let of = |id: &CardId| {
+                    let card = self.card(*id);
+                    (if zone == Zone::Battlefield { card.controller } else { card.owner }) == p
+                };
+                all.extend(self.cards_in(zone).into_iter().filter(of));
+            }
+        }
+        all.extend(self.cards_in(Zone::Stack));
+        all
+    }
+}
+
 impl Act for ChooseCard {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
@@ -532,7 +571,9 @@ impl Act for ChooseCard {
         let all: Vec<Target> = match &self.defined {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
-                let found = self.from.iter().flat_map(|z| g.cards_in(*z));
+                let found =
+                    if self.of_all { g.all_cards() } else { self.from.iter().flat_map(|z| g.cards_in(*z)).collect() };
+                let found = found.into_iter();
                 let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx));
                 found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
@@ -711,6 +752,26 @@ impl Act for Name {
             names.sort_unstable();
             names.dedup();
         }
+        if let Some(d) = &self.among {
+            names.clear();
+            for s in g.as_they_were(d, ctx, steps) {
+                if self.valid.as_ref().is_none_or(|f| g.matches(f, &s, ctx)) {
+                    let whole = &g.card(s.obj.id).whole;
+                    if whole.layout == Layout::Split {
+                        let halves =
+                            whole.faces.iter().filter(|f| matches!(f.face, Face::LeftSplit | Face::RightSplit));
+                        names.extend(halves.map(|f| f.name.clone()));
+                    } else {
+                        names.push(whole.name.clone());
+                    }
+                }
+            }
+            names.sort_unstable();
+            names.dedup();
+            if names.is_empty() {
+                return Ok(());
+            }
+        }
         if let Some(list) = &self.list {
             names.clone_from(list);
             names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
@@ -720,7 +781,9 @@ impl Act for Name {
                 let mut all: Vec<_> = (0..names.len()).collect();
                 let picked = if self.all.is_some() {
                     let texts: Vec<_> = names.iter().map(String::as_str).collect();
-                    let given = io[g.who_decides(p)].random_name(g, p, &texts);
+                    // Java makes all that the card has named so far, the old ones first
+                    let before = g.chosen(ctx).names.len();
+                    let given = io[g.who_decides(p)].random_name(g, p, &texts, before);
                     // one that the engine cannot play yet is not there
                     let known = |g: &Game, i: usize| g.library.find(&names[i]).is_ok();
                     let mut picked = given;
@@ -837,11 +900,14 @@ impl Act for ChooseType {
                 let zones = [Zone::Battlefield, Zone::Library, Zone::Graveyard, Zone::Hand, Zone::Exile, Zone::Command];
                 for (p, zone) in who.iter().flat_map(|p| zones.map(|z| (*p, z))) {
                     for id in g.cards_in(zone).into_iter().filter(|id| g.card(*id).owner == p) {
-                        let line = &g.card(id).rules.types;
-                        if line.is(CoreType::Creature) || line.is(CoreType::Kindred) {
-                            let new: Vec<_> = line.subtypes.iter().filter(|t| !types.contains(t)).cloned().collect();
-                            types.extend(new);
+                        let snap = g.snap(id);
+                        let mut own: Vec<_> =
+                            crate::chars::creature_types(&snap).into_iter().map(str::to_owned).collect();
+                        if snap.types().every_creature.is_some() {
+                            crate::rng::hash_set_order(&mut own);
                         }
+                        own.retain(|t| !types.contains(t));
+                        types.extend(own);
                     }
                 }
             }

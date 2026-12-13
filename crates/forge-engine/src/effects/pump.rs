@@ -143,7 +143,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         duration: l.duration(r)?,
         zones: zones.collect::<Lowered<_>>()?,
         remember: r.flag("RememberPumped")?,
-        at_end: at_end::lower(r)?,
+        at_end: at_end::lower(l, r)?,
         optional: {
             r.get("OptionQuestion");
             r.flag("Optional")?

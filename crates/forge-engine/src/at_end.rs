@@ -9,7 +9,7 @@ use forge_cards::ApiType;
 
 use crate::effects::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader, alternative, simple};
-use crate::rules::{Base, Defined, Event, Filter, Op, Phase, Trigger, Zone};
+use crate::rules::{Amount, Base, Cmp, Condition, Defined, Effect, Event, Filter, Op, Phase, Trigger, Zone};
 use crate::state::{Ctx, Game, Obj, Step, Target};
 use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
@@ -30,7 +30,7 @@ enum Fate {
     Move(Zone),
 }
 
-pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
+pub(crate) fn lower(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
     let Some(text) = r.get("AtEOT") else { return Ok(None) };
     let (yours, rest) = text.strip_prefix("Your").map_or((false, text), |rest| (true, rest));
     let (phase, name) = match (rest.strip_suffix("Combat"), rest.strip_suffix("Upkeep")) {
@@ -49,8 +49,11 @@ pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
     // only in a turn of the player who did this, or in any
     let player = Filter(vec![alternative(if yours { Base::You } else { Base::Player })]);
     let event = Event::Phase { phases: vec![phase], player, second_main: false };
-    let effect = simple(Op::Act(Arc::new(fate)));
-    let trigger = Trigger { zones: None, ..Trigger::new(event, effect, format!("{text} at {phase:?}")) };
+    let mut effect = Effect::new(Op::Act(Arc::new(fate)));
+    if let Some(value) = r.get("AtEOTCondition") {
+        effect.conditions.push(Condition { value: l.amount(value)?, cmp: Cmp::Ge, to: Amount::Fixed(1) });
+    }
+    let trigger = Trigger { zones: None, ..Trigger::new(event, Arc::new(effect), format!("{text} at {phase:?}")) };
     Ok(Some(AtEnd { trigger: Arc::new(trigger) }))
 }
 
@@ -61,11 +64,11 @@ struct Only {
     then: Option<AtEnd>,
 }
 
-pub(crate) fn effect(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+pub(crate) fn effect(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::EndOfTurn {
         return Ok(None);
     }
-    let then = lower(r)?;
+    let then = lower(l, r)?;
     if then.is_none() {
         return Err("param EndOfTurn without AtEOT".to_owned());
     }

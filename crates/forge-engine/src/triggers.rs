@@ -143,6 +143,8 @@ impl Game {
         let mut changed = false;
         for mut w in std::mem::take(&mut self.waiting) {
             changed |= w.event.is_entering();
+            // what triggers at once can still change which there are. Java: `delayedTriggersWorkingCopy`
+            let delayed = self.delayed.clone();
             // those for mana did not wait
             let mana = matches!(w.event, Happened::TappedForMana { .. });
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
@@ -166,9 +168,9 @@ impl Game {
                     changed = true;
                 }
             }
-            self.run_delayed(io, Some(&w))?;
+            self.run_delayed(io, Some(&w), delayed)?;
         }
-        self.run_delayed(io, None)?;
+        self.run_delayed(io, None, self.delayed.clone())?;
         Ok(changed)
     }
 
@@ -211,8 +213,8 @@ impl Game {
     }
 
     /// Delayed triggers for this event, or the ones that were only waiting for the stack.
-    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>) -> Result<(), Stop> {
-        for d in self.delayed.clone().into_iter().filter(|d| d.starts == Starts::Now) {
+    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>, all: Vec<Delayed>) -> Result<(), Stop> {
+        for d in all.into_iter().filter(|d| d.starts == Starts::Now) {
             let mut ctx = d.from.clone();
             ctx.kind = AbilityKind::Triggered;
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);

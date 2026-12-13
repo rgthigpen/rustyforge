@@ -36,6 +36,8 @@ struct Roll {
     /// whether some are the same.
     parity: bool,
     different: bool,
+    /// Counts the rolls that were as high as they can be.
+    count_highest: bool,
     doubles: bool,
     remember_highest: bool,
     /// How many of the lowest do not count.
@@ -98,6 +100,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 highest_only: r.get("UseHighestRoll").is_some(),
                 parity: r.get("EvenOddResults").is_some(),
                 different: r.get("DifferentResults").is_some(),
+                count_highest: r.get("MaxRollsResults").is_some(),
                 doubles: r.get("NoteDoubles").is_some(),
                 remember_highest: {
                     // Java never asks whether it is about something that enters
@@ -266,6 +269,9 @@ impl Act for Roll {
             if self.parity {
                 ctx.set("EvenResults", count(false));
                 ctx.set("OddResults", count(true));
+            }
+            if self.count_highest {
+                ctx.set("MaxRolls", rolls.iter().filter(|r| **r == sides).count() as i32);
             }
             if self.different {
                 let mut different = modified.clone();

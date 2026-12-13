@@ -326,7 +326,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             pump_until,
             optional: r.flag("Optional")?,
             remember: r.flag("RememberTokens")?,
-            at_end: at_end::lower(r)?,
+            at_end: at_end::lower(l, r)?,
         })
     } else {
         let of = original(l, r, aim)?;

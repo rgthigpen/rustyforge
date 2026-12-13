@@ -198,6 +198,8 @@ pub enum Flag {
     /// It was the library of whoever searched it.
     /// Or: the ability belongs to what made it trigger.
     Own,
+    /// Some of the cards went to the bottom of the library.
+    ToBottom,
 }
 
 /// What a trigger can ask about a die.
@@ -245,6 +247,8 @@ pub enum Test {
     /// The same, but the filter is asked as if it were the spell's own.
     SpellOnItself(SpellFilter),
     Amount(Cmp, i32),
+    /// Compared with the toughness of what was dealt the damage.
+    AmountToToughness(Cmp),
     Flag(Flag, bool),
     Sticker(Vec<StickerKind>),
     /// One of these results, or anything if there are none.
@@ -755,8 +759,16 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::FirstTime, true));
                 }
             }
+            T::Scry => {
+                if r.get("ToBottom").is_some() {
+                    tests.push(Test::Flag(Flag::ToBottom, true));
+                }
+            }
             T::DamageDone => {
-                if let Some(text) = r.get("DamageAmount") {
+                if let Some(cmp) = r.peek("DamageAmount").and_then(|t| t.strip_suffix("TargetToughness")) {
+                    r.get("DamageAmount");
+                    tests.push(Test::AmountToToughness(self.compare(&format!("{cmp}0"))?.0));
+                } else if let Some(text) = r.get("DamageAmount") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else { return Err(r.bad("DamageAmount", text)) };
                     tests.push(Test::Amount(cmp, n));
                 }
@@ -928,6 +940,7 @@ impl Spell {
             effect: Arc::clone(e),
             targets: Vec::new(),
             controllers: Vec::new(),
+            chooser: None,
             shares: Vec::new(),
         };
         let parts = std::iter::successors(Some(&t.trigger.effect), |e| e.next.as_ref());
@@ -1085,6 +1098,9 @@ impl Game {
                     self.spell_matches(f, &s, &self.ctx_of(Arc::clone(&s.source)))
                 }),
                 Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
+                Test::AmountToToughness(cmp) => {
+                    cause.target_snap.as_ref().is_some_and(|t| cmp.test(cause.amount, t.now.toughness))
+                }
                 Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
                 Test::Sticker(kinds) => cause.sticker.is_some_and(|k| kinds.contains(&k)),
                 Test::Rolled { natural, wishes, sides, number } => {

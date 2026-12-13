@@ -265,7 +265,9 @@ impl Game {
         self.player(p).untouchable
             || self.player(p).guards.iter().any(|g| match g {
                 Guard::Protection { from: Some(f), giver, .. } => {
-                    self.matches(f, source, &self.ctx(giver.unwrap_or(source.obj.id)))
+                    // Java: the keywords of a player are on a card that this player controls
+                    let ctx = Ctx { you: p, ..self.ctx(giver.unwrap_or(source.obj.id)) };
+                    self.matches(f, source, &ctx)
                 }
                 _ => false,
             })

@@ -53,6 +53,9 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+/// Starts the description of why a game cannot be followed any further, although nothing is wrong so far: Java can
+/// make any card that there is.
+const NOT_HERE: &str = "Java made a card that cannot be played here yet: ";
 const RANDOM_ODDITY: &str = "a random player broke the rules: ";
 /// `CharmAi.chooseOptionsAi` stops once it has as many as it may, which it never notices for none.
 const TOO_MANY_MODES: &str = "Forge's AI broke the rules: it chose more modes than it may";
@@ -1484,7 +1487,7 @@ impl Follower {
                 let of = |c: &Choice, same: bool| match c {
                     Choice::Replacement { source, text: t } => {
                         // Java names the keyword
-                        let guarded = text.starts_with("Protection from") && t.ends_with("is protected from damage");
+                        let guarded = text.starts_with("Protection") && t.ends_with("is protected from damage");
                         self.is(host, *source) && (!same || guarded || same_text(g, *source, t, &text))
                     }
                     _ => false,
@@ -1494,7 +1497,13 @@ impl Follower {
                 // that is about to enter is not known yet
                 let says = |c: &Choice| matches!(c, Choice::Replacement { source, text: t } if same_text(g, *source, t, &text));
                 let said = || d.choices.iter().position(says);
-                Some(vec![find(true).or_else(|| find(false)).or_else(said)?])
+                // the keywords of a player are on a card of their own in Java
+                let own = |c: &Choice| {
+                    let ours = matches!(c, Choice::Replacement { text, .. } if text == "Protection from everything");
+                    ours && text.starts_with("Protection") && !self.ids.contains_key(&host)
+                };
+                let players = || d.choices.iter().position(own);
+                Some(vec![find(true).or_else(|| find(false)).or_else(said).or_else(players)?])
             }
             // what it decided is written down with the next state
             Question::Untap => {
@@ -2915,10 +2924,15 @@ fn is_modal(g: &Game, card: CardId) -> bool {
 }
 
 /// The ability of this card that can be used for mana without getting any, such as that of Arcane
-/// Signet without a commander.
+/// Signet without a commander, or of a land for which no colour was chosen.
 fn makes_nothing(g: &Game, card: CardId) -> usize {
+    let chosen = g.card(card).chosen.colors.is_some();
     let nothing = |a: &Activated| {
-        a.is_mana && a.effect.chain().any(|e| matches!(&e.op, Op::Mana(m) if m.kinds == Kinds::Identity))
+        a.is_mana
+            && a.effect.chain().any(|e| match &e.op {
+                Op::Mana(m) => m.kinds == Kinds::Identity || !chosen && matches!(m.kinds, Kinds::Chosen { or: 0, .. }),
+                _ => false,
+            })
     };
     let abilities = &g.card(card).rules.activated;
     abilities.iter().position(|a| nothing(a)).or_else(|| abilities.iter().position(|a| a.is_mana)).unwrap_or(usize::MAX)
@@ -3413,11 +3427,15 @@ impl Agent for Seat {
         shown(&f, &f.records[i])
     }
 
-    fn random_name(&mut self, _: &Game, _: PlayerId, names: &[&str]) -> Option<usize> {
-        let f = self.0.borrow();
+    fn random_name(&mut self, g: &Game, _: PlayerId, names: &[&str], before: usize) -> Option<usize> {
+        let mut f = self.0.borrow_mut();
         let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
         let new = made.filter(|r| r.get(3) == "None" && !f.ids.contains_key(&r.id(1)));
-        new.filter_map(|r| names.iter().position(|n| *n == r.get(4))).next()
+        let picked = new.skip(before).filter_map(|r| names.iter().position(|n| *n == r.get(4))).next();
+        if let Some(Err(why)) = picked.map(|i| g.library.find(names[i])) {
+            f.fail(format!("{NOT_HERE}{why}"));
+        }
+        picked
     }
 
     fn offered(&mut self, _: &Game, p: PlayerId, names: &[&str], _: usize) -> Option<Vec<usize>> {
@@ -3889,7 +3907,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 /// With `known`, a list of card names from before a change, also says how many new cards were used.
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
-    let (mut same, mut states, mut odd) = (0, 0, 0);
+    let (mut same, mut states, mut odd, mut not_here) = (0, 0, 0, Vec::new());
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -3907,6 +3925,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(AI_ODDITY);
                 oddities.entry(what.to_owned()).or_default().push(name);
             }
+            Some(p) if p.starts_with(NOT_HERE) => not_here.push((name, p.trim_start_matches(NOT_HERE).to_owned())),
             Some(p) => {
                 // one example of each kind is enough
                 let first = p.lines().next().unwrap_or_default();
@@ -3932,6 +3951,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             println!("  {}: {what}, as in game {}", games.len(), games[0]);
         }
     }
+    if !not_here.is_empty() {
+        println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
+        not_here.iter().filter(|_| verbose).for_each(|(name, why)| println!("  game {name}: {why}"));
+    }
     if let Some(known) = known {
         let library = Library::load(res)?;
         let known = fs::read_to_string(known)?;
@@ -3944,5 +3967,5 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             unused.iter().for_each(|n| println!("  never used: {n}"));
         }
     }
-    Ok(if same + odd == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if same + odd + not_here.len() == all { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

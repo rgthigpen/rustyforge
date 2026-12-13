@@ -308,6 +308,13 @@ fn a_secret_is_revealed_to_pay() {
     p.moves(ME, &["cast Secret Hunter", "use Secret Hunter"]);
     p.run(1);
     assert_eq!(p.life(ME), 23, "{}", p.log());
+    // even if the same cost gives up what it was chosen for
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    p.hand(ME, &["Secret Keeper"]);
+    p.moves(ME, &["cast Secret Keeper", "Elf", "use Secret Keeper"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.board(ME).contains(&"Secret Keeper")), (23, false), "{}", p.log());
 }
 
 /// Java: `ChooseType2$` and `ChosenType2`.
@@ -454,5 +461,155 @@ fn delayed_triggers_with_a_condition_or_taken_back() {
     }
     for (kicks, life) in [("yes", 0), ("no", 5)] {
         gains(watched("Fights", &[], &["Changed Mind"], &["cast Changed Mind", kicks]), life);
+    }
+}
+
+/// Java: `ReplacementHandler` with `ReplacementResult$ Updated`, and a cost that is asked for on the way in.
+#[test]
+fn a_land_that_enters_tapped_unless_life_is_paid() {
+    for (pays, life, tapped) in [("yes", 18, false), ("no", 20, true)] {
+        let mut p = Position::new();
+        let land = p.hand(ME, &["Paid Passage"])[0];
+        p.moves(ME, &["play Paid Passage", "Island", pays]);
+        p.run(1);
+        assert_eq!((p.life(ME), p.game.card(land).tapped), (life, tapped), "{}", p.log());
+        assert!(p.game.card(land).rules.types.has_subtype("Island"), "{}", p.log());
+    }
+}
+
+/// Java: `TriggerHandler.runWaitingTrigger` looks at the delayed triggers that there were before the event.
+#[test]
+fn a_delayed_trigger_is_not_forgotten_by_its_own_event() {
+    gains(watched("Fights", &[], &["Last Regret", "Give Up All"], &["cast Last Regret", "cast Give Up All"]), 2);
+}
+
+/// Java: `TokenCreateTable` has one row for each player, and one that was replaced altogether comes last.
+#[test]
+fn replaced_tokens_are_made_last() {
+    for (field, first) in [(&["Token Bloom", "Hill Giant"][..], YOU), (&[], ME)] {
+        let mut p = watched("Fights", field, &["Sprouts For All"], &["cast Sprouts For All"]);
+        p.run(1);
+        let tokens = p.game.battlefield.iter().filter(|id| p.game.card(**id).token);
+        let owners: Vec<_> = tokens.map(|id| p.game.card(*id).owner).collect();
+        assert_eq!((owners.len(), owners[0]), (2, first), "{}", p.log());
+    }
+}
+
+/// Java: the keywords of a player are on a card that this player controls, and so is who their opponents are.
+#[test]
+fn protection_from_opponents_is_about_those_of_the_player() {
+    let mut p = Position::new();
+    p.field(ME, &["Safe Virtue"]);
+    p.field(YOU, &["Hill Giant"]);
+    p.moves(YOU, &["attack Hill Giant"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+/// Java: `TokenInfo` with `TokenTypes$` and `TokenColors$`.
+#[test]
+fn a_token_of_the_chosen_color_and_type() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"]);
+    p.hand(ME, &["Elf Printer"]);
+    p.moves(ME, &["cast Elf Printer", "blue", "Elf", "use Elf Printer"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("there is one");
+    let rules = &p.game.card(token).rules;
+    let blue = forge_cards::mana::Colors::from_name("blue").expect("a color");
+    assert_eq!((rules.name.as_str(), rules.colors), ("Elf", blue), "{}", p.log());
+    assert!(rules.types.has_subtype("Elf") && rules.types.has_subtype("Goblin"));
+}
+
+/// Java: `TokenEffectBase` with `AddTriggersFrom$` and `TokenRemembered$`.
+#[test]
+fn a_token_with_the_triggers_of_a_card() {
+    let mut p = watched("Fights", &[], &["Noted Bats"], &["cast Noted Bats"]);
+    p.put(ME, Zone::Graveyard, &["Last Witness"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.card(*id).token).expect("there is one");
+    let card = p.game.card(token);
+    assert_eq!((card.rules.triggers.len(), card.remembered.len()), (2, 1), "{}", p.log());
+}
+
+/// Java: `SpellAbilityEffect.registerDelayedTrigger` with `AtEOTCondition$`.
+#[test]
+fn a_token_is_only_exiled_on_a_condition() {
+    for (field, there) in [(&["Ornithopter"][..], 0), (&[], 1)] {
+        let mut p = watched("Fights", field, &["Fleeting Copy"], &["cast Fleeting Copy"]);
+        p.run(1);
+        let tokens = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+        assert_eq!(tokens, there, "{}", p.log());
+    }
+}
+
+/// Java: `PlayerControllerHuman.chooseModeForAbility` with `Pawprint$`: no more than five altogether.
+#[test]
+fn modes_have_to_fit_the_budget() {
+    for (modes, life) in [
+        (&["One", "One"][..], 2),
+        (&["Four", "Nine"], 13),
+        (&["Four", "Four", "One"], 9),
+        (&["Four", "Four", "Nine"], 8),
+    ] {
+        let moves: Vec<_> = ["cast Season Of Tests"].iter().chain(modes).copied().collect();
+        gains(watched("Fights", &[], &["Season Of Tests"], &moves), life);
+    }
+}
+
+/// Java: `CharmEffect` with `Chooser$ Opponent`.
+#[test]
+fn an_opponent_chooses_the_mode() {
+    let mut p = watched("Fights", &[], &["Their Choice"], &["cast Their Choice"]);
+    p.moves(YOU, &["Four"]);
+    gains(p, 4);
+}
+
+/// Java: `ChooseCardEffect` with `AllCards$`, wherever they are.
+#[test]
+fn a_card_is_chosen_among_all_cards() {
+    for zone in [Zone::Library, Zone::Hand, Zone::Graveyard] {
+        let mut p = watched("Fights", &[], &["Any Creature Of All"], &["cast Any Creature Of All"]);
+        p.put(YOU, zone, &["Hill Giant"]);
+        p.run(1);
+        assert!(p.log().contains("gains"), "{zone:?}: {}", p.log());
+    }
+}
+
+/// Java: `ChooseCardNameEffect` with `ChooseFromDefinedCards$`.
+#[test]
+fn a_name_out_of_certain_cards() {
+    gains(watched("Fights", &[], &["High Arbiter", "Shock", "Hill Giant"], &["cast High Arbiter", "Shock"]), 1);
+}
+
+/// Java: `RollDiceEffect` with `MaxRollsResults$`.
+#[test]
+fn the_highest_rolls_are_counted() {
+    gains(watched("Fights", &[], &["Lucky Dice"], &["cast Lucky Dice"]), 5);
+}
+
+/// Java: `TriggerDamageDone` with `TargetToughness`.
+#[test]
+fn damage_as_much_as_toughness() {
+    for (creature, life) in [("Hill Giant", 0), ("Grizzly Bears", 1)] {
+        let mut p = watched("Fights", &["Exact Shot"], &["Shock"], &["cast Shock", creature]);
+        p.field(YOU, &[creature]);
+        gains(p, life);
+    }
+}
+
+/// Java: `TriggerScry` with `ToBottom$` and `ScryBottom`.
+#[test]
+fn cards_that_went_to_the_bottom_with_scry() {
+    for (moves, life) in [(&["use Deep Anchor", "then Forest", "then Forest"][..], 2), (&["use Deep Anchor"], 0)] {
+        gains(watched("Fights", &["Deep Anchor"], &[], moves), life);
+    }
+}
+
+/// Java: `ImmediateTriggerEffect` makes a trigger with the same parameters, `IsPresent$` as well.
+#[test]
+fn a_reflexive_trigger_with_a_condition() {
+    for (field, life) in [(&["Ornithopter"][..], 4), (&[], 1)] {
+        gains(watched("Fights", field, &["Present Case"], &["cast Present Case"]), life);
     }
 }

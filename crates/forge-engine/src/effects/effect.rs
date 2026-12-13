@@ -148,7 +148,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
         imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
-        at_end: at_end::lower(r)?,
+        at_end: at_end::lower(l, r)?,
     })
 }
 
@@ -204,6 +204,12 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         let inside = Lower { reflexive: true, ..l.recalling() };
         let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
+            // `TriggerHandler` asks for these when it triggers, like for any other one
+            conditions: l.conditions(r, "")?,
+            immediate: {
+                r.get("AfterReplacement");
+                r.get("Static").is_some()
+            },
             optional: match r.get("OptionalDecider") {
                 Some(d) => Some(l.defined(d)?),
                 None => cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),

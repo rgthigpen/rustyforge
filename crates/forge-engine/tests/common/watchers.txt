@@ -297,6 +297,14 @@ T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.S
 SVar:TrigChooseOpp:DB$ ChoosePlayer | Defined$ You | Choices$ Opponent | Secretly$ True
 A:AB$ GainLife | Cost$ RevealChosen<Player> | LifeAmount$ 3 | GameActivationLimit$ 1 | SpellDescription$ You gain 3 life.
 
+Name:Secret Keeper
+ManaCost:1
+Types:Creature Cat
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ When CARDNAME enters, secretly choose Elf or Goblin.
+SVar:TrigChoose:DB$ ChooseType | Type$ Creature | ValidTypes$ Elf,Goblin | Secretly$ True
+A:AB$ GainLife | Cost$ Sac<1/CARDNAME> RevealChosen<Type/creature type> | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+
 Name:Land Changer
 ManaCost:1
 Types:Enchantment
@@ -430,3 +438,109 @@ ManaCost:1
 Types:Sorcery
 A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AtRandom$ True | SubAbility$ DBConjure | SpellDescription$ Conjure a random legendary creature card into your hand.
 SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Hand
+
+Name:Paid Passage
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ DBChooseBasic | ReplacementResult$ Updated | Description$ As this land enters, choose a basic land type. Then you may pay 2 life. If you don't, it enters tapped.
+SVar:DBChooseBasic:DB$ ChooseType | ETB$ True | Type$ Basic Land | SubAbility$ DBTap
+SVar:DBTap:DB$ Tap | ETB$ True | Defined$ Self | UnlessCost$ PayLife<2> | UnlessPayer$ You
+S:Mode$ Continuous | AffectedDefined$ Self | AddType$ ChosenType | RemoveLandTypes$ True | Description$ This land is the chosen type.
+
+Name:Last Regret
+ManaCost:1
+Types:Creature Vampire
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDelay | Static$ True
+SVar:TrigDelay:DB$ DelayedTrigger | Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.StrictlySelf | Execute$ TrigGain
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ DBCleanup | Static$ True
+SVar:DBCleanup:DB$ Cleanup | ClearTriggered$ True
+
+Name:Sprouts For All
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenScript$ r_1_1_goblin | TokenOwner$ Player | SpellDescription$ Each player creates a 1/1 red Goblin creature token.
+
+Name:Safe Virtue
+ManaCost:1
+Types:Creature Avatar
+PT:0/4
+S:Mode$ Continuous | Affected$ You | AddKeyword$ Protection:Player.Opponent | Description$ You have protection from each of your opponents.
+
+Name:Elf Printer
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | SubAbility$ ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Defined$ You | ValidTypes$ Elf,Goblin | Type$ Creature
+A:AB$ Token | Cost$ 0 | TokenScript$ r_1_1_goblin | TokenTypes$ ChosenType | TokenColors$ ChosenColor | Destination$ Exile | SpellDescription$ Create a token of the chosen color and type.
+
+Name:Noted Bats
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | Cost$ 1 ExileFromGrave<1/Creature> | TokenScript$ r_1_1_goblin | TokenRemembered$ ExiledCards | AddTriggersFrom$ ExiledCards | SpellDescription$ Create a token that remembers the exiled card and has its triggered abilities.
+
+Name:Fleeting Copy
+ManaCost:1
+Types:Sorcery
+A:SP$ Token | TokenScript$ r_1_1_goblin | AtEOT$ Exile | AtEOTCondition$ X | SpellDescription$ Create a token. At the beginning of the next end step, exile it if you control an artifact.
+SVar:X:Count$Valid Artifact.YouCtrl
+
+Name:Season Of Tests
+ManaCost:1
+Types:Sorcery
+A:SP$ Charm | Choices$ GainOne,GainFour,GainNine | CharmNum$ 5 | MinCharmNum$ 0 | CanRepeatModes$ True | Pawprint$ 5 | AdditionalDescription$ Choose up to five worth of modes.
+SVar:GainOne:DB$ GainLife | Pawprint$ 1 | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainFour:DB$ GainLife | Pawprint$ 2 | LifeAmount$ 4 | SpellDescription$ Four
+SVar:GainNine:DB$ GainLife | Pawprint$ 3 | LifeAmount$ 9 | SpellDescription$ Nine
+
+Name:Their Choice
+ManaCost:1
+Types:Sorcery
+A:SP$ Charm | Chooser$ Opponent | Choices$ GainOne,GainFour | SpellDescription$ An opponent chooses one
+SVar:GainOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ One
+SVar:GainFour:DB$ GainLife | LifeAmount$ 4 | SpellDescription$ Four
+
+Name:Any Creature Of All
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Choices$ Creature.powerGE3 | AtRandom$ True | AllCards$ True | SubAbility$ DBGain | SpellDescription$ Choose a creature card at random among all cards. You gain life equal to its power.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:ChosenCard$CardPower
+
+Name:High Arbiter
+ManaCost:1
+Types:Creature Sphinx
+PT:5/5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigName | TriggerDescription$ When CARDNAME enters, choose the name of a nonland card in your hand.
+SVar:TrigName:DB$ NameCard | Defined$ You | ValidCards$ Card.nonLand | ChooseFromDefinedCards$ ValidHand Card.YouOwn | SubAbility$ DBGain
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$ValidHand Card.NamedCard
+
+Name:Lucky Dice
+ManaCost:1
+Types:Sorcery
+A:SP$ RollDice | Amount$ 3 | Sides$ 1 | MaxRollsResults$ True | SubAbility$ DBGain | SpellDescription$ Roll three one-sided dice. You gain 5 life if all of them are as high as they can be.
+SVar:DBGain:DB$ GainLife | LifeAmount$ 5 | ConditionCheckSVar$ MaxRolls | ConditionSVarCompare$ EQ3
+
+Name:Exact Shot
+ManaCost:1
+Types:Enchantment
+T:Mode$ DamageDone | ValidSource$ Card.YouCtrl | ValidTarget$ Creature | DamageAmount$ EQTargetToughness | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a source you control deals damage to a creature equal to its toughness, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Deep Anchor
+ManaCost:1
+Types:Artifact
+A:AB$ Scry | Cost$ 0 | ScryNum$ 3 | SpellDescription$ Scry 3.
+T:Mode$ Scry | ValidPlayer$ You | ToBottom$ True | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you put cards on the bottom with scry, you gain that much life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$ScryBottom
+
+Name:Present Case
+ManaCost:1
+Types:Sorcery
+A:SP$ GainLife | LifeAmount$ 1 | SubAbility$ DBWhen | SpellDescription$ You gain 1 life. When you do this, if you control an artifact, you gain 3 life.
+SVar:DBWhen:DB$ ImmediateTrigger | Defined$ You | Execute$ TrigGain | IsPresent$ Artifact.YouCtrl
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 3

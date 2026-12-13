@@ -176,7 +176,7 @@ impl MakeCard {
                     }
                     let i = if *random {
                         let names: Vec<_> = open.iter().map(|c| c.name.as_str()).collect();
-                        let given = io[g.who_decides(p)].random_name(g, p, &names);
+                        let given = io[g.who_decides(p)].random_name(g, p, &names, 0);
                         given.unwrap_or_else(|| g.rng.below(open.len()))
                     } else {
                         let choices = open.iter().map(|c| Choice::Text(c.name.clone())).collect();
