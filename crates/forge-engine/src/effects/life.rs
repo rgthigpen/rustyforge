@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::counters::Puts;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, CounterKind, Defined, Op};
+use crate::rules::{Amount, Defined, Op};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -65,7 +65,7 @@ impl Act for Life {
             }
             What::Poison(n) => {
                 let n = g.amount(n, ctx, steps);
-                let kind = CounterKind::Named("POISON".into());
+                let kind = crate::poison::poison();
                 if n < 0 {
                     for p in players {
                         g.remove_player_counters(p, &kind, -n);

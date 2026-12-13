@@ -255,6 +255,9 @@ impl<'a> Lower<'a> {
             || !enters.is_empty()
             || enchant.is_some()
             || rules.cant_be_countered
+            || rules.gift.is_some()
+            || rules.splice.is_some()
+            || !rules.opening.is_empty()
         {
             return Err("ability that only matters before it is on the battlefield".to_owned());
         }

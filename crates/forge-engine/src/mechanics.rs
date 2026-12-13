@@ -1,0 +1,212 @@
+//! Named mechanics that stand for ordinary triggers, read from the lines Java makes of them in
+//! `CardFactoryUtil`, and what they note on cards.
+
+use std::sync::Arc;
+
+use forge_cards::ability::SVar;
+use forge_cards::compile::{Face, compile};
+use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::keyword::KeywordLine;
+use forge_cards::params::Params;
+use forge_cards::script::RawCard;
+use forge_cards::{CoreType, Keyword, TriggerType};
+
+use crate::effects::named;
+use crate::lower::{Lower, Lowered, Reader, activated, simple};
+use crate::rules::{Activated, Amount, CardRules, Cmp, Condition, Count, CounterKind, Enters, Gained, Op, Trigger};
+use crate::state::{CardId, Game, Obj, PlayerId};
+
+/// What named mechanics note on a card. Gone once it changes zones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub tributed: bool,
+    pub ring_bearer: bool,
+    /// Levels a Class has reached beyond the first.
+    pub levels_gained: i32,
+    /// The creature it is paired with, as long as both stay creatures of one player.
+    pub paired: Option<Obj>,
+    /// The opponent who was promised a gift.
+    pub gift: Option<PlayerId>,
+    /// The player it enchants.
+    pub enchants: Option<PlayerId>,
+    /// Attackers it has to block if able, and whether only in this combat.
+    pub must_block: Vec<(Obj, bool)>,
+}
+
+const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";
+
+impl Lower<'_> {
+    /// Reads a keyword of this file. False if it is not one of them.
+    pub(crate) fn mechanic(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
+        let Some(keyword) = k.keyword else { return Ok(false) };
+        let mut fields = k.details.split(':');
+        let n = fields.next().unwrap_or_default();
+        let number = || n.parse::<i32>().map_err(|_| format!("value {keyword} {n}"));
+        let x_paid = || Amount::Count(Box::new(Count::XPaid));
+        let trigger = match keyword {
+            Keyword::Riot => {
+                rules.enters.push(Enters::Riot);
+                return Ok(true);
+            }
+            Keyword::Devour => {
+                let valid = fields.next().filter(|t| !t.is_empty()).unwrap_or("Creature");
+                rules.enters.push(Enters::Devour(self.filter(&format!("{valid}.Other"))?, number()?));
+                return Ok(true);
+            }
+            Keyword::Tribute => {
+                rules.enters.push(Enters::Tribute(number()?));
+                let effect = "TrigNotTribute";
+                let mut trigger = self.overridden(&ENTERS.replace("Self", "Self+notTributed"), self.sub(effect)?)?;
+                if let Some(SVar::Ability(a)) = self.face.svars.get(effect) {
+                    let text = a.params.get("SpellDescription").unwrap_or_default();
+                    trigger.text = text.replace("CARDNAME", &self.face.name);
+                }
+                trigger
+            }
+            Keyword::Exploit => self.overridden(ENTERS, simple(Op::Act(named::exploit(self)?)))?,
+            Keyword::Soulbond => {
+                // Java checks these again when the ability resolves, as it does with any condition
+                let paired = |line: &str, entered| self.overridden(line, simple(Op::Act(named::bond(entered))));
+                rules
+                    .triggers
+                    .push(Arc::new(paired(&format!("{ENTERS} | IsPresent$ Creature.Other+YouCtrl+!Paired"), true)?));
+                paired(
+                    "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl \
+                     | TriggerZones$ Battlefield | IsPresent$ Creature.Self+!Paired",
+                    false,
+                )?
+            }
+            Keyword::Gift => {
+                let effect = self.sub("GiftAbility")?;
+                rules.gift = Some(Arc::clone(&effect));
+                // an instant or sorcery gives it before anything else
+                if !rules.is_permanent() {
+                    return Ok(true);
+                }
+                self.overridden(&ENTERS.replace("Self", "Self+PromisedGift"), effect)?
+            }
+            Keyword::Champion => {
+                let types: Vec<_> = k.details.split(',').map(|t| format!("{t}.YouCtrl+Other")).collect();
+                let exile = format!(
+                    "DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | Hidden$ True \
+                     | Optional$ True | ChangeType$ {} | SubAbility$ Sacrifice\n\
+                     SVar:Sacrifice:DB$ Sacrifice | ConditionDefined$ Remembered | ConditionPresent$ Card \
+                     | ConditionCompare$ EQ0",
+                    types.join(",")
+                );
+                let back = "DB$ ChangeZone | Defined$ Remembered | Origin$ Exile | Destination$ Battlefield \
+                            | SubAbility$ Forget\nSVar:Forget:DB$ Cleanup | ClearRemembered$ True";
+                rules.triggers.push(Arc::new(self.scripted(ENTERS, &exile)?));
+                self.scripted("Mode$ ChangesZone | Origin$ Battlefield | ValidCard$ Card.Self", back)?
+            }
+            Keyword::Backup => {
+                let name = fields.next().unwrap_or_default();
+                let Some(SVar::Ability(a)) = self.face.svars.get(name) else {
+                    return Err(format!("sub-ability {name}"));
+                };
+                let same: Vec<_> = a.params.iter().map(|(k, v)| format!("{k}$ {v}")).collect();
+                let effect = format!(
+                    "DB$ PutCounter | ValidTgts$ Creature | CounterNum$ {} | CounterType$ P1P1 | SubAbility$ KwShare\n\
+                     SVar:KwShare:{} | Defined$ Targeted | ConditionDefined$ Targeted | ConditionPresent$ Card.Other",
+                    number()?,
+                    same.join(" | ")
+                );
+                self.scripted(ENTERS, &effect)?
+            }
+            Keyword::Extort => self.overridden(
+                "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield",
+                simple(Op::Act(named::extort())),
+            )?,
+            Keyword::ForMirrodin => self.overridden(ENTERS, simple(Op::Act(named::equipped(self, "r_2_2_rebel")?)))?,
+            Keyword::Graft => {
+                rules.enters.push(Enters::Counters(CounterKind::P1P1, Amount::Fixed(number()?), Vec::new()));
+                self.overridden(
+                    "Mode$ ChangesZone | ValidCard$ Creature.Other | Origin$ Any | Destination$ Battlefield \
+                     | TriggerZones$ Battlefield | OptionalDecider$ You | IsPresent$ Card.Self+counters_GE1_P1P1",
+                    simple(Op::Act(named::graft())),
+                )?
+            }
+            Keyword::Melee => {
+                self.overridden("Mode$ Attacks | ValidCard$ Card.Self", simple(Op::Act(named::melee())))?
+            }
+            Keyword::Ravenous => {
+                rules.enters.push(Enters::Counters(CounterKind::P1P1, x_paid(), Vec::new()));
+                let draw = Op::Draw { who: crate::rules::Defined::You, amount: Amount::Fixed(1) };
+                self.overridden(&format!("{ENTERS} | CheckSVar$ Count$xPaid | SVarCompare$ GE5"), simple(draw))?
+            }
+            _ => return Ok(false),
+        };
+        rules.triggers.push(Arc::new(trigger));
+        Ok(true)
+    }
+
+    /// A trigger made from one line, with an effect of its own. Java: `setOverridingAbility`.
+    pub(crate) fn overridden(self, line: &str, effect: Arc<crate::rules::Effect>) -> Lowered<Trigger> {
+        Ok(Trigger { effect, ..self.scripted(line, "DB$ Cleanup")? })
+    }
+
+    /// A trigger made from one line and the effect it has.
+    fn scripted(self, line: &str, effect: &str) -> Lowered<Trigger> {
+        let (raw, _) = RawCard::parse(&format!("Name:Keyword\nT:{line} | Execute$ Own\nSVar:Own:{effect}"));
+        let (card, _) = compile(&raw, self.types, |_| None);
+        let mut face: Face = card.face(0).cloned().ok_or("trigger line")?;
+        // what the line refers to can be on the card
+        for (name, value) in self.face.svars.iter() {
+            if face.svars.get(name).is_none() {
+                face.svars.insert(name, value.clone());
+            }
+        }
+        face.name.clone_from(&self.face.name);
+        let read = Lower { face: &face, trigger: None::<TriggerType>, ..self };
+        read.trigger(face.triggers.first().ok_or("trigger line")?)
+    }
+
+    /// `Class:2:1 G:AddTrigger$ A | AddStaticAbility$ B & C`
+    pub(crate) fn class_level(self, details: &str, rules: &mut CardRules) -> Lowered<()> {
+        let mut fields = details.splitn(3, ':');
+        let mut field = || fields.next().unwrap_or_default();
+        let level: i32 = field().parse().map_err(|_| "keyword line Class level".to_owned())?;
+        let cost = ScriptCost::parse(field()).map_err(|_| "keyword line Class cost".to_owned())?;
+        let (params, _) = Params::parse(field());
+        let r = Reader::new("Class", &params);
+        let names = |key: &str| r.get(key).into_iter().flat_map(|l| l.split(" & ")).map(str::trim).collect::<Vec<_>>();
+        let mut gain = Gained::default();
+        for name in names("AddTrigger") {
+            let Some(SVar::Trigger(t)) = self.face.svars.get(name) else { return Err(format!("trigger {name}")) };
+            gain.triggers.push(Arc::new(self.trigger(t)?));
+        }
+        for name in names("AddStaticAbility") {
+            let Some(SVar::Static(s)) = self.face.svars.get(name) else { return Err(format!("static {name}")) };
+            gain.statics.push(Arc::new(self.static_ability(s)?));
+        }
+        r.finish()?;
+        let effect = simple(Op::Act(named::level_up(level, gain)));
+        let up = activated(self.cost(&cost)?, effect, format!("Level {level}"));
+        let reached = Amount::Count(Box::new(Count::LevelsGained));
+        let before = Condition { value: reached, cmp: Cmp::Eq, to: Amount::Fixed(level - 2) };
+        rules.activated.push(Arc::new(Activated { sorcery_speed: true, conditions: vec![before], ..up }));
+        Ok(())
+    }
+}
+
+impl Game {
+    /// The creature this one is paired with. Java: the check in `GameAction.checkStaticAbilities`.
+    pub(crate) fn pair_of(&self, id: CardId) -> Option<CardId> {
+        let (card, other) = (self.card(id), self.card(id).marks.paired?);
+        let partner = self.card(other.id);
+        let together = self.on_battlefield(other)
+            && partner.marks.paired == Some(self.obj(id))
+            && card.controller == partner.controller
+            && card.rules.is(CoreType::Creature)
+            && partner.rules.is(CoreType::Creature);
+        together.then_some(other.id)
+    }
+
+    /// Once broken, a pair stays broken. Part of [`Game::refresh`].
+    pub(crate) fn part_pairs(&mut self) {
+        let parted = |id: &CardId| self.card(*id).marks.paired.is_some() && self.pair_of(*id).is_none();
+        for id in self.battlefield.iter().copied().filter(parted).collect::<Vec<_>>() {
+            self.card_mut(id).marks.paired = None;
+        }
+    }
+}

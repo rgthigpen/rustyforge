@@ -549,6 +549,7 @@ impl Trigger {
             | Event::Discarded { card, .. } => maybe(card),
             Event::Damage { source, target, .. } => maybe(source) || maybe(target),
             Event::Explored { explorer, .. } => maybe(explorer),
+            Event::Used { by, card, .. } => maybe(by) || maybe(card),
             Event::TargetedByOpponent => true,
             Event::LifeGained { .. } | Event::Phase { .. } | Event::State | Event::Did { .. } => false,
             Event::Moves { .. } | Event::Watched(_) => by_test(),

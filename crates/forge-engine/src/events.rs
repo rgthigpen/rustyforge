@@ -6,7 +6,7 @@ use forge_cards::{CoreType, TriggerType};
 
 use crate::chars::ability_id;
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Op, Phase, Trigger, Zone};
+use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Op, Phase, Trigger, Use, Zone};
 use crate::state::{
     AbilityRef, Batch, CardId, Cause, Chars, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Root, Snap,
     StackItem, Target,
@@ -29,6 +29,13 @@ pub(crate) struct Arrival {
     /// Whom each of these attacks from the moment it enters.
     pub attacks: Vec<(CardId, Target)>,
     pub exiled_with: Option<Obj>,
+    /// What chose haste when it entered.
+    pub haste: Vec<CardId>,
+    /// What was chosen for each of several cards.
+    pub own_counters: Vec<(CardId, CounterKind, i32)>,
+    pub marks: Vec<(CardId, crate::mechanics::Marks)>,
+    /// The players that Auras enchant.
+    pub enchants: Vec<(CardId, PlayerId)>,
 }
 
 /// Damage that was dealt: from what, to what, what that was like, and how much.
@@ -51,6 +58,7 @@ pub(crate) enum Happened<'a> {
     Watched(TriggerType),
     Targeted { card: &'a Snap, by: PlayerId },
     Did { deed: Deed, player: PlayerId, cards: &'a [Arc<Snap>], first: bool },
+    Used { how: Use, by: &'a Snap, card: &'a Snap },
     Explored { explorer: &'a Snap, found: Option<&'a Snap> },
 }
 
@@ -93,6 +101,11 @@ impl Game {
             }
         }
         self.enter_attacking(&how.attacks);
+        if !how.haste.is_empty() {
+            let fast = how.haste.iter().map(|id| self.obj(*id)).collect();
+            let haste = crate::rules::AbilityChange::keywords(crate::rules::KwSet::EMPTY.with(Kw::Haste));
+            self.alter(fast, vec![crate::layers::What::Abilities(Arc::new(haste))], Vec::new());
+        }
         self.refresh();
         if to == Zone::Battlefield {
             self.note_worlds(ids);
@@ -133,6 +146,9 @@ impl Game {
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
             self.happen_after(&event, &cause, &field);
+            if old.zone == Zone::Battlefield {
+                self.watch_leaving(old.obj, *new, to);
+            }
         }
         moved
     }
@@ -173,9 +189,13 @@ impl Game {
                             counters.push((kind.clone(), self.amount(n, &ctx, &[])));
                         }
                     }
+                    // settled before it began to move
+                    Enters::Riot | Enters::Day | Enters::Tribute(_) | Enters::Devour(..) => {}
                 }
             }
         }
+        let own = how.own_counters.iter().filter(|(id, ..)| *id == old.obj.id);
+        counters.extend(own.map(|(_, kind, n)| (kind.clone(), *n)));
         (tapped, counters)
     }
 
@@ -193,7 +213,8 @@ impl Game {
         }
         if old.zone == Zone::Battlefield {
             self.host_left(old.obj);
-            for other in self.battlefield.clone() {
+            let phased = self.cards_in(Zone::PhasedOut);
+            for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {
                     self.card_mut(other).attached_to = None;
                 }
@@ -234,6 +255,7 @@ impl Game {
         card.exiled_with = how.exiled_with;
         card.came_from = Some(old.zone);
         card.how = how.how;
+        card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
         }
@@ -279,7 +301,7 @@ impl Game {
     /// Counts a use of an ability that has a limit per turn. False if it was used up, which is
     /// also remembered for what has left.
     fn use_trigger(&mut self, source: Obj, ability: AbilityRef, limit: u32) -> bool {
-        let uses = if self.on_battlefield(source) {
+        let uses = if self.on_battlefield(source) || self.card(source.id).zone == Zone::Command {
             &mut self.card_mut(source.id).uses
         } else if let Some(gone) = self.departed.iter_mut().find(|s| s.obj == source) {
             &mut Arc::make_mut(gone).uses
@@ -306,7 +328,7 @@ impl Game {
         let mut out: Vec<_> =
             self.battlefield.iter().filter(|id| works(id) || had(**id)).map(|id| self.snap(*id)).collect();
         out.extend(self.departed.iter().cloned());
-        for zone in [Zone::Stack, Zone::Graveyard, Zone::Exile, Zone::Hand, Zone::Library] {
+        for zone in [Zone::Command, Zone::Stack, Zone::Graveyard, Zone::Exile, Zone::Hand, Zone::Library] {
             out.extend(self.cards_in(zone).iter().filter(works).map(|id| self.snap(*id)));
         }
         out
@@ -446,6 +468,9 @@ impl Game {
                     && (!is_first || *first)
                     && f.as_ref().is_none_or(|f| cards.iter().any(|c| self.matches(f, c, ctx)))
             }
+            (Event::Used { how, by: f, card: g }, Happened::Used { how: so, by, card: c }) => {
+                how == so && card(f, by) && card(g, c)
+            }
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.is_some_and(|c| self.matches(g, c, ctx)))
             }
@@ -460,11 +485,15 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::EndCombat {
+            self.combat_ends();
+        }
         self.happen(&Happened::Phase { phase, player }, &Cause { player: Some(player), ..Cause::default() });
         self.end_waiting(phase, player);
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
+        self.casts.push(player);
         let card = self.snap(id);
         self.cast_this_turn.push(Arc::clone(&card));
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
@@ -607,12 +636,19 @@ impl Game {
         let card = self.snap(id);
         let player = self.defending_player(defender);
         let others_here: Vec<_> = others.iter().map(|o| Thing::Card(self.snap(*o))).collect();
+        let mut attacked: Vec<Target> = Vec::new();
+        for a in self.combat.iter().flat_map(|c| &c.attacks) {
+            if !attacked.contains(&a.defender) {
+                attacked.push(a.defender);
+            }
+        }
         let cause = Cause {
             card: Some(Arc::clone(&card)),
             target: Some(defender),
             target_snap: self.target_snap(defender),
             defender: player,
             player: Some(card.controller),
+            amount: attacked.len() as i32,
             ..Cause::default()
         };
         let cause = cause.with(Key::Attacked, self.as_thing(defender)).with(Key::OtherAttackers, others_here);
@@ -727,6 +763,16 @@ impl Game {
         self.happen(&Happened::Did { deed, player, cards, first }, &cause);
     }
 
+    pub(crate) fn used_event(&mut self, how: Use, by: &Arc<Snap>, card: &Arc<Snap>) {
+        let cause = Cause {
+            card: Some(Arc::clone(by)),
+            target: Some(Target::Card(card.obj)),
+            target_snap: Some(Arc::clone(card)),
+            ..Cause::default()
+        };
+        self.happen(&Happened::Used { how, by, card }, &cause);
+    }
+
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<&Snap>) {
         let cause = Cause { card: Some(Arc::clone(explorer)), player: Some(explorer.controller), ..Cause::default() };
         self.happen(&Happened::Explored { explorer, found }, &cause);
@@ -752,6 +798,7 @@ impl Game {
             player.life = player.life.saturating_sub(n);
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
             self.life_lost_event(p, n);
+            self.deed_event(Deed::LoseLife, p, &[], n);
         }
     }
 
@@ -774,6 +821,8 @@ impl Game {
         let mut lethal: Vec<(Obj, i32)> = Vec::new();
         self.last_excess.clear();
         let mut lost: Vec<(PlayerId, i32)> = Vec::new();
+        // counters come after everything else
+        let (mut poison, mut withered) = (Vec::new(), Vec::new());
         for (source, target, n) in hits {
             if *n <= 0 || self.is_prevented(source, *target, combat) {
                 continue;
@@ -783,12 +832,21 @@ impl Game {
                     if self.player(*p).lost {
                         continue;
                     }
-                    self.player_mut(*p).life -= n;
-                    self.player_mut(*p).damaged_this_turn = true;
-                    match lost.iter_mut().find(|(q, _)| q == p) {
-                        Some((_, total)) => *total += n,
-                        None => lost.push((*p, *n)),
+                    // CR 120.3b
+                    let infects = source.now.kws.has(Kw::Infect);
+                    let mut poisoned = if infects { *n } else { 0 };
+                    if !infects {
+                        self.player_mut(*p).life -= n;
+                        match lost.iter_mut().find(|(q, _)| q == p) {
+                            Some((_, total)) => *total += n,
+                            None => lost.push((*p, *n)),
+                        }
                     }
+                    self.player_mut(*p).damaged_this_turn = true;
+                    if combat {
+                        poisoned += source.rules.toxic();
+                    }
+                    poison.push((*p, poisoned, source.controller));
                     None
                 }
                 Target::Card(o) => {
@@ -799,13 +857,13 @@ impl Game {
                         continue;
                     }
                     let snap = self.snap(o.id);
+                    let wither = source.now.kws.has(Kw::Wither) || source.now.kws.has(Kw::Infect);
                     if lethal.iter().all(|(l, _)| l != o) {
                         lethal.push((*o, self.takes(o.id)));
                     }
                     if creature {
-                        let wither = source.now.kws.has(Kw::Wither);
                         if wither {
-                            self.add_counters(o.id, &CounterKind::M1M1, *n, source.controller);
+                            withered.push((o.id, *n, source.controller));
                         }
                         let card = self.card_mut(o.id);
                         card.damage += if wither { 0 } else { *n };
@@ -857,6 +915,13 @@ impl Game {
         }
         for (p, n) in lost {
             self.life_lost_event(p, n);
+            self.deed_event(Deed::LoseLife, p, &[], n);
+        }
+        for (p, n, by) in poison {
+            self.add_player_counters(p, &crate::poison::poison(), n, by);
+        }
+        for (id, n, by) in withered {
+            self.add_counters(id, &CounterKind::M1M1, n, by);
         }
         self.damaged_once_events(&dealt, combat);
         dealt.iter().map(|d| (d.0.obj.id, d.1)).collect()

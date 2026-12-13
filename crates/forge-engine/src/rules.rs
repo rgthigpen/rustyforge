@@ -55,10 +55,17 @@ evergreen! {
     Skulk = "Skulk",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
+    Ascend = "Ascend",
+    Phasing = "Phasing",
+    SplitSecond = "Split second",
+    Enlist = "Enlist",
+    StartYourEngines = "Start your engines",
+    Infect = "Infect",
     Banding = "Banding",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
+    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
     MustBeBlocked = "must be blocked if able",
@@ -73,11 +80,11 @@ impl KwSet {
     pub const EMPTY: Self = Self(0);
 
     pub const fn has(self, k: Kw) -> bool {
-        self.0 & (1 << k as u8) != 0
+        self.0 & (1 << k as u64) != 0
     }
 
     pub const fn with(self, k: Kw) -> Self {
-        Self(self.0 | 1 << k as u8)
+        Self(self.0 | 1 << k as u64)
     }
 
     pub const fn union(self, other: Self) -> Self {
@@ -101,6 +108,9 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
+    /// Objects that are no cards, such as the monarch.
+    Command,
+    PhasedOut,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -267,6 +277,20 @@ pub enum Prop {
     About(Defined, Filter),
     /// A player who had a permanent card put into their graveyard this turn.
     Descended,
+    Tributed,
+    RingBearer,
+    /// Its gift was promised.
+    Gifted,
+    /// A spell with exactly one target.
+    SingleTarget,
+    Toxic,
+    /// Paired with something, or with the source.
+    Paired,
+    PairedWithSource,
+    Monarch,
+    Blessed,
+    /// A player with at least so many poison counters.
+    HasPoison(i32),
     ExiledWithSource,
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
@@ -370,6 +394,10 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// Whether a gift was promised.
+    Gifted(Amount, Amount),
+    /// Levels a Class has beyond the first.
+    LevelsGained,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
     /// Something about several cards or players.
@@ -412,6 +440,10 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    Counters(CounterKind),
+    /// How often the Ring tempted them.
+    Tempted,
+    Speed,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -421,6 +453,10 @@ pub enum Milestone {
     Metalcraft,
     Delirium,
     Hellbent,
+    Monarch,
+    Blessing,
+    MaxSpeed,
+    Night,
     /// A land entered under your control this turn.
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
@@ -550,6 +586,10 @@ pub enum Defined {
     AttachmentsOf(Box<Defined>),
     /// What the source is attached to.
     AttachedTo,
+    /// The player it enchants.
+    EnchantedPlayer,
+    /// Who gets its gift.
+    Promised,
     TriggerCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
@@ -628,8 +668,10 @@ pub enum TargetLimit {
     DifferentNames,
     SameCreatureType,
     NoSharedCreatureType,
-    SameCardType,
     SameToughness,
+    SameCardType,
+    /// Has a card type in common with these, maybe only one of some.
+    TypeOf(Defined, Vec<CoreType>),
     /// Also matches this.
     Kind(Filter),
 }
@@ -790,6 +832,13 @@ impl PartialEq for dyn Act {
     }
 }
 
+/// A cost, or an amount of mana that is worked out when it is paid.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Price {
+    Cost(Cost),
+    Mana(Amount),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cost {
     pub mana: ManaCost,
@@ -897,6 +946,12 @@ pub enum Event {
         card: Option<Filter>,
         first: bool,
     },
+    /// A creature sacrificed or tapped for another one, which is `by`.
+    Used {
+        how: Use,
+        by: Option<Filter>,
+        card: Option<Filter>,
+    },
     Explored {
         explorer: Option<Filter>,
         found: Option<Filter>,
@@ -913,6 +968,21 @@ pub enum Deed {
     Seek,
     /// Milled everything that had to be.
     MillAll,
+    BecomeMonarch,
+    /// Day became night, or night day.
+    ChangeTime,
+    /// One or more players lost life.
+    LoseLife,
+    /// A Class reached this level.
+    GainLevel(i32),
+    /// The Ring tempts a player, who may have chosen a bearer.
+    Tempt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Exploit,
+    Enlist,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -993,6 +1063,20 @@ pub enum Static {
         /// Defines what the card itself is, wherever it is.
         cda: bool,
     },
+    /// What it costs to attack this player, or anyone.
+    AttackCost {
+        attacker: Filter,
+        defender: Option<Filter>,
+        cost: Price,
+        conditions: Vec<Condition>,
+    },
+    /// What it costs to block this attacker, or anything.
+    BlockCost {
+        blocker: Filter,
+        attacker: Option<Filter>,
+        cost: Price,
+        conditions: Vec<Condition>,
+    },
     CantBlockBy {
         attacker: Filter,
         blocker: Filter,
@@ -1007,6 +1091,14 @@ pub enum Static {
 pub enum Enters {
     Tapped(Vec<Condition>),
     Counters(CounterKind, Amount, Vec<Condition>),
+    /// A counter or haste.
+    Riot,
+    /// It becomes day if it is neither day nor night.
+    Day,
+    /// So many counters if an opponent likes.
+    Tribute(i32),
+    /// So many counters for each of these sacrificed.
+    Devour(Filter, i32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1028,13 +1120,19 @@ pub struct CardRules {
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
     pub kicker: Option<Cost>,
+    /// What an opponent gets if the player promises it while casting this.
+    pub gift: Option<Arc<Effect>>,
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub enters: Vec<Enters>,
     /// The last chapter of a Saga.
     pub chapters: i32,
+    /// What it may do from an opening hand, and whether only for a player who does not go first.
+    pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
+    /// What it can be spliced onto, and for how much.
+    pub splice: Option<(Filter, Cost)>,
     pub cant_be_countered: bool,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
@@ -1056,7 +1154,7 @@ impl Event {
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {
-            Self::Sacrificed { .. } => true,
+            Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)

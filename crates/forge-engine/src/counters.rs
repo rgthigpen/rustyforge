@@ -129,6 +129,11 @@ impl Game {
         if together.is_empty() {
             return;
         }
+        for (t, ..) in &together {
+            if let Target::Player(p) = t {
+                self.update_radiation(*p);
+            }
+        }
         self.refresh();
         self.counters_together(together, by);
     }
@@ -219,6 +224,7 @@ impl Game {
     pub(crate) fn remove_player_counters(&mut self, p: PlayerId, kind: &CounterKind, n: i32) -> i32 {
         let n = n.min(self.count_on(Target::Player(p), kind)).max(0);
         change(&mut self.player_mut(p).counters, kind, -n);
+        self.update_radiation(p);
         n
     }
 

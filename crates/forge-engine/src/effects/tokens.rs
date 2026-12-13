@@ -158,23 +158,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 impl Game {
     /// Puts new tokens onto the battlefield.
     pub(crate) fn make_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32, how: Arrival) -> Vec<CardId> {
-        self.make_attacking_tokens(token, owner, n, how, &[])
-    }
-
-    /// The same, where each of them can have somebody to attack.
-    fn make_attacking_tokens(
-        &mut self,
-        token: &Arc<CardRules>,
-        owner: PlayerId,
-        n: i32,
-        mut how: Arrival,
-        whom: &[Target],
-    ) -> Vec<CardId> {
-        let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), owner, Zone::Nowhere, true)).collect();
-        self.say(|g| format!("{} creates {n} {}", g.player(owner).name, token.name));
-        how.attacks = made.iter().copied().zip(whom.iter().copied()).collect();
+        let made = self.new_tokens(token, owner, n);
         self.move_cards_with(&made, Zone::Battlefield, how);
         made
+    }
+
+    /// Tokens that are not anywhere yet.
+    fn new_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32) -> Vec<CardId> {
+        self.say(|g| format!("{} creates {n} {}", g.player(owner).name, token.name));
+        (0..n).map(|_| self.create(Arc::clone(token), owner, Zone::Nowhere, true)).collect()
     }
 
     /// Whom something attacks that is about to enter attacking under a player's control, if it can.
@@ -255,7 +247,10 @@ impl Act for Make {
                     let with = crate::rules::Enters::Counters(kind.clone(), Amount::Fixed(n_each), Vec::new());
                     Arc::make_mut(&mut token).enters.push(with);
                 }
-                let made = g.make_attacking_tokens(&token, p, n, how, &whom);
+                let made = g.new_tokens(&token, p, n);
+                how.attacks = made.iter().copied().zip(whom).collect();
+                g.choose_entry(io, &made, &mut how)?;
+                g.move_cards_with(&made, Zone::Battlefield, how);
                 if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {
                     let made = made.iter().map(|id| g.obj(*id)).collect();
                     g.alter(made, vec![What::Abilities(Arc::clone(gain))], until);

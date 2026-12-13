@@ -8,8 +8,10 @@ use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
 use crate::at_end::Waiting;
+use crate::designations::Standing;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
+use crate::mechanics::Marks;
 use crate::rng::JavaRandom;
 use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
 use crate::triggers::{Flag, Key, Thing};
@@ -117,6 +119,7 @@ pub struct Card {
     pub modes_chosen: Vec<(usize, String, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+    pub marks: Marks,
 }
 
 /// Choices that other abilities of a card refer to.
@@ -203,6 +206,7 @@ pub struct Snap {
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
+    pub marks: Marks,
 }
 
 /// What a creature does in combat.
@@ -234,6 +238,10 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
+    /// Objects in the command zone.
+    pub command: Vec<CardId>,
+    pub standing: Standing,
+    pub counters: Vec<(CounterKind, i32)>,
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
@@ -257,7 +265,6 @@ pub struct Player {
     pub turns: i32,
     /// Crimes committed this turn.
     pub crimes: i32,
-    pub counters: Vec<(CounterKind, i32)>,
     /// Keywords that the player has.
     pub kws: KwSet,
     /// `None` if there is no maximum.
@@ -371,6 +378,25 @@ impl PendingTrigger {
     }
 }
 
+/// Something that triggers once this permanent dies or is exiled.
+#[derive(Clone, Debug)]
+pub struct LeaveWatch {
+    pub card: Obj,
+    pub trigger: Arc<Trigger>,
+    pub ctx: Ctx,
+}
+
+/// A permanent that is treated as though it does not exist.
+#[derive(Clone, Debug)]
+pub struct PhasedOut {
+    pub card: CardId,
+    /// It phases in as this player's turn begins, or with what it is attached to.
+    pub by: PlayerId,
+    pub direct: bool,
+    /// The permanents that entered after it.
+    pub after: Vec<CardId>,
+}
+
 /// A card that changed zones this turn.
 #[derive(Clone, Debug)]
 pub struct MoveNote {
@@ -425,6 +451,7 @@ pub struct Game {
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
     pub battlefield: Vec<CardId>,
+    pub phased: Vec<PhasedOut>,
     pub stack: Vec<StackItem>,
     /// What is resolving right now.
     pub resolving: Option<Arc<StackItem>>,
@@ -434,6 +461,14 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    pub at_end_of_combat: Vec<PendingTrigger>,
+    pub leave_watches: Vec<LeaveWatch>,
+    pub monarch: Option<PlayerId>,
+    /// `None` while it is neither day nor night.
+    pub night: Option<bool>,
+    /// Who cast each spell this turn, and whose turn the last one was.
+    pub casts: Vec<PlayerId>,
+    pub last_active: Option<PlayerId>,
     /// What is going to trigger at the end of a turn or combat.
     pub waiting: Vec<Waiting>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
@@ -486,6 +521,7 @@ impl Game {
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),
+            phased: Vec::new(),
             stack: Vec::new(),
             resolving: None,
             turn: 0,
@@ -494,6 +530,12 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            at_end_of_combat: Vec::new(),
+            leave_watches: Vec::new(),
+            monarch: None,
+            night: None,
+            casts: Vec::new(),
+            last_active: None,
             waiting: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
@@ -577,6 +619,7 @@ impl Game {
             used_up: Vec::new(),
             modes_chosen: Vec::new(),
             last: None,
+            marks: Marks::default(),
         });
         id
     }
@@ -714,6 +757,7 @@ impl Game {
             came_from: c.came_from,
             how: c.how,
             uses: c.uses.clone(),
+            marks: c.marks.clone(),
         })
     }
 
@@ -734,8 +778,9 @@ impl Game {
             Zone::Hand => &mut self.player_mut(owner).hand,
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
+            Zone::Command => &mut self.player_mut(owner).command,
             Zone::Battlefield => &mut self.battlefield,
-            Zone::Stack | Zone::Nowhere => return None,
+            Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
     }
 
@@ -746,12 +791,14 @@ impl Game {
             Zone::Hand => from(|p| &p.hand),
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
+            Zone::Command => from(|p| &p.command),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
                 all.sort_by_key(|id| self.card(*id).side);
                 all
             }
+            Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),
             // a spell stays there while it resolves
             Zone::Stack => {
                 let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
@@ -789,7 +836,16 @@ impl Game {
     /// Checks that the state makes sense. Tests run this constantly.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = vec![0u32; self.cards.len()];
-        let zones = [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Battlefield, Zone::Stack];
+        let zones = [
+            Zone::Library,
+            Zone::Hand,
+            Zone::Graveyard,
+            Zone::Exile,
+            Zone::Command,
+            Zone::Battlefield,
+            Zone::PhasedOut,
+            Zone::Stack,
+        ];
         for zone in zones {
             for id in self.cards_in(zone) {
                 seen[id.0 as usize] += 1;
@@ -799,7 +855,8 @@ impl Game {
             }
         }
         for (i, c) in self.cards.iter().enumerate() {
-            let gone = c.zone == Zone::Nowhere || c.token && !matches!(c.zone, Zone::Battlefield | Zone::Stack);
+            let gone = c.zone == Zone::Nowhere
+                || c.token && !matches!(c.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Stack);
             let expected = u32::from(!gone);
             if seen[i] != expected {
                 return Err(format!("{} is in {} zones, not {expected}", c.rules.name, seen[i]));

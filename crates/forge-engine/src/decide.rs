@@ -15,6 +15,18 @@ pub enum Question {
     Mode,
     X,
     Kick,
+    /// What to get protection from.
+    Protection,
+    /// Cards to splice onto a spell.
+    Splice,
+    /// Whether to pay for this creature's attack or block.
+    PayAttack(CardId),
+    /// What to tap to enlist it for this attacker.
+    Enlist(CardId),
+    /// What to target instead of this, if anything.
+    NewTarget(String),
+    /// Which opponent to promise a gift, if any.
+    Gift,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
     Target {
         what: String,
@@ -38,6 +50,8 @@ pub enum Question {
     /// Whether to use a "may" ability.
     May(String),
     PayUnless(String),
+    /// Whether to pay for what a triggered ability does, if that has a cost.
+    PayTrigger(String),
     Discard,
     Sacrifice,
     Find(String),
