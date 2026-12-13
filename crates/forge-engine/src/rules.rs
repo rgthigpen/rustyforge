@@ -293,6 +293,8 @@ pub enum Count {
     CardTypes(Zone),
     /// 1 during these phases, otherwise 0.
     PhaseIs(Vec<Phase>),
+    /// Damage dealt to these players this turn.
+    DamageTaken(Defined),
     /// 1 if a permanent you controlled left the battlefield this turn, otherwise 0.
     Revolt,
     /// What is left of a shield that starts with this much.

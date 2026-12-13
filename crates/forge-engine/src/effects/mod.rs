@@ -13,6 +13,7 @@ use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, T
 use crate::turn::Stop;
 
 mod choose;
+mod counter;
 mod effect;
 mod entering;
 mod fight;
@@ -47,7 +48,8 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower, untap::lower];
+const FAMILIES: &[Family] =
+    &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower, untap::lower, counter::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -454,18 +456,7 @@ impl Game {
             Op::Act(act) => act.run(self, io, ctx, steps)?,
             Op::CounterSpell => {
                 for o in self.defined_cards(&Defined::Targets, ctx, steps) {
-                    let event = Attempt {
-                        what: What::Counter,
-                        affected: Target::Card(o),
-                        card: Some(self.snap(o.id)),
-                        outcome: None,
-                        counting: None,
-                    };
-                    if !self.cant_happen(&event) {
-                        self.say(|g| format!("{} is countered", g.name(o.id)));
-                        self.stack.retain(|s| s.spell != Some(o.id));
-                        self.move_cards(io, &[o.id], Zone::Graveyard)?;
-                    }
+                    self.counter_spell(io, o, Zone::Graveyard, &Arrival::default())?;
                 }
             }
             Op::AttachSource => {
@@ -490,6 +481,23 @@ impl Game {
                     self.player_mut(ctx.you).pool[kind] += n;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Java: `CounterEffect.removeFromStack`.
+    fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<(), Stop> {
+        let event = Attempt {
+            what: What::Counter,
+            affected: Target::Card(o),
+            card: Some(self.snap(o.id)),
+            outcome: None,
+            counting: None,
+        };
+        if !self.cant_happen(&event) {
+            self.say(|g| format!("{} is countered", g.name(o.id)));
+            self.stack.retain(|s| s.spell != Some(o.id));
+            self.move_cards_with(io, &[o.id], to, how)?;
         }
         Ok(())
     }

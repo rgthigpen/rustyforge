@@ -104,6 +104,7 @@ impl Game {
                 let snap = match target {
                     Target::Player(p) if !self.player(*p).lost => {
                         lost[usize::from(p.0)] += n;
+                        self.player_mut(*p).damage_taken += n;
                         None
                     }
                     Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {

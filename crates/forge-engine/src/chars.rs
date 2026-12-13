@@ -418,6 +418,7 @@ impl Game {
                 }
                 len(&types)
             }
+            Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
             Count::Revolt => i32::from(self.left_this_turn.contains(&ctx.you)),
             Count::PhaseIs(phases) => i32::from(phases.contains(&self.phase)),
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),

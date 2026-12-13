@@ -114,7 +114,7 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| p.lands_played = 0);
+        self.players.iter_mut().for_each(|p| (p.lands_played, p.damage_taken) = (0, 0));
         self.creature_died = false;
         self.cast_this_turn.clear();
         self.left_this_turn.clear();

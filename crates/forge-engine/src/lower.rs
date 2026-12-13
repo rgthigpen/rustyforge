@@ -24,6 +24,7 @@ use crate::rules::{
     CounterKind, Defined, DiscardMode, Duration, Effect, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op, Phase,
     Produced, Prop, Static, TargetSpec, Trigger, Unless, Whose, Zone,
 };
+use crate::statics::{Law, Rule};
 
 /// Why a card cannot be used yet, as `kind detail`.
 pub type Missing = String;
@@ -944,7 +945,7 @@ impl<'a> Lower<'a> {
                     rest_grave,
                 }
             }
-            ApiType::Counter => {
+            ApiType::Counter if r.params.get("Destination").is_none() => {
                 if !targets || r.get("TargetType").is_some_and(|t| t != "Spell") {
                     return Err("value Counter TargetType".to_owned());
                 }
@@ -1368,6 +1369,48 @@ impl<'a> Lower<'a> {
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
                 rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
+            }
+            // Java: CardFactoryUtil.addReplacementEffect
+            (Keyword::Unleash, KeywordArgs::None) => {
+                let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, Amount::Fixed(1))));
+                let itself = self.filter("Card.Self")?;
+                rules.replacements.push(Arc::new(Replacement {
+                    optional: Some(Defined::Players),
+                    ..Replacement::entering(itself, put, Vec::new(), "Unleash".to_owned())
+                }));
+                let marked = Some(self.filter("Creature.Self+counters_GE1_P1P1")?);
+                let law = Law { rule: Rule::CantBlock(marked), conditions: Vec::new(), zones: None };
+                rules.statics.push(Arc::new(Static::Law(law)));
+            }
+            (Keyword::Bloodthirst, _) if k.details.parse::<i32>().is_ok() => {
+                let n = Amount::Fixed(k.details.parse().map_err(|_| "keyword Bloodthirst")?);
+                let damaged = Amount::Count(Box::new(Count::DamageTaken(Defined::Opponents)));
+                let condition = Condition { value: damaged, cmp: Cmp::Ge, to: Amount::Fixed(1) };
+                let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, n)));
+                let (itself, text) = (self.filter("Card.Self")?, format!("Bloodthirst {}", k.details));
+                rules.replacements.push(Arc::new(Replacement::entering(itself, put, vec![condition], text)));
+            }
+            (Keyword::Dredge, _) => {
+                let n = Amount::Fixed(k.details.parse().map_err(|_| "keyword Dredge")?);
+                let back = Op::Move {
+                    what: Defined::Source,
+                    from: vec![Zone::Graveyard],
+                    to: Zone::Hand,
+                    bottom: false,
+                    tapped: false,
+                    yours: None,
+                    remember: false,
+                };
+                let mill = Effect::new(Op::Mill { who: Defined::You, amount: n.clone() });
+                let library = Count::Cards(Zone::Library, self.filter("Card.YouOwn")?);
+                let on = Occasion::Draws { player: Some(self.filter("You")?), not_first: false };
+                rules.replacements.push(Arc::new(Replacement {
+                    optional: Some(Defined::Players),
+                    zones: Some(vec![Zone::Graveyard]),
+                    conditions: vec![Condition { value: Amount::Count(Box::new(library)), cmp: Cmp::Ge, to: n }],
+                    effect: Some(Arc::new(Effect { next: Some(simple(back)), ..mill })),
+                    ..Replacement::new(on, format!("CARDNAME - Dredge {}", k.details))
+                }));
             }
             (Keyword::Landwalk | Keyword::Protection, _) => self.ruling_keyword(&k.raw, rules)?,
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),

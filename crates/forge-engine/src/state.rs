@@ -180,6 +180,8 @@ pub struct Player {
     pub pool: [i32; 6],
     pub lands_played: u32,
     pub drew_from_empty: bool,
+    /// Damage dealt to this player this turn.
+    pub damage_taken: i32,
     /// Cards drawn in this draw step.
     pub drawn_this_step: u32,
     pub lost: bool,
