@@ -15,7 +15,8 @@ use crate::crew::Ridden;
 use crate::effects::Act;
 use crate::filters::Fact;
 pub use crate::layers::{
-    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
+    Modifiers, Named,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -684,6 +685,8 @@ pub enum Trait {
     /// What its power and toughness stickers say.
     StickerPower,
     StickerToughness,
+    /// How many supertypes, card types and subtypes it has.
+    AllTypes,
     /// The X paid for it.
     X,
     /// The mana spent to cast it.

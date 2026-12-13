@@ -860,6 +860,10 @@ impl<'a> Lower<'a> {
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
             "TimesMutated" if rest.is_empty() => count(Count::TimesMutated),
+            _ if body == "ValidSelf Card$AllTypes" => {
+                let own = Measure::Each(Fold::Sum, Trait::AllTypes);
+                count(Count::Of(Group::Defined(Defined::Source), own))
+            }
             "CardStickers" => crate::effects::stickers::counted(rest).and_then(|s| count(Count::Stickers(s))),
             "PromisedGift" => {
                 let (yes, no) = rest.split_once('.')?;

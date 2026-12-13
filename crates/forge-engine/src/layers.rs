@@ -255,7 +255,15 @@ pub enum LandPlays {
 pub struct CopiedAbilities {
     pub of: Filter,
     pub zones: Vec<Zone>,
-    pub triggers: bool,
+    pub what: CopiedKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopiedKind {
+    Activated,
+    Triggered,
+    /// Everything that its ability stickers give.
+    Stickers,
 }
 
 /// How many more attackers than one it can block.
@@ -1048,10 +1056,13 @@ impl Game {
         for id in copies.zones.iter().flat_map(|z| self.cards_in(*z)) {
             let card = self.look(id);
             if self.matches(&copies.of, &card, ctx) {
-                if copies.triggers {
-                    gain.triggers.extend(card.rules.triggers.iter().cloned());
-                } else {
-                    gain.activated.extend(card.rules.activated.iter().cloned());
+                match copies.what {
+                    CopiedKind::Triggered => gain.triggers.extend(card.rules.triggers.iter().cloned()),
+                    CopiedKind::Activated => gain.activated.extend(card.rules.activated.iter().cloned()),
+                    CopiedKind::Stickers => {
+                        let given = card.stickers.iter().filter_map(|s| s.sticker.gain.as_ref());
+                        given.for_each(|change| gain.add(change.gain.clone()));
+                    }
                 }
             }
         }
