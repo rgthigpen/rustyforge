@@ -7,8 +7,8 @@ use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Face, Filter, Kw, KwSet, MathOp, Prop,
-    Static, Zone,
+    Affected, Alt, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Face, Filter, Kw, KwSet, MathOp,
+    Prop, Static, Zone,
 };
 use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
@@ -41,6 +41,14 @@ impl Game {
             let c = self.card_mut(id);
             c.rules = Arc::clone(&c.printed);
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
+            let quick = match c.cast.and_then(|cast| cast.alt) {
+                Some(Alt::Dash | Alt::Blitz) => true,
+                Some(Alt::Suspended) => c.rules.is(CoreType::Creature),
+                _ => false,
+            };
+            if quick || c.unearthed {
+                c.now.kws = c.now.kws.with(Kw::Haste);
+            }
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
@@ -259,6 +267,10 @@ impl Game {
             Prop::Prepared => card.prepared,
             Prop::WasCast => card.cast.is_some(),
             Prop::CastFrom(zone) => card.cast.is_some_and(|c| c.from == *zone),
+            Prop::CastFromYours => card.cast.is_some() && card.owner == ctx.you,
+            Prop::CastFromTheirs => card.cast.is_some() && card.owner == card.controller,
+            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::FaceDown => card.rules.face == Face::FaceDown,
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
         }
     }
@@ -418,6 +430,15 @@ impl Game {
                 }
             }
         }
+    }
+
+    pub(crate) fn forget(&mut self, ctx: &mut Ctx, t: Target) {
+        let same = |r: &Target| match (r, t) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => *a == b,
+        };
+        self.card_mut(ctx.source.obj.id).remembered.retain(|r| !same(r));
+        Arc::make_mut(&mut ctx.source).remembered.retain(|r| !same(r));
     }
 
     pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {

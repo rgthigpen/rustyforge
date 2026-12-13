@@ -209,6 +209,11 @@ pub enum Prop {
     WasCast,
     /// Cast from this zone.
     CastFrom(Zone),
+    /// The zone it was cast from was yours, or that of its controller.
+    CastFromYours,
+    CastFromTheirs,
+    CastByYou,
+    FaceDown,
     CastFor(Alt),
 }
 
@@ -521,6 +526,10 @@ pub struct Cost {
     pub exile_from_grave: bool,
     /// Exile so many matching cards from your graveyard.
     pub exile_graves: Option<(usize, Filter)>,
+    /// Exile so many matching cards from your hand.
+    pub exile_hand: Option<(usize, Filter)>,
+    /// Return so many matching permanents you control to their owners' hands.
+    pub returns: Option<(usize, Filter)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -553,6 +562,7 @@ pub enum Event {
     Tapped { card: Filter },
     Discarded { card: Option<Filter>, player: Option<Filter> },
     Transformed { card: Filter },
+    TurnedUp { card: Filter },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -619,6 +629,10 @@ pub enum Face {
     /// The other spell on the card: an Adventure or Omen.
     Secondary,
     PreparedSpell,
+    /// A 2/2 creature without anything else.
+    FaceDown,
+    /// The front as an Aura. Java has no such state, but changes the types of the card.
+    Bestowed,
 }
 
 /// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
@@ -626,11 +640,33 @@ pub enum Face {
 pub enum Alt {
     /// Not an alternative cost in Java, but a second spell that does what both halves do.
     Fuse,
+    /// Cast face down.
+    FaceDown,
+    /// A static ability of the card itself offers another cost.
+    AltCost,
+    Bestow,
+    Blitz,
+    Dash,
     Disturb,
     Escape,
     Evoke,
     Flashback,
+    Foretold,
+    Madness,
     Overload,
+    Plotted,
+    /// Not an alternative cost in Java, which only lets it be cast when the time has come.
+    Suspended,
+    Warp,
+}
+
+/// Things to do with a card that neither use the stack nor cast it. Java: `AbilityStatic`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Special {
+    TurnUp,
+    Foretell,
+    Plot,
+    Suspend,
 }
 
 /// A way to cast a card that its rules list.
@@ -645,6 +681,7 @@ pub struct AltCast {
     pub face: Option<Face>,
     /// What it does instead when cast like this.
     pub instead: Option<Arc<Effect>>,
+    pub conditions: Vec<Condition>,
 }
 
 /// What allows playing a card that its owner could not play otherwise. Java: `CardPlayOption`.
@@ -652,8 +689,11 @@ pub struct AltCast {
 pub enum Permit {
     /// It went on an adventure.
     Adventure,
+    Warped,
     /// It is the spell of a prepared permanent.
     Prepared,
+    /// Something lets it be played while it resolves.
+    Effect,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -674,7 +714,7 @@ pub enum Enters {
     Prepared,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardRules {
     pub name: String,
     /// `None` if it cannot be cast.
@@ -691,6 +731,13 @@ pub struct CardRules {
     pub ways: Vec<Arc<AltCast>>,
     /// Cast from the graveyard instead of the hand, and then exiled.
     pub aftermath: bool,
+    /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
+    pub turn_up: Option<(Cost, bool)>,
+    pub foretell: bool,
+    pub plot: Option<Cost>,
+    pub madness: Option<Cost>,
+    /// Time counters and cost.
+    pub suspend: Option<(Amount, Cost)>,
     /// Exiled instead of going to a graveyard.
     pub exiled_instead: bool,
     pub daybound: bool,
@@ -716,6 +763,9 @@ pub struct CardRules {
 impl CardRules {
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
+        if face == Face::FaceDown {
+            return Some(&crate::faces::FACE_DOWN);
+        }
         if self.face == face { Some(self) } else { self.faces.iter().find(|f| f.face == face) }
     }
 

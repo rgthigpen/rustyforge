@@ -68,6 +68,7 @@ fn describe(g: &Game, c: &Choice) -> String {
                 None => format!("cast {}", rules.name),
             }
         }
+        Choice::Special(id, kind) => format!("{kind:?} {}", g.card(*id).whole.name).to_lowercase(),
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),

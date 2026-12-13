@@ -19,9 +19,9 @@ use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
 use crate::rules::{
-    ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
-    Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    ANY_COLOR, Activated, Affected, Alt, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost,
+    Count, CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers,
+    Op, Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -188,6 +188,11 @@ impl<'a> Lower<'a> {
             extra_cost: Cost::default(),
             ways: Vec::new(),
             aftermath: false,
+            turn_up: None,
+            foretell: false,
+            plot: None,
+            madness: None,
+            suspend: None,
             exiled_instead: false,
             daybound: false,
             nightbound: false,
@@ -233,12 +238,22 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
         }
         for s in &f.statics {
-            note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
+            if s.modes == [StaticMode::AlternativeCost] {
+                note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
+            } else {
+                note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
+            }
         }
         for r in &f.replacements {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
+        if missing.is_empty() && rules.ways.iter().any(|w| w.alt == Alt::Bestow) {
+            match crate::ways::bestowed(&rules, self) {
+                Ok(aura) => rules.faces.push(Arc::new(aura)),
+                Err(m) => missing.push(m),
+            }
+        }
         if rules.ways.iter().any(|w| w.extras && w.cost.clashes(&rules.extra_cost)) {
             missing.push("cost twice".to_owned());
         }
@@ -405,6 +420,28 @@ impl<'a> Lower<'a> {
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
     }
 
+    /// `wasCastFromYourHandByYou`. Java: `CardProperty`, `wasCast...`.
+    fn cast_props(self, name: &str) -> Option<Vec<(bool, Prop)>> {
+        let rest = name.strip_prefix("wasCast")?;
+        let (rest, by_you) = rest.strip_suffix("ByYou").map_or((rest, false), |r| (r, true));
+        let mut props = vec![(false, Prop::WasCast)];
+        if by_you {
+            props.push((false, Prop::CastByYou));
+        }
+        if let Some(from) = rest.strip_prefix("From") {
+            let (from, whose) = match (from.strip_prefix("Your"), from.strip_prefix("Their")) {
+                (Some(from), _) => (from, Some(Prop::CastFromYours)),
+                (_, Some(from)) => (from, Some(Prop::CastFromTheirs)),
+                _ => (from, None),
+            };
+            props.extend(whose.map(|p| (false, p)));
+            props.push((false, Prop::CastFrom(zone(from).ok()?)));
+        } else if !rest.is_empty() {
+            return None;
+        }
+        Some(props)
+    }
+
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
@@ -427,11 +464,19 @@ impl<'a> Lower<'a> {
             }
         };
         let player = matches!(base, Base::Player | Base::You | Base::Opponent);
-        let props = a.props.iter().map(|p| {
-            let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
-            Ok((negated != p.negated, prop))
-        });
-        Ok(Alternative { negated: a.negated, base, props: props.collect::<Lowered<_>>()? })
+        let mut props = Vec::new();
+        for p in &a.props {
+            match self.cast_props(&p.name).filter(|_| !player) {
+                Some(several) if !p.negated || several.len() == 1 => {
+                    props.extend(several.into_iter().map(|(n, prop)| (n != p.negated, prop)));
+                }
+                _ => {
+                    let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
+                    props.push((negated != p.negated, prop));
+                }
+            }
+        }
+        Ok(Alternative { negated: a.negated, base, props })
     }
 
     pub(crate) fn prop(self, name: &str) -> Lowered<(bool, Prop)> {
@@ -470,10 +515,14 @@ impl<'a> Lower<'a> {
             "CanTransform" => return yes(Prop::CanTransform),
             "AdventureCard" => return yes(Prop::AdventureCard),
             "IsPrepared" => return yes(Prop::Prepared),
+            "faceDown" => return yes(Prop::FaceDown),
+            "faceUp" => return no(Prop::FaceDown),
+            "escaped" => return yes(Prop::CastFor(Alt::Escape)),
+            "dashed" => return yes(Prop::CastFor(Alt::Dash)),
+            "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
+            "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
+            "foretold" => return yes(Prop::CastFor(Alt::Foretold)),
             "wasCast" => return yes(Prop::WasCast),
-            "wasCastFromHand" => return yes(Prop::CastFrom(Zone::Hand)),
-            "wasCastFromGraveyard" => return yes(Prop::CastFrom(Zone::Graveyard)),
-            "wasCastFromExile" => return yes(Prop::CastFrom(Zone::Exile)),
             _ => {}
         }
         for (prefix, make) in [
@@ -624,6 +673,14 @@ impl<'a> Lower<'a> {
                 CostKind::ExileFromGrave if out.exile_graves.is_none() => {
                     let filter = part.arg(1).filter(|f| !matches!(*f, "All" | "Random")).ok_or_else(missing)?;
                     out.exile_graves = Some((fixed()?, self.filter(&list(filter))?));
+                }
+                CostKind::ExileFromHand if out.exile_hand.is_none() && !of_source => {
+                    let filter = part.arg(1).filter(|f| !matches!(*f, "All" | "Random")).ok_or_else(missing)?;
+                    out.exile_hand = Some((fixed()?, self.filter(&list(filter))?));
+                }
+                CostKind::Return if out.returns.is_none() && !of_source => {
+                    let filter = part.arg(1).filter(|f| *f != "All").ok_or_else(missing)?;
+                    out.returns = Some((fixed()?, self.filter(&list(filter))?));
                 }
                 _ => return Err(missing()),
             }
@@ -1051,6 +1108,7 @@ impl<'a> Lower<'a> {
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
+            T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
             m => return Err(format!("trigger {m}")),
         };
         if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
@@ -1080,21 +1138,28 @@ impl<'a> Lower<'a> {
         Ok(trigger)
     }
 
+    pub(crate) fn static_conditions(self, r: &Reader<'_>) -> Lowered<Vec<Condition>> {
+        let mut conditions = self.conditions(r, "")?;
+        let turn = |yes| Condition {
+            value: Amount::Count(Box::new(Count::YourTurn)),
+            cmp: Cmp::Eq,
+            to: Amount::Fixed(i32::from(yes)),
+        };
+        match r.get("Condition") {
+            None => {}
+            Some("PlayerTurn") => conditions.push(turn(true)),
+            Some("NotPlayerTurn") => conditions.push(turn(false)),
+            Some(c) => return Err(format!("condition {c}")),
+        }
+        Ok(conditions)
+    }
+
     pub(crate) fn static_ability(self, s: &StaticAbility) -> Lowered<Static> {
         let [mode] = s.modes[..] else { return Err("static with several modes".to_owned()) };
         let r = Reader::new(mode.name(), &s.params);
         r.get("Mode");
         let rule = |rule: Kw, affected: Filter, conditions| Static::Rule { rule, affected, conditions };
-        let mut conditions = self.conditions(&r, "")?;
-        match r.get("Condition") {
-            None => {}
-            Some("PlayerTurn") => conditions.push(Condition {
-                value: Amount::Count(Box::new(Count::YourTurn)),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(1),
-            }),
-            Some(c) => return Err(format!("condition {c}")),
-        }
+        let conditions = self.static_conditions(&r)?;
         let out = match mode {
             StaticMode::Continuous => {
                 let characteristic = r.flag("CharacteristicDefining")?;
@@ -1320,6 +1385,8 @@ impl Cost {
             remove_counters: self.remove_counters.clone().or_else(|| other.remove_counters.clone()),
             exile_from_grave: self.exile_from_grave || other.exile_from_grave,
             exile_graves: self.exile_graves.clone().or_else(|| other.exile_graves.clone()),
+            exile_hand: self.exile_hand.clone().or_else(|| other.exile_hand.clone()),
+            returns: self.returns.clone().or_else(|| other.returns.clone()),
         }
     }
 
@@ -1330,11 +1397,13 @@ impl Cost {
             || self.discard.is_some() && other.discard.is_some()
             || self.remove_counters.is_some() && other.remove_counters.is_some()
             || self.exile_graves.is_some() && other.exile_graves.is_some()
+            || self.exile_hand.is_some() && other.exile_hand.is_some()
+            || self.returns.is_some() && other.returns.is_some()
     }
 }
 
 impl CardRules {
-    fn set_enchant(&mut self, filter: Filter) -> Lowered<()> {
+    pub(crate) fn set_enchant(&mut self, filter: Filter) -> Lowered<()> {
         if !matches!(filter.0.first().map(|a| &a.base), Some(Base::Player | Base::You | Base::Opponent)) {
             let target = TargetSpec {
                 filter: filter.clone(),

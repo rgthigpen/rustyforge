@@ -115,6 +115,7 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
         Choice::PlayLandAs(id, way) => format!("Play {}", game.way_text(*id, *way)),
         Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
+        Choice::Special(id, kind) => format!("{kind:?} {}", game.card(*id).whole.name),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
@@ -158,6 +159,8 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
         Question::Exile => "Exile:".to_owned(),
+        Question::PlayAs => "Play it how?".to_owned(),
+        Question::Return => "Return to hand:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
         Question::ScryTop => "Order on top of your library, the first on top:".to_owned(),
@@ -240,6 +243,7 @@ impl Agent for Human {
                             | Choice::Cast(id)
                             | Choice::PlayLandAs(id, _)
                             | Choice::CastAs(id, _)
+                            | Choice::Special(id, _)
                             | Choice::Activate(id, _)
                             | Choice::Card(id)
                             | Choice::Attack(id, _),

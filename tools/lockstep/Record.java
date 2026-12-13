@@ -52,7 +52,9 @@ import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
+import forge.game.spellability.AbilityStatic;
 import forge.game.spellability.AbilitySub;
+import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.trigger.WrappedAbility;
@@ -314,7 +316,16 @@ public final class Record {
 
         /** The alternative cost a spell is cast for. */
         static String way(SpellAbility sa) {
-            return sa.isCastFaceDown() ? "FaceDown" : sa.getAlternativeCost() == null ? "-" : sa.getAlternativeCost().toString();
+            if (sa.isCastFaceDown()) {
+                return "FaceDown";
+            } else if (sa.getAlternativeCost() != null) {
+                return sa.getAlternativeCost().toString();
+            } else if (sa.isOptionalCostPaid(OptionalCost.AltCost)) {
+                return "AltCost";
+            } else if (sa.isTurnFaceUp()) {
+                return "TurnUp";
+            }
+            return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
 
         /** Every card and player in the event that triggered this. */
@@ -387,7 +398,7 @@ public final class Record {
 
         @Override
         public boolean playChosenSpellAbility(SpellAbility sa) {
-            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : "use";
+            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
                     sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard());
             return super.playChosenSpellAbility(sa);

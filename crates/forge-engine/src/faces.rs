@@ -1,6 +1,6 @@
 //! Cards with more than one face.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use forge_cards::compile::{Card, Face as ScriptFace};
 use forge_cards::mana::ManaCost;
@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Keyword};
 
 use crate::decide::Agent;
 use crate::lower::{Lower, Lowered, Missing, Tokens};
-use crate::rules::{Alt, CardRules, Cost, Face, Way, Zone};
+use crate::rules::{Alt, CardRules, Cost, CounterKind, Face, Way, Zone};
 use crate::state::{CardId, Chars, Game};
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -54,7 +54,7 @@ pub(crate) fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Resul
     if card.layout == Layout::Transform {
         back.mana_value = Some(front.mana_cost.as_ref().map_or(0, ManaCost::mana_value));
     }
-    front.faces = vec![Arc::new(back)];
+    front.faces.push(Arc::new(back));
     Ok(front)
 }
 
@@ -82,6 +82,12 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         ..left
     }
 }
+
+/// Every card face down. Java: `CardUtil.getFaceDownCharacteristic`.
+pub(crate) static FACE_DOWN: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
+    let types = TypeLine { core: vec![CoreType::Creature], ..TypeLine::default() };
+    Arc::new(CardRules { types: Arc::new(types), power: 2, toughness: 2, face: Face::FaceDown, ..CardRules::default() })
+});
 
 /// The versions of a card that differ only in what they are called are all the same card.
 pub(crate) fn same_variants(face: &ScriptFace) -> Lowered<()> {
@@ -123,6 +129,31 @@ impl Game {
         let Some(rules) = card.whole.face(face).filter(|_| card.face != face).cloned() else { return false };
         card.now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
         (card.face, card.printed, card.rules) = (face, Arc::clone(&rules), rules);
+        true
+    }
+
+    /// Takes an Aura or Equipment off what it is attached to.
+    pub(crate) fn detach(&mut self, id: CardId) {
+        self.card_mut(id).attached_to = None;
+        if self.card(id).face == Face::Bestowed {
+            self.show_face(id, Face::Original);
+        }
+    }
+
+    /// Turns a permanent face up. False if it was not face down.
+    pub(crate) fn turn_up(&mut self, id: CardId, counter: bool) -> bool {
+        if self.card(id).face != Face::FaceDown {
+            return false;
+        }
+        self.show_face(id, Face::Original);
+        let time = self.tick();
+        self.card_mut(id).timestamp = time;
+        self.say(|g| format!("{} is turned face up", g.name(id)));
+        if counter {
+            self.add_counters(id, &CounterKind::P1P1, 1);
+        }
+        self.refresh();
+        self.turned_up_event(id);
         true
     }
 
@@ -191,7 +222,7 @@ impl Game {
     pub(crate) fn leave_stack(&mut self, io: &mut [Box<dyn Agent + '_>], id: CardId, to: Zone, failed: bool) {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
-        let spent = rules.aftermath || card.cast.is_some_and(|c| c.alt == Some(Alt::Flashback));
+        let spent = rules.aftermath || card.exile_after || card.cast.is_some_and(|c| c.alt == Some(Alt::Flashback));
         if !failed && to != Zone::Exile && rules.types.has_subtype("Adventure") {
             self.move_cards(&[id], Zone::Exile);
             self.card_mut(id).adventurer = Some(controller);

@@ -14,6 +14,7 @@ pub(crate) struct Arrival {
     pub tapped: bool,
     pub attach_to: Option<CardId>,
     pub bottom: bool,
+    pub discarded: bool,
     /// The face it shows there, if not the usual one.
     pub face: Option<Face>,
 }
@@ -32,6 +33,7 @@ enum Happened<'a> {
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
     Transformed { card: &'a Snap },
+    TurnedUp { card: &'a Snap },
 }
 
 impl Game {
@@ -45,7 +47,17 @@ impl Game {
             return Vec::new();
         }
         let before: Vec<_> = ids.iter().map(|id| self.snap(*id)).collect();
-        let to = |old: &Snap| if to == Zone::Graveyard && old.rules.exiled_instead { Zone::Exile } else { to };
+        let mad = |old: &Snap| how.discarded && old.rules.madness.is_some();
+        let unearthed: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).unearthed).collect();
+        let to = |old: &Snap| {
+            if to == Zone::Graveyard && (old.rules.exiled_instead || mad(old))
+                || old.zone == Zone::Battlefield && unearthed.contains(&old.obj.id)
+            {
+                Zone::Exile
+            } else {
+                to
+            }
+        };
 
         let leaving = before.iter().any(|s| s.zone == Zone::Battlefield);
         let field: Vec<_> =
@@ -71,6 +83,9 @@ impl Game {
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
             self.happen_after(&event, &cause, &field);
+            if mad(old) {
+                self.offer_madness(new.id);
+            }
         }
         moved
     }
@@ -112,7 +127,7 @@ impl Game {
             self.unprepare(id);
             for other in self.battlefield.clone() {
                 if self.card(other).attached_to == Some(id) {
-                    self.card_mut(other).attached_to = None;
+                    self.detach(other);
                 }
             }
         }
@@ -137,6 +152,8 @@ impl Game {
             (card.x_paid, card.kicked, card.cast) = (0, false, None);
         }
         (card.adventurer, card.transformed) = (None, 0);
+        (card.foretold, card.plotted, card.exile_after) = (false, false, false);
+        (card.warped, card.unearthed) = (false, false);
         card.entered_turn = turn;
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
@@ -260,6 +277,7 @@ impl Game {
                 card(f, c) && player(by, *p)
             }
             (Event::Tapped { card: f }, Happened::Tapped { card })
+            | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             _ => false,
         }
@@ -269,6 +287,12 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::Upkeep {
+            self.tick_suspended();
+        }
+        if phase == Phase::End {
+            self.next_end_step();
+        }
         self.happen(&Happened::Phase { phase, player }, &Cause { player: Some(player), ..Cause::default() });
     }
 
@@ -286,6 +310,12 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::Tapped { card: &card }, &cause);
+    }
+
+    pub(crate) fn turned_up_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(&Happened::TurnedUp { card: &card }, &cause);
     }
 
     pub(crate) fn transformed_event(&mut self, id: CardId) {
@@ -432,7 +462,8 @@ impl Game {
         for id in ids {
             self.say(|g| format!("{} discards {}", g.player(g.card(*id).owner).name, g.name(*id)));
         }
-        for o in self.move_cards(ids, Zone::Graveyard) {
+        let how = Arrival { discarded: true, ..Arrival::default() };
+        for o in self.move_cards_with(ids, Zone::Graveyard, how) {
             let card = self.snap(o.id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.owner), ..Cause::default() };
             self.happen(&Happened::Discarded { card: &card, player: card.owner }, &cause);

@@ -13,6 +13,7 @@ use crate::turn::Stop;
 
 pub(crate) mod attributes;
 mod fight;
+pub(crate) mod play;
 mod set_state;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -31,7 +32,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, set_state::lower, attributes::lower];
+const FAMILIES: &[Family] = &[fight::lower, set_state::lower, attributes::lower, play::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -85,6 +86,7 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
+            self.settle_in(id, item.ctx.you);
             return Ok(());
         }
 

@@ -3,7 +3,7 @@
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
-use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
+use crate::rules::{CounterKind, Face, Kw, Phase, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -248,9 +248,10 @@ impl Game {
             // CR 728: an action that cannot be completed is taken back
             let before = self.clone();
             let done = match choice {
-                Choice::Cast(id) => self.cast(io, player, id, Way::default())?,
-                Choice::CastAs(id, way) => self.cast(io, player, id, way)?,
+                Choice::Cast(id) => self.cast(io, player, id, Way::default(), None)?,
+                Choice::CastAs(id, way) => self.cast(io, player, id, way, None)?,
                 Choice::Activate(id, i) => self.activate(io, player, id, i)?,
+                Choice::Special(id, kind) => self.special(io, player, id, kind)?,
                 Choice::MakeMana(id, i) => self.make_mana(io, player, id, i)?,
                 _ => false,
             };
@@ -315,7 +316,10 @@ impl Game {
                 let legal = c.attached_to.is_some_and(|to| {
                     self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
                 });
-                if !legal {
+                if !legal && c.face == Face::Bestowed {
+                    self.detach(id);
+                    changed = true;
+                } else if !legal {
                     fallen.push(id);
                 }
             } else if c.attached_to.is_some_and(|to| !self.card(to).rules.is(CoreType::Creature)) {

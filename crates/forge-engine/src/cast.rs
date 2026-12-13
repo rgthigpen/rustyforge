@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use forge_cards::CoreType;
-use forge_cards::mana::ManaSymbol;
+use forge_cards::mana::{ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
 
 use crate::decide::{Agent, Choice, Question};
+use crate::effects::play::{Price, Terms};
 use crate::events::Arrival;
 use crate::rules::{
-    Activated, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way, Zone,
+    Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Kw, Op, Permit, Phase, TargetSpec, Way, Zone,
 };
 use crate::state::{AbilityRef, CardId, Cast, Chars, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -20,7 +21,7 @@ type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 type Aimed = (Vec<Target>, Vec<i32>);
 
 impl Game {
-    fn sorcery_time(&self, p: PlayerId) -> bool {
+    pub(crate) fn sorcery_time(&self, p: PlayerId) -> bool {
         self.active == p && matches!(self.phase, Phase::Main1 | Phase::Main2) && self.stack.is_empty()
     }
 
@@ -48,6 +49,7 @@ impl Game {
                 _ => &player.graveyard,
             }
         };
+        out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
         for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
             for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
@@ -85,15 +87,27 @@ impl Game {
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
             let way = Way { face, alt: None, permit: None };
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
-            if c.zone == home && !halves {
+            if c.zone == home && c.owner == p && !halves {
                 out.push(way);
             }
+            let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
-                if c.zone == alt.from {
+                if self.offers(p, id, alt) {
                     out.push(Way { alt: Some(i), ..way });
                 }
+                if adventurer && alt.is_spell() {
+                    out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
+                }
             }
-            if c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original {
+            if c.zone == Zone::Exile
+                && c.warped
+                && c.owner == p
+                && c.entered_turn < self.turn
+                && !rules.is(CoreType::Land)
+            {
+                out.push(Way { permit: Some(Permit::Warped), ..way });
+            }
+            if adventurer {
                 out.push(Way { permit: Some(Permit::Adventure), ..way });
             }
         }
@@ -123,10 +137,16 @@ impl Game {
         }
         let spell = spell_of(&listed.rules, rules, way);
         let ctx = Ctx { you: p, ..self.ctx_of(source) };
+        if let Some(i) = way.alt {
+            let alt = &listed.rules.ways[i];
+            if alt.alt == Alt::Plotted && !self.sorcery_time(p) || !self.all_hold(&alt.conditions, &ctx) {
+                return false;
+            }
+        }
         let rules = &ctx.source.rules;
         // paying the kicker can change how many targets are needed, and X which
         [false, true].into_iter().filter(|kicked| !kicked || rules.kicker.is_some()).any(|kicked| {
-            let cost = spell_cost(&listed.rules, way, kicked);
+            let cost = spell_cost(&listed.rules, way, kicked, None);
             self.can_start(p, &cost, spell.as_deref(), &Ctx { kicked, ..ctx.clone() })
         })
     }
@@ -175,22 +195,31 @@ impl Game {
     }
 
     /// CR 601.2. False if it could not be completed; the caller then undoes everything.
-    pub(crate) fn cast(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, way: Way) -> Result<bool, Stop> {
+    pub(crate) fn cast(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        id: CardId,
+        way: Way,
+        terms: Option<&Terms>,
+    ) -> Result<bool, Stop> {
         let listed = Arc::clone(&self.as_face(id, way.face).rules);
         let face = self.face_cast(id, way);
         let source = self.as_face(id, face);
         let rules = Arc::clone(&source.rules);
         let mut ctx = Ctx { you: p, ..self.ctx_of(source) };
-        if rules.kicker.is_some() && self.can_pay(&spell_cost(&listed, way, true), 0, p, &ctx) {
+        if rules.kicker.is_some() && self.can_pay(&spell_cost(&listed, way, true, terms), 0, p, &ctx) {
             ctx.kicked = self.ask_yes(io, p, Question::Kick, Some(id))?;
         }
-        let cost = spell_cost(&listed, way, ctx.kicked);
+        let cost = spell_cost(&listed, way, ctx.kicked, terms);
         ctx.x = self.choose_x(io, p, &cost, &ctx)?;
         let from = self.card(id).zone;
         self.move_cards_with(&[id], Zone::Stack, Arrival { face: Some(face), ..Arrival::default() });
         let card = self.card_mut(id);
         (card.kicked, card.x_paid, card.controller) = (ctx.kicked, ctx.x, p);
-        card.cast = Some(Cast { way, alt: way.alt.map(|i| listed.ways[i].alt), from });
+        let alt = terms.and_then(|t| t.alt).or(way.alt.map(|i| listed.ways[i].alt));
+        card.cast = Some(Cast { way, alt, from, by: p });
+        card.exile_after = terms.is_some_and(|t| t.exile);
         ctx.source = self.snap(id);
 
         let steps = match spell_of(&listed, &rules, way) {
@@ -416,9 +445,18 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
     way.alt.and_then(|i| listed.ways[i].instead.clone()).or_else(|| rules.spell.clone())
 }
 
-fn spell_cost(rules: &CardRules, way: Way, kicked: bool) -> Cost {
+fn spell_cost(rules: &CardRules, way: Way, kicked: bool, terms: Option<&Terms>) -> Cost {
     let kicker = rules.kicker.as_ref().filter(|_| kicked);
     let (mut cost, printed) = match way.alt {
+        // an effect replaces the mana, and everything else still has to be paid
+        _ if terms.is_some_and(|t| t.price != Price::Usual) => {
+            let mut cost = way.alt.map_or_else(|| rules.extra_cost.clone(), |i| rules.ways[i].cost.clone());
+            cost.mana = ManaCost::default();
+            if let Some(Terms { price: Price::Instead(other), .. }) = terms {
+                cost = other.and(&cost);
+            }
+            (cost, None)
+        }
         Some(i) if rules.ways[i].extras => (rules.ways[i].cost.and(&rules.extra_cost), None),
         Some(i) => (rules.ways[i].cost.clone(), None),
         None => (rules.extra_cost.clone(), rules.mana_cost.as_ref()),

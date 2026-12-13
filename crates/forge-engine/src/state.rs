@@ -42,6 +42,7 @@ pub struct Cast {
     pub way: Way,
     pub alt: Option<Alt>,
     pub from: Zone,
+    pub by: PlayerId,
 }
 
 #[derive(Clone, Debug)]
@@ -72,10 +73,19 @@ pub struct Card {
     pub timestamp: u64,
     pub x_paid: i32,
     pub kicked: bool,
+    /// What let it be cast wants it exiled instead of put into the graveyard.
+    pub exile_after: bool,
     /// How it was cast, for a spell and the permanent it becomes.
     pub cast: Option<Cast>,
     /// Who may cast it after its adventure.
     pub adventurer: Option<PlayerId>,
+    /// It was foretold or plotted, and can be cast from exile on a later turn.
+    pub foretold: bool,
+    pub plotted: bool,
+    /// Exiled after it was cast for its warp cost.
+    pub warped: bool,
+    /// Back from the graveyard for one turn, and then exiled wherever it would go.
+    pub unearthed: bool,
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
@@ -255,6 +265,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// What happens at the beginning of the next end step.
+    pub later: Vec<crate::effects::play::Later>,
     /// Whether it is day. Neither day nor night at first.
     pub day: Option<bool>,
     /// Whose turn it was before this one.
@@ -287,6 +299,7 @@ impl Game {
             pending: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            later: Vec::new(),
             day: None,
             previous: None,
             cast_this_turn: Vec::new(),
@@ -332,6 +345,11 @@ impl Game {
             kicked: false,
             cast: None,
             adventurer: None,
+            exile_after: false,
+            foretold: false,
+            plotted: false,
+            warped: false,
+            unearthed: false,
             prepared: None,
             prepared_by: None,
             transformed: 0,
@@ -503,7 +521,8 @@ impl Game {
     }
 
     pub fn name(&self, id: CardId) -> &str {
-        &self.card(id).rules.name
+        let name = &self.card(id).rules.name;
+        if name.is_empty() { "a face-down card" } else { name }
     }
 
     pub fn target_name(&self, t: Target) -> String {

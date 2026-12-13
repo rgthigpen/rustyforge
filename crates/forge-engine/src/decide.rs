@@ -3,7 +3,7 @@
 //! Every choice in the game is a pick from a list, answered with indices into it. That keeps
 //! players, automatic players, recordings and replays all the same shape.
 
-use crate::rules::Way;
+use crate::rules::{Special, Way};
 use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +37,12 @@ pub enum Question {
     PayUnless(String),
     Discard,
     Sacrifice,
+    /// How to play a card that an effect lets a player play. Nothing to leave it.
+    PlayAs,
     /// Cards to exile for a cost.
     Exile,
+    /// Permanents to return to hand for a cost.
+    Return,
     Find(String),
     /// Cards to put on the bottom of the library; the rest stay on top in order.
     ScryBottom,
@@ -61,6 +65,7 @@ pub enum Choice {
     /// Like `PlayLand` and `Cast`, with another face or for another cost.
     PlayLandAs(CardId, Way),
     CastAs(CardId, Way),
+    Special(CardId, Special),
     Activate(CardId, usize),
     /// Use a mana ability now, for mana that stays in the pool.
     MakeMana(CardId, usize),

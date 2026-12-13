@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
-use crate::rules::{Cost, Kw, Op, Zone};
+use crate::rules::{Cost, Filter, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
 use crate::turn::Stop;
 
@@ -171,6 +171,8 @@ impl Game {
         if cost.sacrifice.as_ref().is_some_and(|(n, _)| self.sacrificable(cost, p, ctx).len() < *n)
             || cost.discard.as_ref().is_some_and(|(n, _)| self.discardable(cost, p, ctx).len() < *n)
             || cost.exile_graves.as_ref().is_some_and(|(n, _)| self.exilable(cost, p, ctx).len() < *n)
+            || cost.exile_hand.as_ref().is_some_and(|(n, f)| self.others_in_hand(f, p, ctx).len() < *n)
+            || cost.returns.as_ref().is_some_and(|(n, f)| self.returnable(f, p, ctx).len() < *n)
         {
             return false;
         }
@@ -205,6 +207,17 @@ impl Game {
         let Some((_, filter)) = &cost.discard else { return Vec::new() };
         let hand = self.player(p).hand.iter().copied();
         hand.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
+    }
+
+    fn others_in_hand(&self, filter: &Filter, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
+        let hand = self.player(p).hand.iter().copied();
+        hand.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
+    }
+
+    fn returnable(&self, filter: &Filter, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
+        let mut list = self.find(Zone::Battlefield, filter, ctx);
+        list.retain(|id| self.card(*id).controller == p);
+        list
     }
 
     fn exilable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
@@ -265,6 +278,14 @@ impl Game {
             let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
             self.discard(&cards);
         }
+        if let Some((n, filter)) = &cost.returns {
+            let choices = choose(self.returnable(filter, p, ctx));
+            if choices.len() < *n {
+                return Ok(false);
+            }
+            let cards = self.ask_cards(io, p, Question::Return, Some(id), choices, *n, *n)?;
+            self.move_cards(&cards, Zone::Hand);
+        }
         if cost.sacrifice_source {
             self.sacrifice(&[id]);
         }
@@ -275,6 +296,11 @@ impl Game {
             }
             let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
             self.sacrifice(&cards);
+        }
+        if let Some((n, filter)) = &cost.exile_hand {
+            let choices = choose(self.others_in_hand(filter, p, ctx));
+            let cards = self.ask_cards(io, p, Question::Exile, Some(id), choices, *n, *n)?;
+            self.move_cards(&cards, Zone::Exile);
         }
         if let Some((n, _)) = &cost.exile_graves {
             let choices = choose(self.exilable(cost, p, ctx));

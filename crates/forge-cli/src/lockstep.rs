@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Kw, Phase, Prop, Way, Zone};
+use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Phase, Prop, Way, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
@@ -282,7 +282,7 @@ impl Follower {
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
-            field("face", r.get(12), &format!("{:?}", c.face));
+            field("face", r.get(12), &format!("{:?}", java_face(c.face)));
         }
     }
 
@@ -443,9 +443,31 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::Discard | Question::Sacrifice | Question::Exile | Question::Find(_) | Question::KeepLegend => {
-                self.moved(g, d)
+            Question::PlayAs => {
+                let wanted = self.find("stack", |r| r.get(1) == "spell" && Some(r.id(2)) == source).map(|i| {
+                    let r = &self.records[i];
+                    (r.get(9).to_owned(), r.get(10).to_owned())
+                });
+                let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
+                let picked = d.choices.iter().position(|c| {
+                    let Choice::CastAs(id, way) = c else { return false };
+                    if g.as_face(*id, way.face).rules.is(CoreType::Land) {
+                        return land.is_some() && wanted.is_none();
+                    }
+                    let Some((face, alt)) = &wanted else { return false };
+                    let here = g.way_alt(*id, *way).map_or_else(|| "-".to_owned(), |a| format!("{a:?}"));
+                    // Java marks a spell cast for its madness cost, which is not a choice here
+                    let same = here == *alt || way.alt.is_none() && alt == "Madness" || here == "Fuse" && alt == "-";
+                    *face == format!("{:?}", java_face(g.face_cast(*id, *way))) && same
+                });
+                Some(picked.into_iter().collect())
             }
+            Question::Discard
+            | Question::Sacrifice
+            | Question::Exile
+            | Question::Return
+            | Question::Find(_)
+            | Question::KeepLegend => self.moved(g, d),
             Question::ScryBottom | Question::ScryTop => {
                 let bottom = d.question == Question::ScryBottom;
                 let i = self.find("scry", |r| player(r.get(1)) == Some(d.player))?;
@@ -496,6 +518,11 @@ impl Follower {
             return Some(vec![0]);
         }
         let card = *self.ids.get(&r.id(3))?;
+        if self.sacrificed_twice(i) {
+            self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
+            return None;
+        }
+        let r = &self.records[i];
         let picked = d.choices.iter().position(|c| match (r.get(2), c) {
             ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
                 *id == card && way_fits(g, r, card, Way::default())
@@ -503,6 +530,7 @@ impl Follower {
             ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
                 *id == card && way_fits(g, r, card, *way)
             }
+            ("special", Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
             ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
             ("use", Choice::Activate(id, n)) if *id == card => {
                 let a = &g.card(card).rules.activated[*n];
@@ -524,15 +552,37 @@ impl Follower {
         answer
     }
 
+    /// Whether the action on this line needs more sacrifices than there were besides those for mana.
+    fn sacrificed_twice(&self, act: usize) -> bool {
+        let cost = self.records[act].get(6);
+        let Some((n, what)) = cost.split_once("Sac<").and_then(|(_, rest)| rest.split_once('/')) else { return false };
+        let (Ok(n), false) = (n.parse::<usize>(), what.starts_with("CARDNAME") || what.starts_with("NICKNAME")) else {
+            return false;
+        };
+        let Some(end) = self.find("stack", |_| true) else { return false };
+        let gone = |i: &usize| self.records[*i].kind() == "move" && self.records[*i].get(2) == "Battlefield";
+        let moves: Vec<_> = (act + 1..end).filter(gone).collect();
+        let for_mana = |i: &&usize| {
+            let (before, r) = (&self.records[**i - 1], &self.records[**i]);
+            before.kind() == "tap" && before.id(1) == r.id(1) && r.id(1) != self.records[act].id(3)
+        };
+        let for_mana = moves.iter().filter(for_mana).count();
+        for_mana > 0 && moves.len() - for_mana < n
+    }
+
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
     fn skip_failed_actions(&mut self, g: &Game, p: PlayerId) -> bool {
         let mut failed = false;
         while self.problem.is_none() {
             let Some(i) = self.find("act", |r| r.get(2) != "land") else { return failed };
+            if self.records[i].get(2) == "special" {
+                return failed;
+            }
             let acted = (i + 1..self.until)
                 .any(|i| matches!(self.records[i].kind(), "stack" | "move" | "tap" | "pass" | "confirm"));
             let first = (self.at..self.until).find(|i| matches!(self.records[*i].kind(), "act" | "pass"));
             let paid = (i + 1..self.until).any(|i| matches!(self.records[i].kind(), "tap" | "move"));
+            let refunded = (i + 1..self.until).any(|i| self.records[i].kind() == "mana");
             if paid
                 && first == Some(i)
                 && !self.records[i + 1..self.until].iter().any(|r| r.kind() == "stack")
@@ -547,6 +597,11 @@ impl Follower {
             failed = true;
             self.at = self.until;
             self.compare(g, p);
+            // it paid with mana that was in the pool, and the refund untapped the land that had made it
+            let untapped = |p: &String| p.lines().all(|l| l.ends_with(" tapped: Java untapped, here tapped"));
+            if refunded && self.problem.as_ref().is_some_and(untapped) {
+                self.problem = Some(format!("{AI_ODDITY}it paid part of a cost and then gave up"));
+            }
         }
         failed
     }
@@ -625,6 +680,11 @@ fn needs_power_x(g: &Game, card: CardId) -> bool {
     })
 }
 
+/// A bestowed card is only changed in Java, not in another state.
+fn java_face(face: Face) -> Face {
+    if face == Face::Bestowed { Face::Original } else { face }
+}
+
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
 /// in one way.
 fn way_fits(g: &Game, r: &Record, card: CardId, way: Way) -> bool {
@@ -636,7 +696,12 @@ fn way_fits(g: &Game, r: &Record, card: CardId, way: Way) -> bool {
         None | Some(Alt::Fuse) => "-".to_owned(),
         Some(alt) => format!("{alt:?}"),
     };
-    r.get(7) == format!("{:?}", g.face_cast(card, way)) && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some()
+    let face = match g.face_cast(card, way) {
+        // Java names the face that has the ability
+        Face::FaceDown => Face::Original,
+        face => java_face(face),
+    };
+    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some()
 }
 
 /// Only who and what, not which stay in a zone.
@@ -813,6 +878,7 @@ fn describe(g: &Game, c: &Choice) -> String {
         | Choice::Cast(id)
         | Choice::PlayLandAs(id, _)
         | Choice::CastAs(id, _)
+        | Choice::Special(id, _)
         | Choice::Activate(id, _)
         | Choice::MakeMana(id, _)
         | Choice::Attack(id, _) => g.name(*id).to_owned(),
