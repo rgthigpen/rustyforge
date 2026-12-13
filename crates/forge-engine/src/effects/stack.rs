@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
+use super::copy::Except;
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, Op, Zone};
+use crate::rules::{Amount, CardRules, Defined, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Thing;
@@ -23,6 +24,8 @@ struct Copy {
     new_targets: bool,
     optional: bool,
     remember: bool,
+    /// How the copies of the card differ from it.
+    except: Option<Except>,
 }
 
 #[derive(Clone, Debug)]
@@ -66,8 +69,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 None if aim.targets => What::Spells(aim.who("Self")?),
                 None => return Err("param CopySpellAbility without Defined".to_owned()),
             };
+            let differs = ["NonLegendary", "SetPower", "SetToughness", "AddTypes", "SetColor"];
             Arc::new(Copy {
                 what,
+                except: differs.iter().any(|key| r.get(key).is_some()).then(|| Except::lower(l, r)).transpose()?,
                 who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
                 new_targets: r.get("MayChooseTarget").is_some(),
@@ -151,12 +156,13 @@ impl Game {
         item: &StackItem,
         you: PlayerId,
         new_targets: bool,
+        change: &dyn Fn(Arc<CardRules>) -> Arc<CardRules>,
     ) -> Result<Option<CardId>, Stop> {
         let Some(original) = item.spell else {
             let ctx = Ctx { you, ..item.ctx.clone() };
             return self.stack_copy(io, item, None, ctx, new_targets).map(|()| None);
         };
-        let (printed, extras) = (Arc::clone(&self.card(original).printed), item.ctx.extras);
+        let (printed, extras) = (change(Arc::clone(&self.card(original).printed)), item.ctx.extras);
         let copy = self.create(printed, you, Zone::Stack, true);
         let time = self.tick();
         let card = self.card_mut(copy);
@@ -224,7 +230,14 @@ impl Act for Copy {
                     continue;
                 }
                 for _ in 0..n {
-                    let copy = g.copy_spell(io, item, p, self.new_targets)?;
+                    let sizes: Vec<_> =
+                        self.except.iter().flat_map(Except::sizes).map(|a| (a, g.amount(a, ctx, steps))).collect();
+                    let amount = |a: &Amount| sizes.iter().find(|(b, _)| *b == a).map_or(0, |(_, n)| *n);
+                    let change = |rules: Arc<CardRules>| match &self.except {
+                        Some(except) => Arc::new(except.copy(&rules, amount)),
+                        None => rules,
+                    };
+                    let copy = g.copy_spell(io, item, p, self.new_targets, &change)?;
                     if self.remember {
                         let copy = copy.map(|id| Target::Card(g.obj(id)));
                         g.remember(ctx, copy);

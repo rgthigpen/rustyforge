@@ -1373,6 +1373,8 @@ pub enum Pay {
     /// Sacrifice or tap this one, which was chosen before anything was paid.
     SacrificeThis(CardId),
     TapThis(CardId),
+    /// Take this one off what it is attached to.
+    UnattachThis(CardId),
     Discard(What),
     Exile {
         from: Vec<Zone>,
@@ -1415,6 +1417,7 @@ impl Pay {
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
             Self::TapOthers { .. }
             | Self::TapThis(_)
+            | Self::UnattachThis(_)
             | Self::GainLife(..)
             | Self::Reveal(..)
             | Self::Forage
@@ -1554,7 +1557,7 @@ pub const GIVER: Obj = Obj { id: CardId(u32::MAX), stay: 0 };
 impl Cost {
     fn given_by(&mut self, giver: CardId) {
         for part in &mut self.parts {
-            if let Pay::SacrificeThis(id) | Pay::TapThis(id) = &mut part.pay
+            if let Pay::SacrificeThis(id) | Pay::TapThis(id) | Pay::UnattachThis(id) = &mut part.pay
                 && *id == GIVER.id
             {
                 *id = giver;

@@ -2270,3 +2270,24 @@ fn a_spell_with_epic_is_copied_every_upkeep() {
     assert_eq!(p.log().matches("copies Neverending Torment").count(), 1, "{}", p.log());
     assert_eq!(p.zone(hand[1]), Zone::Hand, "no spell can be cast any more: {}", p.log());
 }
+
+#[test]
+fn a_copy_of_a_legend_can_stay_next_to_it() {
+    let mut p = with_lands();
+    p.hand(ME, &["Isamaru, Hound of Konda", "Double Major"]);
+    p.moves(ME, &["cast Isamaru, Hound of Konda", "cast Double Major", "Isamaru, Hound of Konda"]);
+    p.run(1);
+    let hounds = p.board(ME).into_iter().filter(|n| *n == "Isamaru, Hound of Konda").count();
+    assert_eq!(hounds, 2, "{}", p.log());
+}
+
+#[test]
+fn an_ability_can_take_off_the_equipment_that_gives_it() {
+    let mut p = with_lands();
+    let [bear, seeker] = p.field(ME, &["Grizzly Bears", "Heartseeker"])[..] else { panic!() };
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Heartseeker", "Grizzly Bears", "use Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.card(seeker).attached_to), (Zone::Graveyard, None), "{}", p.log());
+    assert!(p.game.card(bear).tapped && p.zone(seeker) == Zone::Battlefield, "{}", p.log());
+}
