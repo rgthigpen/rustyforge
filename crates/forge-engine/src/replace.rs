@@ -3,7 +3,7 @@
 //! Before something happens it is an [`Attempt`]. Every replacement effect that applies to it gets
 //! one chance to change it, or to do something else instead ([`Game::replace`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use forge_cards::ability::Replacement as Script;
 use forge_cards::{ApiType, CoreType, ReplacementType};
@@ -13,8 +13,8 @@ use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Arrival;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
-use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Target};
+use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Kw, Phase, Prop, Zone};
+use crate::state::{Card, CardId, Ctx, Game, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -275,6 +275,23 @@ impl Attempt {
     }
 }
 
+/// Keywords that prevent damage, whether only combat damage, and whether what the card deals.
+const SHIELDS: [(Kw, bool, bool); 4] = [
+    (Kw::PreventTo, false, false),
+    (Kw::PreventBy, false, true),
+    (Kw::PreventCombatTo, true, false),
+    (Kw::PreventCombatBy, true, true),
+];
+
+/// What those keywords do. It is always the same, so that each has its one chance at some damage.
+static PREVENTION: LazyLock<[Arc<Replacement>; 4]> = LazyLock::new(|| {
+    SHIELDS.map(|(kw, ..)| {
+        let on = Occasion::Damaged { source: None, target: None, combat: None, amount: None, to: None };
+        let text = format!("CARDNAME: {}", kw.name());
+        Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
+    })
+});
+
 /// A replacement effect and the card it is on.
 type Replacer = (Arc<Snap>, Arc<Replacement>);
 
@@ -282,7 +299,7 @@ impl Game {
     /// Lets replacement effects change what is about to happen. `None` if none did.
     pub(crate) fn replace(&mut self, io: Io<'_, '_>, event: &mut Attempt) -> Result<Option<Outcome>, Stop> {
         // most events have nothing to do with any
-        if !self.cards.iter().any(|c| c.rules.replacements.iter().any(|r| r.on.is_about(&event.what))) {
+        if !self.could_be_replaced(&event.what) {
             return Ok(None);
         }
         for layer in Layer::ALL {
@@ -292,6 +309,12 @@ impl Game {
             }
         }
         Ok(None)
+    }
+
+    /// Whether any card has something to do with this kind of event.
+    pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
+        let shielded = |c: &Card| matches!(what, What::Damage(_)) && SHIELDS.iter().any(|(k, ..)| c.now.kws.has(*k));
+        self.cards.iter().any(|c| c.rules.replacements.iter().any(|r| r.on.is_about(what)) || shielded(c))
     }
 
     /// Whether something says that this can't happen.
@@ -384,7 +407,21 @@ impl Game {
                 look(&|| self.snap(id), &c.rules.replacements, c.zone);
             }
         }
+        if let (What::Damage(d), Layer::Other) = (&event.what, layer) {
+            self.shields(d, event, &mut out);
+        }
         out
+    }
+
+    /// Keywords that prevent damage to or by the permanent that has them.
+    fn shields(&self, d: &Damage, event: &Attempt, out: &mut Vec<Replacer>) {
+        for ((kw, combat, by), shield) in SHIELDS.iter().zip(&*PREVENTION) {
+            let card = if *by { self.known(d.sources[0].obj) } else { event.card.clone() };
+            let Some(card) = card.filter(|c| c.now.kws.has(*kw) && (!combat || d.combat)) else { continue };
+            if !self.applying.iter().any(|(id, a)| *id == card.obj.id && Arc::ptr_eq(a, shield)) {
+                out.push((card, Arc::clone(shield)));
+            }
+        }
     }
 
     /// The context of a replacement effect, which is also that of the filters and amounts in it.

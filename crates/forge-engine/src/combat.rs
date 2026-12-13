@@ -104,9 +104,23 @@ impl Game {
                 if open.is_empty() {
                     continue;
                 }
-                let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
                 let alone = |i: &usize| self.blocker_limits(combat.attacks[*i].attacker.id).0 <= 1;
-                let min = usize::from(self.must_block(&self.snap(id)) && open.iter().any(alone));
+                let has = |i: &usize, k| alone(i) && self.has(combat.attacks[*i].attacker.id, k);
+                // the last creature that can block what has to be blocked has to do it
+                let last = |i: &usize| {
+                    let attacker = combat.attacks[*i].attacker.id;
+                    let others = self.battlefield.iter().skip_while(|b| **b != id).skip(1);
+                    combat.attacks[*i].blockers.is_empty()
+                        && !others.clone().any(|b| self.card(*b).controller == p && self.can_block(*b, attacker))
+                };
+                let mut forced: Vec<_> = open.iter().copied().filter(|i| has(i, Kw::Lure)).collect();
+                if forced.is_empty() {
+                    forced = open.iter().copied().filter(|i| has(i, Kw::MustBeBlocked) && last(i)).collect();
+                }
+                let must = !forced.is_empty() || self.must_block(&self.snap(id)) && open.iter().any(alone);
+                let open = if forced.is_empty() { open } else { forced };
+                let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
+                let min = usize::from(must);
                 let picked = self.ask(io, p, Question::Block(id), None, choices, min, 1)?;
                 if let Some(i) = picked.first() {
                     combat.attacks[open[*i]].blockers.push(self.obj(id));

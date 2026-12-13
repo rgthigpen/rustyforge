@@ -117,6 +117,8 @@ impl Game {
         self.players.iter_mut().for_each(|p| p.lands_played = 0);
         self.creature_died = false;
         self.cast_this_turn.clear();
+        self.left_this_turn.clear();
+        self.mains = 0;
         self.resolved = 0;
         for id in self.battlefield.clone() {
             let card = self.card_mut(id);
@@ -247,6 +249,7 @@ impl Game {
         match phase {
             Phase::Upkeep => self.moment(When::UpkeepOf(self.active)),
             Phase::End => self.moment(When::EndStepOf(self.active)),
+            Phase::Main1 | Phase::Main2 => self.mains += 1,
             _ => {}
         }
         self.phase_event(phase);

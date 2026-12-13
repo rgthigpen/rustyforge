@@ -86,8 +86,8 @@ impl Game {
         for (source, target, n) in hits.iter().filter(|h| h.2 > 0) {
             table.add(source, *target, *n);
         }
-        let is_about = |r: &Arc<Replacement>| matches!(r.on, crate::replace::Occasion::Damaged { .. });
-        if self.cards.iter().any(|c| c.rules.replacements.iter().any(is_about)) {
+        let sample = table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat).event.what);
+        if sample.is_some_and(|what| self.could_be_replaced(&what)) {
             self.replace_damage(io, &mut table, combat)?;
         }
 

@@ -402,6 +402,7 @@ impl Game {
                 }
                 len(&types)
             }
+            Count::Revolt => i32::from(self.left_this_turn.contains(&ctx.you)),
             Count::PhaseIs(phases) => i32::from(phases.contains(&self.phase)),
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),

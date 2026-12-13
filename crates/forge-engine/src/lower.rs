@@ -1016,7 +1016,17 @@ impl<'a> Lower<'a> {
         } else if let Some(filter) = r.get(names[0]) {
             let zone = r.get(names[2]).map_or(Ok(Zone::Battlefield), zone)?;
             let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
-            let filter = self.filter(filter)?;
+            let mut filter = self.filter(filter)?;
+            // whose cards count
+            let whose = match r.get("PresentPlayer").filter(|_| prefix.is_empty()) {
+                None | Some("Any") => None,
+                Some("You") => Some(Prop::YouControl),
+                Some("Opponent") => Some(Prop::YouDontControl),
+                Some(p) => return Err(r.bad("PresentPlayer", p)),
+            };
+            if let Some(whose) = whose {
+                filter.0.iter_mut().for_each(|a| a.props.push((false, whose.clone())));
+            }
             let value = match r.get("PresentDefined").filter(|_| prefix.is_empty()) {
                 Some(d) => Count::Matching(self.defined(d)?, filter),
                 None => Count::Cards(zone, filter),
@@ -1041,7 +1051,7 @@ impl<'a> Lower<'a> {
                 let (cmp, to) = self.compare(r.get("LifeAmount").unwrap_or("GE1"))?;
                 out.push(Condition { value: Amount::Count(Box::new(Count::Life(who))), cmp, to });
             }
-            for name in ["Threshold", "Hellbent", "Metalcraft", "Delirium", "FatefulHour"] {
+            for name in ["Threshold", "Hellbent", "Metalcraft", "Delirium", "FatefulHour", "Revolt"] {
                 if r.flag(name)? {
                     out.push(self.named_condition(name)?);
                 }
@@ -1061,6 +1071,7 @@ impl<'a> Lower<'a> {
             "Metalcraft" => (cards(Zone::Battlefield, "Artifact.YouCtrl")?, Cmp::Ge, 3),
             "Ferocious" => (cards(Zone::Battlefield, "Creature.YouCtrl+powerGE4")?, Cmp::Ge, 1),
             "Delirium" => (Count::CardTypes(Zone::Graveyard), Cmp::Ge, 4),
+            "Revolt" => (Count::Revolt, Cmp::Ge, 1),
             "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
             _ => return Err(format!("condition {name}")),
         };
@@ -1184,6 +1195,11 @@ impl<'a> Lower<'a> {
             T::Phase => Event::Phase {
                 phases: phases(r.need("Phase")?)?,
                 player: cx.filter(r.get("ValidPlayer").unwrap_or("Player"))?,
+                second_main: match r.get("PhaseCount") {
+                    None => false,
+                    Some("2") => true,
+                    Some(n) => return Err(r.bad("PhaseCount", n)),
+                },
             },
             T::SpellCast => Event::SpellCast { card: filter("ValidCard")?, player: filter("ValidActivatingPlayer")? },
             T::DamageDone => Event::Damage {
@@ -1233,6 +1249,7 @@ impl<'a> Lower<'a> {
             },
             text: r.get("TriggerDescription").unwrap_or_default().replace("CARDNAME", &self.face.name),
             zones,
+            once: r.get("OneOff").is_some(),
             immediate,
         };
         Ok(trigger)
@@ -1384,6 +1401,11 @@ impl<'a> Lower<'a> {
                 rules.kws = rules.kws.with(Kw::MustAttack);
             }
             "CARDNAME can't block." => rules.kws = rules.kws.with(Kw::CantBlock),
+            "All creatures able to block CARDNAME do so." => rules.kws = rules.kws.with(Kw::Lure),
+            "CARDNAME must be blocked if able." => rules.kws = rules.kws.with(Kw::MustBeBlocked),
+            name if prevents(name).is_some() => {
+                rules.kws = prevents(name).unwrap_or_default().iter().fold(rules.kws, |set, k| set.with(*k));
+            }
             "You may choose not to untap CARDNAME during your untap step." => {
                 rules.kws = rules.kws.with(Kw::MayStayTapped);
             }
@@ -1451,6 +1473,19 @@ fn list(text: &str) -> String {
     text.replace(';', ",")
 }
 
+/// Java: `CardFactoryUtil.addReplacementEffect` for keywords that start like this.
+fn prevents(text: &str) -> Option<&'static [Kw]> {
+    Some(match text.strip_prefix("Prevent all ")?.strip_suffix(" CARDNAME.")? {
+        "damage that would be dealt to" => &[Kw::PreventTo],
+        "damage that would be dealt by" => &[Kw::PreventBy],
+        "damage that would be dealt to and dealt by" => &[Kw::PreventTo, Kw::PreventBy],
+        "combat damage that would be dealt to" => &[Kw::PreventCombatTo],
+        "combat damage that would be dealt by" => &[Kw::PreventCombatBy],
+        "combat damage that would be dealt to and dealt by" => &[Kw::PreventCombatTo, Kw::PreventCombatBy],
+        _ => return None,
+    })
+}
+
 pub(crate) fn evergreen(name: &str) -> Option<Kw> {
     Kw::ALL.iter().copied().find(|k| k.name().eq_ignore_ascii_case(name))
 }
@@ -1466,6 +1501,12 @@ pub(crate) fn keywords(text: &str) -> Lowered<KwSet> {
                 return Ok(set.with(Kw::CantAttack).with(Kw::CantBlock));
             }
             "This card doesn't untap during your next untap step." => Some(Kw::StaysTapped),
+            "All creatures able to block CARDNAME do so." => Some(Kw::Lure),
+            "CARDNAME must be blocked if able." => Some(Kw::MustBeBlocked),
+            plain if plain.starts_with("Prevent all ") => {
+                let flags = prevents(plain).ok_or("granted keyword Prevent")?;
+                return Ok(flags.iter().fold(set, |set, k| set.with(*k)));
+            }
             "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => Some(Kw::MustAttack),
             plain => evergreen(plain),
         };

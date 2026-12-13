@@ -56,10 +56,16 @@ evergreen! {
     Unblockable = "can't be blocked",
     StaysTapped = "doesn't untap during its controller's next untap step",
     MayStayTapped = "may stay tapped",
+    Lure = "all creatures able to block it do so",
+    MustBeBlocked = "must be blocked if able",
+    PreventTo = "damage that would be dealt to it is prevented",
+    PreventBy = "damage that it would deal is prevented",
+    PreventCombatTo = "combat damage that would be dealt to it is prevented",
+    PreventCombatBy = "combat damage that it would deal is prevented",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KwSet(u32);
+pub struct KwSet(u64);
 
 impl KwSet {
     pub const EMPTY: Self = Self(0);
@@ -273,6 +279,8 @@ pub enum Count {
     CardTypes(Zone),
     /// 1 during these phases, otherwise 0.
     PhaseIs(Vec<Phase>),
+    /// 1 if a permanent you controlled left the battlefield this turn, otherwise 0.
+    Revolt,
     /// What is left of a shield that starts with this much.
     Shield(i32),
     /// How much of something is about to happen, for what replaces it.
@@ -602,6 +610,8 @@ pub enum Event {
     Phase {
         phases: Vec<Phase>,
         player: Filter,
+        /// Only in the second main phase of a turn.
+        second_main: bool,
     },
     SpellCast {
         card: Option<Filter>,
@@ -653,6 +663,8 @@ pub struct Trigger {
     pub text: String,
     /// Where the card has to be. `None` is anywhere.
     pub zones: Option<Vec<Zone>>,
+    /// Whether the effect in the command zone that has it is over once it has triggered.
+    pub once: bool,
     /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
     pub immediate: bool,
 }
@@ -669,6 +681,7 @@ impl Trigger {
             per_turn: None,
             text,
             zones: Some(vec![Zone::Battlefield]),
+            once: false,
             immediate: false,
         }
     }

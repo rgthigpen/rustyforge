@@ -290,10 +290,9 @@ impl Follower {
         // the engine keeps some rules that are not keywords with them
         let own = |k: &Kw| {
             use Kw as K;
-            !matches!(
-                k,
-                K::CantBlock | K::CantAttack | K::MustAttack | K::Unblockable | K::StaysTapped | K::MayStayTapped
-            )
+            let rules = [K::CantBlock, K::CantAttack, K::MustAttack, K::Unblockable, K::StaysTapped, K::MayStayTapped];
+            let more = [K::Lure, K::MustBeBlocked, K::PreventTo, K::PreventBy, K::PreventCombatTo, K::PreventCombatBy];
+            !rules.contains(k) && !more.contains(k)
         };
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         let java = names(r.get(11));

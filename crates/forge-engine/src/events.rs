@@ -218,6 +218,7 @@ impl Game {
         }
         if old.zone == Zone::Battlefield {
             self.departed.push(Arc::clone(old));
+            self.left_this_turn.push(old.controller);
             for other in self.battlefield.clone() {
                 if self.card(other).attached_to == Some(id) {
                     self.card_mut(other).attached_to = None;
@@ -310,8 +311,8 @@ impl Game {
                 self.matches(f, blocker, ctx) && card(a, attacker)
             }
             (Event::Blocked { card: f }, Happened::Blocked { attacker }) => self.matches(f, attacker, ctx),
-            (Event::Phase { phases, player: f }, Happened::Phase { phase: now, player }) => {
-                phases.contains(now) && self.player_matches(f, *player, ctx)
+            (Event::Phase { phases, player: f, second_main }, Happened::Phase { phase: now, player }) => {
+                phases.contains(now) && (!second_main || self.mains == 2) && self.player_matches(f, *player, ctx)
             }
             (Event::SpellCast { card: f, player: by }, Happened::Cast { card: c, player: p }) => {
                 card(f, c) && player(by, *p)

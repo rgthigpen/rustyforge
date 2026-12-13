@@ -90,6 +90,9 @@ impl Game {
             let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
             for t in found {
                 if self.use_trigger(&t) {
+                    if t.trigger.once {
+                        self.end_effect(t.ctx.source.obj.id);
+                    }
                     self.pending.push(t);
                     changed = true;
                 }

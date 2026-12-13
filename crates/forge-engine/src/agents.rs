@@ -219,7 +219,11 @@ impl Agent for Simple {
             }
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
-            Question::Block(id) => block(g, d, *id),
+            Question::Block(id) => match block(g, d, *id) {
+                // it may have to block something
+                answer if answer.len() < d.min => vec![0],
+                answer => answer,
+            },
             Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::Untap => vec![0],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
