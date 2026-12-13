@@ -2311,6 +2311,9 @@ impl<'a> Lower<'a> {
             zones,
             once: r.get("OneOff").is_some(),
             immediate,
+            finds_aura: mode == T::ChangesZone
+                && r.get("Origin") == Some("Battlefield")
+                && r.get("ValidCard").is_some_and(|c| c.starts_with("Card.EnchantedBy")),
         };
         Ok(trigger)
     }

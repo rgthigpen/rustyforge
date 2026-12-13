@@ -1624,6 +1624,8 @@ pub struct Trigger {
     pub once: bool,
     /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
     pub immediate: bool,
+    /// Whether an Aura that has it is looked for in the graveyard. Java goes by the words of the script.
+    pub finds_aura: bool,
 }
 
 impl Trigger {
@@ -1646,6 +1648,7 @@ impl Trigger {
             text: text.into(),
             once: false,
             immediate: false,
+            finds_aura: false,
         }
     }
 

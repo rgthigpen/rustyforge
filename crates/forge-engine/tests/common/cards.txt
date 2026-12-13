@@ -929,3 +929,12 @@ Types:Creature Djinn Wizard
 PT:3/1
 K:Flying
 K:Ward:2
+
+Name:Private Research
+ManaCost:U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+T:Mode$ ChangesZone | ValidCard$ Card.AttachedBy | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigPrivateResearchDraw | TriggerDescription$ When enchanted creature dies, draw a card for each page counter on CARDNAME.
+SVar:TrigPrivateResearchDraw:DB$ Draw | NumCards$ PrivateResearchX
+SVar:PrivateResearchX:Count$CardCounters.PAGE

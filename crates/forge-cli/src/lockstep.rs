@@ -939,6 +939,8 @@ impl Follower {
                     return match wanted {
                         Wanted::Type => self.entering_type(d),
                         Wanted::Colors => self.one_color(d),
+                        // not every recorder has a line of its own for that
+                        Wanted::Objects => self.picked(d)?,
                         _ => None,
                     };
                 };

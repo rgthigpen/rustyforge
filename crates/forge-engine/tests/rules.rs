@@ -222,6 +222,23 @@ fn an_aura_falls_off_and_rancor_returns() {
     assert_eq!(p.zone(rancor), Zone::Hand, "{}", p.log());
 }
 
+/// Java: `MagicStack.adjustAuraHost` only looks for an Aura in the graveyard if its script says
+/// `EnchantedBy`. With `AttachedBy` it counts what was on it.
+#[test]
+fn an_aura_remembers_its_counters_when_the_creature_dies() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let aura = p.hand(ME, &["Private Research"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Private Research", "Grizzly Bears"]);
+    p.run(1);
+    p.game.card_mut(aura).counters.push((CounterKind::Named("PAGE".into()), 2));
+    let before = p.game.player(ME).hand.len();
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(aura), p.game.player(ME).hand.len()), (Zone::Graveyard, before + 2), "{}", p.log());
+}
+
 #[test]
 fn an_aura_whose_target_died_never_enters() {
     let mut p = with_lands();

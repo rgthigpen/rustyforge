@@ -879,14 +879,7 @@ impl Game {
     fn adjust_aura(&self, t: &mut PendingTrigger) {
         let source = &t.ctx.source;
         let o = source.obj;
-        let leaves = match &t.trigger.event {
-            Event::ZoneChange { from: Some(from), card, .. } => {
-                from[..] == [Zone::Battlefield]
-                    && card.0.iter().any(|a| a.props.first() == Some(&(false, crate::rules::Prop::HasSourceAttached)))
-            }
-            _ => false,
-        };
-        if leaves
+        if t.trigger.finds_aura
             && source.types().has_subtype("Aura")
             && !self.is_current(o)
             && self.card(o.id).zone == Zone::Graveyard
