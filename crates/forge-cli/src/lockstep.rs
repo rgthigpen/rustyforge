@@ -488,7 +488,10 @@ impl Follower {
                     let (attacker, blockers) = a.split_once('<')?;
                     blockers.split('+').any(|b| b == blocker).then(|| attacker.parse::<JavaId>().ok())?
                 });
-                let Some(attacker) = attacker.and_then(|a| self.ids.get(&a)) else { return Some(Vec::new()) };
+                let Some(attacker) = attacker.and_then(|a| self.ids.get(&a)) else {
+                    self.check_lost_block(g, d);
+                    return Some(Vec::new());
+                };
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Card(*attacker))?])
             }
             Question::CombatDamage(a, b) => {
@@ -686,6 +689,18 @@ impl Follower {
         }
         order.reverse();
         (order.len() == cards.len()).then_some(order)
+    }
+
+    /// `AiBlockController.makeRequiredBlocks` puts a creature that has to block in front of the first
+    /// attacker it can, even alone in front of one that takes two. `removeIllegalBlocks` undoes that
+    /// and leaves it out, although there was another attacker it had to block then.
+    fn check_lost_block(&mut self, g: &Game, d: &Decision) {
+        let attackers = || d.choices.iter().filter_map(|c| if let Choice::Card(id) = c { Some(*id) } else { None });
+        let menace = attackers().any(|id| g.has(id, Kw::Menace));
+        let other = attackers().any(|id| !g.has(id, Kw::Menace));
+        if d.min > 0 && menace && other {
+            self.fail(format!("{AI_ODDITY}it left out a creature that had to block"));
+        }
     }
 
     /// `AiController.choosePostBlockValueAbility` uses abilities of a blocker that is about to die

@@ -509,3 +509,35 @@ fn night_falls_after_a_turn_without_spells() {
     p.run(1);
     assert_eq!((p.game.night, p.life(YOU)), (Some(true), 19));
 }
+
+/// As in Java, where the modes replace everything that follows the spell.
+#[test]
+fn what_is_spliced_onto_a_modal_spell_is_lost() {
+    for (spell, golems) in [("Thraben Charm", 0), ("Reach Through Mists", 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Plains"; 6]);
+        p.field(ME, &["Island"]);
+        p.field(YOU, &["Curse of Thirst"]);
+        p.hand(ME, &[spell, "Splicer's Skill"]);
+        p.moves(ME, &[&format!("cast {spell}"), "Splicer's Skill"]);
+        p.run(1);
+        assert_eq!(p.board(ME).iter().filter(|n| n.contains("Golem")).count(), golems, "{}", p.log());
+        let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+        assert_eq!(tapped, if golems == 0 { 6 } else { 5 });
+    }
+}
+
+#[test]
+fn a_bearer_that_is_phased_out_can_be_replaced() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 6]);
+    p.field(YOU, &["Grizzly Bears"]);
+    let [dog, _] = p.field(ME, &["Blink Dog", "Glistener Elf"])[..] else { panic!() };
+    p.field(ME, &["Plains"; 4]);
+    p.game.card_mut(dog).marks.ring_bearer = true;
+    p.hand(ME, &["Claim the Precious"]);
+    p.moves(ME, &["use Blink Dog", "main2", "cast Claim the Precious", "Grizzly Bears"]);
+    p.run(3);
+    assert_eq!(p.zone(dog), Zone::Battlefield);
+    assert!(!p.game.card(dog).marks.ring_bearer, "{}", p.log());
+}

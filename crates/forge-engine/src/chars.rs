@@ -823,9 +823,10 @@ impl Game {
                 self.battlefield.iter().filter(on).map(|id| Target::Card(self.obj(*id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
+            // nobody once it is gone, not even while what it did resolves
             Defined::EnchantedPlayer => {
-                let here = self.is_current(ctx.source.obj).then(|| &self.card(ctx.source.obj.id).marks);
-                here.unwrap_or(&ctx.source.marks).enchants.map(Target::Player).into_iter().collect()
+                let here = self.on_battlefield(ctx.source.obj).then(|| self.card(ctx.source.obj.id).marks.enchants);
+                here.flatten().map(Target::Player).into_iter().collect()
             }
             Defined::Promised => ctx.source.marks.gift.map(Target::Player).into_iter().collect(),
             Defined::TriggerCard => {

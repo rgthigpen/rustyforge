@@ -37,6 +37,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
             "r_2_2_rebel" => "Rebel Token",
+            "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),

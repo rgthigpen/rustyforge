@@ -188,7 +188,10 @@ impl Game {
             },
             None => Vec::new(),
         };
-        for (effect, _) in &spliced {
+        // what is spliced onto a spell with modes is paid for and lost: `CharmEffect.makeChoices` starts by
+        // taking away every effect that follows
+        let modal = rules.spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { .. }));
+        for (effect, _) in spliced.iter().filter(|_| !modal) {
             if !self.add_steps(io, p, effect, &ctx, &mut steps)? {
                 return Ok(false);
             }

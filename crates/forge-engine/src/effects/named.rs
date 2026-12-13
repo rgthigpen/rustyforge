@@ -358,12 +358,15 @@ impl Act for Become {
                 let question = Question::Find("a Ring-bearer".to_owned());
                 let n = choices.len().min(1);
                 let bearer = g.ask_cards(io, you, question, Some(ctx.source.obj.id), choices, n, n)?;
-                for id in own {
+                // the last one stops being it even while it is phased out
+                let away = g.cards_in(Zone::PhasedOut).into_iter().filter(|id| g.card(*id).controller == you);
+                for id in own.into_iter().chain(away.collect::<Vec<_>>()) {
                     g.card_mut(id).marks.ring_bearer = bearer.contains(&id);
                 }
                 g.refresh();
                 let bearer: Vec<_> = bearer.into_iter().map(|id| g.snap(id)).collect();
-                g.say(|g| format!("the Ring tempts {}", g.player(you).name));
+                let name = bearer.first().map_or("nobody", |b| b.rules.name.as_str());
+                g.say(|g| format!("the Ring tempts {} and chooses {name}", g.player(you).name));
                 g.deed_event(Deed::Tempt, you, &bearer, 0);
             }
         }

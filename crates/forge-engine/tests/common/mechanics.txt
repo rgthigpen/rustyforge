@@ -347,3 +347,32 @@ SVar:ReplEffAddCounter:DB$ Effect | ReplacementEffects$ ETBAddCounter | Remember
 SVar:ETBAddCounter:Event$ Moved | Origin$ Stack | Destination$ Battlefield | ValidCard$ Card.IsRemembered | ReplaceWith$ ETBAddExtraCounter | ReplacementResult$ Updated
 SVar:ETBAddExtraCounter:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | SubAbility$ DBRemoveSelf
 SVar:DBRemoveSelf:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+
+Name:Thraben Charm
+ManaCost:1 W
+Types:Instant
+A:SP$ Charm | Choices$ DBDealDamage,DBDestroy,DBExileYards
+SVar:DBDealDamage:DB$ DealDamage | ValidTgts$ Creature | NumDmg$ X | SpellDescription$ CARDNAME deals damage equal to twice the number of creatures you control to target creature.
+SVar:X:Count$Valid Creature.YouCtrl/Times.2
+SVar:DBDestroy:DB$ Destroy | ValidTgts$ Enchantment | SpellDescription$ Destroy target enchantment.
+SVar:DBExileYards:DB$ ChangeZoneAll | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Player | TgtPrompt$ Select any number of target players to exile their graveyards | TargetMin$ 0 | TargetMax$ MaxTgt | ChangeType$ Card | SpellDescription$ Exile any number of target players' graveyards.
+SVar:MaxTgt:PlayerCountPlayers$Amount
+
+Name:Splicer's Skill
+ManaCost:2 W
+Types:Sorcery
+K:Splice:Instant,Sorcery:3 W
+A:SP$ Token | TokenScript$ c_3_3_a_phyrexian_golem | TokenOwner$ You | SpellDescription$ Create a 3/3 colorless Phyrexian Golem artifact creature token.
+
+Name:Curse of Oblivion
+ManaCost:3 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player.EnchantedBy | TriggerZones$ Battlefield | Execute$ TrigExile | TriggerDescription$ At the beginning of enchanted player's upkeep, that player exiles two cards from their graveyard.
+SVar:TrigExile:DB$ ChangeZone | DefinedPlayer$ Player.EnchantedBy | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card | ChangeNum$ 2 | Hidden$ True | Mandatory$ True
+
+Name:Phyrexian Golem Token
+ManaCost:no cost
+Types:Artifact Creature Phyrexian Golem
+PT:3/3

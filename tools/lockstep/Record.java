@@ -519,7 +519,7 @@ public final class Record {
         /** A triggered ability with a cost does nothing unless it can be paid, and then it is. */
         @Override
         public void playSpellAbilityNoStack(SpellAbility sa, boolean canSetupTargets) {
-            if (sa.isTrigger() && sa.getPayCosts() != null && !sa.getPayCosts().getCostParts().isEmpty()) {
+            if (sa.isTrigger() && sa.hasParam("Cost") && !sa.getParam("Cost").equals("0")) {
                 out.line("cost", Recorder.who(player), sa.getHostCard().getId(), forge.ai.ComputerUtilCost.canPayCost(sa, player, true) ? "yes" : "no");
             }
             super.playSpellAbilityNoStack(sa, canSetupTargets);
