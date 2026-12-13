@@ -33,14 +33,17 @@ impl Game {
             && c.detained.is_empty()
     }
 
-    /// Those of the defenders it may attack. One who goaded it has to wait until nobody else can be.
+    /// Those of the defenders it may attack. One who goaded it has to wait as long as it can attack another
+    /// player for nothing. Java: `CombatUtil.getGoadedAlternatives`.
     fn defenders_for(&self, id: CardId, all: &[Target]) -> Vec<Target> {
         let goaders = self.card(id).now.goaded_by;
-        let other = |t: &&Target| matches!(t, Target::Player(p) if goaders & 1 << p.0 == 0);
-        let others: Vec<_> = all.iter().filter(other).copied().collect();
-        let mut open = if goaders == 0 || others.is_empty() { all.to_vec() } else { others };
         let awake = self.card(id).settled || self.has(id, Kw::Haste);
+        let mut open = all.to_vec();
         open.retain(|t| !self.cant_attack(id, *t) && (awake || self.attacks_as_if_haste(id, *t)));
+        let other = |t: &Target| matches!(t, Target::Player(p) if goaders & 1 << p.0 == 0);
+        if goaders != 0 && open.iter().any(|t| other(t) && self.attack_cost(id, *t).is_none()) {
+            open.retain(other);
+        }
         open
     }
 
