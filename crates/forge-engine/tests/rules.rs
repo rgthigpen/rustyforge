@@ -1682,3 +1682,72 @@ fn a_spell_with_paradigm_comes_back_every_turn() {
     p.run(1);
     assert_eq!((p.zone(card), p.life(YOU), p.life(ME)), (Zone::Exile, 18, 18), "{}", p.log());
 }
+
+// --- other costs ---
+
+#[test]
+fn cleave_is_a_second_spell_without_the_words_in_brackets() {
+    for (cast, dies) in [("cast Fierce Retribution", false), ("cast Fierce Retribution with Cleave", true)] {
+        let mut p = with_lands();
+        let bear = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Fierce Retribution"]);
+        if dies {
+            p.moves(ME, &[cast, "Grizzly Bears"]);
+        }
+        p.run(1);
+        // nothing attacks, so the usual spell has no target
+        assert_eq!(p.zone(bear) == Zone::Graveyard, dies, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_spell_can_cost_life_equal_to_its_mana_value() {
+    let mut p = Position::new();
+    p.field(ME, &["Bolas's Citadel"]);
+    let wurm = p.put(ME, Zone::Library, &["Craw Wurm"])[0];
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["cast Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.life(ME)), (Zone::Battlefield, 14), "{}", p.log());
+}
+
+#[test]
+fn x_is_the_mana_value_of_what_is_exiled_to_pay() {
+    let mut p = Position::new();
+    let [shoal, _, wurm] = p.hand(ME, &["Nourishing Shoal", "Grizzly Bears", "Craw Wurm"])[..] else { panic!() };
+    p.moves(ME, &["cast Nourishing Shoal with AltCost", "6"]);
+    p.run(1);
+    assert_eq!((p.zone(shoal), p.zone(wurm), p.life(ME)), (Zone::Graveyard, Zone::Exile, 26), "{}", p.log());
+}
+
+#[test]
+fn a_samurai_can_be_cast_for_generic_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Kentaro, the Smiling Cat", "Forest"]);
+    let retainer = p.hand(ME, &["Devoted Retainer"])[0];
+    p.moves(ME, &["cast Devoted Retainer"]);
+    p.run(1);
+    assert_eq!(p.zone(retainer), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn life_can_pay_for_one_colored_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Defiler of Vigor", "Mountain"]);
+    let bear = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears", "yes"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.life(ME)), (Zone::Battlefield, 18), "{}", p.log());
+}
+
+#[test]
+fn a_splice_cost_can_be_something_else_than_mana() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let [ray, stone] = p.hand(ME, &["Glacial Ray", "Torrent of Stone"])[..] else { panic!() };
+    let mountains = p.board(ME).into_iter().filter(|n| *n == "Mountain").count();
+    p.moves(ME, &["cast Glacial Ray", "Torrent of Stone", "you", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(ray), p.zone(stone), p.zone(bear)), (Zone::Graveyard, Zone::Hand, Zone::Graveyard));
+    assert_eq!(p.board(ME).into_iter().filter(|n| *n == "Mountain").count(), mountains - 2, "{}", p.log());
+}

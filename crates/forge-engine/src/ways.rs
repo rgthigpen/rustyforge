@@ -367,7 +367,12 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     };
     let conditions = l.static_conditions(&r)?;
     let text = r.need("Cost")?;
-    let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    let mut cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    cost.announces = match r.get("Announce") {
+        None => false,
+        Some("X") => true,
+        Some(a) => return Err(r.bad("Announce", a)),
+    };
     r.get("StackDescription");
     r.finish()?;
     Ok(AltCast {
@@ -382,6 +387,20 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     })
 }
 
+/// A second spell that the card has. Java: `NonBasicSpell`.
+pub(crate) fn cleave(cost: Cost, effect: Arc<Effect>) -> AltCast {
+    AltCast {
+        alt: Alt::Cleave,
+        cost,
+        pays: Pays::WithExtras,
+        from: Zone::Hand,
+        face: None,
+        instead: Some(effect),
+        with_help: None,
+        conditions: Vec::new(),
+    }
+}
+
 /// Whether a static ability offers another cost only for the card it is on.
 pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
     s.params.get("ValidSA") == Some("Spell.Self") || s.params.get("ValidCard") == Some("Card.Self")
@@ -389,19 +408,32 @@ pub(crate) fn is_own_cost(s: &StaticAbility) -> bool {
 
 /// Another cost for spells of other cards.
 pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
-    if r.get("ValidSA") != Some("Spell") || r.get("ValidPlayer") != Some("You") {
+    let spells = r.need("ValidSA")?;
+    let who = match r.get("ValidPlayer") {
+        Some("You") => Permitted::You,
+        None => Permitted::Anyone,
+        Some(_) => return Err("static AlternativeCost for other cards".to_owned()),
+    };
+    if !spells.starts_with("Spell") {
         return Err("static AlternativeCost for other cards".to_owned());
     }
     if r.get("EffectZone").is_some_and(|z| z != "Battlefield") {
         return Err("param AlternativeCost EffectZone".to_owned());
     }
     let text = r.need("Cost")?;
-    let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    let mut cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    if let Some(x) = r.get("XAlternative") {
+        // nobody chooses this X
+        if x != "Count$CardManaCost" {
+            return Err(r.bad("XAlternative", x));
+        }
+        cost.x = Some(Amount::Count(Box::new(Count::PlayedManaValue)));
+    }
     Ok(Static::MayPlay(Box::new(MayPlay {
         affected: l.filter(r.get("ValidCard").unwrap_or("Card"))?,
         zones: vec![Zone::Hand],
         active: Some(Zone::Battlefield),
-        who: Permitted::You,
+        who,
         untimely: false,
         elsewhere: false,
         conditions,
@@ -411,7 +443,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         raise: None,
         flash: false,
         spend_as: None,
-        spell: None,
+        spell: if spells == "Spell" { None } else { Some(l.filter(spells)?) },
         exile: false,
         look: None,
         instead_of_mana: true,
@@ -665,6 +697,7 @@ impl AltCast {
                     | Alt::Awaken
                     | Alt::Bestow
                     | Alt::Blitz
+                    | Alt::Cleave
                     | Alt::Dash
                     | Alt::Emerge
                     | Alt::Evoke

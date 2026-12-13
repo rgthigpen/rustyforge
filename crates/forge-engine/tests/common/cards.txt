@@ -1038,3 +1038,58 @@ Name:Dream Chisel
 ManaCost:2
 Types:Artifact
 S:Mode$ ReduceCost | ValidCard$ Creature | ValidSpell$ Spell.isCastFaceDown | Activator$ You | Amount$ 1 | Description$ Face-down creature spells you cast cost {1} less to cast.
+
+Name:Fierce Retribution
+ManaCost:1 W
+Types:Instant
+A:SP$ Destroy | ValidTgts$ Creature.attacking | TgtPrompt$ Select target attacking creature | SpellDescription$ Destroy target [attacking] creature.
+A:SP$ Destroy | Cost$ 5 W | ValidTgts$ Creature | PrecostDesc$ Cleave | CostDesc$ {5}{W} | NonBasicSpell$ True | SpellDescription$ (You may cast this spell for its cleave cost. If you do, remove the words in square brackets.)
+
+Name:Bolas's Citadel
+ManaCost:3 B B B
+Types:Legendary Artifact
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayLookAt$ You | Description$ You may look at the top card of your library any time.
+S:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True | MayPlayAltManaCost$ PayLife<ConvertedManaCost> | Description$ You may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.
+A:AB$ LoseLife | Cost$ T Sac<10/Permanent.nonLand/nonland permanent> | Defined$ Player.Opponent | LifeAmount$ 10 | SpellDescription$ Each opponent loses 10 life.
+
+Name:Nourishing Shoal
+ManaCost:X G G
+Types:Instant Arcane
+S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromHand<1/Card.Green+Other+cmcEQX/green card> | Announce$ X | Description$ You may exile a green card with mana value X from your hand rather than pay this spell's mana cost.
+A:SP$ GainLife | LifeAmount$ X | SpellDescription$ You gain X life.
+SVar:X:Count$xPaid
+
+Name:Kentaro, the Smiling Cat
+ManaCost:1 W
+Types:Legendary Creature Human Samurai
+PT:2/1
+K:Bushido:1
+S:Mode$ AlternativeCost | ValidSA$ Spell.Samurai | ValidPlayer$ You | Cost$ X | XAlternative$ Count$CardManaCost | Description$ You may pay {X} rather than pay the mana cost for Samurai spells you cast, where X is that spell's mana value.
+
+Name:Devoted Retainer
+ManaCost:W
+Types:Creature Human Samurai
+PT:1/1
+K:Bushido:1
+
+Name:Defiler of Vigor
+ManaCost:3 G G
+Types:Creature Phyrexian Wurm
+PT:6/6
+K:Trample
+S:Mode$ OptionalCost | ValidCard$ Permanent.Green | ValidSA$ Spell | Activator$ You | Cost$ PayLife<2> | ReduceColor$ G | Description$ As an additional cost to cast green permanent spells, you may pay 2 life. Those spells cost {G} less to cast if you paid life this way. This effect reduces only the amount of green mana you pay.
+T:Mode$ SpellCast | ValidCard$ Permanent.Green | ValidActivatingPlayer$ You | Execute$ TrigCounters | TriggerZones$ Battlefield | TriggerDescription$ Whenever you cast a green permanent spell, put a +1/+1 counter on each creature you control.
+SVar:TrigCounters:DB$ PutCounterAll | ValidCards$ Creature.YouCtrl | CounterType$ P1P1
+SVar:BuffedBy:Permanent.Green
+
+Name:Torrent of Stone
+ManaCost:3 R
+Types:Instant Arcane
+K:Splice:Arcane:Sac<2/Mountain>
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 4 | SpellDescription$ CARDNAME deals 4 damage to target creature.
+
+Name:Glacial Ray
+ManaCost:1 R
+Types:Instant Arcane
+K:Splice:Arcane:1 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.

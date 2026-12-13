@@ -4,12 +4,14 @@
 use std::sync::Arc;
 
 use forge_cards::StaticMode;
+use forge_cards::mana::ManaCost;
 
 use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, CounterKind, Defined, Filter, Kw, SaFilter, SpendAs, Static, Trigger, Way, Zone,
+    Activated, Amount, Condition, Cost, CounterKind, Defined, Extra, Filter, Kw, Pip, SaFilter, SpendAs, Static,
+    Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
@@ -147,6 +149,13 @@ pub enum Rule {
         card: Option<Filter>,
         abilities: Vec<SaFilter>,
         value: TapPower,
+    },
+    /// Something that can be paid in addition while casting one of these.
+    OffersExtra {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        extra: Extra,
+        cost: Cost,
     },
     /// Mana can be spent as though it were other mana.
     SpendAs {
@@ -373,6 +382,23 @@ impl Lower<'_> {
                         n => TapPower::More(self.amount(n)?),
                     },
                 }],
+                M::OptionalCost => {
+                    let extra = match r.get("ReduceColor") {
+                        Some("W") => Extra::Reduce(Pip::W),
+                        Some("U") => Extra::Reduce(Pip::U),
+                        Some("B") => Extra::Reduce(Pip::B),
+                        Some("R") => Extra::Reduce(Pip::R),
+                        Some("G") => Extra::Reduce(Pip::G),
+                        _ => return Err("static OptionalCost for other cards".to_owned()),
+                    };
+                    if r.get("ValidSA") != Some("Spell") {
+                        return Err("static OptionalCost for other cards".to_owned());
+                    }
+                    let mut cost = self.extra(r.need("Cost")?)?;
+                    let pip = ManaCost::parse(r.need("ReduceColor")?).map_err(|e| r.bad("ReduceColor", &e))?;
+                    cost.less.push((Amount::Fixed(1), Some(pip)));
+                    vec![Rule::OffersExtra { card: filter("ValidCard")?, player: filter("Activator")?, extra, cost }]
+                }
                 M::ManaConvert => vec![Rule::SpendAs {
                     player: filter("ValidPlayer")?,
                     card: filter("ValidCard")?,
@@ -413,7 +439,7 @@ impl Law {
 impl Game {
     /// Whether any card has a rule of this kind. Most games have few, so this is asked before anything
     /// that takes longer.
-    fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
+    pub(crate) fn knows(&self, kind: impl Fn(&Rule) -> bool) -> bool {
         self.cards.iter().any(|c| c.rules.statics.iter().any(|s| matches!(&**s, Static::Law(law) if kind(&law.rule))))
     }
 

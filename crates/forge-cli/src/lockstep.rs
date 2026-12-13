@@ -1909,6 +1909,8 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     let alt = match g.way_alt(card, way) {
         // Java knows this from the face alone
         None | Some(Alt::Fuse) => "-".to_owned(),
+        // only a spell that is not the usual one
+        Some(Alt::Cleave) => if way.permit.is_none() { "OtherCost" } else { "-" }.to_owned(),
         Some(alt) => format!("{alt:?}"),
     };
     let face = match g.face_cast(card, way) {

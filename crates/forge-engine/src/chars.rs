@@ -222,6 +222,10 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            Prop::ExiledWithEffectSource => {
+                let from = self.card(ctx.source.obj.id).effect_of.as_ref();
+                from.is_some_and(|s| card.exiled_with == Some(s.obj))
+            }
             Prop::Named(n) => card.rules.name == *n,
             Prop::Shares(what, None) => shares(*what, card, &ctx.source),
             Prop::Shares(what, Some(d)) => {
@@ -460,6 +464,7 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)

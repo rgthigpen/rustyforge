@@ -332,7 +332,7 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(Trigger { execute, ..t }))));
         }
         for s in &f.statics {
-            if s.modes[..] == [StaticMode::OptionalCost] {
+            if s.modes[..] == [StaticMode::OptionalCost] && s.params.get("ValidCard") == Some("Card.Self") {
                 note(self.optional_cost(s, &mut rules));
             } else if s.modes == [StaticMode::AlternativeCost] && crate::ways::is_own_cost(s) {
                 note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
@@ -974,6 +974,7 @@ impl<'a> Lower<'a> {
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
+            "ExiledWithEffectSource" if self.in_effect => return yes(Prop::ExiledWithEffectSource),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
             "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),
             "RememberedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::Remembered))),
@@ -1066,6 +1067,10 @@ impl<'a> Lower<'a> {
         }
         if let Some(k) = name.strip_prefix("without").and_then(evergreen) {
             return no(Prop::Kw(k));
+        }
+        // "withFlash" would find flashback in Java
+        if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {
+            return yes(Prop::Kw(k));
         }
         if let Some(k) = name.strip_prefix("with").and_then(evergreen) {
             return yes(Prop::Kw(k));
@@ -1197,6 +1202,8 @@ impl<'a> Lower<'a> {
             "Promised" => Defined::Promised,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            // where they are now
+            "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "ChosenCard" => now(Defined::ChosenCard),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
@@ -1704,6 +1711,12 @@ impl<'a> Lower<'a> {
         let effect = self.effect_from(a, &r)?;
         match a.kind {
             AbilityKind::Spell => {
+                if r.flag("NonBasicSpell")? {
+                    let cost = self.cost(a.cost.as_ref().ok_or("ability second spell")?)?;
+                    r.finish()?;
+                    rules.ways.push(Arc::new(crate::ways::cleave(cost, effect)));
+                    return Ok(());
+                }
                 if rules.spell.is_some() {
                     return Err("ability second spell".to_owned());
                 }
@@ -2203,9 +2216,6 @@ impl<'a> Lower<'a> {
             (Keyword::Splice, _) => {
                 let (onto, cost) = k.details.split_once(':').ok_or("keyword Splice")?;
                 let cost = self.cost(&ScriptCost::parse(cost).map_err(|_| "keyword Splice cost".to_owned())?)?;
-                if cost != (Cost { mana: cost.mana.clone(), ..Cost::default() }) {
-                    return Err("keyword Splice cost".to_owned());
-                }
                 rules.splice = Some((self.filter(onto)?, cost));
             }
             (Keyword::Toxic, _) => {

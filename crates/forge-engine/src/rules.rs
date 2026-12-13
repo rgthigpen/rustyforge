@@ -338,6 +338,8 @@ pub enum Prop {
     /// A player with at least so many poison counters.
     HasPoison(i32),
     ExiledWithSource,
+    /// By the card that made the effect.
+    ExiledWithEffectSource,
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
     ActivePlayer,
@@ -452,6 +454,8 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
+    /// Of the card that is played, with the face that it has outside the stack.
+    PlayedManaValue,
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
     /// Whether a gift was promised.
@@ -615,7 +619,6 @@ pub enum OfCards {
 
 /// Something extra that can be paid while casting a spell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum Extra {
     Kicker,
     SecondKicker,
@@ -628,6 +631,17 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    /// The cost of another card, to pay one mana of this color less.
+    Reduce(Pip),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pip {
+    W,
+    U,
+    B,
+    R,
+    G,
 }
 
 impl Extra {
@@ -644,6 +658,27 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::Reduce(Pip::W) => "ReduceW",
+            Self::Reduce(Pip::U) => "ReduceU",
+            Self::Reduce(Pip::B) => "ReduceB",
+            Self::Reduce(Pip::R) => "ReduceR",
+            Self::Reduce(Pip::G) => "ReduceG",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Kicker => 0,
+            Self::SecondKicker => 1,
+            Self::Multikicker => 2,
+            Self::Bargain => 3,
+            Self::Generic => 4,
+            Self::Replicate => 5,
+            Self::Squad => 6,
+            Self::Offspring => 7,
+            Self::Conspire => 8,
+            Self::Casualty => 9,
+            Self::Reduce(pip) => 10 + pip as usize,
         }
     }
 
@@ -655,15 +690,15 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 12]);
+pub struct Extras([u8; 15]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
-        i32::from(self.0[e as usize])
+        i32::from(self.0[e.index()])
     }
 
     pub fn with(mut self, e: Extra, n: i32) -> Self {
-        self.0[e as usize] = u8::try_from(n).unwrap_or(u8::MAX);
+        self.0[e.index()] = u8::try_from(n).unwrap_or(u8::MAX);
         self
     }
 
@@ -1170,6 +1205,8 @@ pub struct Cost {
     pub x: Option<Amount>,
     /// The smallest X that may be chosen.
     pub x_min: i32,
+    /// X is chosen although neither the mana nor an amount has one.
+    pub announces: bool,
     /// How much of the generic mana can be paid by tapping artifacts and creatures instead.
     pub waterbend: Option<Amount>,
     /// What mana can be spent for it as though it were other mana.
@@ -1359,7 +1396,9 @@ impl Cost {
     /// Whether a player has to choose X for this.
     pub fn asks_x(&self) -> bool {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
-        self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X) || self.parts.iter().any(|p| chosen(&p.amount))
+        self.announces
+            || self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
+            || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
     pub fn is_free(&self) -> bool {
@@ -1371,6 +1410,7 @@ impl Cost {
         self.mana.generic += other.mana.generic;
         self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
         self.x_min = self.x_min.max(other.x_min);
+        self.announces |= other.announces;
         self.own_mana |= other.own_mana;
         self.spend_as = match (self.spend_as, other.spend_as) {
             (Some(a), Some(b)) => Some(a.and(b)),
@@ -1864,6 +1904,8 @@ pub enum Alt {
     FaceDown,
     /// A static ability of the card itself offers another cost.
     AltCost,
+    /// Not an alternative cost in Java, but a second spell with a cost of its own.
+    Cleave,
     Awaken,
     BeamMeUp,
     Bestow,

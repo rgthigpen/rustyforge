@@ -13,13 +13,14 @@ use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
 use crate::mana::ManaUse;
 use crate::rules::{
-    ALL_MODES, Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extras, Face,
+    ALL_MODES, Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face,
     Filter, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, TargetLimit, TargetSpec, Way, Whose,
     Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
 };
+use crate::statics::Rule;
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -173,6 +174,10 @@ impl Game {
             Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
         };
         if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
+            let offered = self.offered_extras(&snap);
+            if !offered.is_empty() {
+                Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).optional.splice(0..0, offered);
+            }
             let (more, pays_with) = self.more_ways(&snap);
             if !more.is_empty() || pays_with != PaysWith::default() {
                 let rules = Arc::make_mut(&mut Arc::make_mut(&mut snap).rules);
@@ -181,6 +186,24 @@ impl Game {
             }
         }
         snap
+    }
+
+    /// What can be paid in addition because of other cards. Java: `GameActionUtil.getOptionalCostValues`.
+    fn offered_extras(&self, card: &Snap) -> Vec<(Extra, Cost)> {
+        let mut out = Vec::new();
+        let test = |rule: &Rule| matches!(rule, Rule::OffersExtra { .. });
+        if !self.knows(test) {
+            return out;
+        }
+        self.each_law(test, |rule, ctx| {
+            if let Rule::OffersExtra { card: f, player, extra, cost } = rule
+                && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
+                && player.as_ref().is_none_or(|f| self.player_matches(f, card.owner, ctx))
+            {
+                out.push((*extra, cost.clone()));
+            }
+        });
+        out
     }
 
     /// Ways to cast a card that it only has in combination, or only would have as a spell.
@@ -346,7 +369,7 @@ impl Game {
                 if found(x) {
                     return true;
                 }
-            } else if !in_mana || !self.can_pay_mana(cost, &bill) {
+            } else if !cost.announces && !in_mana || !self.can_pay_mana(cost, &bill) {
                 break;
             }
         }
