@@ -241,8 +241,7 @@ impl Game {
         card.attached_to = None;
         card.counters.clear();
         card.uses.clear();
-        card.remembered.clear();
-        card.imprinted.clear();
+        // what it remembers and has imprinted goes along. Java: `CardCopyService.copyCard`
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
         card.came_from = Some(old.zone);

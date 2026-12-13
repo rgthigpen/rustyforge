@@ -703,6 +703,26 @@ impl Follower {
         }
     }
 
+    /// Which of several ways to cast a card that only differ in what they cost was used, such as warp twice.
+    /// The line does not say, but the mana follows.
+    fn by_mana_paid(&self, g: &Game, d: &Decision, act: usize, card: CardId) -> Option<usize> {
+        let r = &self.records[act];
+        let fits = d.choices.iter().enumerate().filter_map(|(i, c)| match c {
+            Choice::CastAs(id, way) if *id == card && r.get(2) == "cast" => {
+                let alt = way.alt.filter(|_| way_fits(g, r, &self.ids, card, *way))?;
+                Some((i, g.as_face(card, way.face).rules.ways[alt].cost.mana.mana_value()))
+            }
+            _ => None,
+        });
+        let fits: Vec<_> = fits.collect();
+        if fits.len() < 2 {
+            return None;
+        }
+        let after = self.records[act + 1..self.until].iter().take_while(|r| r.kind() != "stack");
+        let paid = i32::try_from(after.filter(|r| r.kind() == "mana").count()).ok()?;
+        fits.into_iter().min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
+    }
+
     fn act(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let i = (self.at..self.until)
             .find(|i| matches!(self.records[*i].kind(), "act" | "pass") && !self.records[*i].used)?;
@@ -717,27 +737,30 @@ impl Follower {
             return None;
         }
         let r = &self.records[i];
-        let picked = d.choices.iter().position(|c| match (r.get(2), c) {
-            ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
-                *id == card && way_fits(g, r, &self.ids, card, Way::default())
-            }
-            ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
-                *id == card && way_fits(g, r, &self.ids, card, *way)
-            }
-            ("special", Choice::Special(id, kind)) => {
-                // older recordings call it the same when something cloaked is turned up for its mana cost
-                let named = match r.get(8) {
-                    "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
-                    named => named,
-                };
-                *id == card && named == format!("{kind:?}")
-            }
-            ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
-            ("use", Choice::Activate(id, n)) if *id == card => {
-                let a = &g.card(card).rules.activated[*n];
-                same_text(g, card, &a.text, r.get(4)) && (a.cost_text.is_empty() || a.cost_text == r.get(6))
-            }
-            _ => false,
+        let by_cost = || self.by_mana_paid(g, d, i, card);
+        let picked = by_cost().or_else(|| {
+            d.choices.iter().position(|c| match (r.get(2), c) {
+                ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
+                    *id == card && way_fits(g, r, &self.ids, card, Way::default())
+                }
+                ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
+                    *id == card && way_fits(g, r, &self.ids, card, *way)
+                }
+                ("special", Choice::Special(id, kind)) => {
+                    // older recordings call it the same when something cloaked is turned up for its mana cost
+                    let named = match r.get(8) {
+                        "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                        named => named,
+                    };
+                    *id == card && named == format!("{kind:?}")
+                }
+                ("use", Choice::MakeMana(id, _)) => *id == card && r.get(5) == "mana",
+                ("use", Choice::Activate(id, n)) if *id == card => {
+                    let a = &g.card(card).rules.activated[*n];
+                    same_text(g, card, &a.text, r.get(4)) && (a.cost_text.is_empty() || a.cost_text == r.get(6))
+                }
+                _ => false,
+            })
         });
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));

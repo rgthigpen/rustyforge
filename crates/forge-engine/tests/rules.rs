@@ -6,7 +6,7 @@ mod common;
 use common::{ME, Position, YOU, rules};
 use forge_cards::CoreType;
 use forge_engine::rules::{CounterKind, Face, Kw, Zone};
-use forge_engine::state::CardId;
+use forge_engine::state::{CardId, Target};
 use forge_engine::{Outcome, PlayerId};
 
 const LANDS: &[&str] = &["Mountain", "Mountain", "Forest", "Forest", "Plains", "Island", "Swamp", "Swamp"];
@@ -1518,4 +1518,14 @@ fn every_card_of_a_mutated_creature_goes_into_the_library() {
     let mut top = p.game.player(YOU).library[..2].to_vec();
     top.sort_unstable();
     assert_eq!(top, [bear, heron], "{}", p.log());
+}
+
+#[test]
+fn a_card_remembers_wherever_it_goes() {
+    let mut p = with_lands();
+    let bear = p.hand(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bear).remembered.push(Target::Player(YOU));
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.game.card(bear).remembered.len()), (Zone::Battlefield, 1), "{}", p.log());
 }

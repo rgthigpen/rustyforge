@@ -181,6 +181,12 @@ impl Game {
         list.into_iter().flat_map(|t| std::iter::once(t).chain(parts(t).into_iter().map(Target::Card))).collect()
     }
 
+    /// The other cards of permanents that came apart since they were chosen as targets.
+    pub(crate) fn parts_of_targets(&self, targets: &[Target]) -> Vec<Target> {
+        let left = |t: &&Target| matches!(t, Target::Card(o) if !self.is_current(*o));
+        targets.iter().filter(left).flat_map(|t| self.with_parts(vec![*t]).split_off(1)).collect()
+    }
+
     /// CR 729.3c: its owner chooses the order in which the cards of a merged permanent are put into a
     /// library.
     pub(crate) fn arrange_parts(&mut self, io: Io<'_, '_>, id: CardId, position: i32) -> Result<(), Stop> {

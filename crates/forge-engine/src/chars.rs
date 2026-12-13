@@ -347,9 +347,15 @@ impl Game {
     fn count(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let nearest = || self.defined(&Defined::Targets, ctx, steps).first().copied();
-        let target = || match nearest().or_else(|| ctx.targets.first().copied()).as_ref() {
-            Some(Target::Card(o)) => self.known(*o),
-            _ => None,
+        // with everything a merged permanent was made of
+        let target = |value: fn(&Snap) -> i32| {
+            let target: Vec<_> = nearest().or_else(|| ctx.targets.first().copied()).into_iter().collect();
+            let parts = self.parts_of_targets(&target);
+            let snaps = target.into_iter().chain(parts).filter_map(|t| match t {
+                Target::Card(o) => self.known(o),
+                Target::Player(_) => None,
+            });
+            snaps.map(|s| value(&s)).sum()
         };
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
         match c {
@@ -364,9 +370,9 @@ impl Game {
             Count::SourceToughness => source().now.toughness,
             Count::SourceCounters(kind) => source().counters(kind),
             Count::AllSourceCounters => source().counters.iter().map(|(_, n)| n).sum(),
-            Count::TargetPower => target().map_or(0, |t| t.now.power),
-            Count::TargetToughness => target().map_or(0, |t| t.now.toughness),
-            Count::TargetManaValue => target().map_or(0, |t| mana_value(&t)),
+            Count::TargetPower => target(|t| t.now.power),
+            Count::TargetToughness => target(|t| t.now.toughness),
+            Count::TargetManaValue => target(mana_value),
             Count::TriggerCardPower => ctx
                 .cause
                 .as_ref()
@@ -656,9 +662,7 @@ impl Game {
         let players = |list: Vec<PlayerId>| list.into_iter().map(Target::Player).collect();
         let targeted = |steps: &[Step]| -> Vec<Target> {
             steps.iter().rev().find(|s| s.effect.target.is_some()).map_or_else(Vec::new, |s| {
-                // what came apart since it was chosen
-                let left = |t: &&Target| matches!(t, Target::Card(o) if !self.is_current(*o));
-                let parts = s.targets.iter().filter(left).flat_map(|t| self.with_parts(vec![*t]).split_off(1));
+                let parts = self.parts_of_targets(&s.targets);
                 s.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             })
         };
@@ -683,12 +687,17 @@ impl Game {
             Defined::Opponents => players(self.opponents(ctx.you)),
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
-            Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
+            Defined::AllTargets => {
+                let parts = self.parts_of_targets(&ctx.targets);
+                ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
+            }
             Defined::TargetedPlayers | Defined::TargetedCards => {
                 let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
                 let chosen = |s: &Step| s.targets.iter().filter(wanted).copied().collect::<Vec<_>>();
                 let near = steps.iter().rev().map(chosen).find(|l| !l.is_empty());
-                near.unwrap_or_else(|| ctx.targets.iter().filter(wanted).copied().collect())
+                let mut list = near.unwrap_or_else(|| ctx.targets.iter().filter(wanted).copied().collect());
+                list.extend(self.parts_of_targets(&list));
+                list
             }
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
