@@ -386,7 +386,9 @@ impl<'a> Lower<'a> {
                 "CardManaCost" => count(Count::TargetManaValue),
                 _ => Err(missing()),
             },
-            "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" => count(Count::TriggerCardPower),
+            "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
+                count(Count::TriggerCardPower)
+            }
             "TriggerCount" if let Some(known) = self.trigger.and_then(|t| self.watched_amount(t, &e.body)) => {
                 if known {
                     count(Count::TriggerAmount)
@@ -427,6 +429,11 @@ impl<'a> Lower<'a> {
             "LimitMax" => MathOp::Max(arg()?),
             _ => return Err(format!("math {name}")),
         })
+    }
+
+    /// Whether the trigger is for an event that has no card of its own.
+    fn in_watched(self) -> bool {
+        self.trigger.is_some_and(|t| self.watched_amount(t, "").is_some())
     }
 
     pub(crate) fn in_trigger(self) -> bool {
@@ -527,7 +534,12 @@ impl<'a> Lower<'a> {
             "inZoneBattlefield" => return yes(Prop::In(Zone::Battlefield)),
             "inZoneGraveyard" => return yes(Prop::In(Zone::Graveyard)),
             "inZoneStack" => return yes(Prop::In(Zone::Stack)),
-            "leastToughnessControlledByYou" => return yes(Prop::LeastToughness(Box::new(Defined::You))),
+            "RememberedPlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::Remembered))),
+            "RememberedPlayerOwn" => return yes(Prop::OwnedBy(Box::new(Defined::Remembered))),
+            "EnchantedControllerCtrl" => {
+                let host = Box::new(Defined::AttachedTo);
+                return yes(Prop::ControlledBy(Box::new(Defined::ControllerOf(host))));
+            }
             _ => {}
         }
         if let Some(who) = name.strip_prefix("ControlledBy ") {
@@ -563,6 +575,9 @@ impl<'a> Lower<'a> {
         }
         if let Some(p) = name.strip_prefix("non").and_then(|n| self.type_or_color(n)) {
             return no(p);
+        }
+        if let Some(fact) = self.fact(name)? {
+            return yes(Prop::Fact(fact));
         }
         Err(format!("filter {}", name.split(' ').next().unwrap_or(name)))
     }
@@ -772,7 +787,22 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
+        let divide = match r.peek("DividedAsYouChoose") {
+            Some(n) if a.api != ApiType::DealDamage => Some(self.amount(n)?),
+            _ => None,
+        };
         let target = match r.get("ValidTgts") {
+            None if a.api == ApiType::PutCounter && r.peek("Support").is_some() => {
+                let others = self.face.types.core.iter().any(|t| !matches!(t, CoreType::Instant | CoreType::Sorcery));
+                Some(TargetSpec {
+                    filter: self.filter(if others { "Creature.Other" } else { "Creature" })?,
+                    zone: Zone::Battlefield,
+                    min: Amount::Fixed(0),
+                    max: self.amount(r.need("Support")?)?,
+                    unique: false,
+                    divide: None,
+                })
+            }
             None => None,
             Some(filter) => Some(TargetSpec {
                 filter: self.filter(filter)?,
@@ -788,6 +818,7 @@ impl<'a> Lower<'a> {
                 min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
                 max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
                 unique: r.flag("TargetUnique")?,
+                divide,
             }),
         };
         let op = self.op(a.api, r, target.is_some())?;
@@ -1448,6 +1479,7 @@ impl<'a> Lower<'a> {
                     min: Amount::Fixed(1),
                     max: Amount::Fixed(1),
                     unique: false,
+                    divide: None,
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
@@ -1549,6 +1581,7 @@ impl CardRules {
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
                 unique: false,
+                divide: None,
             };
             self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
             self.enchant = Some(filter);

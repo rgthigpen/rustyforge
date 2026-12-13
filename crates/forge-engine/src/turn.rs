@@ -105,6 +105,7 @@ impl Game {
             card.uses.clear();
             card.targeted_by.clear();
             card.got_counters.clear();
+            card.damaged_by.clear();
             card.attacks_this_turn = 0;
         }
 

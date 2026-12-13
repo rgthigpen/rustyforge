@@ -11,6 +11,7 @@ use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::amounts::Measured;
 use crate::effects::Act;
+use crate::filters::Fact;
 use crate::triggers::{Key, Test};
 
 macro_rules! evergreen {
@@ -227,8 +228,7 @@ pub enum Prop {
     ControlledBy(Box<Defined>),
     OwnedBy(Box<Defined>),
     In(Zone),
-    /// No creature these players control has less.
-    LeastToughness(Box<Defined>),
+    Fact(Fact),
     /// The player whose turn it is.
     Active,
 }
@@ -353,6 +353,8 @@ pub struct TargetSpec {
     pub max: Amount,
     /// Not something an earlier part of the same spell targets.
     pub unique: bool,
+    /// How much the targets share between them, each getting at least one.
+    pub divide: Option<Amount>,
 }
 
 /// One step of a spell or ability, with whatever follows it.

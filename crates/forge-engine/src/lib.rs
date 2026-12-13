@@ -9,6 +9,7 @@ mod counters;
 pub mod decide;
 pub mod effects;
 mod events;
+pub mod filters;
 pub mod library;
 pub mod lower;
 mod pay;

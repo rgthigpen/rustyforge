@@ -156,6 +156,7 @@ impl Game {
         card.now.kws = card.rules.kws;
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);
         card.attached_to = None;
+        card.damaged_by.clear();
         card.counters.clear();
         card.uses.clear();
         card.remembered.clear();
@@ -242,6 +243,7 @@ impl Game {
                     continue;
                 }
                 let Some(cause) = self.passes(&trigger.tests, cause, &ctx) else { continue };
+                ctx.x = cause.x.unwrap_or(ctx.x);
                 ctx.cause = Some(Arc::new(cause));
                 if !self.all_hold(&trigger.conditions, &ctx) {
                     continue;
@@ -313,7 +315,7 @@ impl Game {
         self.cast_this_turn.push(Arc::clone(&card));
         let spell = self.stack.last().map(|item| Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card)))));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
-        let cause = cause.with(Key::SpellAbility, spell);
+        let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
         self.happen(&Happened::Cast { card: &card, player }, &cause);
     }
 
@@ -527,6 +529,7 @@ impl Game {
                         card.damage += n;
                         card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
                     }
+                    self.card_mut(o.id).damaged_by.push(source.obj);
                     Some(snap)
                 }
             };

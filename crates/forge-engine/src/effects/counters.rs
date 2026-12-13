@@ -372,10 +372,7 @@ impl Act for Put {
                 Kinds::All(kinds) => puts.extend(kinds.iter().map(|k| (*t, k.clone(), n))),
                 Kinds::Existing => puts.extend(g.counters_on(*t).iter().map(|(k, _)| (*t, k.clone(), n))),
                 Kinds::LikeThese(d) => {
-                    let like = g.defined(d, ctx, steps).into_iter().filter_map(|u| match u {
-                        Target::Card(o) => g.known(o),
-                        Target::Player(_) => None,
-                    });
+                    let like = g.as_they_were(d, ctx, steps).into_iter();
                     puts.extend(like.flat_map(|s| s.counters.clone()).map(|(k, n)| (*t, k, n)));
                 }
             }

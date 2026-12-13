@@ -7,7 +7,8 @@ use forge_cards::{CoreType, TriggerType};
 
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::triggers::{Key, Thing};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -133,8 +134,8 @@ impl Game {
     pub(crate) fn play_land(&mut self, p: PlayerId, id: CardId) {
         self.player_mut(p).lands_played += 1;
         self.say(|g| format!("{} plays {}", g.player(p).name, g.name(id)));
-        let card = self.snap(id);
         self.not_batched(|g| g.move_cards(&[id], Zone::Battlefield));
+        let card = self.snap(id);
         self.card_event(TriggerType::LandPlayed, card, Some(p));
     }
 
@@ -187,11 +188,14 @@ impl Game {
         self.count_use(id, AbilityRef::Activated(index));
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
+        let x = ctx.x;
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
         io[usize::from(p.0)].stacked(self, p);
         if ability.discard_source {
-            let card = self.snap(id);
-            self.card_event(TriggerType::Cycled, card, Some(p));
+            let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
+                .with(Key::Card, [Thing::Card(self.snap(id))])
+                .with(Key::Player, [Thing::Player(p)]);
+            self.happen_watched(TriggerType::Cycled, &cause);
         }
         self.targets_event();
         self.moves_event();
@@ -340,7 +344,7 @@ impl Game {
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
         let total = match &effect.op {
             Op::Damage { amount, divided: true, .. } => Some(self.amount(amount, ctx, steps).max(0)),
-            _ => None,
+            _ => spec.divide.as_ref().map(|n| self.amount(n, ctx, steps).max(0)),
         };
         if let Some(total) = total {
             // everything chosen gets at least one

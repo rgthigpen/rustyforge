@@ -56,6 +56,8 @@ pub struct Card {
     pub settled: bool,
     pub damage: i32,
     pub deathtouched: bool,
+    /// What dealt damage to it this turn.
+    pub damaged_by: Vec<Obj>,
     pub counters: Vec<(CounterKind, i32)>,
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
@@ -113,12 +115,27 @@ pub struct Snap {
     pub equipped: bool,
     pub attacking: bool,
     pub blocking: bool,
+    pub fight: Fight,
+    /// Controllers of the Auras on it.
+    pub enchanted_by: Vec<PlayerId>,
+    pub damaged_by: Vec<Obj>,
+    pub attacks_this_turn: u32,
     pub entered_this_turn: bool,
     pub x_paid: i32,
     pub kicked: bool,
     pub remembered: Vec<Target>,
     pub chosen: Chosen,
     pub uses: Vec<(AbilityRef, u32)>,
+}
+
+/// What a creature does in combat.
+#[derive(Clone, Debug, Default)]
+pub struct Fight {
+    pub defender: Option<Target>,
+    /// Once blockers are declared.
+    pub blocked: Option<bool>,
+    pub blocks: Vec<Obj>,
+    pub blocked_by: Vec<Obj>,
 }
 
 impl Snap {
@@ -168,6 +185,8 @@ pub struct Cause {
     /// What the event is about, by the names Java has for it. See [`crate::triggers`].
     pub objects: Vec<(Key, Vec<(Thing, i32)>)>,
     pub flags: Vec<Flag>,
+    /// X of the spell or ability the event is about.
+    pub x: Option<i32>,
     pub combat: bool,
     pub counter: Option<CounterKind>,
     /// Cards that moved together: where from, where to, before and after.
@@ -251,6 +270,7 @@ pub struct Attack {
 #[derive(Clone, Debug, Default)]
 pub struct Combat {
     pub attacks: Vec<Attack>,
+    pub blocks_declared: bool,
     pub dealt_first_strike: Vec<Obj>,
 }
 
@@ -358,6 +378,7 @@ impl Game {
             settled: false,
             damage: 0,
             deathtouched: false,
+            damaged_by: Vec::new(),
             counters: Vec::new(),
             attached_to: None,
             entered_turn: 0,
@@ -469,6 +490,23 @@ impl Game {
             equipped: attached("Equipment"),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            fight: Fight {
+                defender: attacks().find(|a| a.attacker == obj).map(|a| a.defender),
+                blocked: attacks()
+                    .find(|a| a.attacker == obj)
+                    .filter(|_| self.combat.as_ref().is_some_and(|c| c.blocks_declared))
+                    .map(|a| a.blocked),
+                blocks: attacks().filter(|a| a.blockers.contains(&obj)).map(|a| a.attacker).collect(),
+                blocked_by: attacks().filter(|a| a.attacker == obj).flat_map(|a| &a.blockers).copied().collect(),
+            },
+            enchanted_by: if c.zone == Zone::Battlefield {
+                let on_it = self.battlefield.iter().map(|b| self.card(*b)).filter(|b| b.attached_to == Some(id));
+                on_it.filter(|b| b.rules.types.has_subtype("Aura")).map(|b| b.controller).collect()
+            } else {
+                Vec::new()
+            },
+            damaged_by: c.damaged_by.clone(),
+            attacks_this_turn: c.attacks_this_turn,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,

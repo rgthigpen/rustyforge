@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::{fs, io};
 
 use forge_cards::CoreType;
-use forge_engine::rules::{Amount, Cmp, Kw, Phase, Prop, Zone};
+use forge_engine::rules::{Amount, Cmp, Kw, Op, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question, Wanted};
 
@@ -41,6 +41,9 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+
+/// Where a recording ends because Java took too long.
+const CUT_SHORT: &str = "Java was cut short";
 
 /// Lines that make up one state.
 const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
@@ -350,6 +353,9 @@ impl Follower {
             Question::Target { part, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
+                let before = self.records[..self.at].iter();
+                let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
+                let again = again.filter(|r| r.get(1) == "ability").any(|r| r.get(6) == targets);
                 let wanted = targets.split(',').filter(|t| !t.is_empty() && *t != "-").map(|t| {
                     let t = self.target(t)?;
                     d.choices.iter().position(|c| match (c, t) {
@@ -358,7 +364,13 @@ impl Follower {
                         _ => false,
                     })
                 });
-                wanted.collect()
+                let wanted: Option<Vec<_>> = wanted.collect();
+                // `CharmEffect` copies the chosen mode, but the mode itself keeps the targets the AI gave
+                // it. `CountersMultiplyAi` finds them the next time and does not look for others.
+                if wanted.is_none() && again && is_modal(g, d.source?) {
+                    self.fail(format!("{AI_ODDITY}it kept the target a mode had the last time"));
+                }
+                wanted
             }
             Question::Share(name) => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
@@ -450,6 +462,12 @@ impl Follower {
                 picked.collect()
             }
             Question::AttachTo => {
+                // newer recordings say what was chosen
+                let said = self.find("choose", |r| self.chose(r, Wanted::Objects, d));
+                if let Some(answer) = said.and_then(|i| self.chosen(&self.records[i], Wanted::Objects, d)) {
+                    said.into_iter().for_each(|i| self.records[i].used = true);
+                    return Some(answer);
+                }
                 let aura = self.java(d.source?)?;
                 let next = self.records[self.until..].iter();
                 let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura)?.id(10);
@@ -663,6 +681,11 @@ fn needs_power_x(g: &Game, card: CardId) -> bool {
     })
 }
 
+/// Whether an ability of this card lets its controller choose a mode.
+fn is_modal(g: &Game, card: CardId) -> bool {
+    g.card(card).rules.activated.iter().any(|a| matches!(a.effect.op, Op::Charm { .. }))
+}
+
 /// Only who and what, not which stay in a zone.
 fn plain(t: Target) -> Target {
     match t {
@@ -685,9 +708,13 @@ impl Agent for Seat {
         if f.problem.is_none() {
             match f.answer(g, d) {
                 Some(answer) if d.allows(&answer) => return answer,
+                // Java was stopped before it got to answer
+                _ if f.until == f.records.len() && f.records.last().is_some_and(|r| r.get(1).starts_with("failed")) => {
+                    f.fail(CUT_SHORT.to_owned());
+                }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));
-                    let choices: Vec<_> = d.choices.iter().take(8).map(|c| describe(g, c)).collect();
+                    let choices: Vec<_> = d.choices.iter().take(30).map(|c| describe(g, c)).collect();
                     let wanted: Vec<_> = f.records[f.at..f.until].iter().map(|r| r.fields.join(" ")).collect();
                     f.fail(format!(
                         "question {:?} {card}: answer {answer:?} not possible, choices {choices:?}, Java did {wanted:?}",
@@ -906,7 +933,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")));
+    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")) && p != CUT_SHORT);
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

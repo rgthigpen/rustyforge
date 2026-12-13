@@ -243,15 +243,7 @@ impl Game {
             Prop::ControlledBy(d) => self.defined_players(d, ctx, &[]).contains(&card.controller),
             Prop::OwnedBy(d) => self.defined_players(d, ctx, &[]).contains(&card.owner),
             Prop::In(zone) => card.zone == *zone,
-            Prop::LeastToughness(d) => {
-                let players = self.defined_players(d, ctx, &[]);
-                let own = self.battlefield.iter().map(|id| self.card(*id));
-                let least = own
-                    .filter(|c| c.rules.is(CoreType::Creature) && players.contains(&c.controller))
-                    .map(|c| c.now.toughness)
-                    .min();
-                players.contains(&card.controller) && least == Some(card.now.toughness)
-            }
+            Prop::Fact(f) => self.fact_holds(f, card, ctx),
             Prop::SelfCard => card.obj == ctx.source.obj,
             Prop::Other => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
@@ -631,6 +623,21 @@ impl Game {
                 let players = cards.iter().map(|c| Target::Player(if controller { c.controller } else { c.owner }));
                 players.collect()
             }
+        }
+    }
+
+    /// The cards as they were when it happened, if this is about an event, or else as they are.
+    pub(crate) fn as_they_were(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
+        let cause = ctx.cause.as_deref();
+        let snap = |t: Target| if let Target::Card(o) = t { self.known(o) } else { None };
+        match d {
+            Defined::TriggerCard => cause.and_then(|c| c.card.clone()).into_iter().collect(),
+            Defined::TriggerTarget => cause.and_then(|c| c.target_snap.clone()).into_iter().collect(),
+            Defined::Event(key) => {
+                let things = cause.into_iter().flat_map(|c| c.under(*key));
+                things.filter_map(|t| if let Thing::Card(s) = t { Some(Arc::clone(s)) } else { None }).collect()
+            }
+            d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }
     }
 
