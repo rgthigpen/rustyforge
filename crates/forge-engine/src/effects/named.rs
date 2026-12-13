@@ -236,6 +236,7 @@ impl Game {
         let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
         let milled: Vec<_> =
             self.move_cards_with(io, &top, Zone::Graveyard, &how)?.iter().map(|o| self.snap(o.id)).collect();
+        self.milled_event(p, &milled);
         if !milled.is_empty() {
             self.deed_event(Deed::MillAll, p, milled.clone(), milled.len() as i32);
         }

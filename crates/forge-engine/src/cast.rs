@@ -517,6 +517,7 @@ impl Game {
         self.happen_watched(TriggerType::LandPlayed, cause);
         self.run_waiting(io)?;
         self.waiting.splice(0..0, held);
+        self.table.land_play = true;
         self.moves_event();
         Ok(())
     }
@@ -716,7 +717,11 @@ impl Game {
             ctx.source = self.snap(id);
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Spell, steps: Some(&steps) };
-        let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
+        let outer = self.paying_for(Some(id), &ctx, &steps, &rules.name);
+        let Some(receipt) = self.pay(io, &cost, &bill, None)? else {
+            self.paying_item = outer;
+            return Ok(false);
+        };
         self.spent_on(&receipt.mana, &bill);
         let spent = i32::try_from(receipt.mana.len()).unwrap_or(0);
         ctx.spent = Arc::new(receipt.mana);
@@ -756,6 +761,7 @@ impl Game {
         self.moves_event();
         self.table = moved;
         self.moves_event();
+        self.paying_item = outer;
         self.unfreeze(io)?;
         Ok(true)
     }
@@ -767,6 +773,22 @@ impl Game {
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
         }
+    }
+
+    /// From now on this is being paid for. Returns what was before.
+    fn paying_for(&mut self, spell: Option<CardId>, ctx: &Ctx, steps: &[Step], text: &str) -> Option<Arc<StackItem>> {
+        self.paying_item.replace(Arc::new(StackItem {
+            spell,
+            lost_card: false,
+            ctx: ctx.clone(),
+            steps: steps.to_vec(),
+            trigger: None,
+            loyalty: false,
+            tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
+            text: text.to_owned(),
+        }))
     }
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
@@ -783,7 +805,15 @@ impl Game {
             ctx.x = self.amount(x, &ctx, &steps).max(0);
         }
         let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(&ability), steps: Some(&steps) };
-        let Some(receipt) = self.pay(io, &cost, &bill, None)? else { return Ok(false) };
+        let outer = self.paying_for(None, &ctx, &steps, &ability.text);
+        let Some(receipt) = self.pay(io, &cost, &bill, None)? else {
+            self.paying_item = outer;
+            return Ok(false);
+        };
+        // mana abilities do not go on the stack, which is where Java looks at that
+        if !ability.immediate {
+            self.spent_on_ability(io, &receipt.mana, &bill)?;
+        }
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
         ctx.counters_paid = receipt.counters;
@@ -793,6 +823,7 @@ impl Game {
         if ability.immediate {
             self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
             self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            self.paying_item = outer;
             return Ok(true);
         }
         // Java keeps a copy of the card as it is once the cost is paid, so one that was sacrificed is
@@ -827,6 +858,7 @@ impl Game {
         self.dilemma_event();
         self.targets_event();
         self.moves_event();
+        self.paying_item = outer;
         self.refresh();
         self.unfreeze(io)?;
         Ok(true)
@@ -871,6 +903,28 @@ impl Game {
                 self.card_mut(id).gains.push((*kws, *duration == Duration::EndOfTurn));
             }
         }
+    }
+
+    /// The same for an ability. Java does not ask whether it is a spell, so a creature whose ability was paid for
+    /// with mana that gives creatures counters has one the next time it enters.
+    fn spent_on_ability(&mut self, io: Io<'_, '_>, mana: &[Mana], bill: &Bill<'_>) -> Result<(), Stop> {
+        let about = bill.ctx.source.obj;
+        for m in mana {
+            let Some(spec) = &m.spec else { continue };
+            let ctx = self.ctx_of(Arc::clone(&m.source));
+            let mut from = Ctx { recalled: vec![Target::Card(about)], ..ctx.clone() };
+            if let Some(trigger) = &spec.trigger {
+                let (number, trigger, from) = (self.tick(), Arc::clone(trigger), from.clone());
+                self.delayed.push(Delayed { trigger, from, this_turn: true, starts: Starts::Now, number });
+            }
+            if let (Some((f, ..)), Some(effect)) = (&spec.counters, &spec.counters_later)
+                && self.matches(f, &self.snap(about.id), &ctx)
+            {
+                from.you = bill.payer;
+                self.run_nested(io, effect, &mut from, &[])?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn choose_x(
@@ -1340,7 +1394,19 @@ impl Game {
             legal.iter().map(choice).collect::<Vec<_>>()
         };
         if spec.at_random && total.is_none() && !io[self.who_decides(p)].chooses_random_targets() {
-            return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
+            let least = min.max(1);
+            let n = if spec.random_number && max.min(legal.len()) > least {
+                least + self.roll("TargetSelection", max.min(legal.len()) - least + 1)
+            } else {
+                min
+            };
+            let mut chosen = Vec::new();
+            for _ in 0..n {
+                let Some(t) = self.random_one("TargetSelection", &legal) else { break };
+                legal.retain(|l| *l != t);
+                chosen.push(t);
+            }
+            return Ok(Some((chosen, Vec::new())));
         }
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();

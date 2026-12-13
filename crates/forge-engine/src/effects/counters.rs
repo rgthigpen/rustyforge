@@ -31,15 +31,57 @@ struct Put {
     optional: bool,
     by: Defined,
     once: Option<Once>,
-    remember: bool,
-    /// Remembers how many there are in all.
-    remember_amount: bool,
+    remember: Remember,
     /// How many of a kind something can have because of this.
     most: Option<i32>,
 }
 
+/// What the source keeps in mind of counters that an effect puts on things.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Remember {
+    /// Everything that can have them, whatever comes of it.
+    cards: bool,
+    /// What got some in the end.
+    put: bool,
+    /// How many there were to be in all.
+    amount: bool,
+}
+
+impl Remember {
+    pub(super) fn read(r: &Reader<'_>) -> Self {
+        let has = |key| r.get(key).is_some();
+        Self { cards: has("RememberCards"), put: has("RememberPut"), amount: has("RememberAmount") }
+    }
+
+    /// Puts them there. Java: `GameEntityCounterTable.replaceCounterEffect`.
+    pub(super) fn put(
+        self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        mut puts: Puts,
+        by: PlayerId,
+        most: Option<i32>,
+    ) -> Result<Puts, Stop> {
+        puts.retain(|(t, kind, n)| *n > 0 && g.can_have_counters(*t, kind));
+        let all: i32 = puts.iter().map(|(.., n)| n).sum();
+        let wanted: Vec<_> = puts.iter().map(|(t, ..)| *t).collect();
+        let done = g.put_counters_up_to(io, puts, (by, true), most)?;
+        if self.put {
+            g.remember(ctx, done.iter().map(|(t, ..)| *t).collect::<Vec<_>>());
+        }
+        if self.amount && all > 0 {
+            g.chosen_mut(ctx).numbers.push(all);
+        }
+        if self.cards {
+            g.remember(ctx, wanted);
+        }
+        Ok(done)
+    }
+}
+
 #[derive(Debug)]
-enum To {
+pub(super) enum To {
     Defined(Defined),
     Choose { from: Zone, filter: Filter, chooser: Defined, min: Amount, max: Amount, optional: bool },
 }
@@ -97,6 +139,8 @@ enum Which {
     Kind(CounterKind),
     Any,
     All,
+    /// Every kind that the other one does not have. Only for moving them.
+    NotThere,
 }
 
 /// Java: `CountersMoveEffect` from one permanent to others.
@@ -108,6 +152,15 @@ struct Move {
     to: Defined,
     kind: Which,
     amount: MoveAmount,
+    remember: Remember,
+}
+
+/// The same from one permanent to any of these.
+#[derive(Debug)]
+struct Spread {
+    from: Defined,
+    to: Filter,
+    kind: CounterKind,
 }
 
 #[derive(Debug)]
@@ -123,8 +176,9 @@ struct PutAll {
     whose: Option<Defined>,
     from: Zone,
     parts: Vec<(Filter, CounterKind, Amount)>,
-    /// Each controller puts them on their own.
-    each: bool,
+    /// Who puts them there, or each controller on their own.
+    by: Option<Defined>,
+    remember: Remember,
 }
 
 /// Java: `CountersPutOrRemoveEffect`.
@@ -182,6 +236,14 @@ const MORE: &[&str] = &[
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let op: Arc<dyn Act> = match api {
         ApiType::PutCounter => {
+            // without targets Java does not look at the first, and at the second never
+            if !aim.targets {
+                r.get("TgtZone");
+            }
+            r.get("ValidCards");
+            if let Some(op) = super::put_kinds::lower(l, r, aim)? {
+                return Ok(Some(op));
+            }
             let several = r.peek("CounterType").is_some_and(|t| t.contains(','));
             let kind = r.peek("CounterType").unwrap_or_default().to_uppercase();
             let player =
@@ -242,8 +304,13 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::MoveCounter => {
-            if r.peek("ValidDefined").is_some() {
-                return Err("value MoveCounter to several".to_owned());
+            if let Some(f) = r.get("ValidDefined") {
+                let from = l.defined_with(r.need("Source")?, aim.targets)?;
+                let kind = counter_kind(r.need("CounterType")?)?;
+                if r.need("CounterNum")? != "Any" {
+                    return Err("value MoveCounter to several".to_owned());
+                }
+                return Ok(Some(Op::Act(Arc::new(Spread { from, to: l.filter(f)?, kind }))));
             }
             let several = r.get("ValidSource").map(|f| l.filter(f)).transpose()?;
             let two_targets = r.peek("TargetMin") == Some("2");
@@ -259,7 +326,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 aim.mark();
                 Defined::First(Box::new(Defined::Targets))
             } else {
-                l.defined_with(r.need("Source")?, aim.targets)?
+                match r.get("Source") {
+                    Some(d) => {
+                        aim.mark();
+                        l.defined_with(d, aim.targets)?
+                    }
+                    // Java: `getDefinedCardsOrTargeted`
+                    None => {
+                        aim.mark();
+                        if aim.targets { Defined::Targets } else { Defined::Source }
+                    }
+                }
             };
             let to = match r.get("Defined") {
                 Some(d) => {
@@ -268,7 +345,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who("Self")?,
             };
-            Arc::new(Move { from, several: all, to, kind: which(r.need("CounterType")?)?, amount })
+            let kind = match r.need("CounterType")? {
+                "EachNotOn" => Which::NotThere,
+                kind => which(kind)?,
+            };
+            Arc::new(Move { from, several: all, to, kind, amount, remember: Remember::read(r) })
         }
         ApiType::PutCounterAll => {
             let from = zone(r.get("ValidZone").unwrap_or("Battlefield"))?;
@@ -284,12 +365,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     amount2.map_or(Ok(amount), |n| l.amount(n))?,
                 ));
             }
-            let each = match r.get("Placer") {
-                None => false,
-                Some("Controller") => true,
-                Some(p) => return Err(r.bad("Placer", p)),
+            let by = match r.get("Placer") {
+                None => Some(Defined::You),
+                Some("Controller") => None,
+                Some(p) => Some(l.defined_with(p, aim.targets)?),
             };
-            Arc::new(PutAll { whose, from, parts, each })
+            Arc::new(PutAll { whose, from, parts, by, remember: Remember::read(r) })
         }
         ApiType::AddOrRemoveCounter => Arc::new(Either {
             what: aim.who("Self")?,
@@ -358,6 +439,8 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         },
         (None, Some(f)) => {
             aim.mark();
+            // Java does not look at that then
+            r.get("Defined");
             let most = r.get("ChoiceAmount").unwrap_or("1");
             To::Choose {
                 from: zone(r.get("ChoiceZone").unwrap_or("Battlefield"))?,
@@ -414,8 +497,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         optional: r.get("Optional").is_some(),
         by: l.defined(r.get("Placer").unwrap_or("You"))?,
         once: once.map(|(_, once)| once),
-        remember: r.get("RememberCards").is_some() || r.get("RememberPut").is_some(),
-        remember_amount: r.get("RememberAmount").is_some(),
+        remember: Remember::read(r),
         most: match r.get("MaxFromEffect") {
             None => None,
             Some(n) => Some(n.parse().map_err(|_| r.bad("MaxFromEffect", n))?),
@@ -455,7 +537,7 @@ impl Game {
     }
 
     /// What an effect about counters is about.
-    fn counter_objects(
+    pub(super) fn counter_objects(
         &self,
         io: Io<'_, '_>,
         to: &To,
@@ -558,10 +640,6 @@ impl Act for Put {
                 }
             }
         }
-        if self.remember {
-            let got: Vec<_> = puts.iter().filter(|(.., n)| *n > 0).map(|(t, ..)| *t).collect();
-            g.remember(ctx, got);
-        }
         for o in monstrous {
             g.card_mut(o.id).monstrous = true;
             let card = g.snap(o.id);
@@ -576,14 +654,7 @@ impl Act for Put {
                 g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
             }
         }
-        if self.remember_amount {
-            let wanted = puts.iter().filter(|(t, kind, n)| *n > 0 && g.can_have_counters(*t, kind));
-            let all: i32 = wanted.map(|(.., n)| n).sum();
-            if all > 0 {
-                g.chosen_mut(ctx).numbers.push(all);
-            }
-        }
-        g.put_counters_up_to(io, puts, (by, true), self.most)?;
+        self.remember.put(g, io, ctx, puts, by, self.most)?;
         Ok(())
     }
 
@@ -616,6 +687,7 @@ impl Act for Remove {
             let has = g.counters_on(t).to_vec();
             match &self.kind {
                 Which::All => has.iter().for_each(|(k, n)| taken += take(g, k, *n)),
+                Which::NotThere => {}
                 Which::Kind(kind) => {
                     let left = n.map_or(i32::MAX, |n| if self.shared { n - taken } else { n });
                     if self.shared && left < 1 {
@@ -714,7 +786,7 @@ impl Act for Move {
                 _ => lots.push((t, k, n)),
             }
         }
-        g.put_counters(io, lots, ctx.you)?;
+        self.remember.put(g, io, ctx, lots, ctx.you, None)?;
         Ok(())
     }
 }
@@ -735,6 +807,10 @@ impl Move {
             let kinds = match &self.kind {
                 Which::Kind(k) => vec![k.clone()],
                 Which::All => has.iter().map(|(k, _)| k.clone()).collect(),
+                Which::NotThere => {
+                    let there = |k: &CounterKind| g.count_on(Target::Card(to), k) > 0;
+                    has.iter().map(|(k, _)| k.clone()).filter(|k| !there(k)).collect()
+                }
                 Which::Any => {
                     let kinds: Vec<_> = has.iter().map(|(k, _)| k.clone()).collect();
                     if matches!(self.amount, MoveAmount::Any { .. }) && kinds.len() > 1 {
@@ -773,8 +849,38 @@ impl Move {
     }
 }
 
+impl Act for Spread {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&from) = g.defined_cards(&self.from, ctx, steps).first() else { return Ok(()) };
+        let source = ctx.source.obj.id;
+        let left = |g: &Game| if g.is_current(from) { g.count_on(Target::Card(from), &self.kind) } else { 0 };
+        if left(g) <= 0 {
+            return Ok(());
+        }
+        let open: Vec<_> =
+            g.find(Zone::Battlefield, &self.to, ctx).into_iter().map(|id| Target::Card(g.obj(id))).collect();
+        let to = g.choose_objects(io, ctx.you, source, &open, (0, open.len()))?;
+        let mut puts = Puts::new();
+        for t in to.into_iter().filter(|t| *t != Target::Card(from)) {
+            if g.can_have_counters(t, &self.kind) {
+                let n = g.choose_number(io, ctx.you, source, (0..=left(g)).collect())?;
+                g.remove_counters(from.id, &self.kind, n, Some(ctx.you));
+                puts.push((t, self.kind.clone(), n));
+            }
+        }
+        g.put_counters(io, puts, ctx.you)
+    }
+}
+
 impl Act for PutAll {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let by = match &self.by {
+            None => None,
+            Some(d) => match g.defined_players(d, ctx, steps).first() {
+                Some(p) => Some(*p),
+                None => return Ok(()),
+            },
+        };
         let mut puts: Vec<(PlayerId, (Target, CounterKind, i32))> = Vec::new();
         for (i, (filter, kind, n)) in self.parts.iter().enumerate() {
             let n = g.amount(n, ctx, steps);
@@ -785,14 +891,13 @@ impl Act for PutAll {
                 continue;
             }
             for id in g.find_of(self.from, &self.whose, filter, ctx, steps) {
-                let by = if self.each { g.card(id).controller } else { ctx.you };
-                puts.push((by, (Target::Card(g.obj(id)), kind.clone(), n)));
+                puts.push((by.unwrap_or(g.card(id).controller), (Target::Card(g.obj(id)), kind.clone(), n)));
             }
         }
         for p in g.in_turn_order(g.alive(), None) {
             let own: Puts = puts.iter().filter(|(by, _)| *by == p).map(|(_, put)| put.clone()).collect();
             if !own.is_empty() {
-                g.put_counters(io, own, p)?;
+                self.remember.put(g, io, ctx, own, p, None)?;
             }
         }
         Ok(())

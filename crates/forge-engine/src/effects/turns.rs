@@ -74,6 +74,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     };
     let act: Arc<dyn Act> = match api {
         ApiType::AddTurn => {
+            r.get("ShowMessage");
             let trigger = match (r.get("ExtraTurnDelayedTrigger"), r.get("ExtraTurnDelayedTriggerExecute")) {
                 (None, None) => None,
                 (Some(trigger), Some(effect)) => Some(Arc::new(l.turn_trigger(trigger, effect)?)),

@@ -702,6 +702,7 @@ impl Game {
                 let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
                 let milled = self.move_cards_with(io, &top, Zone::Graveyard, &how)?;
                 let cards: Vec<_> = milled.iter().map(|o| self.snap(o.id)).collect();
+                self.milled_event(p, &cards);
                 if !cards.is_empty() {
                     self.deed_event(Deed::MillAll, p, cards, n);
                 }

@@ -99,6 +99,8 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     for name in names("Triggers") {
         let Some(SVar::Trigger(t)) = l.face.svars.get(name) else { return Err(format!("trigger {name}")) };
         let trigger = inside.trigger(t)?;
+        // or that many times
+        let boon = boon && trigger.lasts.is_none();
         rules.triggers.push(Arc::new(Trigger { zones: here(), once: trigger.once || boon, ..trigger }));
     }
     for name in names("ReplacementEffects") {

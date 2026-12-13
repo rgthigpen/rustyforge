@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
-use super::change_zone::Hides;
+use super::change_zone::{Hides, attacking};
+
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
@@ -39,7 +40,8 @@ struct Dig {
     from_bottom: bool,
     reveal_optional: bool,
     tapped: bool,
-    attacking: bool,
+    /// They attack one of these, or anyone who can be attacked.
+    attacking: Option<Option<Defined>>,
     counters: Option<(CounterKind, Amount)>,
     exile_counters: Option<CounterKind>,
     rest_random: bool,
@@ -88,7 +90,8 @@ struct DigUntil {
     leave_found: bool,
     control: bool,
     tapped: bool,
-    attacking: bool,
+    /// They attack one of these, or anyone who can be attacked.
+    attacking: Option<Option<Defined>>,
     shuffle: bool,
     shuffle_if_none: bool,
     rest_random: bool,
@@ -160,11 +163,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         from_bottom: r.flag("FromBottom")?,
         reveal_optional: r.flag("RevealOptional")?,
         tapped: r.flag("Tapped")?,
-        attacking: match r.get("Attacking") {
-            None => false,
-            Some("True") => true,
-            Some(a) => return Err(r.bad("Attacking", a)),
-        },
+        attacking: attacking(l, r)?,
         counters: match r.get("WithCounters") {
             None => None,
             Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCountersAmount").unwrap_or("1"))?)),
@@ -214,11 +213,7 @@ fn dig_until(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         leave_found: r.flag("NoMoveFound")?,
         control: r.flag("GainControl")?,
         tapped: r.flag("Tapped")?,
-        attacking: match r.get("Attacking") {
-            None => false,
-            Some("True") => true,
-            Some(a) => return Err(r.bad("Attacking", a)),
-        },
+        attacking: attacking(l, r)?,
         shuffle: r.flag("Shuffle")?,
         shuffle_if_none: match r.get("ShuffleCondition") {
             None => false,
@@ -319,8 +314,9 @@ impl Act for Dig {
             };
             let (exile_counters, exiled_with) = exiled(self.to.0);
             let mut attacks = Vec::new();
-            if self.attacking && self.to.0 == Zone::Battlefield {
-                attacks.extend(taken.iter().map(|id| (*id, Joins::chosen(ctx, None))));
+            if let Some(whom) = self.attacking.as_ref().filter(|_| self.to.0 == Zone::Battlefield) {
+                let whom = whom.as_ref().map(|d| g.defined(d, ctx, steps));
+                attacks.extend(taken.iter().map(|id| (*id, Joins::chosen(ctx, whom.clone()))));
             }
             let how = Arrival {
                 attacks,
@@ -423,7 +419,7 @@ impl Act for DigUntil {
         let most = self.most.as_ref().map_or(usize::MAX, |n| count(g, n));
         let total = self.total_mana_value.as_ref().map(|n| g.amount(n, ctx, steps));
         for p in g.defined_players(&self.who, ctx, steps) {
-            self.dig(g, io, ctx, p, (wanted, most, total))?;
+            self.dig(g, io, (ctx, steps), p, (wanted, most, total))?;
         }
         Ok(())
     }
@@ -434,7 +430,7 @@ impl DigUntil {
         &self,
         g: &mut Game,
         io: Io<'_, '_>,
-        ctx: &mut Ctx,
+        (ctx, steps): (&mut Ctx, &[Step]),
         p: PlayerId,
         (wanted, most, total): (usize, usize, Option<i32>),
     ) -> Result<(), Stop> {
@@ -491,8 +487,9 @@ impl DigUntil {
                     continue;
                 }
                 let mut attacks = Vec::new();
-                if self.attacking && to == Zone::Battlefield {
-                    attacks.push((id, Joins::chosen(ctx, None)));
+                if let Some(whom) = self.attacking.as_ref().filter(|_| to == Zone::Battlefield) {
+                    let whom = whom.as_ref().map(|d| g.defined(d, ctx, steps));
+                    attacks.push((id, Joins::chosen(ctx, whom)));
                 }
                 let how = Arrival {
                     attacks,

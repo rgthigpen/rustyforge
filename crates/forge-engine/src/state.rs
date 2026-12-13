@@ -770,11 +770,16 @@ pub struct MoveNote {
     pub to: Zone,
 }
 
+/// What happens once a card is back, and for whom.
+pub type Afterwards = (Arc<Effect>, Ctx);
+
 /// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
 #[derive(Clone, Debug)]
 pub struct UntilLeft {
     pub host: Obj,
     pub cards: Vec<(Obj, Zone)>,
+    /// What waits for a card to come back, for each of them.
+    pub then: Option<Afterwards>,
 }
 
 #[derive(Clone, Debug)]
@@ -848,6 +853,8 @@ pub struct Game {
     pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// What is being paid for.
+    pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
     pub active: PlayerId,
     pub phase: Phase,
@@ -874,6 +881,8 @@ pub struct Game {
     pub lined_up: Vec<u64>,
     /// While something resolves or is paid for, triggers have to wait.
     pub frozen: bool,
+    /// What was drawn to pay for something, and the how many-th card of the turn that was.
+    pub drawn_to_pay: Vec<(Obj, i32)>,
     /// Uses this turn of triggers whose source is gone.
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
     /// The cards that are moving at the same time right now.
@@ -945,7 +954,7 @@ pub struct Game {
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
-    pub returning: Vec<(Obj, Zone)>,
+    pub returning: Vec<(Obj, Zone, Option<Afterwards>)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub annals: crate::annals::Annals,
@@ -972,6 +981,7 @@ impl Game {
             reversed: false,
             first_seat: PlayerId(0),
             resolving_item: None,
+            paying_item: None,
             turn: 0,
             active: PlayerId(0),
             phase: Phase::Untap,
@@ -990,6 +1000,7 @@ impl Game {
             delayed: Vec::new(),
             lined_up: Vec::new(),
             frozen: false,
+            drawn_to_pay: Vec::new(),
             gone_uses: Vec::new(),
             open_batch: None,
             extra_turns: Vec::new(),

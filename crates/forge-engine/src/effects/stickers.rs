@@ -266,7 +266,9 @@ impl Act for Put {
             }
         };
         for o in targets {
-            if !g.is_current(o) || g.card(o.id).owner != you {
+            // "itself" is what it has become, but Java wants the card that it was
+            let gone = o.id == source && !g.is_current(ctx.source.obj);
+            if gone || !g.is_current(o) || g.card(o.id).owner != you {
                 continue;
             }
             let mut tickets = if self.free { i32::MAX } else { g.count_on(Target::Player(you), &ticket()) };
@@ -315,10 +317,21 @@ impl Act for Put {
 type OnSheet = ((CardId, usize), Arc<Sticker>);
 
 impl Game {
+    /// This name with the words that are on the card since before this time.
+    pub fn stickered_name(&self, name: &str, id: CardId, before: u64) -> String {
+        let on: Vec<_> = self.card(id).stickers.iter().filter(|s| s.time < before).cloned().collect();
+        renamed(name, &on).unwrap_or_else(|| name.to_owned())
+    }
+
     /// The stickers of a player that are not on one of their cards. Java: `StickerSheet.collectAvailable`.
     fn stickers_for(&self, p: PlayerId, tickets: i32, kind: Option<StickerKind>) -> Vec<OnSheet> {
-        let cards = self.cards.iter().filter(|c| c.owner == p && c.zone != Zone::Nowhere);
-        let used: Vec<_> = cards.flat_map(|c| &c.stickers).map(|s| s.from).collect();
+        // in public zones that are theirs. What somebody else controls or what has phased out is not looked at.
+        let there = |id: &CardId| {
+            let hidden = [Zone::Nowhere, Zone::PhasedOut, Zone::Library, Zone::Hand].contains(&self.card(*id).zone);
+            !hidden && self.is_in_zone_of(*id, p)
+        };
+        let cards = (0..self.cards.len()).map(|i| CardId(i as u32)).filter(there);
+        let used: Vec<_> = cards.flat_map(|id| &self.card(id).stickers).map(|s| s.from).collect();
         let sheets = self.player(p).sheets.iter().map(|id| (*id, &self.card(*id).whole));
         let all = sheets.flat_map(|(id, rules): (CardId, &Arc<CardRules>)| {
             rules.stickers.iter().enumerate().map(move |(i, s)| ((id, i), s))

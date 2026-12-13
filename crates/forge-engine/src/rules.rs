@@ -568,6 +568,8 @@ pub enum Count {
     Outgrown,
     /// 1 if more mana was spent on the spell that triggered this than the source's power or toughness.
     Outspent,
+    /// 1 if any of these holds.
+    AnyHolds(Vec<Condition>),
     /// How often the source has mutated.
     TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
@@ -1058,6 +1060,8 @@ pub struct TargetSpec {
     pub chooser: Option<Defined>,
     /// Nobody chooses them.
     pub at_random: bool,
+    /// Nor how many there are.
+    pub random_number: bool,
     /// Spells and abilities on the stack only count if they target something like this.
     pub targeting: Option<Filter>,
     /// The effect also happens to whatever else could be targeted and shares a color with a target.
@@ -1217,6 +1221,8 @@ pub struct ManaSpec {
     pub combat: bool,
     /// What a matching spell it is spent on enters with.
     pub counters: Option<(Filter, CounterKind, Amount)>,
+    /// The same as an effect about the card, for when it is spent on an ability of that card.
+    pub counters_later: Option<Arc<Effect>>,
     /// What a matching spell it is spent on gains.
     pub keywords: Option<(SaFilter, KwSet, Duration)>,
     /// Triggers on the spell it is spent on being cast.
@@ -1886,6 +1892,8 @@ pub enum Event {
         number: Option<i32>,
         /// Only the first card drawn in the player's draw step, or only others.
         first: Option<bool>,
+        /// It shows the card, which has to wait if the card was drawn to pay for something.
+        reveals: bool,
     },
     Sacrificed {
         card: Option<Filter>,
@@ -2049,6 +2057,8 @@ pub struct Trigger {
     /// What is checked again as it resolves, if not the conditions.
     pub resolving: Vec<Condition>,
     pub per_game: Option<u32>,
+    /// The effect that has it is over once it has triggered that often. How often is counted if there is a number.
+    pub lasts: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
@@ -2104,6 +2114,7 @@ impl Trigger {
             per_turn: None,
             resolving: Vec::new(),
             per_game: None,
+            lasts: None,
             resolves_per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),

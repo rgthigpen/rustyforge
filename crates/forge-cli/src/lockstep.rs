@@ -614,7 +614,8 @@ impl Follower {
             Zone::Battlefield => {
                 // called what the permanent was at that time, even if it has mutated since
                 let copy = g.card(card.prepared?);
-                Some(format!("{}'s Prepared Spell of p{}", called(&copy.whole.name), copy.owner.0))
+                let name = g.stickered_name(&copy.whole.name, id, copy.timestamp);
+                Some(format!("{}'s Prepared Spell of p{}", called(&name), copy.owner.0))
             }
             _ => None,
         }
@@ -766,14 +767,7 @@ impl Follower {
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
-            let face = match &c.specialized {
-                // it has been face down, and is its front again or stays like that
-                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
-                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
-                Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
-                None => format!("{:?}", java_face(c.rules.face)),
-            };
-            field("face", r.get(12), &face);
+            field("face", r.get(12), &java_state(c, c.rules.face));
         }
     }
 
@@ -1578,7 +1572,10 @@ impl Follower {
             Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
-        player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
+        // a token that enters as a copy has not been seen yet
+        let unseen = |s: CardId| self.java(s).is_none() && !self.ids.contains_key(&r.id(2));
+        let source = d.source.is_none_or(|s| self.is(r.id(2), s) || unseen(s));
+        player(r.get(1)) == Some(d.player) && r.get(3) == kind && source
     }
 
     /// Whether an ability was activated with a target that had been in the zone it looks at but is gone.
@@ -2953,6 +2950,17 @@ fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
     targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
 }
 
+/// What Java calls the state that a card is in with this face.
+fn java_state(c: &forge_engine::state::Card, face: Face) -> String {
+    match &c.specialized {
+        // it has been face down, and is its front again or stays like that
+        Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(face)),
+        Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
+        Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
+        None => format!("{:?}", java_face(face)),
+    }
+}
+
 /// A bestowed card or a prototype is only changed in Java, not in another state.
 fn java_face(face: Face) -> Face {
     match face {
@@ -3022,7 +3030,8 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     // a person only decides while casting it whether to offer something
     let told = if r.get(8) == "-" && extra == Some("Offering") { "Offering" } else { r.get(8) };
     let alt_fits = told == alt || alt == "-" && told == "OtherCost" && one_of();
-    r.get(7) == format!("{face:?}") && alt_fits && (host != "-") == way.permit.is_some() && permitted
+    let face = if face == Face::Original { java_state(g.card(card), face) } else { format!("{face:?}") };
+    r.get(7) == face && alt_fits && (host != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.
@@ -3574,7 +3583,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let end = records.len() - 1;
         records.drain(state + act..end);
     }
-    let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
+    let first = records.iter().position(|r| r.kind() == "state").ok_or(NO_STATE)?;
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");
     let players = state_players(&records[first..]).count();
@@ -3788,6 +3797,9 @@ struct Compared {
     cut_short: bool,
 }
 
+/// What is wrong with a recording that ends before there was anything to compare. It says nothing about the engine.
+const NO_STATE: &str = "no state was recorded";
+
 /// Replays every game in these folders.
 fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
     let mut files = Vec::new();
@@ -3856,7 +3868,11 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
     }
     let count = |how: &str| playable.iter().filter(|n| wanted(how, n)).count();
     let matching = games.iter().filter(|g| g.problem.is_none());
-    println!("{} of {} games match Java completely", matching.clone().count(), games.len());
+    let empty = games.iter().filter(|g| g.problem.as_deref() == Some(NO_STATE)).count();
+    println!("{} of {} games match Java completely", matching.clone().count(), games.len() - empty);
+    if empty > 0 {
+        println!("{empty} more have no state to compare");
+    }
     println!("{} of these only up to where the recording breaks off early", matching.filter(|g| g.cut_short).count());
     println!("{} of {all} playable cards were used in them:", count("--used"));
     println!("  {} by a player who chooses at random", count("--random"));
@@ -3869,6 +3885,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd) = (0, 0, 0);
+    let mut empty = Vec::new();
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -3881,6 +3898,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         exercised.extend(cards);
         match problem {
             None => same += 1,
+            Some(p) if p == NO_STATE => empty.push(name),
             Some(p) if p.starts_with(AI_ODDITY) => {
                 odd += 1;
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(AI_ODDITY);
@@ -3900,7 +3918,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     for (n, example) in kinds.iter().take(if verbose { usize::MAX } else { 25 }) {
         println!("{n} like {example}\n");
     }
-    println!("{same} of {all} games match Java completely; {states} states compared equal");
+    println!("{same} of {} games match Java completely; {states} states compared equal", all - empty.len());
+    if !empty.is_empty() {
+        println!("{} more have no state to compare: game {}", empty.len(), empty.join(", "));
+    }
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
     offers.tell(verbose);
     if odd > 0 {
