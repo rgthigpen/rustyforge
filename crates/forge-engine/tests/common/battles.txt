@@ -15,3 +15,10 @@ K:Vigilance
 K:Haste
 S:Mode$ Continuous | AffectedDefined$ Self | AddType$ Land | Description$ As long as CARDNAME is on the battlefield, it's a land in addition to its other types.
 A:AB$ Mana | Cost$ T | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Deputized Protester
+ManaCost:2 R
+Types:Creature Human Warrior
+PT:2/1
+K:Menace
+K:Melee

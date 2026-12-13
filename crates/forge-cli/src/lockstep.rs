@@ -1241,13 +1241,16 @@ impl Follower {
     fn act(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let i = (self.at..self.until)
             .find(|i| matches!(self.records[*i].kind(), "act" | "pass") && !self.records[*i].used)?;
-        // some plans of the AI tap for mana first, without saying so
-        let loose = (self.at..i).find(|j| self.records[*j].kind() == "mana" && !self.records[*j].used);
-        if let Some(tap) = loose.and_then(|m| (self.at..m).rfind(|j| self.records[*j].kind() == "tap"))
-            && !self.records[tap].used
-        {
+        // some plans of the AI tap for mana first, without saying so. Mana that it took out of the pool to think
+        // about it and put back has no tap before it.
+        let tapped = |m: usize| {
+            let tap = (self.at..m).rfind(|j| self.records[*j].kind() == "tap")?;
+            (!self.records[tap].used).then_some((m, tap))
+        };
+        let mut loose = (self.at..i).filter(|j| self.records[*j].kind() == "mana" && !self.records[*j].used);
+        if let Some((mana, tap)) = loose.find_map(tapped) {
             (self.acting_for_mana, self.records[tap].used, self.floating) = (true, true, true);
-            loose.into_iter().for_each(|m| self.records[m].used = true);
+            self.records[mana].used = true;
             let card = *self.ids.get(&self.records[tap].id(1))?;
             return Some(vec![d.choices.iter().position(|c| matches!(c, Choice::MakeMana(id, _) if *id == card))?]);
         }
