@@ -843,3 +843,49 @@ T:Mode$ Blocks | ValidCard$ Card.Self | ValidBlocked$ Creature | Execute$ Change
 T:Mode$ Blocks | ValidCard$ Creature | ValidBlocked$ Card.Self | Execute$ ChangeControl | Secondary$ True | TriggerDescription$ Whenever CARDNAME blocks or becomes blocked, target opponent gains control of it. (This removes CARDNAME from combat.)
 SVar:ChangeControl:DB$ GainControl | Defined$ Self | ValidTgts$ Opponent | SpellDescription$ Target opponent gains control of CARDNAME. | SubAbility$ RemCombat
 SVar:RemCombat:DB$ RemoveFromCombat | Defined$ Self
+
+Name:Test Booth
+ManaCost:no cost
+Types:Artifact Attraction
+Lights:1 2 3 4 5 6
+K:Visit:TrigDraw
+SVar:TrigDraw:DB$ Draw | SpellDescription$ Draw a card.
+
+Name:Step Right Up
+ManaCost:3 B
+Types:Sorcery
+A:SP$ OpenAttraction | Amount$ 2 | SpellDescription$ Open two Attractions. (Put the top two cards of your Attraction deck onto the battlefield.)
+
+Name:Squirrel Squatters
+ManaCost:3 G G
+Types:Creature Squirrel
+PT:4/4
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigOpenAttraction | TriggerDescription$ When CARDNAME enters, open an Attraction.
+SVar:TrigOpenAttraction:DB$ OpenAttraction
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Whenever CARDNAME attacks, create a 1/1 green Squirrel creature token that's tapped and attacking for each Attraction you've visited this turn.
+SVar:TrigToken:DB$ Token | TokenAmount$ X | TokenScript$ g_1_1_squirrel | TokenOwner$ You | TokenTapped$ True | TokenAttacking$ True
+SVar:X:PlayerCountPropertyYou$AttractionsVisitedThisTurn
+
+Name:Vandalblast
+ManaCost:R
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Artifact.YouDontCtrl | TgtPrompt$ Select target artifact you don't control | SpellDescription$ Destroy target artifact you don't control.
+K:Overload:4 R
+
+Name:Work a Double
+ManaCost:2 R R
+Types:Sorcery
+A:SP$ AssembleContraption | Amount$ 2 | SpellDescription$ Assemble two Contraptions.
+
+Name:Division Table
+ManaCost:no cost
+Types:Artifact Contraption
+T:Mode$ CrankContraption | ValidCard$ Card.Self | Execute$ TrigCrank | TriggerDescription$ Whenever you crank CARDNAME, target player loses 2 life.
+SVar:TrigCrank:DB$ LoseLife | ValidTgts$ Player | LifeAmount$ 2
+
+Name:Suspicious Nanny
+ManaCost:4 U
+Types:Creature Human Spy Rigger
+PT:3/4
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | Execute$ TrigReassemble | CombatDamage$ True | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, it reassembles target Contraption that player controls.
+SVar:TrigReassemble:DB$ AssembleContraption | Reassemble$ True | DefinedContraption$ Targeted | ValidTgts$ Contraption.ControlledBy TriggeredTarget | TgtPrompt$ Select target contraption damaged player controls

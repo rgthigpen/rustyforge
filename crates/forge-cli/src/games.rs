@@ -11,7 +11,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::agents::{Random, Simple};
 use forge_engine::rng::JavaRandom;
-use forge_engine::rules::CardRules;
+use forge_engine::rules::{CardRules, Zone};
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
 
 use crate::terminal::Human;
@@ -116,8 +116,20 @@ pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64, known: Option<&
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..2 {
             let deck = random_deck(&pool, &focus, &basics, &mut rng);
-            let lines: String = deck.iter().map(|c| format!("1 {}\n", c.name)).collect();
-            std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), format!("[Main]\n{lines}"))?;
+            let sections = [
+                ("Main", None),
+                ("Attractions", Some(Zone::AttractionDeck)),
+                ("Contraptions", Some(Zone::ContraptionDeck)),
+            ];
+            let mut text = String::new();
+            for (name, own) in sections {
+                let cards: Vec<_> = deck.iter().filter(|c| c.own_deck() == own).collect();
+                if own.is_none() || !cards.is_empty() {
+                    text += &format!("[{name}]\n");
+                }
+                cards.iter().for_each(|c| text += &format!("1 {}\n", c.name));
+            }
+            std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), text)?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -208,6 +220,7 @@ fn one_stress_game(
 }
 
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
+/// What opens Attractions or assembles Contraptions comes with a deck of twelve of them.
 /// With a `focus`, its cards decide the colours and half of the deck comes from them.
 fn random_deck(
     pool: &[Arc<CardRules>],
@@ -243,6 +256,13 @@ fn random_deck(
     let basic = 60 - deck.len() - lands.len();
     deck.extend(lands);
     deck.extend((0..basic).map(|i| Arc::clone(&basics[colors[i % colors.len()]])));
+    for own in [Zone::AttractionDeck, Zone::ContraptionDeck] {
+        if deck.iter().any(|c| c.needs_decks.contains(&own)) {
+            let from: Vec<_> = pool.iter().filter(|c| c.own_deck() == Some(own)).collect();
+            let wanted = if from.is_empty() { 0 } else { 12 };
+            deck.extend((0..wanted).map(|_| Arc::clone(from[rng.below(from.len())])));
+        }
+    }
     deck
 }
 

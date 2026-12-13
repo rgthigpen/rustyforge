@@ -33,6 +33,7 @@ import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
 import forge.card.ColorSet;
 import forge.deck.Deck;
+import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.GameEndReason;
 import forge.game.GameEntity;
@@ -169,17 +170,20 @@ public final class Record {
     private static Deck deck(Path decks, int game, int player) {
         Deck deck = new Deck("p" + player);
         try {
-            boolean main = false;
+            DeckSection section = null;
             for (String line : Files.readAllLines(decks.resolve(game + "-" + player + ".dck"))) {
                 if (line.startsWith("[")) {
-                    main = line.equalsIgnoreCase("[Main]");
-                } else if (main && !line.isBlank()) {
+                    section = line.equalsIgnoreCase("[Main]") ? DeckSection.Main
+                            : line.equalsIgnoreCase("[Attractions]") ? DeckSection.Attractions
+                            : line.equalsIgnoreCase("[Contraptions]") ? DeckSection.Contraptions : null;
+                } else if (section != null && !line.isBlank()) {
                     int space = line.indexOf(' ');
                     String name = line.substring(space + 1);
-                    PaperCard card = StaticData.instance().getCommonCards().getCard(name);
+                    PaperCard card = section == DeckSection.Main ? StaticData.instance().getCommonCards().getCard(name)
+                            : printing(name, game + deck.getOrCreate(section).countAll());
                     // cards without a printing cannot be in a deck; the recording lists what was used
                     if (card != null) {
-                        deck.getMain().add(card, Integer.parseInt(line.substring(0, space)));
+                        deck.getOrCreate(section).add(card, Integer.parseInt(line.substring(0, space)));
                     }
                 }
             }
@@ -187,6 +191,12 @@ public final class Record {
             throw new java.io.UncheckedIOException(e);
         }
         return deck;
+    }
+
+    /** One of the printings of an Attraction, which are visited for different results, or of a Contraption. */
+    private static PaperCard printing(String name, int n) {
+        List<PaperCard> all = StaticData.instance().getVariantCards().getAllCards(name);
+        return all.isEmpty() ? null : all.get(n % all.size());
     }
 
     private static void play(Recorder recorder, List<Deck> decks, long seed, String decides) {
@@ -336,6 +346,14 @@ public final class Record {
                     for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
                         line("card", c.getId(), who(p), c.getName(), "Battlefield");
                     }
+                    for (Card c : p.getCardsIn(ZoneType.ContraptionDeck)) {
+                        line("card", c.getId(), who(p), c.getName(), "ContraptionDeck");
+                    }
+                    // the printing decides which results of a die visit it
+                    for (Card c : p.getCardsIn(ZoneType.AttractionDeck)) {
+                        line("card", c.getId(), who(p), c.getName(), "AttractionDeck",
+                                c.getAttractionLights().stream().sorted().map(String::valueOf).collect(Collectors.joining(",")));
+                    }
                 }
                 line("writes", "effects");
                 for (Player p : game.getPlayers()) {
@@ -361,7 +379,9 @@ public final class Record {
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
                         ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
-                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")));
+                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")),
+                        ids(p.getCardsIn(ZoneType.AttractionDeck)), ids(p.getCardsIn(ZoneType.Junkyard)),
+                        ids(p.getCardsIn(ZoneType.ContraptionDeck)));
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();
@@ -646,6 +666,22 @@ public final class Record {
         @Override
         public int chooseNumber(SpellAbility sa, String title, int min, int max, Map<String, Object> params) {
             return chose(sa, "number", () -> super.chooseNumber(sa, title, min, max, params), n -> n);
+        }
+
+        @Override
+        public int chooseSprocket(Card assignee, List<Integer> sprockets) {
+            int n = super.chooseSprocket(assignee, sprockets);
+            out.line("choose", Recorder.who(player), assignee.getId(), "number", n);
+            return n;
+        }
+
+        @Override
+        public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
+            List<Card> cranked = super.chooseContraptionsToCrank(contraptions);
+            if (!contraptions.isEmpty()) {
+                out.line("choose", Recorder.who(player), 0, "entity", targets(cranked));
+            }
+            return cranked;
         }
 
         @Override

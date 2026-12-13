@@ -417,6 +417,12 @@ pub struct Player {
     pub exile: Vec<CardId>,
     /// Objects in the command zone.
     pub command: Vec<CardId>,
+    pub attraction_deck: Vec<CardId>,
+    pub contraption_deck: Vec<CardId>,
+    /// The sprocket the CRANK! counter is on.
+    pub crank: i32,
+    pub junkyard: Vec<CardId>,
+    pub attractions_visited: i32,
     pub standing: Standing,
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
@@ -864,10 +870,30 @@ impl Game {
         };
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
+            let (own, deck): (Vec<_>, Vec<_>) = deck.into_iter().partition(|rules| rules.own_deck().is_some());
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
+            let (mut attractions, mut contraptions) = (Vec::new(), Vec::new());
+            for mut rules in own {
+                // which of its printings this is
+                if !rules.other_lights.is_empty() {
+                    let printing = game.rng.below(rules.other_lights.len());
+                    let lights = rules.other_lights[printing].clone();
+                    Arc::make_mut(&mut rules).lights = lights;
+                }
+                let deck = rules.own_deck().unwrap_or(Zone::AttractionDeck);
+                let list = if deck == Zone::ContraptionDeck { &mut contraptions } else { &mut attractions };
+                list.push(game.create(rules, owner, deck, false));
+            }
+            game.rng.shuffle(&mut attractions);
+            game.rng.shuffle(&mut contraptions);
             let max_hand = Some(crate::layers::HAND_SIZE);
             let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
-            game.players.push(Player { land_plays: Some(1), ..player });
+            game.players.push(Player {
+                land_plays: Some(1),
+                attraction_deck: attractions,
+                contraption_deck: contraptions,
+                ..player
+            });
         }
         game
     }
@@ -1126,6 +1152,9 @@ impl Game {
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
             Zone::Command => &mut self.player_mut(owner).command,
+            Zone::AttractionDeck => &mut self.player_mut(owner).attraction_deck,
+            Zone::ContraptionDeck => &mut self.player_mut(owner).contraption_deck,
+            Zone::Junkyard => &mut self.player_mut(owner).junkyard,
             Zone::Battlefield => &mut self.battlefield,
             Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
@@ -1139,6 +1168,9 @@ impl Game {
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
             Zone::Command => from(|p| &p.command),
+            Zone::AttractionDeck => from(|p| &p.attraction_deck),
+            Zone::ContraptionDeck => from(|p| &p.contraption_deck),
+            Zone::Junkyard => from(|p| &p.junkyard),
             // one player's after the other's, as if each had an own battlefield
             Zone::Battlefield => {
                 let mut all = self.battlefield.clone();
@@ -1190,6 +1222,9 @@ impl Game {
             Zone::Graveyard,
             Zone::Exile,
             Zone::Command,
+            Zone::AttractionDeck,
+            Zone::ContraptionDeck,
+            Zone::Junkyard,
             Zone::Battlefield,
             Zone::PhasedOut,
             Zone::Stack,

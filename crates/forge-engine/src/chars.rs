@@ -564,6 +564,7 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::Combats => i32::try_from(self.combats).unwrap_or(i32::MAX),
             Count::Unspent(kinds) => {
                 let pool = &self.player(ctx.you).pool;
                 pool.iter().filter(|m| kinds & (1 << m.kind) != 0).count() as i32
@@ -650,6 +651,7 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::AttractionsVisited => player.attractions_visited,
             PlayerTrait::Speed => self.player(p).standing.speed,
             PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
@@ -1252,7 +1254,7 @@ const OTHER_SUBTYPES: &[&str] = &[
     "Plains", "Island", "Swamp", "Mountain", "Forest", "Cave", "Desert", "Gate", "Lair", "Locus", "Mine", "Planet",
     "Power-Plant", "Sphere", "Tower", "Town", "Urza's", "Adventure", "Arcane", "Chorus", "Lesson", "Omen", "Trap",
     "Vengeance", "Aura", "Background", "Cartouche", "Case", "Class", "Curse", "Plan", "Role", "Room", "Rune", "Saga",
-    "Shrine", "Shard", "Attraction", "Blood", "Bobblehead", "Book", "Clue", "Communicator", "Equipment", "Food",
+    "Shrine", "Shard", "Attraction", "Contraption", "Blood", "Bobblehead", "Book", "Clue", "Communicator", "Equipment", "Food",
     "Fortification", "Gold", "Heartwood", "Incubator", "Infinity", "Junk", "Lander", "Map", "Mutagen", "Powerstone",
     "Spacecraft", "Stone", "Treasure", "Vehicle", "Vibranium",
 ];

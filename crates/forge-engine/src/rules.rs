@@ -117,6 +117,10 @@ pub enum Zone {
     /// Objects that are no cards, such as the monarch.
     Command,
     PhasedOut,
+    /// Java keeps these apart from the command zone, which they belong to.
+    AttractionDeck,
+    ContraptionDeck,
+    Junkyard,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -514,6 +518,8 @@ pub enum Count {
     YourTurn,
     /// How many combat phases of this turn are over.
     CombatsOver,
+    /// How many have begun.
+    Combats,
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
@@ -584,6 +590,7 @@ pub enum PlayerTrait {
     Drawn,
     Discarded,
     LandsPlayed,
+    AttractionsVisited,
     TopManaValue,
     Descended,
     Counters(CounterKind),
@@ -2414,6 +2421,11 @@ pub struct CardRules {
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,
+    /// The results that visit this Attraction, and those that its other printings have.
+    pub lights: Vec<u8>,
+    pub other_lights: Vec<Vec<u8>>,
+    /// The decks that something in its script takes cards from, so that its player needs them.
+    pub needs_decks: Vec<Zone>,
     /// The other faces. Only the front has them.
     pub faces: Vec<Arc<CardRules>>,
     /// Set where the mana value does not come from the mana cost: the back of a transforming card has
@@ -2422,6 +2434,12 @@ pub struct CardRules {
 }
 
 impl CardRules {
+    /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
+    pub fn own_deck(&self) -> Option<Zone> {
+        let decks = [("Attraction", Zone::AttractionDeck), ("Contraption", Zone::ContraptionDeck)];
+        decks.into_iter().find(|(t, _)| self.types.has_subtype(t)).map(|(_, deck)| deck)
+    }
+
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
         if face.is_down() {

@@ -1061,3 +1061,59 @@ fn what_changed_sides_was_still_blocked() {
     p.run(1);
     assert_eq!(p.zone(cadets), Zone::Exile, "{}", p.log());
 }
+
+#[test]
+fn attractions_are_visited_and_end_in_the_junkyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.field(YOU, &["Mountain"]);
+    let booths = p.put(ME, Zone::AttractionDeck, &["Test Booth"; 3]);
+    p.hand(ME, &["Step Right Up"]);
+    p.hand(YOU, &["Vandalblast"]);
+    p.moves(ME, &["cast Step Right Up"]);
+    p.moves(YOU, &["cast Vandalblast", "Test Booth"]);
+    p.run(2);
+    let zones: Vec<_> = booths.iter().map(|b| p.zone(*b)).collect();
+    assert_eq!(zones.iter().filter(|z| **z == Zone::Junkyard).count(), 1, "{}", p.log());
+    assert_eq!(zones[2], Zone::AttractionDeck, "{}", p.log());
+    // the one that is left is visited, whatever the die shows
+    let before = p.game.player(ME).hand.len();
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), before + 2, "{}", p.log());
+    assert_eq!(p.game.player(ME).attractions_visited, 1);
+}
+
+#[test]
+fn contraptions_are_cranked_when_the_counter_gets_to_them() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 4]);
+    let tables = p.put(ME, Zone::ContraptionDeck, &["Division Table"; 3]);
+    p.hand(ME, &["Work a Double"]);
+    // the counter gets to the second sprocket in the second upkeep with a Contraption
+    p.moves(ME, &["cast Work a Double", "1", "2"]);
+    p.run(1);
+    assert_eq!(p.zone(tables[2]), Zone::ContraptionDeck, "{}", p.log());
+    for left in [18, 16] {
+        p.moves(ME, &["then Division Table", "then you"]);
+        p.run(2);
+        assert_eq!(p.life(YOU), left, "{}", p.log());
+    }
+    p.run(2);
+    assert_eq!(p.life(YOU), 16, "nothing is on the third one\n{}", p.log());
+}
+
+#[test]
+fn reassembled_contraptions_change_sides_and_sprockets() {
+    let mut p = Position::new();
+    p.field(YOU, &["Mountain"; 4]);
+    p.put(YOU, Zone::ContraptionDeck, &["Division Table"; 2]);
+    p.hand(YOU, &["Work a Double"]);
+    p.field(ME, &["Suspicious Nanny"]);
+    p.run(1);
+    p.moves(YOU, &["cast Work a Double", "1", "1"]);
+    p.run(1);
+    p.moves(ME, &["attack Suspicious Nanny", "then Division Table", "3"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Division Table"), "{}", p.log());
+    assert_eq!(p.board(YOU).iter().filter(|n| **n == "Division Table").count(), 1, "{}", p.log());
+}

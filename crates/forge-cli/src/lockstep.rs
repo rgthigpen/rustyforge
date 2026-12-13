@@ -526,7 +526,14 @@ impl Follower {
             (6, "hand", &me.hand, false),
             (7, "graveyard", &me.graveyard, true),
             (8, "exile", &me.exile, false),
+            // older recordings do not have them either
+            (10, "attraction deck", &me.attraction_deck, true),
+            (11, "junkyard", &me.junkyard, true),
+            (12, "contraption deck", &me.contraption_deck, true),
         ] {
+            if i >= r.fields.len() && here.is_empty() {
+                continue;
+            }
             let mut java: Vec<_> = list(r.get(i)).map(|id| self.ids.get(&id).copied()).collect();
             let mut here: Vec<_> = here.iter().copied().map(Some).collect();
             if !ordered {
@@ -2977,8 +2984,12 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         }
     };
     for r in records.iter().filter(|r| r.kind() == "card") {
-        let rules = named(r.get(3))?;
+        let mut rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;
+        // the printing of an Attraction decides which results visit it
+        if !r.get(5).is_empty() {
+            std::sync::Arc::make_mut(&mut rules).lights = r.get(5).split(',').filter_map(|l| l.parse().ok()).collect();
+        }
         // some are there from the start, put there from an opening hand
         let card = if r.get(4) == "Battlefield" {
             game.place(rules, p, Zone::Battlefield)
@@ -3011,7 +3022,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in records[first..].iter().take(3).filter(|r| r.kind() == "player") {
         let p = player(r.get(1)).ok_or("bad player")?;
-        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
+        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand), (10, Zone::AttractionDeck), (12, Zone::ContraptionDeck)]
+        {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
                 game.card_mut(card).zone = zone;

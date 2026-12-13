@@ -324,6 +324,14 @@ impl<'a> Lower<'a> {
             splice: None,
             works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
+            needs_decks: needs_decks(f),
+            lights: f.attraction_lights.clone(),
+            other_lights: f
+                .variants
+                .iter()
+                .map(|(_, v)| v.attraction_lights.clone())
+                .filter(|l| !l.is_empty())
+                .collect(),
             ..CardRules::default()
         }
     }
@@ -337,10 +345,6 @@ impl<'a> Lower<'a> {
                 missing.push(format!("type {t}"));
             }
         }
-        // their own decks and rules, which nothing in the script mentions
-        missing.extend(
-            ["Attraction", "Contraption"].iter().filter(|t| f.types.has_subtype(t)).map(|t| format!("type {t}")),
-        );
         if f.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)) {
             match self.worked_out_x() {
                 Ok(x) => rules.extra_cost.x = x,
@@ -805,6 +809,7 @@ impl<'a> Lower<'a> {
             "CardsInPlay" => of(PlayerTrait::CardsIn(Zone::Battlefield)),
             "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
+            "AttractionsVisitedThisTurn" => of(PlayerTrait::AttractionsVisited),
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "RingTemptedYou" => of(PlayerTrait::Tempted),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
@@ -1062,7 +1067,8 @@ impl<'a> Lower<'a> {
                     Base::Core(*t)
                 } else if let Some(t) = Supertype::ALL.iter().find(|t| t.name() == name) {
                     Base::Super(*t)
-                } else if self.types.contains(name) {
+                } else if self.types.contains(name) || name == "Contraption" {
+                    // Java has no list with Contraptions, and does not look at one here
                     Base::Sub(name.to_owned())
                 } else {
                     return Err(format!("filter base {name}"));
@@ -1993,6 +1999,10 @@ impl<'a> Lower<'a> {
         names: [&str; 5],
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
+        if r.flag(&format!("{prefix}FirstCombat"))? {
+            let value = Amount::Count(Box::new(Count::Combats));
+            out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+        }
         if prefix.is_empty() {
             for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
             {
@@ -2747,6 +2757,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn special_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let mut fields = raw.split(':');
         match fields.next().unwrap_or_default() {
+            what @ ("Visit" | "Prize") => {
+                let trigger = self.attraction_trigger(what, fields.next().unwrap_or_default())?;
+                rules.triggers.push(Arc::new(trigger));
+            }
             "etbCounter" => {
                 let kind = counter_kind(fields.next().unwrap_or_default())?;
                 let amount = self.amount(fields.next().unwrap_or_default())?;
@@ -3085,6 +3099,8 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Graveyard" => Zone::Graveyard,
         "Exile" => Zone::Exile,
         "Stack" => Zone::Stack,
+        "AttractionDeck" => Zone::AttractionDeck,
+        "ContraptionDeck" => Zone::ContraptionDeck,
         _ => return Err(format!("zone {name}")),
     })
 }
@@ -3133,6 +3149,16 @@ pub(crate) fn any_zones(text: &str) -> Lowered<Vec<Zone>> {
         name => zone(name),
     };
     text.split(',').map(|z| one(z.trim())).collect()
+}
+
+fn needs_decks(f: &Face) -> Vec<Zone> {
+    let effects =
+        [(ApiType::OpenAttraction, Zone::AttractionDeck), (ApiType::AssembleContraption, Zone::ContraptionDeck)];
+    let has = |api: ApiType| {
+        f.abilities.iter().any(|a| a.api == api)
+            || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))
+    };
+    effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect()
 }
 
 /// `Hand,Graveyard`, or `All` for every zone.

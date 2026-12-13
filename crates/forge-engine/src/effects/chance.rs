@@ -28,6 +28,8 @@ struct Roll {
     other: Option<String>,
     difference: bool,
     each: bool,
+    /// Its roller visits Attractions with the result.
+    visits: bool,
 }
 
 /// Java: `FlipCoinEffect`.
@@ -75,6 +77,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 other: named("OtherSVar"),
                 difference: r.get("UseDifferenceBetweenRolls").is_some(),
                 each: r.get("SubsForEach").is_some(),
+                visits: r.get("ToVisitYourAttractions").is_some(),
             })
         }
         ApiType::FlipCoin => {
@@ -108,6 +111,28 @@ impl Game {
         given.unwrap_or_else(|| self.rng.below(sides.max(1) as usize) as i32 + 1)
     }
 
+    /// Rolls so many dice with so many sides and adds something to each result. Returns the results
+    /// without that, lowest first. Java: `RollDiceEffect.rollDiceForPlayer`.
+    pub(crate) fn roll_for(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        (n, sides, modifier): (i32, i32, i32),
+        visits: bool,
+    ) -> Vec<i32> {
+        let mut rolls: Vec<i32> = (0..n).map(|_| self.roll_die(io, p, sides)).collect();
+        rolls.sort_unstable();
+        self.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
+        let flag = || visits.then_some(Flag::Visiting);
+        for r in &rolls {
+            self.player_event(TriggerType::RolledDie, p, r + modifier, flag());
+        }
+        if n > 0 {
+            self.player_event(TriggerType::RolledDieOnce, p, 0, flag());
+        }
+        rolls
+    }
+
     fn flip_coin(&mut self, io: Io<'_, '_>, p: PlayerId) -> bool {
         let given = io[usize::from(p.0)].coin(self, p);
         given.unwrap_or_else(|| self.rng.below(2) == 1)
@@ -127,17 +152,8 @@ impl Act for Roll {
         let (n, sides) = (g.amount(&self.amount, ctx, steps), g.amount(&self.sides, ctx, steps));
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let modifier = g.amount(&self.modifier, ctx, steps);
-            let mut rolls: Vec<i32> = (0..n).map(|_| g.roll_die(io, p, sides)).collect();
-            rolls.sort_unstable();
-            g.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
-            let modified: Vec<i32> = rolls.iter().map(|r| r + modifier).collect();
-            for r in &modified {
-                g.player_event(TriggerType::RolledDie, p, *r, None);
-            }
-            if n > 0 {
-                g.player_event(TriggerType::RolledDieOnce, p, 0, None);
-            }
-            let mut total: i32 = modified.iter().sum();
+            let rolls = g.roll_for(io, p, (n, sides, modifier), self.visits);
+            let mut total: i32 = rolls.iter().map(|r| r + modifier).sum();
             if self.difference {
                 total = rolls.last().unwrap_or(&0) - rolls.first().unwrap_or(&0);
             }
@@ -159,6 +175,9 @@ impl Act for Roll {
                 if let Some(effect) = effect.map(|(.., e)| e).or(self.otherwise.as_ref()) {
                     g.run_nested(io, effect, ctx, steps)?;
                 }
+            }
+            if self.visits {
+                g.visit_attractions(p, total);
             }
         }
         Ok(())

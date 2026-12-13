@@ -501,6 +501,7 @@ impl Game {
         }
         let card = self.card(id);
         let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
+        let to = if self.to_junkyard(id, to) { Zone::Junkyard } else { to };
         let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
             // a finality counter sends what would die into exile
             || to == Zone::Graveyard && card.zone == Zone::Battlefield && card.counters(&finality()) > 0

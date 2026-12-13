@@ -18,6 +18,7 @@ mod actions;
 mod animate;
 mod assimilate;
 mod attach;
+mod attractions;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
@@ -25,6 +26,7 @@ mod chance;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;
+mod contraptions;
 mod control;
 mod copy;
 mod counters;
@@ -60,6 +62,7 @@ pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
 
+pub(crate) use contraptions::Sprocket;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
@@ -107,12 +110,14 @@ const FAMILIES: &[Family] = &[
     animate::lower,
     assimilate::lower,
     attach::lower,
+    attractions::lower,
     attributes::lower,
     cards::lower,
     cascade::lower,
     chance::lower,
     change_zone::lower,
     choose::lower,
+    contraptions::lower,
     control::lower,
     control::lower_more,
     copy::lower,

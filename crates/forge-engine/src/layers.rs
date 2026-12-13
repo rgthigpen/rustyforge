@@ -1148,6 +1148,7 @@ impl Game {
             (c.new_since_upkeep, c.changed_sides) = (true, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
+            c.marks.sprocket = if c.marks.sprocket == 0 { 0 } else { -1 };
             // it goes after everything else that its new controller has
             self.battlefield.retain(|b| *b != id);
             self.battlefield.push(id);

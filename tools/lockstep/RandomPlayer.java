@@ -253,6 +253,16 @@ class RandomPlayer extends PlayerControllerAi {
     }
 
     @Override
+    public int chooseSprocket(Card assignee, List<Integer> sprockets) {
+        return isRandom() ? sprockets.get(between(0, sprockets.size() - 1)) : super.chooseSprocket(assignee, sprockets);
+    }
+
+    @Override
+    public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
+        return isRandom() ? some(contraptions, between(0, contraptions.size())) : super.chooseContraptionsToCrank(contraptions);
+    }
+
+    @Override
     public Integer announceRequirements(SpellAbility ability, int min, int max, String announce) {
         if (!isRandom()) {
             return super.announceRequirements(ability, min, max, announce);

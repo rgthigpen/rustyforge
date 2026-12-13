@@ -140,6 +140,8 @@ pub enum Flag {
     Valiant,
     /// Every attacker attacks on its own.
     Won,
+    /// The die was rolled to visit Attractions.
+    Visiting,
 }
 
 /// What a trigger asks of an event.
@@ -203,6 +205,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
+        T::VisitAttraction | T::ClaimPrize | T::CrankContraption => &[Key::Player, Key::Card],
         T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
         _ => return None,
     })
@@ -346,9 +349,18 @@ impl Lower<'_> {
             }
             T::RolledDie => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some((cmp, n)) = fixed("ValidResult")? {
+                if let Some(n) = r.get("ValidResult").and_then(|text| text.parse().ok()) {
+                    tests.push(Test::Amount(Cmp::Eq, n));
+                } else if let Some((cmp, n)) = fixed("ValidResult")? {
                     tests.push(Test::Amount(cmp, n));
                 }
+                if r.get("RolledToVisitAttractions").is_some() {
+                    tests.push(Test::Flag(Flag::Visiting, true));
+                }
+            }
+            T::VisitAttraction | T::ClaimPrize | T::CrankContraption => {
+                any(&mut tests, "ValidPlayer", Key::Player)?;
+                any(&mut tests, "ValidCard", Key::Card)?;
             }
             T::FlippedCoin => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
