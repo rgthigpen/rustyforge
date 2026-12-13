@@ -877,6 +877,17 @@ pub struct Cost {
     pub also: Option<Box<Cost>>,
 }
 
+impl Cost {
+    /// Whether whoever pays chooses X for it. Java: `Cost.hasXInAnyCostPart`.
+    pub(crate) fn has_x(&self) -> bool {
+        self.mana.symbols.contains(&forge_cards::mana::ManaSymbol::X) || self.pays_x_life()
+    }
+
+    pub(crate) fn pays_x_life(&self) -> bool {
+        matches!(&self.life, Some(Amount::Count(c)) if **c == Count::XPaid)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
     pub cost: Cost,

@@ -436,10 +436,11 @@ impl Game {
     }
 
     pub(crate) fn choose_x(&self, io: Io<'_, '_>, p: PlayerId, cost: &Cost, ctx: &Ctx) -> Result<i32, Stop> {
-        if !cost.mana.symbols.contains(&ManaSymbol::X) {
+        if !cost.has_x() {
             return Ok(ctx.x);
         }
-        let mana = |x: &i32| self.plan(&cost.mana, *x, p, &[], true).is_some();
+        let life = if cost.pays_x_life() { self.player(p).life } else { i32::MAX };
+        let mana = |x: &i32| *x <= life && self.plan(&cost.mana, *x, p, &[], true).is_some();
         let possible = |x: &i32| self.can_pay(cost, *x, p, &Ctx { x: *x, ..ctx.clone() });
         let amounts: Vec<_> = (0..).take_while(mana).filter(possible).collect();
         let choices = amounts.iter().copied().map(Choice::Number).collect();

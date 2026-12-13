@@ -84,8 +84,10 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     for name in names("StaticAbilities") {
         let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
         for mut s in inside.static_ability(s)? {
-            if let Static::Law(law) = &mut s {
-                law.zones = here();
+            match &mut s {
+                Static::Law(law) => law.zones = here(),
+                Static::MayPlay(m) => m.active = Zone::Command,
+                _ => {}
             }
             rules.statics.push(Arc::new(s));
         }

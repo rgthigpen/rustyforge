@@ -1960,6 +1960,11 @@ impl<'a> Lower<'a> {
             rules.exiled_instead = true;
             return true;
         }
+        let only = [&usual[..], &["ReplacementResult"]].concat();
+        if has("Destination", "Battlefield") && known(&only) && crate::effects::attributes::is_enters_prepared(a) {
+            rules.enters.push(Enters::Prepared);
+            return true;
+        }
         let day = has("Destination", "Battlefield") && has("DayTime", "Neither") && a.api == ApiType::DayTime;
         let rest = rep.params.get("ReplacementResult").is_none_or(|v| v == "Updated");
         let only = [&usual[..], &["DayTime", "ReplacementResult"]].concat();

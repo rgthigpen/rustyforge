@@ -189,10 +189,12 @@ impl Game {
                     return Ok(false);
                 }
             }
-            if let Some(cost) = &t.cost
-                && !self.pay(io, cost, 0, item.ctx.you, &item.ctx)?
-            {
-                return Ok(false);
+            if let Some(cost) = &t.cost {
+                let x = if cost.has_x() { self.choose_x(io, item.ctx.you, cost, &item.ctx)? } else { 0 };
+                if !self.pay(io, cost, x, item.ctx.you, &item.ctx)? {
+                    return Ok(false);
+                }
+                item.ctx.x = if cost.has_x() { x } else { item.ctx.x };
             }
         }
 

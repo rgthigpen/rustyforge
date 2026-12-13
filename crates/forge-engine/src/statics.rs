@@ -650,6 +650,17 @@ impl Game {
         })
     }
 
+    /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.
+    pub fn barred_from_zone(&self, p: PlayerId, id: CardId) -> bool {
+        let card = self.snap(id);
+        self.any_law(Some(id), |rule, ctx| match rule {
+            Rule::CantBeCast { card: c, who, from: Some(from), .. } => {
+                from.contains(&card.zone) && self.fits(c, &card, ctx) && self.fits_player(who, p, ctx)
+            }
+            _ => false,
+        })
+    }
+
     /// Whether a spell can be cast as though it had flash.
     pub(crate) fn with_flash(&self, p: PlayerId, card: &Arc<Snap>) -> bool {
         if !self.knows(|r| matches!(r, Rule::CastWithFlash { .. })) {
