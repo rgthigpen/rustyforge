@@ -296,6 +296,11 @@ impl Lower<'_> {
     pub(crate) fn scripted_keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
         let Some(keyword) = k.keyword else { return Ok(false) };
         let Some(lines) = lines(keyword, &k.details) else { return Ok(false) };
+        // `CardFactoryUtil.addTriggerAbility` looks for that word for word, and then there is no trigger for
+        // "Battle Cry"
+        if keyword == Keyword::BattleCry && !k.raw.starts_with("Battle cry") {
+            return Ok(true);
+        }
         let blamed = |missing: String| format!("keyword {keyword} with {missing}");
         let (raw, _) = RawCard::parse(&format!("Name:{keyword}\n{lines}"));
         let (card, _) = compile(&raw, self.types, |_| None);

@@ -1567,7 +1567,8 @@ impl<'a> Lower<'a> {
             "You" | "Player.You" => Defined::You,
             "Opponent" | "Player.Opponent" | "Player.Other" => Defined::Opponents,
             "Player" | "Each" | "EachPlayer" => Defined::Players,
-            "Targeted" | "TargetedPlayer" | "TargetedCard" => Defined::AllTargets,
+            "Targeted" | "TargetedCard" => Defined::AllTargets,
+            "TargetedPlayer" => Defined::AllTargetedPlayers,
             "TargetedController" => controller(Defined::AllTargets),
             "TargetedOwner" => owner(Defined::AllTargets),
             "ThisTargetedPlayer" | "ThisTargetedCard" if targets => Defined::Targets,
@@ -2695,9 +2696,10 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
-        if r.flag("FirstCombat")? {
-            let value = Amount::Count(Box::new(Count::CombatsOver));
-            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+        // only `Lower::scripted_keyword` writes that
+        if r.flag("Increment")? {
+            let value = Amount::Count(Box::new(Count::Outspent));
+            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         match r.get("Condition") {
             None => {}
