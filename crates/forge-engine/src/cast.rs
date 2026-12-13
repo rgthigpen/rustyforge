@@ -1061,6 +1061,9 @@ impl Game {
             out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
         }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
+        if let Some(f) = &spec.at_first {
+            out.retain(|t| self.target_matches(f, *t, ctx));
+        }
         out
     }
 
@@ -1113,6 +1116,10 @@ impl Game {
                 let who = spec.chooser.as_ref().map_or_else(Vec::new, |d| self.defined_players(d, ctx, steps));
                 who.contains(&card.controller)
             }
+            TargetLimit::ManaValueUpToGraveyard => {
+                mana_value(&card) <= self.player(card.controller).graveyard.len() as i32
+            }
+            TargetLimit::PowerUpToGraveyard => size(&card) <= self.player(card.controller).graveyard.len() as i32,
             TargetLimit::PowerUpTo => first().is_some_and(|f| size(&card) <= size(&f)),
             TargetLimit::ManaValueUpTo => first().is_some_and(|f| mana_value(&card) <= mana_value(&f)),
             TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),

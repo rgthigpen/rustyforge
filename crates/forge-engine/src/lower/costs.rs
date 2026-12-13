@@ -466,7 +466,11 @@ impl Lower<'_> {
             not_while_paying: r.flag("InstantSpeed")?,
             per_turn: match r.get("ActivationLimit") {
                 None => forecast.then_some(1),
-                Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
+                Some(n) => n.parse().ok(),
+            },
+            per_turn_counted: match r.get("ActivationLimit") {
+                Some(n) if n.parse::<u32>().is_err() => Some(self.amount(n)?),
+                _ => None,
             },
             conditions: {
                 let mut all = self.conditions(r, "")?;

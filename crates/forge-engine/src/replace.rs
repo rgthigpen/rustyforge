@@ -752,6 +752,7 @@ impl Game {
                     _ => false,
                 };
                 d.amount > 0
+                    && (to.is_none() || !self.no_redirection)
                     && cause.as_ref().is_none_or(|(f, is_source)| {
                         let by = if d.combat { None } else { self.cause_now() };
                         by.is_some_and(|by| {
@@ -1190,6 +1191,9 @@ impl Lower<'_> {
                 let mut conditions = cx.conditions(&r, "")?;
                 if let Some(yours) = only("PlayerTurn") {
                     conditions.push(crate::lower::your_turn(yours));
+                }
+                if let Some(phases) = r.get("ActivePhases") {
+                    conditions.push(crate::lower::during(phases)?);
                 }
                 conditions
             },

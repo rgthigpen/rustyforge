@@ -308,6 +308,7 @@ impl Game {
         self.show_face(id, Face::Original);
         let time = self.tick();
         self.card_mut(id).timestamp = time;
+        self.card_mut(id).marks.turned_up = true;
         self.say(|g| format!("{} is turned face up", g.name(id)));
         if counter {
             let puts = vec![(Target::Card(self.obj(id)), CounterKind::P1P1, 1)];

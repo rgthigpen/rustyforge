@@ -1584,6 +1584,18 @@ impl Game {
     }
 
     pub(crate) fn gain_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
+        let by = self.cause_now().map(|by| Arc::clone(&by.source));
+        self.gain_life_from(io, p, n, by)
+    }
+
+    /// The same because of a certain card.
+    pub(crate) fn gain_life_from(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        n: i32,
+        source: Option<Arc<Snap>>,
+    ) -> Result<(), Stop> {
         if n <= 0 || self.player(p).lost || self.cant_gain_life(p) {
             return Ok(());
         }
@@ -1598,7 +1610,11 @@ impl Game {
             let first = player.life_gained_this_turn == 0;
             player.life_gained_this_turn = player.life_gained_this_turn.saturating_add(n);
             self.say(|g| format!("{} gains {n} life ({})", g.player(p).name, g.player(p).life));
-            let cause = Cause { player: Some(p), amount: n, ..Cause::default() }.flag(Flag::FirstTime, first);
+            let spell = self.resolving_item.as_ref().is_some_and(|i| i.spell.is_some());
+            let cause = Cause { player: Some(p), amount: n, ..Cause::default() }
+                .flag(Flag::FirstTime, first)
+                .flag(Flag::BySpell, spell)
+                .with(Key::Source, source.map(Thing::Card));
             self.happen(Happened::LifeGained { player: p }, cause);
         }
         Ok(())

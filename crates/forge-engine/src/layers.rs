@@ -236,6 +236,8 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     /// Also the type that the source has chosen.
     pub chosen_type: bool,
+    /// The name that the source has chosen.
+    pub chosen_name: bool,
     /// Also the creature types of the card that was imprinted last.
     pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
@@ -357,7 +359,7 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
-            Layer::Names => self.name.is_some(),
+            Layer::Names => self.name.is_some() || self.chosen_name,
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
             Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
@@ -1085,9 +1087,10 @@ impl Game {
                 }
             }
             Layer::Names => {
-                let Some(name) = &m.name else { return };
+                let chosen = || self.chosen(&self.ctx(l.host)).names.last().map(|n| Arc::from(n.as_str()));
+                let Some(name) = m.name.clone().or_else(|| if m.chosen_name { chosen() } else { None }) else { return };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Name(Arc::clone(name))));
+                    self.card_mut(id).put(new(What::Name(Arc::clone(&name))));
                     self.card_mut(id).apply_changes();
                 }
             }

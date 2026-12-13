@@ -52,6 +52,7 @@ enum Tokens {
     Number(MathOp),
     Also(Vec<Arc<CardRules>>, Option<Amount>),
     Instead(Vec<Arc<CardRules>>),
+    For(Defined),
 }
 
 /// How much damage a replacement effect takes care of altogether, if that is limited.
@@ -111,6 +112,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             "Amount" => Tokens::Number(l.math(r.get("Amount").unwrap_or("Twice"))?),
             "AddToken" => Tokens::Also(tokens()?, r.get("Amount").map(|n| l.amount(n)).transpose()?),
             "ReplaceToken" if r.get("TokenScript") != Some("Chosen") => Tokens::Instead(tokens()?),
+            "ReplaceController" => Tokens::For(l.defined(r.get("NewController").unwrap_or("You"))?),
             kind => return Err(r.bad("Type", kind)),
         }),
         (ApiType::ReplaceMana, _) => return super::mana_change::lower(l, api, r),
@@ -299,6 +301,12 @@ impl Act for Tokens {
                 let amount = amount.as_ref().map(|n| g.amount(n, ctx, steps));
                 for (p, n) in by_player {
                     list.extend(tokens.iter().map(|t| (Arc::clone(t), p, amount.unwrap_or(n))));
+                }
+            }
+            Self::For(who) => {
+                let new = g.defined_players(who, ctx, steps).first().copied().unwrap_or(ctx.you);
+                for ((_, p, _), _) in list.iter_mut().zip(&fits).filter(|(_, fits)| **fits) {
+                    *p = new;
                 }
             }
             Self::Instead(tokens) => {

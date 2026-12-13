@@ -903,6 +903,8 @@ pub struct Game {
     pub extra_turns: Vec<ExtraTurn>,
     /// Changes of control that end once something about the card is so.
     pub watches: Vec<crate::layers::Watch>,
+    /// The turn that begins has no untap step.
+    pub no_untap_step: bool,
     /// What happens as soon as it is this player's turn.
     pub at_turns: Vec<(PlayerId, Ctx, Arc<Effect>)>,
     /// Which phase comes next after a phase, if not the usual one, and what triggers only in that one. The last
@@ -912,6 +914,10 @@ pub struct Game {
     pub turn_over: bool,
     /// The damage that is about to be dealt can't be prevented.
     pub no_prevention: bool,
+    /// Nor can it be dealt to something else instead.
+    pub no_redirection: bool,
+    /// How much damage was dealt the last time, after everything that changed it.
+    pub last_damage: i32,
     /// A number for the spell or ability that is resolving, if any.
     pub resolving: Option<u64>,
     /// Replacement effects that are being applied. Each gets one chance at an event.
@@ -1023,7 +1029,10 @@ impl Game {
             extra_turns: Vec::new(),
             turn_over: false,
             no_prevention: false,
+            no_redirection: false,
+            last_damage: 0,
             watches: Vec::new(),
+            no_untap_step: false,
             at_turns: Vec::new(),
             extra_phases: Vec::new(),
             resolving: None,

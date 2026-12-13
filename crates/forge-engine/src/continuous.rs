@@ -85,9 +85,10 @@ impl<'a> Lower<'a> {
         };
         let modifiers = Modifiers {
             name: match r.get("SetName") {
-                Some("ChosenName") => return Err(r.bad("SetName", "ChosenName")),
+                Some("ChosenName") => None,
                 name => name.map(Arc::from),
             },
+            chosen_name: r.get("SetName") == Some("ChosenName"),
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),
@@ -206,7 +207,7 @@ impl<'a> Lower<'a> {
             self.gain_replacement(name, &mut change.gain)?;
         }
         // whatever uses them has been translated together with them
-        for name in names("AddSVar") {
+        for name in names("AddSVar").flat_map(|names| names.split(',')) {
             if self.svar(name).is_none() {
                 return Err(format!("sub-ability {name}"));
             }
@@ -411,6 +412,8 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
+            Some("UntilEndOfCombatYourNextTurn") => Duration::EndOfCombatYourNextTurn,
             Some("UntilUnattached") => Duration::WhileAttached,
             Some(d) => return Err(r.bad(key, d)),
         })

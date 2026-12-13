@@ -1071,3 +1071,406 @@ fn zevlor_copies_for_each_other_opponent() {
     assert_eq!((p.life(YOU), p.life(common::THIRD), p.life(ME)), (18, 20, 20), "{}", p.log());
     assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
 }
+
+// --- damage with rare parameters ---
+
+/// Each enchantment deals 2 to its controller, and each Aura on a creature 2 to that.
+#[test]
+fn aura_barbs_is_about_each_enchantment() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(YOU, &["Growing Dread"]);
+    p.hand(ME, &["Favorable Destiny", "Aura Barbs"]);
+    p.moves(ME, &["cast Favorable Destiny", "Craw Wurm", "main2", "cast Aura Barbs"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 18), "{}", p.log());
+    assert!(p.log().contains("deals 2 damage to Craw Wurm"), "{}", p.log());
+    assert_eq!(p.zone(wurm), Zone::Battlefield);
+}
+
+#[test]
+fn creeping_bloodsucker_gains_what_it_dealt() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Creeping Bloodsucker"]);
+    p.run(1);
+    assert_eq!([ME, YOU, common::THIRD].map(|w| p.life(w)), [22, 19, 19], "{}", p.log());
+}
+
+/// 5 among two is 2 each, and the second target costs one more.
+#[test]
+fn fireball_divides_evenly() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Fireball"]);
+    p.moves(ME, &["cast Fireball", "5", "you", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    assert!(p.log().contains("Fireball deals 2 damage to Craw Wurm"), "{}", p.log());
+}
+
+/// Harm's Way would send two of it elsewhere, but not if it is dealt to a creature.
+#[test]
+fn lava_burst_cannot_be_redirected_from_a_creature() {
+    for (target, sent) in [("Craw Wurm", 0), ("you", 2)] {
+        let mut p = with_lands();
+        p.field(YOU, &["Craw Wurm"]);
+        p.hand(ME, &["Lava Burst"]);
+        p.hand(YOU, &["Harm's Way"]);
+        p.moves(ME, &["cast Lava Burst", "3", target]);
+        p.moves(YOU, &["respond", "cast Harm's Way", "me", "Lava Burst"]);
+        p.run(1);
+        assert_eq!(p.life(ME), 20 - sent, "{}", p.log());
+    }
+}
+
+#[test]
+fn keeper_of_the_flame_only_hurts_who_has_more_life() {
+    let mut p = with_lands();
+    p.field(ME, &["Keeper of the Flame"]);
+    p.game.player_mut(ME).life = 19;
+    p.moves(ME, &["use Keeper of the Flame"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// Both have as much.
+#[test]
+#[should_panic(expected = "never happened: [\"use Keeper of the Flame\"]")]
+fn keeper_of_the_flame_needs_somebody_with_more_life() {
+    let mut p = with_lands();
+    p.field(ME, &["Keeper of the Flame"]);
+    p.moves(ME, &["use Keeper of the Flame"]);
+    p.run(1);
+}
+
+#[test]
+fn ian_hits_his_target_and_me() {
+    let mut p = with_lands();
+    let ian = p.field(ME, &["Ian the Reckless"])[0];
+    p.game.card_mut(ian).counters = vec![(CounterKind::P1P1, 1)];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.moves(ME, &["attack Ian the Reckless", "Craw Wurm", "yes"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (17, 17), "{}", p.log());
+    assert!(p.log().contains("Ian the Reckless deals 3 damage to Craw Wurm"), "{}", p.log());
+    assert_eq!(p.zone(wurm), Zone::Battlefield);
+}
+
+/// Each deals its toughness to the other.
+#[test]
+fn grim_contest_counts_toughness() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let goblin = p.field(YOU, &["Raging Goblin"])[0];
+    p.hand(ME, &["Grim Contest"]);
+    p.moves(ME, &["cast Grim Contest", "Craw Wurm", "Raging Goblin"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.zone(goblin)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    assert!(p.log().contains("Craw Wurm deals 4 damage to Raging Goblin"), "{}", p.log());
+    assert!(p.log().contains("Raging Goblin deals 1 damage to Craw Wurm"), "{}", p.log());
+}
+
+#[test]
+fn kindle_the_carnage_goes_on_while_i_discard() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Kindle the Carnage", "Grizzly Bears"]);
+    p.moves(ME, &["cast Kindle the Carnage", "then no"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 0);
+}
+
+/// Whatever it damaged is exiled if it dies.
+#[test]
+fn serpentine_spike_exiles_what_it_damaged() {
+    let mut p = with_lands();
+    let theirs = p.field(YOU, &["Grizzly Bears", "Hill Giant", "Craw Wurm"]);
+    p.hand(ME, &["Serpentine Spike"]);
+    p.moves(ME, &["cast Serpentine Spike", "Grizzly Bears", "Hill Giant", "Craw Wurm"]);
+    p.run(1);
+    assert!(theirs.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+}
+
+// cards: Snow-Covered Swamp
+#[test]
+fn withering_wisps_counts_snow_covered_swamps() {
+    for (swamps, uses) in [(0, 0), (2, 2)] {
+        let mut p = with_lands();
+        p.field(ME, &vec!["Snow-Covered Swamp"; swamps]);
+        let wurm = p.field(ME, &["Withering Wisps", "Craw Wurm"])[1];
+        p.moves(ME, &vec!["use Withering Wisps"; uses]);
+        p.run(1);
+        assert_eq!(p.life(YOU), 20 - uses as i32, "{}", p.log());
+        assert_eq!(p.zone(wurm), Zone::Battlefield);
+        let wisps = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Withering Wisps").unwrap();
+        assert_eq!(p.game.card(wisps).rules.activated.len(), 1);
+    }
+}
+
+// --- conditions of triggers ---
+
+#[test]
+fn freyalises_winds_freeze_whatever_becomes_tapped() {
+    let mut p = with_lands();
+    p.field(ME, &["Freyalise's Winds"]);
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    p.moves(ME, &["attack Raging Goblin"]);
+    p.run(1);
+    assert_eq!(counters(&p, goblin), 1, "{}", p.log());
+    // the counter comes off instead
+    p.run(2);
+    assert_eq!((counters(&p, goblin), p.game.card(goblin).tapped), (0, true), "{}", p.log());
+    p.run(2);
+    assert!(!p.game.card(goblin).tapped, "{}", p.log());
+}
+
+/// What Braided Net tapped cannot use its abilities until it untaps.
+#[test]
+fn braided_net_lasts_until_its_target_untaps() {
+    let mut p = with_lands();
+    let net = p.field(ME, &["Braided Net"])[0];
+    p.game.card_mut(net).counters = vec![(CounterKind::Named("NET".into()), 3)];
+    let keeper = p.field(YOU, &["Keeper of the Flame"])[0];
+    p.moves(ME, &["use Braided Net", "Keeper of the Flame"]);
+    p.run(1);
+    let effects = |p: &Position| p.game.cards_in(Zone::Command).len();
+    assert_eq!((p.game.card(keeper).tapped, effects(&p)), (true, 1), "{}", p.log());
+    p.run(1);
+    assert_eq!((p.game.card(keeper).tapped, effects(&p)), (false, 0), "{}", p.log());
+}
+
+#[test]
+fn breathkeeper_seraph_returns_her_partner() {
+    let mut p = with_lands();
+    p.field(ME, &["Breathkeeper Seraph"]);
+    p.hand(ME, &["Grizzly Bears", "Shock"]);
+    p.moves(ME, &["cast Grizzly Bears", "then Breathkeeper Seraph", "main2", "cast Shock", "Grizzly Bears"]);
+    p.run(2);
+    let bears = p.game.player(ME).graveyard.iter().copied().find(|id| p.game.name(*id) == "Grizzly Bears");
+    let bears = bears.unwrap_or_else(|| panic!("{}", p.log()));
+    p.moves(ME, &["then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn canal_courier_wants_two_players_attacked() {
+    for (bears, trigger) in [("attack Grizzly Bears at third", true), ("attack Grizzly Bears", false)] {
+        let mut p = Position::with_players(3);
+        p.field(ME, &["Canal Courier", "Grizzly Bears"]);
+        p.moves(ME, &["attack Canal Courier", bears]);
+        p.run(1);
+        assert_eq!(p.log().contains("Canal Courier triggers"), trigger, "{}", p.log());
+    }
+}
+
+/// Whoever cast the creature may tap it, and otherwise I get a Vampire.
+#[test]
+fn charismatic_conqueror_asks_whoever_had_the_creature() {
+    for (answer, vampires) in [("then yes", 0), ("then no", 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Charismatic Conqueror"]);
+        p.hand(YOU, &["Grizzly Bears"]);
+        p.run(1);
+        p.moves(YOU, &["cast Grizzly Bears", answer]);
+        p.run(1);
+        let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+        assert_eq!(made, vampires, "{}", p.log());
+    }
+}
+
+#[test]
+fn codespell_cleric_is_the_second_spell() {
+    for (first, n) in [(&["cast Shock", "you"][..], 1), (&[], 0)] {
+        let mut p = with_lands();
+        let bears = p.field(ME, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Codespell Cleric", "Shock"]);
+        let cleric = ["main2", "cast Codespell Cleric", "Grizzly Bears"];
+        p.moves(ME, &[first, if n == 1 { &cleric } else { &cleric[..2] }].concat());
+        p.run(1);
+        assert_eq!(counters(&p, bears), n, "{}", p.log());
+    }
+}
+
+// --- one of a kind ---
+
+#[test]
+fn crafty_cutpurse_takes_their_tokens() {
+    let mut p = with_lands();
+    p.hand(ME, &["Crafty Cutpurse"]);
+    p.hand(YOU, &["Raise the Alarm"]);
+    p.moves(ME, &["cast Crafty Cutpurse"]);
+    p.moves(YOU, &["main2", "cast Raise the Alarm"]);
+    p.run(1);
+    let tokens: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).collect();
+    assert_eq!(tokens.len(), 2, "{}", p.log());
+    assert!(tokens.iter().all(|id| p.game.card(**id).controller == ME), "{}", p.log());
+}
+
+#[test]
+fn cultural_exchange_swaps_as_many() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Grizzly Bears", "Raging Goblin"]);
+    let theirs = p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Cultural Exchange"]);
+    p.moves(ME, &["cast Cultural Exchange", "me", "you", "then Raging Goblin"]);
+    p.run(1);
+    let who = [mine[0], mine[1], theirs[0]].map(|id| p.game.card(id).controller);
+    assert_eq!(who, [ME, YOU, ME], "{}", p.log());
+}
+
+#[test]
+fn dance_of_the_manse_makes_creatures_if_x_is_enough() {
+    for (x, power) in [("6", 4), ("2", 0)] {
+        let mut p = with_lands();
+        let found = p.put(ME, Zone::Graveyard, &["Psychic Paper"])[0];
+        p.hand(ME, &["Dance of the Manse"]);
+        p.moves(ME, &["cast Dance of the Manse", x, "Psychic Paper"]);
+        p.run(1);
+        assert_eq!((p.zone(found), p.game.card(found).now.power), (Zone::Battlefield, power), "{}", p.log());
+    }
+}
+
+/// The Bears have mana value 2, and that many cards have to be in the graveyard.
+#[test]
+fn drown_in_the_loch_counts_their_graveyard() {
+    for (n, legal) in [(1, false), (2, true)] {
+        let mut p = with_lands();
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.put(YOU, Zone::Graveyard, &vec!["Forest"; n]);
+        let drown = p.hand(ME, &["Drown in the Loch"])[0];
+        if legal {
+            p.moves(ME, &["cast Drown in the Loch"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(drown) == Zone::Graveyard, legal, "{}", p.log());
+        assert_eq!(p.zone(bears) == Zone::Graveyard, legal, "{}", p.log());
+    }
+}
+
+#[test]
+fn eriette_controls_it_while_the_aura_is_there() {
+    let mut p = with_lands();
+    p.field(ME, &["Eriette, the Beguiler"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Favorable Destiny"]);
+    p.moves(ME, &["cast Favorable Destiny", "Grizzly Bears"]);
+    p.run(1);
+    // the Aura costs 2, which is as much as the Bears
+    assert_eq!(p.game.card(bears).controller, ME, "{}", p.log());
+    p.hand(YOU, &["Naturalize"]);
+    p.moves(YOU, &["cast Naturalize", "Favorable Destiny"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).controller, YOU, "{}", p.log());
+}
+
+/// Only if a white instant or sorcery gave the life.
+#[test]
+fn firesong_wants_life_from_a_white_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Firesong and Sunspeaker"]);
+    p.hand(ME, &["Healing Salve", "Shock"]);
+
+    p.moves(ME, &["cast Shock", "you", "main2", "cast Healing Salve", "Target player gains 3 life.", "me", "then you"]);
+    p.run(1);
+    // lifelink of the red Shock is no such life: 2 from that, and 3 from the Salve
+    assert_eq!((p.life(ME), p.life(YOU)), (20 + 2 + 3, 20 - 2 - 3), "{}", p.log());
+}
+
+#[test]
+fn gilded_drake_sacrifices_itself_if_nothing_was_exchanged() {
+    for gone in [false, true] {
+        let mut p = with_lands();
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        let drake = p.hand(ME, &["Gilded Drake"])[0];
+        p.hand(YOU, &["Shock"]);
+        p.moves(ME, &["cast Gilded Drake", "Grizzly Bears"]);
+        if gone {
+            p.moves(YOU, &["respond", "respond", "cast Shock", "Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(drake), if gone { Zone::Graveyard } else { Zone::Battlefield }, "{}", p.log());
+        assert_eq!(p.game.card(bears).controller, if gone { YOU } else { ME }, "{}", p.log());
+    }
+}
+
+#[test]
+fn island_sanctuary_only_replaces_the_draw_of_the_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Island Sanctuary"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.run(2);
+    p.moves(ME, &["then yes"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 0, "{}", p.log());
+    let wurm = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Craw Wurm").unwrap();
+    assert!(p.game.cards_in(Zone::Command).len() == 1, "{}", p.log());
+    assert_eq!(p.game.card(wurm).controller, YOU);
+}
+
+#[test]
+fn kaust_draws_for_what_was_turned_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Kaust, Eyes of the Glade", "Raging Goblin"]);
+    p.hand(ME, &["Battering Craghorn"]);
+    p.moves(ME, &["cast Battering Craghorn with FaceDown"]);
+    p.run(2);
+    let before = p.game.player(ME).hand.len();
+    p.moves(ME, &["special TurnUp Battering Craghorn", "attack Battering Craghorn", "attack Raging Goblin"]);
+    p.run(1);
+    // one for the Craghorn, none for the Goblin, and one for the turn
+    assert_eq!(p.game.player(ME).hand.len(), before + 2, "{}", p.log());
+}
+
+#[test]
+fn regna_makes_warriors_if_i_gained_life() {
+    for (life, warriors) in [(true, 2), (false, 0)] {
+        let mut p = with_lands();
+        p.field(ME, &["Regna, the Redeemer"]);
+        p.hand(ME, &["Healing Salve"]);
+        if life {
+            p.moves(ME, &["cast Healing Salve", "Target player gains 3 life.", "me"]);
+        }
+        p.run(1);
+        let made = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count();
+        assert_eq!(made, warriors, "{}", p.log());
+    }
+}
+
+#[test]
+fn savor_the_moment_gives_a_turn_without_untapping() {
+    let mut p = with_lands();
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    p.hand(ME, &["Savor the Moment"]);
+    p.moves(ME, &["attack Raging Goblin", "main2", "cast Savor the Moment"]);
+    p.run(2);
+    assert!(p.log().contains("Turn 2: me") && p.game.card(goblin).tapped, "{}", p.log());
+    p.run(2);
+    assert!(!p.game.card(goblin).tapped, "{}", p.log());
+}
+
+#[test]
+fn septic_rats_grow_if_the_defender_is_poisoned() {
+    let mut p = with_lands();
+    p.field(ME, &["Septic Rats"]);
+    p.moves(ME, &["attack Septic Rats"]);
+    p.run(2);
+    assert!(!p.log().contains("Septic Rats triggers"), "{}", p.log());
+    p.moves(ME, &["attack Septic Rats"]);
+    p.run(1);
+    assert!(p.log().contains("Septic Rats triggers"), "{}", p.log());
+    assert_eq!((p.life(YOU), p.game.player(YOU).counters.iter().map(|(_, n)| n).sum::<i32>()), (20, 5));
+}
+
+#[test]
+fn psychic_paper_gives_a_name_and_a_type() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Psychic Paper", "Grizzly Bears"])[1];
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use Psychic Paper", "then Craw Wurm", "then Goblin"]);
+    p.run(1);
+    let now = &p.game.card(bears).rules;
+    assert_eq!(now.name, "Craw Wurm", "{}", p.log());
+    assert!(now.types.has_subtype("Goblin") && !now.types.has_subtype("Bear"), "{:?}", now.types);
+}

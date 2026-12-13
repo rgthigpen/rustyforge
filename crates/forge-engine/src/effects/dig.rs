@@ -38,6 +38,8 @@ struct Dig {
     chooser: Option<Defined>,
     /// The chooser is the chosen player from then on.
     choose_chooser: bool,
+    /// What enters is yours, whoever owns it.
+    control: bool,
     random: bool,
     from_bottom: bool,
     reveal_optional: bool,
@@ -162,6 +164,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         ask_first: r.flag("PromptToSkipOptionalAbility")?,
         chooser: r.get("Choser").map(|d| l.defined(d)).transpose()?,
         choose_chooser: r.flag("SetChosenPlayer")?,
+        control: r.flag("GainControl")?,
         random: r.flag("RandomChange")?,
         from_bottom: r.flag("FromBottom")?,
         reveal_optional: r.flag("RevealOptional")?,
@@ -326,6 +329,7 @@ impl Act for Dig {
             }
             let how = Arrival {
                 attacks,
+                controller: self.control.then_some(ctx.you),
                 tapped: self.tapped,
                 position: self.to.1,
                 counters: counters.into_iter().chain(exile_counters).collect(),

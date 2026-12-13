@@ -177,6 +177,8 @@ enum SpellProp {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
+    /// A spell did it, and no ability.
+    BySpell,
     FirstTime,
     Valiant,
     /// Every attacker attacks on its own.
@@ -214,6 +216,12 @@ pub enum Wish {
 /// What a trigger asks of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// It attacks a player, and something else attacks another one.
+    AttackElsewhere,
+    /// The defending player has poison counters.
+    Poisoned,
+    /// How many spells you had cast this turn, with the one that became this card.
+    NthCast(Cmp, i32),
     /// The spell could target something else that matches.
     OtherTarget(Filter),
     /// How many spells of one of these kinds, which this one is too, its controller has cast this turn.
@@ -704,6 +712,12 @@ impl Lower<'_> {
                     let (cmp, to) = self.compare(compare)?;
                     tests.push(Test::OnCard(self.amount(value)?, cmp, to));
                 }
+                if let Some(text) = r.get("ConditionYouCastThisTurn") {
+                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
+                        return Err(r.bad("ConditionYouCastThisTurn", text));
+                    };
+                    tests.push(Test::NthCast(cmp, n));
+                }
             }
             T::Attacks => {
                 if let Some(f) = r.get("Attacked") {
@@ -711,6 +725,12 @@ impl Lower<'_> {
                 }
                 if r.flag("FirstAttack")? {
                     tests.push(Test::Flag(Flag::FirstTime, true));
+                }
+                if r.flag("AttackDifferentPlayers")? {
+                    tests.push(Test::AttackElsewhere);
+                }
+                if r.flag("DefendingPlayerPoisoned")? {
+                    tests.push(Test::Poisoned);
                 }
             }
             T::AttackerBlocked => {
@@ -720,6 +740,12 @@ impl Lower<'_> {
                 }
             }
             T::LifeGained | T::Taps => {
+                if let Some(f) = r.get("ValidSource").filter(|_| mode == T::LifeGained) {
+                    tests.push(Test::Any { key: Key::Source, filter: self.filter(f)?, inverted: false });
+                }
+                if mode == T::LifeGained && r.flag("Spell")? {
+                    tests.push(Test::Flag(Flag::BySpell, true));
+                }
                 if let Some(f) = r.get("ValidPlayer").filter(|_| mode == T::Taps) {
                     tests.push(Test::Any { key: Key::Player, filter: self.filter(f)?, inverted: false });
                 }
@@ -1182,6 +1208,21 @@ impl Game {
                     let others = open.iter().filter(|t| !s.item.steps[part].targets.contains(t));
                     others.filter(|t| matches!(t, Target::Card(_))).any(|t| self.target_matches(f, *t, &theirs))
                 }),
+                Test::AttackElsewhere => {
+                    let others = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender);
+                    let player = |t: &Target| matches!(t, Target::Player(_));
+                    cause.target.as_ref().is_some_and(player) && others.filter(player).any(|t| Some(t) != cause.target)
+                }
+                Test::Poisoned => {
+                    let poison = |p| self.count_on(Target::Player(p), &crate::poison::poison());
+                    cause.defender.is_some_and(|p| poison(p) > 0)
+                }
+                Test::NthCast(cmp, n) => {
+                    let cast = self.cast_this_turn.iter().filter(|s| s.controller == ctx.you);
+                    // Java counts from one, and says zero if the card was not cast
+                    let at = cast.map(|s| s.obj.id).position(|id| Some(id) == cause.card.as_ref().map(|c| c.obj.id));
+                    cmp.test(at.map_or(0, |i| i as i32 + 1), *n)
+                }
                 // one of the kinds that it is
                 Test::FirstOfKind(each, cmp, n) => cause.card.as_ref().is_some_and(|card| {
                     each.iter().filter(|f| self.matches(f, card, ctx)).any(|f| {

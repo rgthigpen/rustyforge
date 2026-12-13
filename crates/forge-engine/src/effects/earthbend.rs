@@ -30,6 +30,7 @@ struct Return;
 struct Exchange {
     with: Option<Defined>,
     targets: bool,
+    never_fizzles: bool,
     optional: bool,
     remember: bool,
 }
@@ -53,6 +54,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Exchange {
                 with: r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?,
                 targets: aim.targets,
+                // Java: `MagicStack.hasFizzled`
+                never_fizzles: r.flag("CantFizzle")?,
                 optional: r.flag("Optional")?,
                 remember: r.flag("RememberExchanged")?,
             })
@@ -91,6 +94,10 @@ impl Act for Return {
 }
 
 impl Act for Exchange {
+    fn never_fizzles(&self) -> bool {
+        self.never_fizzles
+    }
+
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let targets = if self.targets { g.defined_cards(&Defined::Targets, ctx, steps) } else { Vec::new() };
         let (mut one, mut two) = (targets.first().copied(), None);

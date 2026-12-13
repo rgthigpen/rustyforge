@@ -138,6 +138,7 @@ impl Game {
         // how much it took to destroy each permanent before
         let mut lethal: Vec<(Obj, i32)> = Vec::new();
         self.last_excess.clear();
+        self.last_damage = table.0.iter().map(|h| h.2.max(0)).sum();
         let mut lost = vec![0; self.players.len()];
         let why = if combat { None } else { self.cause_now() };
         // counters come after everything else
@@ -218,7 +219,7 @@ impl Game {
             }
             // lifelink is one gain for everything a source dealt
             if sum > 0 && source.now.kws.has(Kw::Lifelink) {
-                self.gain_life(io, source.controller, sum)?;
+                self.gain_life_from(io, source.controller, sum, Some(Arc::clone(&source)))?;
             }
         }
         for (o, n) in lethal {

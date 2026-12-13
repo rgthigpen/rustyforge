@@ -22,6 +22,8 @@ struct ExtraTurns {
     n: Amount,
     /// What triggers in each of them.
     trigger: Option<Arc<Trigger>>,
+    /// Without an untap step.
+    skips: bool,
 }
 
 /// Java: `AddPhaseEffect`.
@@ -82,7 +84,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 (Some(trigger), Some(effect)) => Some(Arc::new(l.turn_trigger(trigger, effect)?)),
                 _ => return Err("param AddTurn ExtraTurnDelayedTrigger".to_owned()),
             };
-            Arc::new(ExtraTurns { who: aim.who("You")?, n: l.amount(r.need("NumTurns")?)?, trigger })
+            let skips = r.flag("SkipUntap")?;
+            Arc::new(ExtraTurns { who: aim.who("You")?, n: l.amount(r.need("NumTurns")?)?, trigger, skips })
         }
         ApiType::AddPhase => {
             aim.mark();
@@ -136,7 +139,7 @@ impl Act for ExtraTurns {
                 // the turn that would have come next waits below all extra ones
                 if g.extra_turns.is_empty() {
                     let player = g.next_player(g.active);
-                    g.extra_turns.push(ExtraTurn { player, triggers: Vec::new() });
+                    g.extra_turns.push(ExtraTurn { player, triggers: Vec::new(), skips_untap: false });
                 }
                 let triggers = self.trigger.iter().map(|trigger| {
                     let from = Ctx { targets: Vec::new(), attempt: None, before_event: false, ..ctx.clone() };
@@ -144,7 +147,7 @@ impl Act for ExtraTurns {
                     Delayed { trigger, from, this_turn: true, starts: Starts::NextTurn, number }
                 });
                 let triggers = triggers.collect();
-                g.extra_turns.push(ExtraTurn { player: p, triggers });
+                g.extra_turns.push(ExtraTurn { player: p, triggers, skips_untap: self.skips });
             }
         }
         Ok(())

@@ -1055,6 +1055,8 @@ pub struct TargetSpec {
     pub zones: Vec<Zone>,
     pub min: Amount,
     pub max: Amount,
+    /// Only asked as they are chosen.
+    pub at_first: Option<Filter>,
     /// Not something an earlier part of the same spell targets.
     pub unique: bool,
     /// How much the targets share between them, each getting at least one.
@@ -1083,6 +1085,9 @@ pub enum TargetLimit {
     /// No more than what the part before targets.
     PowerUpTo,
     ManaValueUpTo,
+    /// No more than the cards in its controller's graveyard.
+    ManaValueUpToGraveyard,
+    PowerUpToGraveyard,
     /// Controlled, or owned outside the battlefield, by one of these players.
     ControllerIn(Defined),
     SameController,
@@ -1159,6 +1164,9 @@ pub enum Duration {
     WhileControlled,
     /// As long as the source is tapped.
     WhileTapped,
+    /// As long as what it targets is.
+    WhileTargetTapped,
+    EndOfCombatYourNextTurn,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,
 }
@@ -1838,6 +1846,8 @@ pub struct Activated {
     /// Not after the first combat of the turn.
     pub first_combat: bool,
     pub per_turn: Option<u32>,
+    /// The same, if it has to be counted.
+    pub per_turn_counted: Option<Amount>,
     /// A planeswalker's: only one of them each turn.
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.

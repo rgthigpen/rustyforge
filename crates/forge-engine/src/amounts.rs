@@ -275,7 +275,7 @@ impl Lower<'_> {
                     "YourStartingLife" => Ok(Some(Measured::StartingLife)),
                     "YourTurns" => Ok(Some(Measured::Turns)),
                     "AttackersDeclared" => Ok(Some(Measured::Attackers)),
-                    "LifeYouGainedThisTurn" => you(PlayerStat::LifeGained),
+                    "LifeYouGainedThisTurn" | "LifeYourTeamGainedThisTurn" => you(PlayerStat::LifeGained),
                     "LifeYouLostThisTurn" => you(PlayerStat::LifeLost),
                     "LifeOppsLostThisTurn" => {
                         Ok(Some(Measured::Players(Defined::Opponents, Over::Sum, PlayerStat::LifeLost)))
