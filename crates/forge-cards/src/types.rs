@@ -11,6 +11,7 @@ pub struct TypeLists {
     all: HashSet<String>,
     /// Those that contain a space, which need care when splitting a type line.
     multiword: Vec<String>,
+    creatures: Vec<String>,
 }
 
 impl TypeLists {
@@ -25,7 +26,20 @@ impl TypeLists {
         let mut multiword: Vec<String> = all.iter().filter(|l| l.contains(' ')).cloned().collect();
         // longest first, so a name never hides a longer one that starts with it
         multiword.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        Self { all, multiword }
+        let mut section = "";
+        let mut creatures = Vec::new();
+        for line in text.lines().map(crate::text::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if line.starts_with('[') {
+                section = line;
+            } else if section == "[CreatureTypes]" {
+                creatures.push(line.split(':').next().unwrap_or(line).to_owned());
+            }
+        }
+        Self { all, multiword, creatures }
+    }
+
+    pub fn creatures(&self) -> &[String] {
+        &self.creatures
     }
 
     pub fn contains(&self, name: &str) -> bool {

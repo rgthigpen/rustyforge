@@ -222,6 +222,7 @@ impl Agent for Simple {
             Question::Block(id) => block(g, d, *id),
             Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::Untap => vec![0],
             Question::Replacement | Question::DamageSource => vec![0],
+            Question::Color | Question::Type | Question::Player => vec![0],
             Question::X => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),

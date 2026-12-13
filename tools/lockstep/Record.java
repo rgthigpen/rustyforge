@@ -447,6 +447,20 @@ public final class Record {
         }
 
         @Override
+        public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> types, boolean isOptional) {
+            String chosen = super.chooseSomeType(kind, sa, types, isOptional);
+            out.line("type", Recorder.who(player), sa.getHostCard().getId(), chosen);
+            return chosen;
+        }
+
+        @Override
+        public forge.card.ColorSet chooseColors(String message, SpellAbility sa, int min, int max, forge.card.ColorSet options) {
+            forge.card.ColorSet chosen = super.chooseColors(message, sa, min, max, options);
+            out.line("color", Recorder.who(player), chosen.getColor());
+            return chosen;
+        }
+
+        @Override
         public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
             return yes("static " + host.getId(), super.confirmStaticApplication(host, mode, message, logic));
         }

@@ -12,6 +12,7 @@ use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, Kw, K
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
+mod choose;
 mod effect;
 mod entering;
 mod fight;
@@ -44,7 +45,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower];
+const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower, turns::lower, choose::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {

@@ -457,6 +457,8 @@ impl<'a> Lower<'a> {
             "IsRemembered" => return yes(Prop::Remembered),
             "IsTriggerRemembered" if self.recalls => return yes(Prop::Recalled),
             "EffectSource" if self.in_effect => return yes(Prop::EffectSource),
+            "ChosenColor" => return yes(Prop::ChosenColor),
+            "ChosenType" => return yes(Prop::ChosenType),
             "Colorless" => return yes(Prop::Colorless),
             "nonColorless" => return no(Prop::Colorless),
             "MultiColor" => return yes(Prop::Multicolor),
@@ -523,6 +525,7 @@ impl<'a> Lower<'a> {
             "IsRemembered" => Prop::Remembered,
             "Active" => Prop::IsActive,
             "EnchantedController" => Prop::ControlsHost,
+            "Chosen" => Prop::ChosenPlayer,
             "CardOwner" => Prop::OwnsSource,
             "Activator" => Prop::ControlsSource,
             _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
@@ -572,6 +575,7 @@ impl<'a> Lower<'a> {
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
@@ -1345,6 +1349,11 @@ impl<'a> Lower<'a> {
                 let text = format!("{} enters with counters.", self.face.name);
                 let itself = self.filter("Card.Self")?;
                 rules.replacements.push(Arc::new(Replacement::entering(itself, put, conditions, text)));
+            }
+            "ETBReplacement" => {
+                let (layer, name) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
+                let (how, zone, valid) = (fields.next(), fields.next(), fields.next());
+                rules.replacements.push(Arc::new(self.enters_as(layer, name, how, zone, valid)?));
             }
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 let tap = simple(Op::Act(crate::effects::enters_tapped()));

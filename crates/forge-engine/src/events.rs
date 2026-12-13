@@ -9,7 +9,7 @@ use crate::effects::Io;
 use crate::lasting::When;
 use crate::replace::{Attempt, Outcome, What};
 use crate::rules::{CounterKind, Event, Filter, Kw, Phase, Zone};
-use crate::state::{CardId, Cause, Chars, Ctx, Game, Obj, PlayerId, Snap, StackItem, Target};
+use crate::state::{CardId, Cause, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
 /// How cards enter or move, where that is up to the effect moving them or to replacement effects.
@@ -21,6 +21,7 @@ pub struct Arrival {
     pub bottom: bool,
     /// Counters it enters with.
     pub counters: Vec<(CounterKind, i32)>,
+    pub chosen: Chosen,
     /// Whether it moves because it is discarded.
     pub discarded: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
@@ -242,6 +243,7 @@ impl Game {
         card.counters.clear();
         card.uses.clear();
         card.remembered.clear();
+        card.chosen = how.chosen;
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
         }

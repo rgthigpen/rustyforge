@@ -556,6 +556,37 @@ impl Occasion {
 }
 
 impl Lower<'_> {
+    /// `K:ETBReplacement:LAYER:EFFECT:HOW:ZONE:VALID`. Java: `CardFactoryUtil.createETBReplacement`.
+    pub(crate) fn enters_as(
+        self,
+        layer: &str,
+        name: &str,
+        how: Option<&str>,
+        zone: Option<&str>,
+        valid: Option<&str>,
+    ) -> Lowered<Replacement> {
+        let valid = valid.unwrap_or("Card.Self");
+        let cx = Self {
+            replacing: Some(ReplacementType::Moved),
+            replaces_self: valid.starts_with("Card.Self"),
+            trigger: None,
+            ..self
+        };
+        if layer != "Other" {
+            return Err(format!("keyword line ETBReplacement:{layer}"));
+        }
+        let effect = cx.sub(name)?;
+        if effect.chain().any(|e| e.target.is_some()) {
+            return Err("replacement Moved with targets".to_owned());
+        }
+        let text = format!("{}: as it enters", self.face.name);
+        Ok(Replacement {
+            optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
+            zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,
+            ..Replacement::entering(cx.filter(valid)?, effect, Vec::new(), text)
+        })
+    }
+
     /// An `R:` line, or an SVar like it.
     pub(crate) fn replacement(self, script: &Script) -> Lowered<Replacement> {
         use ReplacementType as T;

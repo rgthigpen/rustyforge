@@ -10,7 +10,7 @@ use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
 };
-use crate::state::{AbilityKind, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -205,6 +205,11 @@ impl Game {
             | Prop::Controls(..)
             | Prop::LifeTotal(..) => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
+            Prop::ChosenColor => card.rules.colors.intersects(self.chosen(ctx).colors),
+            Prop::ChosenType => {
+                self.chosen(ctx).kind.is_some_and(|t| types.has_subtype(&t) || types.core.iter().any(|c| c.name() == t))
+            }
+            Prop::ChosenPlayer => false,
             Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
             Prop::EffectSource => {
                 self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
@@ -253,6 +258,7 @@ impl Game {
                     Prop::IsYou => p == ctx.you,
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
+                    Prop::ChosenPlayer => self.chosen(ctx).player == Some(p),
                     Prop::IsActive => self.active == p,
                     Prop::OwnsSource => ctx.source.owner == p,
                     Prop::ControlsSource => ctx.source.controller == p,
@@ -411,6 +417,12 @@ impl Game {
 
     // --- memory ---
 
+    /// What was chosen for the source.
+    fn chosen(&self, ctx: &Ctx) -> Chosen {
+        let o = ctx.source.obj;
+        if self.is_current(o) { self.card(o.id).chosen.clone() } else { ctx.source.chosen.clone() }
+    }
+
     /// What the source remembers. It is kept on the card itself, or on its last known copy.
     pub(crate) fn memory(&self, ctx: &Ctx) -> Vec<Target> {
         let source = ctx.source.obj;
@@ -531,6 +543,7 @@ impl Game {
                 root.map(|s| Target::Card(s.obj)).into_iter().collect()
             }
             Defined::Recalled => ctx.recalled.clone(),
+            Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
             Defined::Replaced => {
                 let more = |e: &crate::replace::Attempt| match &e.what {
                     What::Damage(d) => d.more_targets.clone(),

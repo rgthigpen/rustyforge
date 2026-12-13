@@ -46,6 +46,10 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// A colour, a creature type or other type, or a player for the card that asks.
+    Color,
+    Type,
+    Player,
     /// Whether to untap a permanent that may stay tapped.
     Untap,
     /// Whose damage a shield that can't take all of it takes first.

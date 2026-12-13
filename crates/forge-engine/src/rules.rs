@@ -198,6 +198,11 @@ pub enum Prop {
     Recalled,
     /// The card that the effect in the command zone comes from.
     EffectSource,
+    /// It has a colour, or the type, that was chosen for the source.
+    ChosenColor,
+    ChosenType,
+    /// For players: chosen for the source.
+    ChosenPlayer,
     Core(CoreType),
     Super(Supertype),
     Sub(String),
@@ -321,6 +326,7 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
+    ChosenPlayer,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.

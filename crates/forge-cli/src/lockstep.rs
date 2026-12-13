@@ -488,7 +488,15 @@ impl Follower {
                 }
                 order.iter().map(|id| cards.iter().position(|c| c == id)).collect()
             }
-            Question::ManaColor => {
+            Question::Type => {
+                let wanted = self.next("type", |r| Some(r.id(2)) == source)?.get(3).to_owned();
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.clone()))?])
+            }
+            Question::Player => {
+                let wanted = player(self.next("choose", |r| Some(r.id(2)) == source)?.get(3))?;
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Player(wanted))?])
+            }
+            Question::ManaColor | Question::Color => {
                 let mask: u8 = self.next("color", |r| player(r.get(1)) == Some(d.player))?.get(2).parse().ok()?;
                 let names = ["white", "blue", "black", "red", "green"];
                 let name = names.get(mask.trailing_zeros() as usize)?;

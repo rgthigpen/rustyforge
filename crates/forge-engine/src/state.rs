@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
 use crate::events::Batch;
@@ -30,6 +31,14 @@ pub struct Obj {
 pub enum Target {
     Card(Obj),
     Player(PlayerId),
+}
+
+/// What was chosen for a card to refer to later.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chosen {
+    pub colors: Colors,
+    pub kind: Option<String>,
+    pub player: Option<PlayerId>,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -68,6 +77,7 @@ pub struct Card {
     pub kicked: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
+    pub chosen: Chosen,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
@@ -109,6 +119,7 @@ pub struct Snap {
     pub x_paid: i32,
     pub kicked: bool,
     pub remembered: Vec<Target>,
+    pub chosen: Chosen,
     pub uses: Vec<(AbilityRef, u32)>,
 }
 
@@ -134,6 +145,7 @@ impl Snap {
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),
+            chosen: Chosen::default(),
             uses: Vec::new(),
         }
     }
@@ -389,6 +401,7 @@ impl Game {
             x_paid: 0,
             kicked: false,
             remembered: Vec::new(),
+            chosen: Chosen::default(),
             uses: Vec::new(),
             last: None,
             effect_of: None,
@@ -496,6 +509,7 @@ impl Game {
             x_paid: c.x_paid,
             kicked: c.kicked,
             remembered: c.remembered.clone(),
+            chosen: c.chosen.clone(),
             uses: c.uses.clone(),
         })
     }
