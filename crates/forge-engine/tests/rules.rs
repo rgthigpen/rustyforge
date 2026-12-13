@@ -937,7 +937,7 @@ fn three_players_play_on_after_one_loses() {
         d
     };
     let decks = ["a", "b", "c"].map(|n| (n.to_owned(), deck())).to_vec();
-    let mut game = Game::new(decks, 7, false);
+    let mut game = Game::new(common::library(&[]), decks, 7, false);
     let mut agents: Vec<Box<dyn forge_engine::Agent>> = (0..3).map(|_| Box::new(Simple::default()) as _).collect();
     let outcome = game.play(&mut agents, 300).unwrap();
     assert!(matches!(outcome, Outcome::Finished(Some(PlayerId(_)))), "{outcome:?}");
@@ -953,7 +953,7 @@ fn recorded_answers_replay_the_same_game() {
         let names = ["Mountain", "Forest", "Shock", "Grizzly Bears", "Arc Lightning", "Goblin Bushwhacker", "Rancor"];
         names.iter().flat_map(|n| vec![rules(n); 8]).collect::<Vec<_>>()
     };
-    let game = || Game::new(vec![("a".to_owned(), deck()), ("b".to_owned(), deck())], 3, true);
+    let game = || Game::new(common::library(&[]), vec![("a".to_owned(), deck()), ("b".to_owned(), deck())], 3, true);
 
     let answers = Rc::new(RefCell::new(Vec::new()));
     let mut first = game();

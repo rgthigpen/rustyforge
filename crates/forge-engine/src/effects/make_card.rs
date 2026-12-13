@@ -9,9 +9,10 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Face, Filter, Op, Zone};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
+use forge_cards::script::Layout;
 
 /// Java: `MakeCardEffect`.
 #[derive(Debug)]
@@ -132,9 +133,14 @@ impl MakeCard {
         Ok(match &self.what {
             What::Cards(cards) => cards.clone(),
             What::AnyNamed => {
-                let names = &g.chosen(ctx).names;
-                let library = g.library.as_ref();
-                names.iter().filter_map(|n| library?.find(n).ok()).collect()
+                let mut cards = Vec::new();
+                for name in g.chosen(ctx).names.clone() {
+                    match g.library.find(&name) {
+                        Ok(card) => cards.push(card),
+                        Err(why) => g.say(|_| format!("{name} cannot be made: {why}")),
+                    }
+                }
+                cards
             }
             What::Named(cards) => {
                 let names = &g.chosen(ctx).names;
@@ -205,6 +211,20 @@ impl Act for MakeCard {
                 .map(|c| g.create(Arc::clone(c), p, Zone::Nowhere, false))
                 .collect();
             let counters = self.counters.as_ref().map(|(kind, n)| (kind.clone(), g.amount(n, ctx, steps)));
+            // Java: `CardUtil.turnToRightFace`, as the name can be that of another face
+            if matches!(self.what, What::AnyNamed) {
+                let names = g.chosen(ctx).names.clone();
+                for id in &made {
+                    let whole = &g.card(*id).whole;
+                    let called = |name: &str| names.iter().any(|n| n == name);
+                    let other = whole.faces.iter().find(|f| called(&f.name)).filter(|_| !called(&whole.name));
+                    if let Some(face) = other.map(|f| f.face) {
+                        // whichever half of a split card it is
+                        let split = whole.layout == Layout::Split;
+                        g.show_face(*id, if split { Face::RightSplit } else { face });
+                    }
+                }
+            }
             for id in &made {
                 g.card_mut(*id).token_card = self.token_card;
                 g.say(|g| format!("{} makes {}", g.player(p).name, g.name(*id)));

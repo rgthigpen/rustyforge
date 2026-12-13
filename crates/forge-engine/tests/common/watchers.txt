@@ -414,3 +414,19 @@ K:Kicker:1
 A:SP$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ GainFive | SubAbility$ DBCleanup | SpellDescription$ You gain 5 life at the beginning of the next end step, unless this spell was kicked.
 SVar:GainFive:DB$ GainLife | LifeAmount$ 5
 SVar:DBCleanup:DB$ Cleanup | ClearTriggered$ True | Condition$ Kicked
+
+Name:Two Sided Pup
+ManaCost:2 G
+Types:Creature Wolf
+PT:2/2
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Two Sided Hound
+Types:Legendary Creature Wolf
+PT:5/5
+
+Name:Legend In Hand
+ManaCost:1
+Types:Sorcery
+A:SP$ NameCard | Defined$ You | ValidCards$ Creature.Legendary | AtRandom$ True | SubAbility$ DBConjure | SpellDescription$ Conjure a random legendary creature card into your hand.
+SVar:DBConjure:DB$ MakeCard | Name$ ChosenName | Conjure$ True | Zone$ Hand

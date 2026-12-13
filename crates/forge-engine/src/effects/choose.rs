@@ -707,7 +707,7 @@ impl Act for Name {
                 })
             };
             let library = g.library.clone();
-            names = library.iter().flat_map(|l| l.names(fits)).map(str::to_owned).collect();
+            names = library.names(fits).into_iter().map(str::to_owned).collect();
             names.sort_unstable();
             names.dedup();
         }
@@ -722,7 +722,7 @@ impl Act for Name {
                     let texts: Vec<_> = names.iter().map(String::as_str).collect();
                     let given = io[g.who_decides(p)].random_name(g, p, &texts);
                     // one that the engine cannot play yet is not there
-                    let known = |g: &Game, i: usize| g.library.as_ref().is_some_and(|l| l.find(&names[i]).is_ok());
+                    let known = |g: &Game, i: usize| g.library.find(&names[i]).is_ok();
                     let mut picked = given;
                     while picked.is_none() && !all.is_empty() {
                         let i = all.swap_remove(g.rng.below(all.len()));
@@ -735,6 +735,8 @@ impl Act for Name {
                 if let Some(i) = picked {
                     g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
                     g.chosen_mut(ctx).names.push(names[i].clone());
+                } else {
+                    g.say(|g| format!("{}: there is no such card to name", g.name(ctx.source.obj.id)));
                 }
                 continue;
             }

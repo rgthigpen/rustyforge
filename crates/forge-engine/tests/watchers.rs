@@ -188,7 +188,7 @@ fn any_card_that_there_is_can_be_made() {
     let cast = |spell: &str, moves: &[&str], seed: i64| {
         let mut p = watched("Fights", &[], &[spell], moves);
         p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
-        p.game.library = Some(common::library(&all));
+        p.game.library = common::library(&all);
         p.run(1);
         p
     };
@@ -199,6 +199,25 @@ fn any_card_that_there_is_can_be_made() {
     }
     let p = cast("Any Legend", &["cast Any Legend"], 0);
     assert!(p.board(ME).contains(&"Story Dwarf"), "{}", p.log());
+}
+
+/// Java: `CardDb.streamAllFaces` and `CardUtil.turnToRightFace`. Only the battlefield keeps the other face.
+#[test]
+fn a_card_can_be_named_by_its_other_face() {
+    let cast = |spell: &str, all: &[&str]| {
+        let mut p = watched("Fights", &[], &[spell], &[&format!("cast {spell}")]);
+        p.game.library = common::library(all);
+        p.run(1);
+        p
+    };
+    let p = cast("Any Legend", &["Two Sided Pup", "Grizzly Bears"]);
+    assert!(p.board(ME).contains(&"Two Sided Hound"), "{}", p.log());
+    let p = cast("Legend In Hand", &["Two Sided Pup", "Grizzly Bears"]);
+    let hand = |p: &Position| p.game.player(ME).hand.iter().map(|id| p.game.name(*id).to_owned()).collect::<Vec<_>>();
+    assert!(hand(&p).contains(&"Two Sided Pup".to_owned()), "{}", p.log());
+    // without such a card the log says so
+    let p = cast("Legend In Hand", &["Grizzly Bears"]);
+    assert!(p.log().contains("there is no such card to name"), "{}", p.log());
 }
 
 /// Java: `StaticAbilityContinuous` writes the chosen type into the keyword.

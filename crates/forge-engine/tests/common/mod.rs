@@ -253,7 +253,7 @@ impl Position {
         let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
         Self {
-            game: Game::new(decks, 1, true),
+            game: Game::new(library(&[]), decks, 1, true),
             told: None,
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),

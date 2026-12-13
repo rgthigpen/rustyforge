@@ -74,10 +74,11 @@ impl Library {
 }
 
 impl Shelf {
-    /// The names of all cards whose first face fits, whether the engine can play them or not.
+    /// The names of all faces that fit, whether the engine can play their cards or not. Java:
+    /// `CardDb.streamAllFaces`, where the back of a card is as good as its front.
     pub fn names(&self, fits: impl Fn(&Face) -> bool) -> Vec<&str> {
-        let faces = self.cards.entries.iter().filter_map(|e| e.card.face(0));
-        faces.filter(|f| fits(f)).map(|f| f.name.as_str()).collect()
+        let faces = self.cards.entries.iter().flat_map(|e| &e.card.faces);
+        faces.filter(|(_, f)| fits(f)).map(|(_, f)| f.name.as_str()).collect()
     }
 
     /// The rules of a card, or everything that is missing to play it.

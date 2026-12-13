@@ -845,8 +845,8 @@ pub type Winner = Option<PlayerId>;
 
 #[derive(Clone, Debug)]
 pub struct Game {
-    /// All cards that there are, for effects that make any of them. Without it they find none.
-    pub library: Option<crate::library::Library>,
+    /// All cards that there are, for effects that make any of them.
+    pub library: crate::library::Library,
     pub players: Vec<Player>,
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
@@ -969,9 +969,14 @@ pub struct Game {
 
 impl Game {
     /// A game about to start. Each deck is a name and its cards.
-    pub fn new(decks: Vec<(String, Vec<Arc<CardRules>>)>, seed: i64, keep_log: bool) -> Self {
+    pub fn new(
+        library: crate::library::Library,
+        decks: Vec<(String, Vec<Arc<CardRules>>)>,
+        seed: i64,
+        keep_log: bool,
+    ) -> Self {
         let mut game = Self {
-            library: None,
+            library,
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),

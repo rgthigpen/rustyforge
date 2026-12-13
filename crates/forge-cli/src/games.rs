@@ -27,7 +27,7 @@ pub struct Pool {
     pub focus: Deck,
     pub basics: Deck,
     /// For effects that make any card that there is.
-    pub library: Option<Library>,
+    pub library: Library,
 }
 
 fn read_decks(library: &Library, files: [&str; 2]) -> io::Result<Option<Vec<(String, Deck)>>> {
@@ -57,8 +57,7 @@ pub fn play(res: &Path, a: &str, b: &str, seed: i64) -> io::Result<ExitCode> {
     let Some(mut decks) = read_decks(&library, [a, b])? else { return Ok(ExitCode::FAILURE) };
     decks[0].0 += " (you)";
     println!("Seed {seed}. Type ? for help.\n");
-    let mut game = Game::new(decks, seed, true);
-    game.library = Some(library.clone());
+    let mut game = Game::new(library.clone(), decks, seed, true);
     let mut agents: [Box<dyn Agent>; 2] = [Box::new(Human::default()), Box::new(Simple::default())];
     let result = game.play(&mut agents, 1000);
     Human::show_log(&game, &mut 0);
@@ -79,8 +78,7 @@ pub fn simulate(res: &Path, a: &str, b: &str, n: i64, seed: i64) -> io::Result<E
     let start = Instant::now();
     let (mut wins, mut draws, mut turns) = ([0u32; 2], 0, 0);
     for i in 0..n {
-        let mut game = Game::new(decks.clone(), seed + i, false);
-        game.library = Some(library.clone());
+        let mut game = Game::new(library.clone(), decks.clone(), seed + i, false);
         let mut agents: [Box<dyn Agent>; 2] = [Box::new(Simple::default()), Box::new(Simple::default())];
         match game.play(&mut agents, 200) {
             Ok(Outcome::Finished(Some(p))) => wins[usize::from(p.0)] += 1,
@@ -119,7 +117,8 @@ pub fn write_decks(
     known: Option<&str>,
     format: Format,
 ) -> io::Result<ExitCode> {
-    let (all, basics) = playable(&Library::load(res)?);
+    let library = Library::load(res)?;
+    let (all, basics) = playable(&library);
     let focus: Deck = match known {
         None => Vec::new(),
         Some(file) => {
@@ -132,7 +131,7 @@ pub fn write_decks(
         println!("{} cards are new", focus.len());
     }
     std::fs::create_dir_all(dir)?;
-    let pool = Pool { all, focus, basics, library: None };
+    let pool = Pool { all, focus, basics, library };
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
@@ -169,7 +168,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
     // every game shares the translated cards
-    let pool = &Pool { all, focus: Deck::new(), basics, library: Some(library.clone()) };
+    let pool = &Pool { all, focus: Deck::new(), basics, library: library.clone() };
     if verbose && n == 1 {
         println!("{:?}", one_stress_game(pool, seed, format, true).1);
         return Ok(ExitCode::SUCCESS);
@@ -217,8 +216,7 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
         let mut rng = JavaRandom::new(seed);
         let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, &mut rng)).collect();
         let decks = cards.iter().enumerate().map(|(i, c)| (format!("Player {}", i + 1), c.main.clone())).collect();
-        let mut game = Game::new(decks, seed, show);
-        game.library.clone_from(&pool.library);
+        let mut game = Game::new(pool.library.clone(), decks, seed, show);
         for (p, c) in game.player_ids().zip(cards) {
             game.add_commanders(p, c.commanders);
         }
