@@ -13,7 +13,7 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Op, Permit, Prop, Special, Static, TargetSpec, Trigger, Zone,
+    Event, Face, Kw, MayPlay, Op, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
 use crate::turn::Stop;
@@ -95,6 +95,17 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Embalm | Keyword::Eternalize => {
             rules.mummy = Some((cost()?, keyword == Keyword::Eternalize));
             return Ok(true);
+        }
+        Keyword::Ninjutsu => {
+            let cost = Cost { returns: Some((1, l.filter("Creature.attacking+unblocked")?)), ..cost()? };
+            let effect = simple(Op::Act(Arc::new(crate::effects::play::Ninjutsu)));
+            let ninjutsu = activated(cost, effect, format!("Ninjutsu {}", k.details));
+            rules.activated.push(Arc::new(Activated { zone: Zone::Hand, ..ninjutsu }));
+            return Ok(true);
+        }
+        Keyword::Sneak => {
+            let cost = Cost { returns: Some((1, l.filter("Creature.attacking+unblocked")?)), ..cost()? };
+            way(Alt::Sneak, cost, Pays::WithExtras, Zone::Hand)
         }
         Keyword::Miracle => {
             rules.miracle = Some(cost()?);
@@ -472,6 +483,7 @@ impl AltCast {
                 | Alt::Fuse
                 | Alt::Overload
                 | Alt::Prototype
+                | Alt::Sneak
                 | Alt::WebSlinging
         )
     }
@@ -569,6 +581,7 @@ impl Game {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
                 Alt::Mayhem => c.discarded && !later,
+                Alt::Sneak => self.phase == Phase::DeclareBlockers,
                 Alt::Surge => self.cast_this_turn.contains(&p),
                 Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),
                 _ => true,

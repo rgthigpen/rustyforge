@@ -504,6 +504,7 @@ impl<'a> Lower<'a> {
             "attacking" => return yes(Prop::Attacking),
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
+            "unblocked" => return yes(Prop::Unblocked),
             "kicked" => return yes(Prop::Kicked),
             "Historic" => return yes(Prop::Historic),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),

@@ -9,11 +9,12 @@ use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
+use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     Alt, Amount, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Op, Phase, Trigger, Way, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// What a spell costs when an effect lets it be cast.
@@ -452,7 +453,32 @@ impl Act for Unearth {
     }
 }
 
+/// Puts the source from hand onto the battlefield tapped, attacking like the creature returned for it.
+#[derive(Debug)]
+pub(crate) struct Ninjutsu;
+
+impl Act for Ninjutsu {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) && g.card(o.id).zone == Zone::Hand {
+            g.move_cards_with(&[o.id], Zone::Battlefield, Arrival { tapped: true, ..Arrival::default() });
+            g.join_attack(o.id, o);
+        }
+        Ok(())
+    }
+}
+
 impl Game {
+    /// Makes a creature attack whom the creature attacked that was returned as a cost.
+    pub(crate) fn join_attack(&mut self, id: CardId, paid_for: Obj) {
+        let attacker = self.obj(id);
+        let creature = self.card(id).zone == Zone::Battlefield && self.card(id).rules.is(CoreType::Creature);
+        let Some(combat) = self.combat.as_mut().filter(|_| creature) else { return };
+        if let Some((_, defender)) = combat.stand_ins.iter().find(|(o, _)| *o == paid_for) {
+            combat.attacks.push(Attack { attacker, defender: *defender, blocked: false, blockers: Vec::new() });
+        }
+    }
+
     /// Java: `SpellAbilityEffect.registerDelayedTrigger`.
     fn leave_later(&mut self, id: CardId, how: Departure, you: PlayerId) {
         let name = self.name(id);

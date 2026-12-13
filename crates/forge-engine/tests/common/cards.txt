@@ -513,3 +513,11 @@ Name:Assistant's Spark
 ManaCost:R
 Types:Instant
 A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to any target.
+
+Name:Ninja of the Deep Hours
+ManaCost:3 U
+Types:Creature Human Ninja
+PT:2/2
+K:Ninjutsu:1 U
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigDraw | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, you may draw a card.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1

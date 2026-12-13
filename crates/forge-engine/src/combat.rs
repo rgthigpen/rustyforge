@@ -74,7 +74,7 @@ impl Game {
             blocked: false,
             blockers: Vec::new(),
         });
-        self.combat = Some(Combat { attacks: made.collect(), dealt_first_strike: Vec::new() });
+        self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
         for (id, _) in &attacks {
             if !self.has(*id, Kw::Vigilance) {
                 self.tap(*id);

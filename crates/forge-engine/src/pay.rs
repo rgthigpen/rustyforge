@@ -293,6 +293,11 @@ impl Game {
                 return Ok(false);
             }
             let cards = self.ask_cards(io, p, Question::Return, Some(id), choices, *n, *n)?;
+            if let Some(combat) = &mut self.combat {
+                let returned = combat.attacks.iter().filter(|a| cards.contains(&a.attacker.id));
+                let returned: Vec<_> = returned.map(|a| (ctx.source.obj, a.defender)).collect();
+                combat.stand_ins.extend(returned);
+            }
             self.move_cards(&cards, Zone::Hand);
         }
         if cost.sacrifice_source {

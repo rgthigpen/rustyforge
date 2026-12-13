@@ -802,3 +802,15 @@ fn a_prepared_spell_is_a_copy_that_is_used_up() {
     assert!(p.game.card(goblin).prepared.is_none() && p.game.player(ME).graveyard.is_empty());
     assert_eq!(p.zone(goblin), Zone::Battlefield);
 }
+
+#[test]
+fn a_ninja_takes_the_place_of_an_attacker() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let ninja = p.hand(ME, &["Ninja of the Deep Hours"])[0];
+    p.moves(ME, &["attack Craw Wurm", "use Ninja of the Deep Hours"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.zone(ninja)), (Zone::Hand, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+    assert!(p.game.card(ninja).tapped);
+}

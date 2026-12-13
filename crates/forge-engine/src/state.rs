@@ -128,6 +128,7 @@ pub struct Snap {
     pub equipped: bool,
     pub attacking: bool,
     pub blocking: bool,
+    pub unblocked: bool,
     pub entered_this_turn: bool,
     pub x_paid: i32,
     pub kicked: bool,
@@ -256,6 +257,8 @@ pub struct Attack {
 pub struct Combat {
     pub attacks: Vec<Attack>,
     pub dealt_first_strike: Vec<Obj>,
+    /// Whom the attacker attacked that was returned for this spell or ability.
+    pub stand_ins: Vec<(Obj, PlayerId)>,
 }
 
 /// How a game ended. `None` is a draw.
@@ -466,6 +469,8 @@ impl Game {
             enchanted: attached("Aura"),
             equipped: attached("Equipment"),
             attacking: attacks().any(|a| a.attacker == obj),
+            unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
+                && attacks().any(|a| a.attacker == obj && !a.blocked),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,

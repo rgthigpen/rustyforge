@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Face, Filter, KwSet, Op, Zone};
+use crate::rules::{Alt, Amount, Defined, DiscardMode, Duration, Face, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -86,7 +86,11 @@ impl Game {
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
-            self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, ..Arrival::default() });
+            let tapped = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
+            self.move_cards_with(&[id], Zone::Battlefield, Arrival { attach_to, tapped, ..Arrival::default() });
+            if tapped {
+                self.join_attack(id, item.ctx.source.obj);
+            }
             self.settle_in(id, item.ctx.you);
             let door = self.card(id).face;
             if matches!(door, Face::LeftSplit | Face::RightSplit) && self.card(id).zone == Zone::Battlefield {

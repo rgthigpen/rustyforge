@@ -242,6 +242,7 @@ impl Game {
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
+            Prop::Unblocked => card.unblocked,
             Prop::Kicked => card.kicked,
             Prop::Historic => {
                 types.is(CoreType::Artifact)

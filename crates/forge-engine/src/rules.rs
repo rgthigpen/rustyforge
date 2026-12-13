@@ -186,6 +186,8 @@ pub enum Prop {
     Tapped,
     Token,
     Attacking,
+    /// Attacking, and nothing was declared to block it.
+    Unblocked,
     Blocking,
     Kicked,
     Historic,
@@ -743,6 +745,7 @@ pub enum Alt {
     Plotted,
     Prototype,
     Retrace,
+    Sneak,
     Spectacle,
     Surge,
     /// Not an alternative cost in Java, which only lets it be cast when the time has come.
