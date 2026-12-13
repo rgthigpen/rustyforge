@@ -18,12 +18,12 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
-use crate::triggers::zones;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
     Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
 };
+use crate::triggers::{Key, Test, zones};
 
 /// Why a card cannot be used yet, as `kind detail`.
 pub type Missing = String;
@@ -64,6 +64,8 @@ const COMPUTED: &[&str] = &[
     "PhySpent",
     "RampageCount",
 ];
+
+const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
 /// Parameters that only matter to people or to Forge's own AI.
 fn is_cosmetic(key: &str) -> bool {
@@ -178,13 +180,14 @@ impl<'a> Lower<'a> {
             triggers: Vec::new(),
             statics: Vec::new(),
             enters: Vec::new(),
+            chapters: 0,
             enchant: None,
             cant_be_countered: false,
             oracle: f.oracle.replace("\\n", "\n"),
         };
         for t in &f.types.core {
             use CoreType as T;
-            if !matches!(t, T::Artifact | T::Creature | T::Enchantment | T::Instant | T::Land | T::Sorcery | T::Kindred)
+            if matches!(t, T::Battle | T::Conspiracy | T::Dungeon | T::Phenomenon | T::Plane | T::Scheme | T::Vanguard)
             {
                 missing.push(format!("type {t}"));
             }
@@ -219,6 +222,15 @@ impl<'a> Lower<'a> {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
+        if let Some(loyalty) = &f.loyalty {
+            match self.amount(loyalty) {
+                Ok(n) => rules.enters.push(Enters::Counters(CounterKind::Loyalty, n, Vec::new())),
+                Err(e) => missing.push(e),
+            }
+        }
+        if rules.chapters > 0 && f.types.has_subtype("Saga") {
+            rules.enters.push(Enters::Counters(CounterKind::Lore, Amount::Fixed(1), Vec::new()));
+        }
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
     }
 
@@ -332,7 +344,11 @@ impl<'a> Lower<'a> {
             },
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" => count(Count::TriggerCardPower),
             "TriggerCount" if let Some(known) = self.trigger.and_then(|t| self.watched_amount(t, &e.body)) => {
-                if known { count(Count::TriggerAmount) } else { Err(missing()) }
+                if known {
+                    count(Count::TriggerAmount)
+                } else {
+                    Err(missing())
+                }
             }
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
@@ -614,6 +630,10 @@ impl<'a> Lower<'a> {
                 CostKind::SubCounter if part.args.len() == 2 && out.remove_counters.is_none() => {
                     let n = i32::try_from(fixed()?).map_err(|_| missing())?;
                     out.remove_counters = Some((counter_kind(&part.args[1])?, n));
+                }
+                CostKind::AddCounter if part.args.len() == 2 && out.add_counters.is_none() => {
+                    let n = i32::try_from(fixed()?).map_err(|_| missing())?;
+                    out.add_counters = Some((counter_kind(&part.args[1])?, n));
                 }
                 CostKind::ExileFromGrave if of_source => out.exile_from_grave = true,
                 _ => return Err(missing()),
@@ -957,10 +977,13 @@ impl<'a> Lower<'a> {
                 let cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
                 let conditions = self.conditions(&r, "")?;
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
+                let loyalty = r.flag("Planeswalker")?;
+                r.get("Ultimate");
                 let ability = Activated {
+                    loyalty,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
-                    sorcery_speed: r.flag("SorcerySpeed")?,
+                    sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
                     your_turn: r.flag("PlayerTurn")?,
                     per_turn: match r.get("ActivationLimit") {
                         None => None,
@@ -1065,7 +1088,8 @@ impl<'a> Lower<'a> {
             optional,
             cost,
             tests,
-            zones: zones(&r, "TriggerZones")?,
+            zones: zones(&r, "TriggerZones")?.or_else(|| usual_zones(t, &r)),
+            chapter: None,
             recheck: r.get("NoResolvingCheck").is_none(),
             conditions: cx.conditions(&r, "")?,
             per_turn: match r.get("ActivationLimit") {
@@ -1271,6 +1295,33 @@ impl<'a> Lower<'a> {
                 };
                 rules.enters.push(Enters::Counters(kind, amount, conditions));
             }
+            "Chapter" => {
+                let names: Vec<_> = fields.nth(1).unwrap_or_default().split(',').collect();
+                // abilities in the order their first chapter comes, as Java has them
+                for (i, name) in names.iter().enumerate() {
+                    if names[..i].contains(name) {
+                        continue;
+                    }
+                    let effect = self.sub(name)?;
+                    let of = |n: &usize| names[*n] == *name;
+                    let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
+                    let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
+                    let Some(SVar::Ability(a)) = self.face.svars.get(name) else { continue };
+                    let what = a.params.get("SpellDescription").unwrap_or_default();
+                    let text = format!("{roman} — {}", what.replace("CARDNAME", &self.face.name).trim());
+                    for n in chapters {
+                        let event = Event::Watched(TriggerType::CounterAdded);
+                        let itself = Test::Any { key: Key::Card, filter: self.filter("Card.Self")?, inverted: false };
+                        let trigger = Trigger {
+                            tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
+                            chapter: Some(n),
+                            ..Trigger::new(event, Arc::clone(&effect), &text)
+                        };
+                        rules.triggers.push(Arc::new(trigger));
+                    }
+                }
+                rules.chapters = i32::try_from(names.len()).unwrap_or(0);
+            }
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
@@ -1323,6 +1374,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         sorcery_speed: false,
         your_turn: false,
         per_turn: None,
+        loyalty: false,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,
@@ -1331,6 +1383,17 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
 
 pub(crate) fn alternative(base: Base) -> Alternative {
     Alternative { negated: false, base, props: Vec::new() }
+}
+
+/// Where cards are whose triggers on moving cards do not say it. Java: `TriggerChangesZone.correctZones`.
+fn usual_zones(t: &forge_cards::ability::Trigger, r: &Reader<'_>) -> Option<Vec<Zone>> {
+    let card = t.params.get("ValidCard").filter(|_| t.mode == TriggerType::ChangesZone)?;
+    let from = zones(r, "Origin").ok()?;
+    if card.contains("Self") && from.is_none() {
+        zones(r, "Destination").ok()?
+    } else {
+        from.filter(|z| z.contains(&Zone::Battlefield)).map(|_| vec![Zone::Battlefield])
+    }
 }
 
 pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
@@ -1374,8 +1437,8 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "STUN" | "Stun" => CounterKind::Stun,
         // these change the rules for whatever has them, or go on players
-        "Any" | "ALL" | "SHIELD" | "FINALITY" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "HONE"
-        | "MANABOND" | "DREAM" | "EachFromSource" | "AllColors" => return Err(format!("counter {name}")),
+        "Any" | "ALL" | "SHIELD" | "FINALITY" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "MANABOND"
+        | "DREAM" | "EachFromSource" | "AllColors" => return Err(format!("counter {name}")),
         _ if name.contains(',') => return Err(format!("counter {name}")),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));

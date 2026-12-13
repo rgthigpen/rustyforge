@@ -139,10 +139,19 @@ pub enum Flag {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
     /// Something under the key matches, or nothing does if `inverted`.
-    Any { key: Key, filter: Filter, inverted: bool },
+    Any {
+        key: Key,
+        filter: Filter,
+        inverted: bool,
+    },
     /// Like `Any`, and only what matches counts from here on.
     Only(Key, Filter),
-    AtLeast { key: Key, filter: Filter, cmp: Cmp, n: Amount },
+    AtLeast {
+        key: Key,
+        filter: Filter,
+        cmp: Cmp,
+        n: Amount,
+    },
     Moved(Option<Vec<Zone>>, Option<Vec<Zone>>),
     Spell(Key, SpellFilter),
     Amount(Cmp, i32),
@@ -613,7 +622,9 @@ impl Game {
     pub(crate) fn passes(&self, tests: &[Test], cause: &Cause, ctx: &Ctx) -> Option<Cause> {
         let mut cause = cause.clone();
         let spell = |cause: &Cause| {
-            cause.under(Key::SpellAbility).find_map(|t| if let Thing::Spell(s) = t { Some(Arc::clone(s)) } else { None })
+            cause
+                .under(Key::SpellAbility)
+                .find_map(|t| if let Thing::Spell(s) = t { Some(Arc::clone(s)) } else { None })
         };
         for test in tests {
             let pass = match test {
@@ -676,8 +687,10 @@ impl Game {
         let got = std::mem::take(&mut cause.counters);
         let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == Key::Objects) else { return 0 };
         for (t, n) in list.iter_mut() {
-            let of = |target: &Target| matches!((target, &*t), (Target::Card(o), Thing::Card(s)) if s.obj == *o)
-                || matches!((target, &*t), (Target::Player(p), Thing::Player(q)) if p == q);
+            let of = |target: &Target| {
+                matches!((target, &*t), (Target::Card(o), Thing::Card(s)) if s.obj == *o)
+                    || matches!((target, &*t), (Target::Player(p), Thing::Player(q)) if p == q)
+            };
             *n = got.iter().filter(|(target, k, _)| k == kind && of(target)).map(|(.., n)| n).sum();
         }
         list.retain(|(_, n)| *n > 0);
@@ -687,8 +700,10 @@ impl Game {
 
     /// Who or what the attackers that are left attack.
     fn attacked_by_these(&self, cause: &mut Cause) {
-        let attackers: Vec<_> =
-            cause.under(Key::Attackers).filter_map(|t| if let Thing::Card(s) = t { Some(s.obj) } else { None }).collect();
+        let attackers: Vec<_> = cause
+            .under(Key::Attackers)
+            .filter_map(|t| if let Thing::Card(s) = t { Some(s.obj) } else { None })
+            .collect();
         let attacks = self.combat.iter().flat_map(|c| &c.attacks);
         let mut attacked: Vec<Target> = Vec::new();
         for a in attacks.filter(|a| attackers.contains(&a.attacker)) {

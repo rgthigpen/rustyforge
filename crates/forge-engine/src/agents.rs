@@ -163,7 +163,8 @@ fn attackers(g: &Game, d: &Decision) -> Vec<usize> {
         if a.power <= 0 || out.iter().any(|o| matches!(d.choices[*o], Choice::Attack(other, _) if other == *id)) {
             continue;
         }
-        let blockers: Vec<_> = creatures(g, defending(g, *defender)).into_iter().filter(|b| g.can_block(*b, *id)).collect();
+        let blockers: Vec<_> =
+            creatures(g, defending(g, *defender)).into_iter().filter(|b| g.can_block(*b, *id)).collect();
         // fine if nothing blocks it well: whatever kills it would die too
         let safe = blockers.iter().all(|b| {
             let b = &g.card(*b).now;

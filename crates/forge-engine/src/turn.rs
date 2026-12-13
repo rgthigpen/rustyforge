@@ -4,7 +4,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
-use crate::state::{CardId, Game, PlayerId, Winner};
+use crate::state::{CardId, Ctx, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -119,11 +119,37 @@ impl Game {
             self.draw(p, 1);
             self.step(io, Phase::Draw)?;
         }
+        if self.winner.is_none() {
+            self.phase = Phase::Main1;
+            self.add_lore();
+        }
         self.step(io, Phase::Main1)?;
         self.fight(io)?;
         self.step(io, Phase::Main2)?;
         self.step(io, Phase::End)?;
         self.cleanup(io)
+    }
+
+    /// CR 714.3b: Sagas get a lore counter before anything else happens in the first main phase.
+    fn add_lore(&mut self) {
+        let p = self.active;
+        let sagas = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p && self.is_saga(*id));
+        let puts = sagas.map(|id| (Target::Card(self.obj(id)), CounterKind::Lore, 1)).collect();
+        self.put_counters(puts, p);
+    }
+
+    fn is_saga(&self, id: CardId) -> bool {
+        let rules = &self.card(id).rules;
+        rules.types.has_subtype("Saga") && rules.chapters > 0
+    }
+
+    /// Whether a Saga is past its last chapter and nothing of it is left to happen.
+    fn saga_is_over(&self, id: CardId) -> bool {
+        let of = |ctx: &Ctx, chapter: Option<i32>| ctx.source.obj.id == id && chapter.is_some();
+        self.is_saga(id)
+            && self.snap(id).counters(&CounterKind::Lore) >= self.card(id).rules.chapters
+            && !self.stack.iter().any(|s| of(&s.ctx, s.trigger.as_ref().and_then(|t| t.chapter)))
+            && !self.pending.iter().any(|t| of(&t.ctx, t.trigger.chapter))
     }
 
     /// A step in which players get priority.
@@ -300,6 +326,7 @@ impl Game {
         }
 
         let (mut dying, mut destroyed, mut fallen) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.battlefield.clone() {
             let c = self.card(id);
             if c.rules.is(CoreType::Creature) {
@@ -310,6 +337,12 @@ impl Game {
                 {
                     destroyed.push(id);
                 }
+            }
+            if c.rules.is(CoreType::Planeswalker) && self.snap(id).counters(&CounterKind::Loyalty) <= 0 {
+                walkers.push(id);
+            }
+            if self.saga_is_over(id) {
+                sagas.push(id);
             }
             if let Some(enchant) = &c.rules.enchant {
                 let legal = c.attached_to.is_some_and(|to| {
@@ -326,10 +359,16 @@ impl Game {
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }
-        let mut gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
+        let mut gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).chain(walkers).collect::<Vec<_>>());
         gone.extend(self.in_graveyard_order(io, &destroyed));
         if !gone.is_empty() {
             self.move_cards(&gone, Zone::Graveyard);
+            changed = true;
+        }
+        sagas.retain(|id| self.card(*id).zone == Zone::Battlefield);
+        if !sagas.is_empty() {
+            let sagas = self.in_graveyard_order(io, &sagas);
+            self.sacrifice(&sagas);
             changed = true;
         }
         changed |= self.legend_rule(io)?;

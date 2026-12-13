@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use forge_cards::{CoreType, TriggerType};
 use forge_cards::mana::ManaSymbol;
+use forge_cards::{CoreType, TriggerType};
 
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{Activated, Base, Cost, Effect, Filter, Kw, Op, Phase, TargetSpec, Zone};
@@ -86,11 +86,20 @@ impl Game {
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.per_turn.is_some_and(|n| used >= n)
+            || a.loyalty && self.used_loyalty(id)
         {
             return false;
         }
         let ctx = self.ctx(id);
         self.all_hold(&a.conditions, &ctx) && self.can_start(p, &a.cost, Some(&a.effect), &ctx)
+    }
+
+    /// Whether one of its loyalty abilities was activated this turn.
+    fn used_loyalty(&self, id: CardId) -> bool {
+        let c = self.card(id);
+        c.uses
+            .iter()
+            .any(|(a, _)| matches!(a, AbilityRef::Activated(i) if c.rules.activated.get(*i).is_some_and(|a| a.loyalty)))
     }
 
     pub(crate) fn uses(&self, id: CardId, ability: AbilityRef) -> u32 {

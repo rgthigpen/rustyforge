@@ -10,8 +10,8 @@ use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
 };
+use crate::state::{CardId, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 use crate::triggers::Thing;
-use crate::state::{CardId, Chars, Chosen,  Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -93,6 +93,17 @@ impl Game {
             let now = &mut self.card_mut(id).now;
             now.power += n;
             now.toughness += n;
+        }
+        // Java: `Card.createCounterStatic`
+        for &id in &ids {
+            let hone = self.snap(id).counters(&CounterKind::Named("HONE".into()));
+            let c = self.card(id);
+            if hone > 0
+                && c.rules.types.has_subtype("Equipment")
+                && let Some(host) = c.attached_to.filter(|h| self.card(*h).rules.is(CoreType::Creature))
+            {
+                self.card_mut(host).now.power += hone;
+            }
         }
         for l in &lasting {
             for o in &l.affected {
@@ -550,9 +561,7 @@ impl Game {
                 things.filter_map(target).collect()
             }
             Defined::ActivePlayer => players(vec![self.active]),
-            Defined::ChosenCards => {
-                self.chosen(ctx).cards.iter().map(|id| Target::Card(self.obj(*id))).collect()
-            }
+            Defined::ChosenCards => self.chosen(ctx).cards.iter().map(|id| Target::Card(self.obj(*id))).collect(),
             Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
             Defined::Only(d, f) => {
                 let mut all = self.defined(d, ctx, steps);

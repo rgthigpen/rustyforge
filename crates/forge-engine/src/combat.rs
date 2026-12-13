@@ -115,7 +115,9 @@ impl Game {
                 let open: Vec<_> = (0..combat.attacks.len())
                     .filter(|i| {
                         let a = &combat.attacks[*i];
-                        self.defending_player(a.defender) == Some(p) && self.on_battlefield(a.attacker) && self.can_block(id, a.attacker.id)
+                        self.defending_player(a.defender) == Some(p)
+                            && self.on_battlefield(a.attacker)
+                            && self.can_block(id, a.attacker.id)
                     })
                     .collect();
                 if open.is_empty() {

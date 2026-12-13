@@ -6,7 +6,9 @@ use forge_cards::{CoreType, TriggerType};
 
 use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
+use crate::state::{
+    AbilityRef, Batch, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+};
 use crate::triggers::{Flag, Key, Spell, Thing};
 use crate::turn::Stop;
 
@@ -59,6 +61,9 @@ impl Game {
         self.refresh();
 
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
+        for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
+            self.batch.moves.push((old.zone, to, Arc::clone(old), *new));
+        }
         for (old, new) in before.iter().zip(&moved) {
             // what left is judged by how it was, everything else by how it is
             let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.sized_snap(new.id) };
@@ -72,9 +77,6 @@ impl Game {
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
             self.happen_after(&event, &cause, &field);
-            if old.zone != to {
-                self.batch.moves.push((old.zone, to, Arc::clone(old), *new));
-            }
         }
         for (new, counters) in moved.iter().zip(entered_with) {
             for (kind, n) in counters.iter().filter(|(_, n)| *n > 0) {
@@ -221,6 +223,9 @@ impl Game {
             let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
             for (i, trigger) in now.rules.triggers.iter().enumerate() {
                 if !trigger.works_in(now.zone) {
+                    continue;
+                }
+                if came_with_them(&trigger.event, now, cause, &self.batch) {
                     continue;
                 }
                 let source = if trigger.event.looks_back() { then } else { now };
@@ -402,12 +407,9 @@ impl Game {
     pub(crate) fn blocked_event(&mut self, attacker: CardId, defender: Target, blockers: &[CardId]) {
         let attacker = self.snap(attacker);
         let blockers: Vec<_> = blockers.iter().map(|b| self.snap(*b)).collect();
-        let cause = Cause {
-            card: Some(Arc::clone(&attacker)),
-            defender: self.defending_player(defender),
-            ..Cause::default()
-        }
-        .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
+        let cause =
+            Cause { card: Some(Arc::clone(&attacker)), defender: self.defending_player(defender), ..Cause::default() }
+                .with(Key::Blockers, blockers.iter().cloned().map(Thing::Card));
         self.happen(&Happened::Blocked { attacker: &attacker }, &cause);
         for b in blockers {
             let cause = Cause::default()
@@ -556,9 +558,7 @@ impl Game {
 
     /// The same damage again, once for each source and once for everything that was damaged.
     fn damaged_once_events(&mut self, dealt: &[(&Arc<Snap>, Target, Option<Arc<Snap>>, i32)], combat: bool) {
-        let once = |e: &Event| {
-            matches!(e, Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce))
-        };
+        let once = |e: &Event| matches!(e, Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce));
         let about = dealt.iter().flat_map(|d| [Some(d.0.obj.id), d.2.as_ref().map(|s| s.obj.id)]).flatten();
         if dealt.is_empty() || !self.anything_triggers(&about.collect::<Vec<_>>(), once) {
             return;
@@ -693,5 +693,19 @@ impl Game {
             }
         }
         Ok(true)
+    }
+}
+
+/// Whether a card only got where its trigger works together with the cards the trigger is about.
+fn came_with_them(event: &Event, watcher: &Snap, cause: &Cause, batch: &Batch) -> bool {
+    let only = |from: &Option<Vec<Zone>>, z| from.as_deref() == Some(&[z]);
+    match event {
+        Event::ZoneChange { from, .. } if only(from, Zone::Battlefield) && watcher.zone == Zone::Graveyard => {
+            batch.moves.iter().any(|(.., new)| *new == watcher.obj)
+        }
+        Event::Moves { from, .. } if only(from, Zone::Graveyard) && watcher.zone == Zone::Battlefield => {
+            cause.moves.iter().any(|(.., new)| new.obj == watcher.obj)
+        }
+        _ => false,
     }
 }

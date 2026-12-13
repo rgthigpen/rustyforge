@@ -126,14 +126,7 @@ impl Game {
     }
 
     /// Carries out the steps after the first `from`.
-    fn run_steps(
-        &mut self,
-        io: Io<'_, '_>,
-        ctx: &mut Ctx,
-        all: &[Step],
-        from: usize,
-        text: &str,
-    ) -> Result<(), Stop> {
+    fn run_steps(&mut self, io: Io<'_, '_>, ctx: &mut Ctx, all: &[Step], from: usize, text: &str) -> Result<(), Stop> {
         for i in from..all.len() {
             self.departed.clear();
             let steps = &all[..=i];

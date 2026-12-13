@@ -533,6 +533,7 @@ pub struct Cost {
     pub sacrifice: Option<(usize, Filter)>,
     pub discard: Option<(usize, Filter)>,
     pub remove_counters: Option<(CounterKind, i32)>,
+    pub add_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
 }
 
@@ -545,6 +546,8 @@ pub struct Activated {
     pub sorcery_speed: bool,
     pub your_turn: bool,
     pub per_turn: Option<u32>,
+    /// A planeswalker's: only one of them each turn.
+    pub loyalty: bool,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,
@@ -553,20 +556,58 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
     /// Cards that one effect moved together.
-    Moves { from: Option<Vec<Zone>>, to: Option<Vec<Zone>> },
+    Moves {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+    },
     /// Described by [`Trigger::tests`] alone.
     Watched(TriggerType),
 }
@@ -584,6 +625,8 @@ pub struct Trigger {
     pub tests: Vec<Test>,
     /// Where the card has to be, if that matters.
     pub zones: Option<Vec<Zone>>,
+    /// Which chapter of a Saga it is.
+    pub chapter: Option<i32>,
     /// Paid when it resolves, or nothing happens.
     pub cost: Option<Cost>,
     pub text: String,
@@ -600,6 +643,7 @@ impl Trigger {
             per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
+            chapter: None,
             cost: None,
             text: text.to_owned(),
         }
@@ -676,6 +720,8 @@ pub struct CardRules {
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub enters: Vec<Enters>,
+    /// The last chapter of a Saga.
+    pub chapters: i32,
     pub enchant: Option<Filter>,
     pub cant_be_countered: bool,
     pub oracle: String,

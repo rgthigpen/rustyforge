@@ -160,7 +160,9 @@ impl Game {
                 return false;
             }
         }
-        if cost.sacrifice_source && !on_battlefield || cost.exile_from_grave && c.zone != Zone::Graveyard {
+        if (cost.sacrifice_source || cost.add_counters.is_some()) && !on_battlefield
+            || cost.exile_from_grave && c.zone != Zone::Graveyard
+        {
             return false;
         }
         if let Some(life) = &cost.life
@@ -252,6 +254,9 @@ impl Game {
         }
         if let Some((kind, n)) = &cost.remove_counters {
             self.remove_counters(id, kind, *n);
+        }
+        if let Some((kind, n)) = &cost.add_counters {
+            self.add_counters(id, kind, *n, p);
         }
         if let Some((n, _)) = &cost.discard {
             let choices = choose(self.discardable(cost, p, ctx));
