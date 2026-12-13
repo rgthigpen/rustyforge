@@ -2,15 +2,17 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::ability::SVar;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
-use crate::state::{Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
+use crate::watched::Spell;
 
 /// Java: `BranchEffect`.
 #[derive(Debug)]
@@ -35,6 +37,14 @@ struct RepeatEach {
     optional: Option<String>,
     /// Each card is imprinted instead of remembered.
     imprint: bool,
+    /// Who decides in which order.
+    order: Option<Defined>,
+    /// Spells and abilities on the stack.
+    spells: Option<crate::watched::SpellFilter>,
+    /// Once for each card type that one of these has.
+    types: Option<Defined>,
+    /// Asked before anything happens.
+    ask_first: Option<String>,
 }
 
 /// What the repeated effects do at the same time.
@@ -42,6 +52,14 @@ struct RepeatEach {
 struct Together {
     moves: bool,
     damage: bool,
+}
+
+/// Java: `AssignGroupEffect`.
+#[derive(Debug)]
+struct AssignGroup {
+    who: Defined,
+    chooser: Defined,
+    choices: Vec<(Arc<Effect>, String)>,
 }
 
 /// Java: `RepeatEffect`.
@@ -83,15 +101,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     let from = zones.map(|z| Ok(Defined::Valid(z?, filter.clone())));
                     Some(Defined::All(from.collect::<Lowered<_>>()?))
                 }
-                (None, Some(d)) => Some(l.defined_with(d, aim.targets)?),
+                (None, Some(d)) => {
+                    // Java only looks at it together with `RepeatCards$`
+                    r.get("Zone");
+                    Some(l.defined_with(d, aim.targets)?)
+                }
                 (None, None) => None,
             };
             let players = match r.get("RepeatPlayers") {
                 Some(d) => Some(l.defined_with(d, aim.targets)?),
                 None => None,
             };
-            let targets = r.flag("RepeatTargeted")?;
-            if cards.is_none() && players.is_none() && !targets {
+            let targets = r.get("RepeatTargeted").is_some();
+            let spells = r.get("RepeatSpellAbilities").map(|f| l.spell_filter(f)).transpose()?;
+            let types = r.get("RepeatTypesFrom").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            if cards.is_none() && players.is_none() && !targets && spells.is_none() && types.is_none() {
                 return Err("value RepeatEach of something else".to_owned());
             }
             let optional = r.flag("RepeatOptionalForEachPlayer")?;
@@ -107,6 +131,31 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 together: together(r)?,
                 optional: optional.then_some(message),
                 imprint: r.flag("UseImprinted")?,
+                order: match r.get("ChooseOrder") {
+                    None => None,
+                    Some("True") => Some(Defined::You),
+                    Some(d) => Some(l.defined_with(d, aim.targets)?),
+                },
+                spells,
+                types,
+                ask_first: match (r.get("Optional"), r.get("OptionPrompt")) {
+                    (Some(_), Some(text)) => Some(text.to_owned()),
+                    _ => None,
+                },
+            })
+        }
+        ApiType::AssignGroup => {
+            let choices = r.need("Choices")?.split(',').map(|name| {
+                let text = match l.face.svars.get(name) {
+                    Some(SVar::Ability(a)) => a.params.get("SpellDescription").unwrap_or(name),
+                    _ => name,
+                };
+                Ok((l.nested(name)?, text.to_owned()))
+            });
+            Arc::new(AssignGroup {
+                who: aim.defined_or_targets("You")?,
+                chooser: l.defined(r.get("Chooser").unwrap_or("You"))?,
+                choices: choices.collect::<Lowered<_>>()?,
             })
         }
         ApiType::Repeat => {
@@ -130,6 +179,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => None,
             };
+            // Java only compares with it if there is something to compare
+            r.get("RepeatSVarCompare");
             let decider = l.defined(r.get("RepeatOptionalDecider").unwrap_or("You"))?;
             Arc::new(Repeat {
                 effect: l.nested(r.need("RepeatSubAbility")?)?,
@@ -229,14 +280,35 @@ impl Act for Branch {
 
 impl Act for RepeatEach {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let cards = self.cards.as_ref().map(|d| g.defined(d, ctx, steps)).unwrap_or_default();
+        if let Some(text) = &self.ask_first
+            && !g.ask_yes(io, ctx.you, Question::May(text.clone()), Some(ctx.source.obj.id))?
+        {
+            return Ok(());
+        }
+        let mut cards = self.cards.as_ref().map(|d| g.defined(d, ctx, steps)).unwrap_or_default();
+        cards.retain(|t| matches!(t, Target::Card(_)));
+        if let Some(f) = &self.spells {
+            let fits = |i: &&StackItem| g.spell_matches(f, &Spell::of(i, Arc::clone(&i.ctx.source)), ctx);
+            cards.extend(g.stack.iter().rev().filter(fits).map(|i| i.as_target(g)));
+        }
         if self.forget {
             g.forget_all(ctx);
         }
         g.together(io, ctx, self.together, |g, io, ctx| {
             let targets = if self.targets { g.defined(&Defined::Targets, ctx, steps) } else { Vec::new() };
-            let cards = cards.into_iter().filter(|t| matches!(t, Target::Card(_)));
-            for t in cards.chain(targets) {
+            if let Some(d) = &self.order
+                && cards.len() > 1
+                && let Some(p) = g.defined_players(d, ctx, steps).first()
+            {
+                // as they were, if they are not there any more
+                let cards_now = cards.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+                let then: Vec<_> = cards_now.collect();
+                let ids = then.iter().map(|o| o.id).collect();
+                let order = g.in_order_of(io, *p, ids, Some(ctx.source.obj.id))?;
+                let was = |id: CardId| then.iter().copied().find(|o| o.id == id);
+                cards = order.into_iter().filter_map(was).map(Target::Card).collect();
+            }
+            for t in cards.into_iter().chain(targets) {
                 match t {
                     Target::Card(o) if self.imprint => {
                         g.imprint(ctx, [o]);
@@ -251,12 +323,33 @@ impl Act for RepeatEach {
                     }
                 }
             }
+            if let Some(d) = &self.types {
+                let p = match &self.order {
+                    Some(d) => g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you),
+                    None => ctx.you,
+                };
+                let of = g.as_they_were(d, ctx, steps);
+                let has = |t: &&CoreType| of.iter().any(|c| c.types().is(**t));
+                let mut types: Vec<_> = CoreType::ALL.iter().filter(has).map(|t| t.name().to_owned()).collect();
+                let before = g.chosen(ctx).types.clone();
+                while !types.is_empty() {
+                    let choices = types.iter().cloned().map(Choice::Text).collect();
+                    let source = Some(ctx.source.obj.id);
+                    let picked = g.ask(io, p, Question::Choose(Wanted::Type), source, choices, 1, 1)?;
+                    let chosen = types.remove(picked.first().copied().unwrap_or(0));
+                    g.chosen_mut(ctx).types = Some(chosen);
+                    g.run_nested(io, &self.effect, ctx, steps)?;
+                }
+                g.chosen_mut(ctx).types = before;
+            }
             let Some(players) = &self.players else { return Ok(()) };
+            // who they are is settled before that
+            let players = g.defined_players(players, ctx, steps);
             if self.forget_before_players {
                 g.forget_all(ctx);
             }
             let first = self.starting_with.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
-            for p in g.in_turn_order(g.defined_players(players, ctx, steps), first) {
+            for p in g.in_turn_order(players, first) {
                 if let Some(message) = &self.optional
                     && !g.ask_yes(io, p, Question::May(message.clone()), Some(ctx.source.obj.id))?
                 {
@@ -266,6 +359,35 @@ impl Act for RepeatEach {
             }
             Ok(())
         })
+    }
+}
+
+impl Act for AssignGroup {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let chooser = g.defined_players(&self.chooser, ctx, steps).first().copied().unwrap_or(ctx.you);
+        let mut groups: Vec<Vec<Target>> = vec![Vec::new(); self.choices.len()];
+        let mut affected = g.defined(&self.who, ctx, steps);
+        // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
+        affected.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+        for t in affected {
+            let choices = self.choices.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
+            let source = Some(ctx.source.obj.id);
+            let picked = g.ask(io, chooser, Question::Choose(Wanted::Ability), source, choices, 1, 1)?;
+            if let Some(i) = picked.first() {
+                groups[*i].push(t);
+            }
+        }
+        for ((effect, _), group) in self.choices.iter().zip(groups) {
+            if group.is_empty() {
+                continue;
+            }
+            g.remember(ctx, group.iter().copied());
+            g.run_nested(io, effect, ctx, steps)?;
+            group.iter().for_each(|t| g.forget(ctx, *t));
+            g.refresh();
+            g.reset_triggers();
+        }
+        Ok(())
     }
 }
 
@@ -416,6 +538,10 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
+            // only says for whom something is noted
+            if ["NoteCardsFor", "ClearNotedCardsFor", "NoteNumber"].iter().all(|key| r.peek(key).is_none()) {
+                r.get("Defined");
+            }
             let with = |key: &str| {
                 let parts = r.get(key).map(|d| d.split(" & ").map(|d| l.defined_with(d, aim.targets)));
                 parts.map(|p| p.collect::<Lowered<_>>().map(Defined::All)).transpose()
@@ -522,6 +648,7 @@ impl Act for Vote {
                 let choice = |t: &Target| match t {
                     Target::Card(o) => Choice::Card(o.id),
                     Target::Player(p) => Choice::Player(*p),
+                    Target::Ability(a) => g.ability_choice(*a),
                 };
                 objects.iter().map(choice).collect()
             }
@@ -652,10 +779,7 @@ impl Act for Piles {
                 (one, pool)
             };
             let text = |g: &Game, pile: &[Target]| {
-                let names = pile.iter().map(|t| match t {
-                    Target::Card(o) => g.name(o.id).to_owned(),
-                    Target::Player(p) => g.player(*p).name.clone(),
-                });
+                let names = pile.iter().map(|t| g.target_name(*t));
                 Choice::Text(format!("[{}]", names.collect::<Vec<_>>().join(", ")))
             };
             let choices = vec![text(g, &one), text(g, &two)];

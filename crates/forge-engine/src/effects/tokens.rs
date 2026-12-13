@@ -53,6 +53,24 @@ struct Investigate {
     remember: bool,
 }
 
+/// Java: `IncubateEffect`.
+#[derive(Debug)]
+struct Incubate {
+    incubator: Arc<CardRules>,
+    who: Defined,
+    amount: Amount,
+    times: Amount,
+}
+
+/// Java: `EmpowerEffect`.
+#[derive(Debug)]
+struct Empower {
+    walker: Arc<CardRules>,
+    subtype: String,
+    who: Defined,
+    amount: Amount,
+}
+
 /// Java: `AmassEffect`.
 #[derive(Debug)]
 struct Amass {
@@ -148,6 +166,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             optional: r.flag("Optional")?,
             remember: r.flag("RememberInvestigatingPlayers")?,
         }),
+        ApiType::Incubate => Arc::new(Incubate {
+            incubator: l.token("incubator_c_0_0_a_phyrexian")?,
+            who: aim.targets_first("You")?,
+            amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+            times: l.amount(r.get("Times").unwrap_or("1"))?,
+        }),
+        ApiType::Empower => {
+            let subtype = r.need("Type")?.to_owned();
+            Arc::new(Empower {
+                walker: l.token(&format!("u_empower_{}", subtype.to_lowercase()))?,
+                subtype,
+                who: aim.who("You")?,
+                amount: l.amount(r.get("Num").unwrap_or("1"))?,
+            })
+        }
         ApiType::Amass => {
             let subtype = r.need("Type")?.to_owned();
             let script = format!("b_0_0_{}_army", subtype.to_lowercase());
@@ -322,6 +355,50 @@ impl Act for Make {
             }
         }
         g.at_end(&self.at_end, &all, ctx);
+        Ok(())
+    }
+}
+
+impl Act for Incubate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.times, ctx, steps);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            for _ in 0..n {
+                let counters = vec![(CounterKind::P1P1, g.amount(&self.amount, ctx, steps))];
+                let made = g.make_tokens(io, p, vec![(Arc::clone(&self.incubator), p, 1)])?;
+                // something can make other tokens as well, which get no counters
+                let rules = &self.incubator;
+                let (own, more): (Vec<_>, Vec<_>) =
+                    made.into_iter().partition(|id| Arc::ptr_eq(&g.card(*id).whole, rules));
+                for (made, counters) in [(own, counters), (more, Vec::new())] {
+                    let mut how = Arrival { counters, ..Arrival::default() };
+                    g.choose_entry(io, &made, &mut how)?;
+                    g.move_cards_with(io, &made, Zone::Battlefield, &how)?;
+                }
+                g.moves_event();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Empower {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let n = g.amount(&self.amount, ctx, steps);
+        let own = |g: &Game| -> Vec<Target> {
+            let tokens = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p && g.card(*id).token);
+            let fit = tokens.filter(|id| g.snap(*id).types().has_subtype(&self.subtype));
+            fit.map(|id| Target::Card(g.obj(id))).collect()
+        };
+        if own(g).is_empty() {
+            g.enter_tokens(io, &self.walker, p, 1)?;
+            g.moves_event();
+        }
+        let chosen = g.choose_objects(io, p, ctx.source.obj.id, &own(g), (1, 1))?;
+        if let Some(Target::Card(o)) = chosen.first() {
+            g.add_counters(io, p, o.id, &CounterKind::Loyalty, n)?;
+        }
         Ok(())
     }
 }

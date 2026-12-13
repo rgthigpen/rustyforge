@@ -12,7 +12,7 @@ use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
-    let unless = Unless { cost, payer: Defined::TriggerPlayer, switched: false, then: None };
+    let unless = Unless { cost, cost_of: None, payer: Defined::TriggerPlayer, switched: false, then: None };
     let effect = Effect { unless: Some(unless), ..Effect::new(Op::Act(Arc::new(CounterCause))) };
     rules.triggers.push(Arc::new(Trigger::new(Event::TargetedByOpponent, Arc::new(effect), text)));
 }

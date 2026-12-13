@@ -1,11 +1,14 @@
 //! Paying every upkeep, or losing the permanent: echo and cumulative upkeep.
 
+use std::sync::Arc;
+
 use super::{Act, Io};
 use crate::cost::{Bill, Of};
 use crate::decide::Question;
 use crate::rules::{Amount, Cost, CounterKind, Part};
-use crate::state::{Ctx, Game, Step};
+use crate::state::{Cause, Ctx, Game, Step};
 use crate::turn::Stop;
+use crate::watched::{Flag, Key, Thing};
 
 /// Java: `SacrificeEffect` with `Echo` or `CumulativeUpkeep`.
 #[derive(Debug)]
@@ -43,6 +46,11 @@ impl Act for Keep {
         let paid = g.can_pay(&cost, &bill)
             && g.ask_yes(io, you, text(), Some(o.id))?
             && g.pay(io, &cost, &bill, None)?.is_some();
+        if self.cumulative {
+            let card = g.known(o).unwrap_or_else(|| Arc::clone(&ctx.source));
+            let cause = Cause { card: Some(Arc::clone(&card)), ..Cause::default() }.flag(Flag::Paid, paid);
+            g.happen_watched(forge_cards::TriggerType::PayCumulativeUpkeep, cause.with(Key::Card, [Thing::Card(card)]));
+        }
         if !paid && here(g) && g.card(o.id).controller == you {
             g.sacrifice(io, &[o.id])?;
         }

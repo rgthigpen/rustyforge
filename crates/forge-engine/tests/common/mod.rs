@@ -14,25 +14,29 @@ use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
+    [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 9] = [
+const CARDS: [&str; 11] = [
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
     include_str!("crew.txt"),
+    include_str!("dungeons.txt"),
     include_str!("lasting.txt"),
     include_str!("layers.txt"),
     include_str!("mana.txt"),
     include_str!("mechanics.txt"),
+    include_str!("batch2.txt"),
     include_str!("seldom.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
+/// Only in positions made with [`Position::with_players`].
+pub const THIRD: PlayerId = PlayerId(2);
 
 pub fn rules(name: &str) -> Arc<CardRules> {
     let script = CARDS
@@ -56,7 +60,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" | "u_1_1_fish" | "r_3_3_ogre" | "g_1_1_saproling" | "w_1_1_soldier" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
-            "w_2_2_knight_vigilance" => "Knight Token",
+            "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
+            "w_2_2_soldier" => "Soldier Token",
+            "b_2_2_zombie" => "Zombie Token",
+            "g_2_2_wolf" => "Wolf Token",
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem"
@@ -66,9 +73,15 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             | "u_3_3_illusion_villain"
             | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
+            "incubator_c_0_0_a_phyrexian" => "Incubator Token",
+            "undercity" => "Undercity",
+            "dungeon_of_the_mad_mage" => "Dungeon of the Mad Mage",
+            "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
+            "tomb_of_annihilation" => "Tomb of Annihilation",
             "w_1_1_cat" => "Cat Token",
             "c_a_treasure_sac" => "Treasure Token",
             "ur_1_1_otter_prowess" => "Otter Token",
+            "c_a_mutagen_sac" => "Mutagen Token",
             other => panic!("no test token {other}"),
         }))
     };
@@ -104,13 +117,16 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
         Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
-        Choice::Player(p) => if *p == ME { "me" } else { "you" }.to_owned(),
+        Choice::Player(p) => g.player(*p).name.clone(),
+        Choice::Attack(id, Target::Player(THIRD)) => format!("attack {} at third", g.name(*id)),
         Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
-        Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
+        Choice::Attack(id, to) => format!("attack {} at {}", g.name(*id), g.target_name(*to)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
-            t.clone()
-        }
+        Choice::Ability { text: t, .. }
+        | Choice::Text(t)
+        | Choice::Mode(t)
+        | Choice::Trigger { text: t, .. }
+        | Choice::Replacement { text: t, .. } => t.clone(),
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }
@@ -160,15 +176,19 @@ impl Agent for Scripted {
 
 pub struct Position {
     pub game: Game,
-    moves: [Rc<RefCell<VecDeque<String>>>; 2],
+    moves: Vec<Rc<RefCell<VecDeque<String>>>>,
 }
 
 impl Position {
     /// Both players have ten lands' worth of library and nothing else. It is about to be my turn.
     pub fn new() -> Self {
-        let filler = || vec![rules("Forest"); 10];
-        let game = Game::new(vec![("me".to_owned(), filler()), ("you".to_owned(), filler())], 1, true);
-        Self { game, moves: Default::default() }
+        Self::with_players(2)
+    }
+
+    pub fn with_players(n: usize) -> Self {
+        let names = ["me", "you", "third"].into_iter().take(n);
+        let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
+        Self { game: Game::new(decks, 1, true), moves: (0..n).map(|_| Rc::default()).collect() }
     }
 
     pub fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {

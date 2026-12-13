@@ -1954,8 +1954,8 @@ fn a_mnemonic_deluge_casts_three_copies() {
     let mut p = with_lands();
     let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
     p.hand(ME, &["Mnemonic Deluge"]);
-    p.moves(ME, &["cast Mnemonic Deluge", "Shock", "you"]);
-    p.moves(ME, &["Shock", "you", "Shock", "you"]);
+    p.moves(ME, &["cast Mnemonic Deluge", "Shock", "cast Shock", "you"]);
+    p.moves(ME, &["Shock", "cast Shock", "you", "Shock", "cast Shock", "you"]);
     p.run(1);
     assert_eq!((p.life(YOU), p.zone(shock)), (14, Zone::Exile), "{}", p.log());
 }
@@ -2365,8 +2365,8 @@ fn an_invoke_calamity_minds_the_total() {
     let calamity = p.hand(ME, &["Invoke Calamity", "Shock"])[0];
     p.field(ME, &["Mountain"]);
     p.put(ME, Zone::Graveyard, &["Wurmquake", "Lightning Bolt"]);
-    p.moves(ME, &["cast Invoke Calamity", "Lightning Bolt", "you"]);
-    p.moves(ME, &["Shock", "you"]);
+    p.moves(ME, &["cast Invoke Calamity", "Lightning Bolt", "cast Lightning Bolt", "you"]);
+    p.moves(ME, &["Shock", "cast Shock", "you"]);
     p.run(1);
     assert_eq!((p.zone(calamity), p.life(YOU)), (Zone::Exile, 15), "{}", p.log());
     assert!(!p.log().contains("casts Wurmquake"), "{}", p.log());
@@ -3714,7 +3714,7 @@ fn a_plargg_and_nassari_offer_what_was_not_chosen() {
         p.put(who, Zone::Library, &[card]);
         p.game.player_mut(who).library.rotate_right(1);
     }
-    p.moves(ME, &["Craw Wurm"]);
+    p.moves(ME, &["Craw Wurm", "cast Craw Wurm"]);
     p.run(1);
     assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
 }
@@ -4506,4 +4506,16 @@ fn a_guardian_of_forever_gives_back_what_it_was_given() {
     p.run(1);
     assert!(p.log().contains("me sacrifices Craw Wurm"), "{}", p.log());
     assert_eq!((p.zone(wurm), p.game.card(wurm).tapped), (Zone::Battlefield, false), "{}", p.log());
+}
+
+/// `Player.playLand`: what watches a land being played runs before the land is forgotten for having moved.
+#[test]
+fn an_unlucky_witness_lets_one_card_be_played() {
+    let mut p = with_lands();
+    p.field(ME, &["Unlucky Witness"]);
+    p.hand(ME, &["Murder"]);
+    p.moves(ME, &["cast Murder", "play Forest"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).exile.len(), 1, "{}", p.log());
+    assert!(p.game.player(ME).command.is_empty(), "{}", p.log());
 }

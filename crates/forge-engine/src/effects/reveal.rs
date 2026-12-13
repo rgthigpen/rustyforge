@@ -205,7 +205,7 @@ impl Act for Reveal {
                 Which::Random => {
                     let n = n.min(valid.len());
                     if n < valid.len() {
-                        let given = io[usize::from(p.0)].revealed(g, p, &valid, n);
+                        let given = io[g.who_decides(p)].revealed(g, p, &valid, n);
                         given.unwrap_or_else(|| g.at_random(io, p, &valid, n))
                     } else {
                         valid

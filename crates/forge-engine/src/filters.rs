@@ -2,11 +2,14 @@
 //!
 //! Java: `CardProperty`.
 
+use std::sync::Arc;
+
 use forge_cards::CoreType;
 
+use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Defined, Filter, Zone};
-use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
+use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
@@ -31,6 +34,14 @@ pub enum Fact {
     DealtDamage,
     DealtDamageToYou,
     AttackingAlone,
+    /// Dealt more damage this turn than it took to destroy it.
+    DealtExcess,
+    /// It entered under the control of one of these.
+    EnteredUnder(Defined),
+    /// The spell it was is one of these.
+    CastAs(crate::watched::SpellFilter),
+    /// Its mana value is of the kind that was chosen for the source, or of the other one.
+    ChosenParity(bool),
     /// These two are about players.
     LostLife,
     Criminal,
@@ -38,15 +49,65 @@ pub enum Fact {
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
     AttackedThisTurn,
+    /// In the last turn of its controller.
+    AttackedLastTurn,
+    /// It could be attached to the source.
+    FitsSource,
     AttackingYou,
     Blocked,
     Unblocked,
     /// Blocking one of these.
     Blocking(Defined),
     BlockedBySource,
+    /// Also if the source is gone now.
+    WasBlockedBySource,
     /// Has counters, is equipped, or is enchanted by its controller.
     Modified,
     EqualSize,
+    /// Its toughness is greater than its power.
+    Tough,
+    /// It has no abilities at all.
+    Vanilla,
+    /// Its controller is being attacked.
+    Defending,
+    /// It was declared as an attacker in this combat.
+    AttackedThisCombat,
+    BlockedThisCombat,
+    /// Something like this blocked it this turn, or was blocked by it.
+    Blocks {
+        by_it: bool,
+        what: Filter,
+    },
+    /// It and the source are, or were, the same spell.
+    SameSpell,
+    /// Attacking one of these.
+    Attacking(Defined),
+    /// It was exiled with the source until it left exile.
+    WasExiledWithSource,
+    /// It has a keyword that starts like this.
+    Keyword(String),
+    /// About players: nobody has more life.
+    MostLife,
+    /// About players: how much more or less they have than another one.
+    Compared {
+        what: Owned,
+        than: Defined,
+        cmp: Cmp,
+        by: i32,
+    },
+    /// About players: something like this dealt combat damage to them this turn, so often.
+    HitBy {
+        by: Filter,
+        cmp: Cmp,
+        n: Amount,
+    },
+    /// About players: the source attacked them this turn.
+    AttackedBySource,
+    CreatedToken,
+    /// It dealt combat damage this turn to something like this.
+    Hit(Filter),
+    /// About players: an opponent of all of these.
+    OpponentOf(Defined),
     /// Has one of these creature types.
     HasAny(&'static [&'static str]),
     Extreme {
@@ -56,7 +117,48 @@ pub enum Fact {
     },
 }
 
+/// What players can have more or less of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Owned {
+    Life,
+    Hand,
+    /// Cards of this type in their part of a zone.
+    Cards(Zone, Filter),
+}
+
 impl Lower<'_> {
+    /// `withMoreLandsThanYou`, `hasFewerCreaturesInPlayThanYou`. Java: `PlayerProperty`.
+    pub(crate) fn compared(self, name: &str) -> Lowered<Option<Fact>> {
+        let (cmp, rest) = if let Some(rest) = name.strip_prefix("withMore").or_else(|| name.strip_prefix("hasMore")) {
+            (Cmp::Ge, rest)
+        } else if let Some(rest) = name.strip_prefix("withAtLeast") {
+            (Cmp::Ge, rest)
+        } else if let Some(rest) = name.strip_prefix("hasFewer") {
+            (Cmp::Lt, rest)
+        } else {
+            return Ok(None);
+        };
+        let (what, than) = rest.split_once("Than").unwrap_or((rest, "You"));
+        let (what, by) = match what.split_once("More") {
+            Some((n, what)) => (what, n.parse().map_err(|_| format!("filter player {name}"))?),
+            None => (what, i32::from(cmp == Cmp::Ge)),
+        };
+        let what = match what {
+            "Life" => Owned::Life,
+            "CardsInHand" => Owned::Hand,
+            _ => {
+                let (kind, zone) = match what.split_once("sIn") {
+                    Some((kind, "Yard")) => (kind, Zone::Graveyard),
+                    Some((kind, "Play")) => (kind, Zone::Battlefield),
+                    None => (what.strip_suffix('s').unwrap_or(what), Zone::Battlefield),
+                    Some(_) => return Err(format!("filter player {name}")),
+                };
+                Owned::Cards(zone, self.filter(kind)?)
+            }
+        };
+        Ok(Some(Fact::Compared { what, than: self.defined(than)?, cmp, by }))
+    }
+
     /// `None` if it is not one of these.
     pub(crate) fn fact(self, name: &str) -> Lowered<Option<Fact>> {
         const OUTLAWS: &[&str] = &["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
@@ -67,6 +169,9 @@ impl Lower<'_> {
             "dealtDamageThisTurn" => Fact::DealtDamage,
             "dealtDamageToYouThisTurn" => Fact::DealtDamageToYou,
             "attackingAlone" => Fact::AttackingAlone,
+            "wasDealtExcessDamageThisTurn" => Fact::DealtExcess,
+            _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
+            _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
             "IsGoaded" => Fact::Goaded,
             "blockedThisTurn" => Fact::BlockedThisTurn,
@@ -76,19 +181,41 @@ impl Lower<'_> {
             "IsRenowned" => Fact::Renowned,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
             "attackedThisTurn" => Fact::AttackedThisTurn,
+            "attackedLastTurn" => Fact::AttackedLastTurn,
+            "CanEnchantSource" => Fact::FitsSource,
             "attackingYou" => Fact::AttackingYou,
             "attackingBattle" => Fact::AttackingBattle,
             "attackedBattleThisTurn" => Fact::AttackedBattle,
             "blocked" => Fact::Blocked,
             "unblocked" => Fact::Unblocked,
             "blockedBySource" => Fact::BlockedBySource,
+            "blockedBySourceLKI" => Fact::WasBlockedBySource,
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
             "equalPT" => Fact::EqualSize,
+            "NoAbilities" => Fact::Vanilla,
+            "DefendingPlayerCtrl" => Fact::Defending,
+            "attackedThisCombat" => Fact::AttackedThisCombat,
+            "blockedThisCombat" => Fact::BlockedThisCombat,
+            "CastSaSource" => Fact::SameSpell,
+            "powerLTtoughness" => Fact::Tough,
+            "ExiledWithSourceLKI" => Fact::WasExiledWithSource,
             "Outlaw" => Fact::HasAny(OUTLAWS),
             "Party" => Fact::HasAny(PARTY),
             _ => {
-                if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
+                let keyword = name.strip_prefix("with").or_else(|| name.strip_prefix("hasKeyword"));
+                let keyword = keyword.filter(|k| forge_cards::Keyword::ALL.iter().any(|known| known.name() == *k));
+                if let Some(k) = keyword {
+                    Fact::Keyword(k.to_owned())
+                } else if let Some(f) = name.strip_prefix("blockedValidThisTurn ") {
+                    Fact::Blocks { by_it: true, what: self.filter(f)? }
+                } else if let Some(f) = name.strip_prefix("blockedByValidThisTurn ") {
+                    Fact::Blocks { by_it: false, what: self.filter(f)? }
+                } else if let Some(f) = name.strip_prefix("dealtCombatDamageThisTurn ") {
+                    Fact::Hit(self.filter(f)?)
+                } else if let Some(d) = name.strip_prefix("attacking ") {
+                    Fact::Attacking(of(d)?)
+                } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
@@ -126,6 +253,18 @@ fn extreme(name: &str, of: impl Fn(&str) -> Lowered<Defined>) -> Lowered<Option<
 }
 
 impl Game {
+    /// How much a player has of something.
+    pub(crate) fn owned(&self, what: &Owned, p: PlayerId, ctx: &Ctx) -> i32 {
+        match what {
+            Owned::Life => self.player(p).life,
+            Owned::Hand => self.player(p).hand.len() as i32,
+            Owned::Cards(zone, f) => {
+                let cards = self.cards_of_player(p, *zone).into_iter();
+                cards.filter(|id| self.matches(f, &self.snap(*id), ctx)).count() as i32
+            }
+        }
+    }
+
     pub(crate) fn fact_holds(&self, f: &Fact, card: &Snap, ctx: &Ctx) -> bool {
         let battle =
             |t: Target| matches!(t, Target::Card(o) if self.known(o).is_some_and(|s| s.types().is(CoreType::Battle)));
@@ -143,7 +282,66 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
-            Fact::LostLife | Fact::Criminal => false,
+            Fact::DealtExcess => self.excess_this_turn.iter().any(|(o, _)| *o == card.obj),
+            Fact::EnteredUnder(d) => self.defined_players(d, ctx, &[]).contains(&card.entered_under),
+            Fact::CastAs(f) => card.cast.is_some() && self.spell_matches(f, &self.spell_it_was(card), ctx),
+            Fact::ChosenParity(same) => {
+                let odd = mana_value(card) % 2 != 0;
+                self.chosen(ctx).odd.is_some_and(|chosen| (chosen == odd) == *same)
+            }
+            Fact::LostLife
+            | Fact::Criminal
+            | Fact::MostLife
+            | Fact::OpponentOf(_)
+            | Fact::Compared { .. }
+            | Fact::HitBy { .. }
+            | Fact::AttackedBySource => false,
+            Fact::CreatedToken => card.token && card.cast.is_none(),
+            Fact::Hit(f) => {
+                let hits = self.combat_damage_this_turn.iter().filter(|(s, ..)| s.obj == card.obj);
+                hits.into_iter().any(|(_, t, _)| self.target_matches(f, *t, ctx))
+            }
+            Fact::Tough => card.now.power < card.now.toughness,
+            // Java: `Card.hasNoAbilities`
+            Fact::Vanilla => {
+                let r = &card.rules;
+                card.now.kws == KwSet::EMPTY
+                    && r.named.is_empty()
+                    && r.statics.is_empty()
+                    && r.replacements.is_empty()
+                    && r.triggers.is_empty()
+                    // Java takes one that only costs mana for the spell of the card: `SpellAbility.isBasicSpell`
+                    && r.activated.iter().all(|a| a.cost.parts.is_empty())
+                    && r.enters.is_empty()
+                    && r.ways.is_empty()
+                    && r.spell.is_none()
+            }
+            Fact::Defending => {
+                let fights = |a: &Attack| self.defending_player(a.defender) == Some(card.controller);
+                self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(fights))
+            }
+            Fact::AttackedThisCombat => self.combat.as_ref().is_some_and(|c| c.declared.contains(&card.obj)),
+            Fact::BlockedThisCombat => self.combat.as_ref().is_some_and(|c| c.blocking.contains(&card.obj)),
+            Fact::Blocks { by_it, what } => self.blocks_this_turn.iter().any(|[blocker, attacker]| {
+                let (this, other) = if *by_it { (blocker, attacker) } else { (attacker, blocker) };
+                let other = self.known(other.obj).unwrap_or_else(|| Arc::clone(other));
+                this.obj == card.obj && self.matches(what, &other, ctx)
+            }),
+            // a spell that becomes a permanent has moved once since it was cast
+            Fact::SameSpell => {
+                let (a, b) = (card.obj, ctx.source.obj);
+                a.id == b.id && card.cast.is_some() && ctx.source.cast.is_some() && a.stay.abs_diff(b.stay) <= 1
+            }
+            Fact::Attacking(d) => {
+                let whom = self.defined(d, ctx, &[]);
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                attacks.filter(|a| a.attacker == card.obj).any(|a| whom.contains(&a.defender))
+            }
+            Fact::WasExiledWithSource => {
+                let last = self.card(card.obj.id).last.as_ref().filter(|s| s.zone == Zone::Exile);
+                card.exiled_with.or_else(|| last.and_then(|s| s.exiled_with)) == Some(ctx.source.obj)
+            }
+            Fact::Keyword(k) => card.rules.named.iter().any(|n| n.name.starts_with(k.as_str())),
             Fact::Really(zone) => self.is_current(card.obj) && card.zone == *zone,
             Fact::DealtDamage => self.damage_this_turn.iter().any(|(by, ..)| *by == card.obj),
             Fact::DealtDamageToYou => {
@@ -176,6 +374,13 @@ impl Game {
                 let same = |by: &Obj| by == o || by.id == o.id && self.card(o.id).token;
                 card.damaged_by.iter().any(same)
             }),
+            Fact::AttackedLastTurn => {
+                self.card(card.obj.id).attacked_last_turn_of.contains(&card.controller) && self.is_current(card.obj)
+            }
+            Fact::FitsSource => {
+                let here = self.on_battlefield(ctx.source.obj);
+                here && self.can_attach_for(ctx.you, card.obj.id, None, ctx.source.obj.id, false)
+            }
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,
             Fact::AttackingBattle => card.fight.defender.is_some_and(battle),
             Fact::AttackedBattle => self.attacked_this_turn.iter().any(|(s, whom)| s.obj == card.obj && battle(*whom)),
@@ -185,6 +390,12 @@ impl Game {
             Fact::Blocking(d) => these(d).iter().any(|o| card.fight.blocks.contains(o)),
             // Java: `Combat.getBandOfAttacker` still finds an attacker that has left combat, even if it
             // has become another object since
+            Fact::WasBlockedBySource => {
+                let fights = self.combat.iter().flat_map(|c| &c.attacks).any(|a| a.attacker == card.obj);
+                let by_it =
+                    |[blocker, attacker]: &[Arc<Snap>; 2]| blocker.obj == ctx.source.obj && attacker.obj == card.obj;
+                fights && self.blocks_this_turn.iter().any(by_it)
+            }
             Fact::BlockedBySource => {
                 let attacks = self.combat.iter().flat_map(|c| c.attacks.iter().chain(&c.removed));
                 let source = ctx.source.obj;
