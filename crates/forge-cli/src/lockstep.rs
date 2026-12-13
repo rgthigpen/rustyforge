@@ -1085,7 +1085,9 @@ impl Follower {
         }
         let after = self.records[act + 1..self.until].iter().take_while(|r| r.kind() != "stack");
         let paid = i32::try_from(after.filter(|r| r.kind() == "mana").count()).ok()?;
-        fits.into_iter().min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
+        // convoke and the like pay for a part of the usual cost, but not of one without any mana
+        let fits = fits.into_iter().filter(|(_, cost)| *cost > 0 || paid == 0);
+        fits.min_by_key(|(_, cost)| (cost - paid).abs()).map(|(i, _)| i)
     }
 
     fn chose(&self, r: &Record, wanted: Wanted, d: &Decision) -> bool {

@@ -1989,6 +1989,17 @@ fn a_spell_with_paradigm_comes_back_every_turn() {
 // --- other costs ---
 
 #[test]
+fn mana_of_any_color_pays_for_the_top_card_of_another_library() {
+    let mut p = Position::new();
+    p.field(ME, &["Xanathar, Guild Kingpin", "Island"]);
+    let shock = p.put(YOU, Zone::Library, &["Shock"])[0];
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.moves(ME, &["main1", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.life(YOU)), (Zone::Graveyard, 18), "{}", p.log());
+}
+
+#[test]
 fn cleave_is_a_second_spell_without_the_words_in_brackets() {
     for (cast, dies) in [("cast Fierce Retribution", false), ("cast Fierce Retribution with Cleave", true)] {
         let mut p = with_lands();

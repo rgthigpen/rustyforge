@@ -45,7 +45,12 @@ impl Game {
         let split_second = self.stack.iter().any(split);
         let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
-        for id in own.chain(others).copied() {
+        // what only a permission lets somebody else play
+        let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
+        let permitted = self.static_sources().any(permits);
+        let theirs = self.players.iter().filter(|o| permitted && !std::ptr::eq(*o, player));
+        let theirs = theirs.flat_map(|o| o.library.first().into_iter().chain(&o.graveyard).chain(&o.hand));
+        for id in own.chain(others).chain(theirs).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
