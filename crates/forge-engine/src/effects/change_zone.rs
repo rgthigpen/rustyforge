@@ -388,7 +388,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 || from.is_none()
                 || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
             // only matters to what people are asked or shown
-            for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt"] {
+            for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
             }
             if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }
@@ -415,7 +415,7 @@ fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         Some(s) => return Err(r.bad("Shuffle", s)),
     };
     // Forge only looks at these when it searches
-    for key in ["ChangeNum", "ChangeType", "Mandatory", "NoShuffle"] {
+    for key in ["ChangeNum", "ChangeType", "Mandatory", "NoShuffle", "DefinedPlayer", "AnyNumber"] {
         r.get(key);
     }
     Ok(Op::Act(Arc::new(Known {

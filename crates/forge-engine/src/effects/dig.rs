@@ -102,6 +102,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::Dig => dig(l, r, aim)?,
         ApiType::DigUntil => dig_until(l, r, aim)?,
         ApiType::DigMultiple => {
+            if r.get("SourceZone").is_some_and(|z| z != "Library") {
+                return Err("param DigMultiple SourceZone".to_owned());
+            }
             let kinds = r.need("ChangeValid")?.split(',').map(|f| l.filter(f));
             Op::Act(Arc::new(DigMultiple {
                 who: aim.defined_first("You")?,
@@ -130,8 +133,8 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     let place = |key: &str, default, position_key: &str| {
         Ok::<_, String>((r.get(key).map_or(Ok(default), zone)?, position(r, position_key, -1)?))
     };
-    // these only show cards to someone
-    for key in ["NoLooking", "ForceRevealToController", "ForceReveal", "Mandatory"] {
+    // these only show cards to someone, or are there without Forge reading them
+    for key in ["NoLooking", "ForceRevealToController", "ForceReveal", "Mandatory", "ChangeType"] {
         r.get(key);
     }
     let remembered = r.get("RememberMovedToZone").unwrap_or_default();
