@@ -2551,4 +2551,10 @@ fn cards_can_be_exiled_from_hand_instead_of_paying_mana() {
     p.moves(ME, &["cast Allosaurus Rider with AltCost"]);
     p.run(1);
     assert_eq!([rider, bear, wurm].map(|c| p.zone(c)), [Zone::Battlefield, Zone::Exile, Zone::Exile], "{}", p.log());
+
+    let mut p = with_lands();
+    let [cave, shock] = p.hand(ME, &["Cave-In", "Shock"])[..] else { panic!() };
+    p.moves(ME, &["cast Cave-In with AltCost"]);
+    p.run(1);
+    assert_eq!([cave, shock].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
 }

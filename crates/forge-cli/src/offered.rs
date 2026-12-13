@@ -20,7 +20,7 @@ use forge_cards::script::Layout;
 use forge_engine::Library;
 use forge_engine::agents::Random;
 use forge_engine::decide::{Agent, Choice, Decision, Question};
-use forge_engine::rules::{CardRules, CounterKind, Face, Pay, Zone};
+use forge_engine::rules::{CardRules, CounterKind, Face, Pay, Phase, Zone};
 use forge_engine::state::{CardId, Game, PlayerId};
 
 /// How many games a card gets to be offered in, and how many turns each lasts.
@@ -62,6 +62,8 @@ const HAND: &[&str] = &[
     "Lightning Helix",
     "Llanowar Elves",
     "Craw Wurm",
+    "Hill Giant",
+    "Scathe Zombies",
     "Glacial Ray",
     "Serra Angel",
 ];
@@ -121,6 +123,10 @@ impl Agent for Watcher {
                 Choice::MakeMana(id, _) if *id == self.watched => {}
                 _ => others.push(i),
             }
+        }
+        // the hands stay full until sorceries can be cast, which need something to pay with or to aim at too
+        if g.turn == 1 && matches!(g.phase, Phase::Upkeep | Phase::Draw) {
+            return d.choices.iter().position(|c| *c == Choice::Pass).into_iter().collect();
         }
         let choices = others.iter().map(|i| d.choices[*i].clone()).collect();
         let rest = Decision { choices, max: d.max.min(others.len()), ..d.clone() };
