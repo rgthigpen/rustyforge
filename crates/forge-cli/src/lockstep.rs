@@ -417,11 +417,15 @@ impl Follower {
                     let attacker = self.ids.get(&attacker.parse().ok()?)?;
                     blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
-                // who blocks one of a band blocks all of it
-                let mut bands = BTreeSet::new();
+                // who blocks one of a band blocks all of it, even those that it could not block alone
                 let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
-                let blocks = blocks.filter(|id| bands.insert(band(*id).map(|a| a.band)));
-                blocks.map(|a| d.choices.iter().position(|c| *c == Choice::Card(a))).collect()
+                let mut bands: BTreeMap<_, Option<usize>> = BTreeMap::new();
+                for id in blocks {
+                    let at = d.choices.iter().position(|c| *c == Choice::Card(id));
+                    let known = bands.entry(band(id).map(|a| a.band)).or_default();
+                    *known = known.or(at);
+                }
+                bands.into_values().collect()
             }
             Question::CombatDamage(a, b) => {
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());

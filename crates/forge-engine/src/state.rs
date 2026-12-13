@@ -497,7 +497,12 @@ impl Game {
             Zone::Hand => from(|p| &p.hand),
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
-            Zone::Battlefield => self.battlefield.clone(),
+            // one player's after the other's, as if each had an own battlefield
+            Zone::Battlefield => {
+                let mut all = self.battlefield.clone();
+                all.sort_by_key(|id| self.card(*id).side);
+                all
+            }
             Zone::Stack => self.stack.iter().filter_map(|s| s.spell).collect(),
             Zone::Nowhere => Vec::new(),
         }

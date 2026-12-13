@@ -313,7 +313,7 @@ impl Game {
         }
 
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
-        for id in self.battlefield.clone() {
+        for id in self.cards_in(Zone::Battlefield) {
             let c = self.card(id);
             if c.rules.is(CoreType::Creature) {
                 if c.now.toughness <= 0 {
