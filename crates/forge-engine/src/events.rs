@@ -57,10 +57,21 @@ pub struct Arrival {
     pub enchants: Vec<(CardId, PlayerId)>,
     /// The face it shows there, if not the usual one.
     pub face: Option<Face>,
-    /// Creatures that enter attacking, and whom.
-    pub attacks: Vec<(CardId, Target)>,
+    /// What enters attacking, if it is a creature once it is there.
+    pub attacks: Vec<(CardId, Joins)>,
     /// An effect in the command zone that is about what enters, as long as it stays.
     pub effect: Option<CardId>,
+}
+
+/// How it is settled whom something attacks that enters attacking.
+#[derive(Clone, Debug)]
+pub enum Joins {
+    /// A player chooses for this card, out of these or of all who can be attacked.
+    Choose { by: PlayerId, source: CardId, whom: Option<Vec<Target>> },
+    /// Whom the creature attacked that was returned for it.
+    Instead(Target),
+    /// The same, and nobody asks whether it is a creature.
+    Ninja(Target),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,7 +353,7 @@ impl Game {
             self.move_one(io, *id, to, how)?;
             self.look_between(ids.len());
         }
-        self.enter_attacking(&how.attacks);
+        self.enter_attacking(io, &how.attacks)?;
         let fast: Vec<_> = how.haste.iter().filter(|id| ids.contains(id)).map(|id| self.obj(*id)).collect();
         if !fast.is_empty() {
             let haste = crate::rules::AbilityChange::keywords(crate::rules::KwSet::EMPTY.with(Kw::Haste));
@@ -1347,7 +1358,9 @@ impl Game {
     pub(crate) fn attackers_event(&mut self, attacks: &[(CardId, Target)]) {
         let Some((first, _)) = attacks.first() else { return };
         let player = self.card(*first).controller;
-        let mut attacked: Vec<Target> = Vec::new();
+        // in the order of those who can be attacked, whoever was declared first. Java: `Combat.getDefenders`
+        let is_attacked = |t: &Target| attacks.iter().any(|(_, to)| to == t);
+        let mut attacked: Vec<Target> = self.defenders(player).into_iter().filter(is_attacked).collect();
         attacks.iter().for_each(|(_, t)| {
             if !attacked.contains(t) {
                 attacked.push(*t);

@@ -497,7 +497,7 @@ impl Act for CopyTokens {
                 }
                 let (rules, controller) = (Arc::clone(&g.card(o.id).rules), g.card(o.id).controller);
                 if let Some(defender) = g.attack_on_arrival(io, ctx, &rules, controller, whom)? {
-                    g.enter_attacking(&[(o.id, defender)]);
+                    g.add_attacker(o.id, defender);
                 }
             }
             tokens.extend(&moved);

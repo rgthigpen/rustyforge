@@ -6,7 +6,7 @@ use forge_cards::{ApiType, CoreType};
 
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
-use crate::events::{Arrival, By};
+use crate::events::{Arrival, By, Joins};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
@@ -285,7 +285,8 @@ impl Game {
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             if sneaks {
-                how.attacks.extend(self.instead_of_paid(item.ctx.source.obj).map(|defender| (id, defender)));
+                let whom = self.instead_of_paid(item.ctx.source.obj);
+                how.attacks.extend(whom.map(|defender| (id, Joins::Instead(defender))));
             }
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
