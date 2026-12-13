@@ -5,13 +5,15 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::ManaSymbol;
 
+use crate::chars::{creature_types, mana_value};
 use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::mana::ManaUse;
 use crate::rules::{
-    Activated, Base, Cost, Duration, Effect, Enters, Extra, Extras, Filter, Kw, Op, Phase, TargetSpec, Zone,
+    Activated, Base, Cost, Duration, Effect, Enters, Extra, Extras, Filter, Kw, Op, Phase, Prop, TargetLimit,
+    TargetSpec, Whose, Zone,
 };
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, StackItem, Step, Target};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, StackItem, Step, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -332,30 +334,95 @@ impl Game {
             };
             let targets = e.target.as_ref().is_none_or(|t| {
                 let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
-                min == 0 || self.legal_targets(t, ctx, &[]).len() >= min
+                // what depends on targets chosen before this one is only known while choosing
+                min == 0 || depends_on_targets(t) || self.enough_targets(t, ctx, min)
             });
             modes && targets
         })
     }
 
     pub(crate) fn legal_targets(&self, spec: &TargetSpec, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
-        let mut out = Vec::new();
-        if spec.zone == Zone::Battlefield {
-            out.extend(self.alive().into_iter().map(Target::Player));
+        let mut out: Vec<_> = self.alive().into_iter().map(Target::Player).collect();
+        for zone in &spec.zones {
+            out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
-        out.extend(self.cards_in(spec.zone).into_iter().map(|id| Target::Card(self.obj(id))));
-        out.retain(|t| self.is_legal(*t, spec, ctx, steps));
+        out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
         out
     }
 
-    pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step]) -> bool {
+    /// Whether `min` legal targets that go together exist.
+    fn enough_targets(&self, spec: &TargetSpec, ctx: &Ctx, min: usize) -> bool {
+        fn more(g: &Game, spec: &TargetSpec, ctx: &Ctx, legal: &[Target], have: &mut Vec<Target>, min: usize) -> bool {
+            have.len() >= min
+                || legal.iter().enumerate().any(|(i, t)| {
+                    g.within_limits(*t, spec, ctx, &[], have) && {
+                        have.push(*t);
+                        let found = more(g, spec, ctx, &legal[i + 1..], have, min);
+                        have.pop();
+                        found
+                    }
+                })
+        }
+        let legal = self.legal_targets(spec, ctx, &[]);
+        legal.len() >= min && (spec.limits.is_empty() || more(self, spec, ctx, &legal, &mut Vec::new(), min))
+    }
+
+    /// Whether a target still has the controller it was chosen for, if that matters.
+    pub(crate) fn kept_controller(&self, t: Target, spec: &TargetSpec, step: &Step) -> bool {
+        let Target::Card(o) = t else { return true };
+        let now = (o.id, self.card(o.id).controller);
+        !spec.limits.contains(&TargetLimit::EachPlayer) || step.controllers.contains(&now)
+    }
+
+    /// Whether a target goes together with the others of the same effect.
+    fn within_limits(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
+        let Target::Card(o) = t else { return true };
+        let Some(card) = self.known(o) else { return false };
+        let others: Vec<_> = others
+            .iter()
+            .filter_map(|t| match t {
+                Target::Card(c) if *c != o => self.known(*c),
+                _ => None,
+            })
+            .collect();
+        let size = |s: &Arc<Snap>| self.sized(Arc::clone(s)).now.power;
+        spec.limits.iter().all(|l| match l {
+            TargetLimit::ControllerIn(d) => self.defined_players(d, ctx, steps).contains(&card.controller),
+            TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),
+            TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
+            TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
+            TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
+            TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
+            TargetLimit::SameCreatureType => {
+                others.iter().all(|c| creature_types(c).iter().any(|t| creature_types(&card).contains(t)))
+            }
+            TargetLimit::TotalManaValue(n) => {
+                others.iter().map(|c| mana_value(c)).sum::<i32>() + mana_value(&card) <= self.amount(n, ctx, steps)
+            }
+            TargetLimit::TotalPower(n) => {
+                others.iter().map(size).sum::<i32>() + size(&card) <= self.amount(n, ctx, steps)
+            }
+            TargetLimit::Kind(f) => self.matches(f, &card, ctx),
+        })
+    }
+
+    /// `others` are targets of the same effect, which can rule this one out.
+    pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;
         }
+        // once they are chosen, it only matters that nobody else controls them
+        let each_player = spec.limits.contains(&TargetLimit::EachPlayer);
+        // filters can refer to what was targeted before
+        let before: Vec<_> = steps.iter().flat_map(|s| &s.targets).copied().collect();
+        let ctx = &if before.is_empty() { ctx.clone() } else { Ctx { targets: before, ..ctx.clone() } };
         match t {
             Target::Player(p) => !self.player(p).lost && self.player_matches(&spec.filter, p, ctx),
             Target::Card(o) => {
-                if !self.is_current(o) || self.card(o.id).zone != spec.zone {
+                if !self.is_current(o)
+                    || !spec.zones.contains(&self.card(o.id).zone)
+                    || !self.within_limits(t, spec, ctx, steps, if each_player { &[] } else { others })
+                {
                     return false;
                 }
                 let card = self.sized_snap(o.id);
@@ -398,7 +465,12 @@ impl Game {
                 },
                 None => Default::default(),
             };
-            steps.push(Step { effect: Arc::clone(e), targets, shares });
+            let cards = targets.iter().filter_map(|t| match t {
+                Target::Card(o) => Some((o.id, self.card(o.id).controller)),
+                Target::Player(_) => None,
+            });
+            let controllers = cards.collect();
+            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
             if let Op::Charm { modes, min, max } = &e.op {
                 let open: Vec<_> = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).collect();
                 if open.len() < *min && ctx.extras.get(Extra::Entwine) == 0 {
@@ -435,6 +507,8 @@ impl Game {
         steps: &[Step],
     ) -> Result<Option<Aimed>, Stop> {
         let legal = self.legal_targets(spec, ctx, steps);
+        // how many there can be may depend on what was targeted before
+        let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
         let total = match &effect.op {
@@ -448,15 +522,35 @@ impl Game {
         if legal.len() < min || max < min {
             return Ok(None);
         }
-        let choices = legal.iter().map(|t| match t {
-            Target::Card(o) => Choice::Card(o.id),
-            Target::Player(p) => Choice::Player(*p),
-        });
+        let choices = |legal: &[Target]| {
+            let choice = |t: &Target| match t {
+                Target::Card(o) => Choice::Card(o.id),
+                Target::Player(p) => Choice::Player(*p),
+            };
+            legal.iter().map(choice).collect::<Vec<_>>()
+        };
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
-        let question = Question::Target { what: describe(&spec.filter), part, harmful: effect.is_harmful() };
-        let picked = self.ask(io, p, question, source, choices.collect(), min, max)?;
-        let targets: Vec<_> = picked.into_iter().map(|i| legal[i]).collect();
+        let harmful = effect.is_harmful();
+        let question = |chosen| Question::Target { what: describe(&spec.filter), part, chosen, harmful };
+        let mut targets: Vec<Target> = Vec::new();
+        if spec.limits.is_empty() || max <= 1 {
+            let picked = self.ask(io, p, question(0), source, choices(&legal), min, max)?;
+            targets.extend(picked.into_iter().map(|i| legal[i]));
+        } else {
+            // each one decides what can go with it
+            while targets.len() < max {
+                let fits = |t: &&Target| !targets.contains(t) && self.within_limits(**t, spec, ctx, steps, &targets);
+                let open: Vec<_> = legal.iter().filter(fits).copied().collect();
+                let needed = usize::from(targets.len() < min);
+                if open.len() < needed {
+                    return Ok(None);
+                }
+                let picked = self.ask(io, p, question(targets.len()), source, choices(&open), needed, 1)?;
+                let Some(i) = picked.first() else { break };
+                targets.push(open[*i]);
+            }
+        }
 
         let mut shares = Vec::new();
         if let Some(mut left) = total {
@@ -475,6 +569,28 @@ impl Game {
         }
         Ok(Some((targets, shares)))
     }
+}
+
+/// Whether what is legal depends on what earlier parts of the spell or ability target.
+fn depends_on_targets(spec: &TargetSpec) -> bool {
+    use crate::rules::Defined as D;
+    fn refers(d: &D) -> bool {
+        match d {
+            D::Targets | D::AllTargets | D::ParentTargets => true,
+            D::Now(d) | D::ControllerOf(d) | D::OwnerOf(d) | D::HostOf(d) | D::AttachmentsOf(d) | D::Where(d, _) => {
+                refers(d)
+            }
+            D::All(list) => list.iter().any(refers),
+            _ => false,
+        }
+    }
+    spec.limits.iter().any(|l| matches!(l, TargetLimit::ControllerIn(d) if refers(d)))
+        || spec.filter.0.iter().flat_map(|a| &a.props).any(|(_, p)| match p {
+            Prop::ControlledBy(Whose::Defined(d)) | Prop::OwnedBy(Whose::Defined(d)) | Prop::In(d) => refers(d),
+            Prop::Shares(_, Some(d)) => refers(d),
+            Prop::AttachedTo(w) => matches!(&**w, Whose::Defined(d) if refers(d)),
+            _ => false,
+        })
 }
 
 /// A rough name for what a filter wants.

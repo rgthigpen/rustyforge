@@ -9,8 +9,8 @@ use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
-use crate::rules::{Cost, CounterKind, Kw, Part, Pay, Phase, Static, What, Whose, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Paid, PlayerId, Snap, StackItem, Target};
+use crate::rules::{Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, What, Zone};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -114,7 +114,7 @@ impl Game {
                 self.payable_with(part, bill).iter().map(|id| self.counters_on(*id, kind)).sum::<i32>() >= n
             }
             Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
-            Pay::Exile { whose: Whose::OnePlayer, .. } | Pay::ToLibrary { whose: Whose::OnePlayer, .. } => {
+            Pay::Exile { whose: Owners::OnePlayer, .. } | Pay::ToLibrary { whose: Owners::OnePlayer, .. } => {
                 let cards = self.payable_with(part, bill);
                 self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
             }
@@ -186,7 +186,7 @@ impl Game {
             },
             Pay::Exile { from, whose, what } => {
                 let all = from.iter().flat_map(|z| match whose {
-                    Whose::Payer => self.payers_cards(*z, p),
+                    Owners::Payer => self.payers_cards(*z, p),
                     _ => self.cards_in(*z),
                 });
                 match what {
@@ -199,7 +199,7 @@ impl Game {
             }
             Pay::ToLibrary { from, whose, what, .. } => {
                 let mut all = match whose {
-                    Whose::Payer => self.payers_cards(*from, p),
+                    Owners::Payer => self.payers_cards(*from, p),
                     _ => self.cards_in(*from),
                 }
                 .into_iter();
@@ -369,7 +369,7 @@ impl Game {
             return Ok(false);
         }
         let (spend, life) = if let Some(given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
-            self.help(&given.helpers, &mut owed);
+            self.help(bill.source(), &given.helpers, &mut owed);
             for u in &given.uses {
                 if !self.use_mana(io, p, u, None)? {
                     return Ok(false);
@@ -389,7 +389,7 @@ impl Game {
             let Some(plan) = self.plan_owed(cost, &owed, bill) else { return Ok(false) };
             let symbol = |kind: usize| ManaSymbol::parse(["W", "U", "B", "R", "G", "C"][kind]);
             let helpers: Vec<_> = plan.helpers.iter().map(|(id, kind)| (*id, kind.and_then(symbol))).collect();
-            self.help(&helpers, &mut owed);
+            self.help(bill.source(), &helpers, &mut owed);
             for (u, own) in &plan.uses {
                 if !self.use_mana(io, p, u, own.as_ref())? {
                     return Ok(false);
@@ -408,14 +408,14 @@ impl Game {
     }
 
     /// Taps or exiles what helps to pay: for a symbol, or for generic mana.
-    fn help(&mut self, helpers: &[(CardId, Option<ManaSymbol>)], owed: &mut Owed) {
+    fn help(&mut self, source: CardId, helpers: &[(CardId, Option<ManaSymbol>)], owed: &mut Owed) {
         for (id, symbol) in helpers {
             match symbol {
                 Some(s) => owed.less_symbol(*s, 1),
                 None => owed.less_generic(1),
             }
             if self.card(*id).zone == Zone::Graveyard {
-                self.move_cards(&[*id], Zone::Exile);
+                self.exile_to_pay(*id, source);
             } else {
                 self.tap(*id);
             }
@@ -512,7 +512,13 @@ impl Game {
             }
             Pay::Mill => {
                 let top: Vec<_> = self.player(p).library.iter().take(count).copied().collect();
-                self.move_cards(&top, Zone::Graveyard);
+                let top = self.in_graveyard_order(io, &top);
+                let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
+                let milled = self.move_cards_with(&top, Zone::Graveyard, how);
+                let cards: Vec<_> = milled.iter().map(|o| self.snap(o.id)).collect();
+                if !cards.is_empty() {
+                    self.deed_event(Deed::MillAll, p, &cards, n);
+                }
             }
             Pay::Draw(who) => {
                 for q in self.alive().into_iter().filter(|q| self.player_matches(who, *q, bill.ctx)).collect::<Vec<_>>()
@@ -562,7 +568,7 @@ impl Game {
                 let picked = self.ask(io, p, Question::Pay(Paying::Forage), Some(id), choices, 1, 1)?;
                 if picked.first().is_some_and(|i| open[*i] == names[0]) {
                     for id in self.pick(io, bill, Question::Pay(Paying::Exile), grave, 3, None)? {
-                        self.move_cards(&[id], Zone::Exile);
+                        self.exile_to_pay(id, bill.source());
                     }
                 } else {
                     let food = self.pick(io, bill, Question::Sacrifice, foods, 1, None)?;
@@ -606,7 +612,7 @@ impl Game {
                 }
                 note(self, Paid::Exiled, &cards);
                 for id in cards {
-                    self.move_cards(&[id], Zone::Exile);
+                    self.exile_to_pay(id, bill.source());
                 }
             }
             Pay::Return(what) => {
@@ -667,7 +673,11 @@ impl Game {
                     cards = self.pick_of(io, bill, Question::Pay(Paying::ToLibrary), cards, n, *whose)?;
                 }
                 for id in cards {
-                    self.move_cards_with(&[id], Zone::Library, Arrival { bottom: *bottom, ..Arrival::default() });
+                    self.move_cards_with(
+                        &[id],
+                        Zone::Library,
+                        Arrival { position: if *bottom { -1 } else { 0 }, ..Arrival::default() },
+                    );
                 }
             }
             Pay::ExiledToGraveyard(_) => {
@@ -682,12 +692,17 @@ impl Game {
                 let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
                 note(self, Paid::Exiled, &cards);
                 for id in cards {
-                    self.move_cards(&[id], Zone::Exile);
+                    self.exile_to_pay(id, bill.source());
                 }
             }
         }
         self.refresh();
         Ok(true)
+    }
+
+    fn exile_to_pay(&mut self, id: CardId, source: CardId) {
+        let exiled_with = Some(self.obj(source));
+        self.move_cards_with(&[id], Zone::Exile, Arrival { exiled_with, ..Arrival::default() });
     }
 
     /// Asks which cards to pay with: `n` of them, or any number that are worth `n` together.
@@ -723,9 +738,9 @@ impl Game {
         question: Question,
         mut cards: Vec<CardId>,
         n: i32,
-        whose: Whose,
+        whose: Owners,
     ) -> Result<Vec<CardId>, Stop> {
-        if whose == Whose::OnePlayer {
+        if whose == Owners::OnePlayer {
             let count = usize::try_from(n).unwrap_or(0);
             let enough = |p: &PlayerId| cards.iter().filter(|id| self.card(**id).owner == *p).count() >= count;
             let players: Vec<_> = self.alive().into_iter().filter(enough).collect();

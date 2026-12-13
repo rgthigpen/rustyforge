@@ -343,7 +343,6 @@ impl Game {
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p
-            || !a.phases.is_empty() && !a.phases.contains(&self.phase)
             || a.first_combat && self.combats > u32::from(self.combat_phase())
             || a.per_turn.is_some_and(|n| used >= n)
             || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)

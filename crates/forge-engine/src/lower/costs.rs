@@ -8,12 +8,12 @@ use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
-use super::{Lower, Lowered, Reader, activated, counter_kind, keywords, list, zone};
+use super::{Lower, Lowered, Reader, activated, counter_kind, keywords, list, milestone, reached, zone};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
-    Extra, Kinds, Like, ManaSpec, More, Op, Part, Pay, Phase, PriceChange, Produced, SaBase, SaFilter, SaProp, Spent,
-    Tag, Times, Valid, What, Whose, Zone,
+    Extra, Kinds, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter, SaProp, Spent,
+    Tag, Times, Valid, What, Zone,
 };
 
 impl Lower<'_> {
@@ -124,15 +124,7 @@ impl Lower<'_> {
             "Kicked 2" => paid(Extra::SecondKicker),
             "Bargain" => paid(Extra::Bargain),
             "OptionalCost" => paid(Extra::Generic),
-            "Threshold" => at_least(Count::Cards(Zone::Graveyard, self.filter("Card.YouOwn")?), 7),
-            "Metalcraft" => at_least(Count::Cards(Zone::Battlefield, self.filter("Artifact.YouCtrl")?), 3),
-            "Delirium" => at_least(Count::TypesInGraveyard(Defined::You), 4),
-            "Hellbent" => Condition {
-                value: Amount::Count(Box::new(Count::CardsInHand(Defined::You))),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(0),
-            },
-            _ => return Err(format!("condition {name}")),
+            _ => reached(milestone(name).ok_or_else(|| format!("condition {name}"))?),
         })
     }
 
@@ -239,13 +231,13 @@ impl Lower<'_> {
                 Some("Random") => What::Random,
                 _ => what()?,
             }),
-            CostKind::Exile => exile(vec![Zone::Battlefield], Whose::Payer)?,
-            CostKind::ExileFromHand => exile(vec![Zone::Hand], Whose::Payer)?,
-            CostKind::ExileFromGrave => exile(vec![Zone::Graveyard], Whose::Payer)?,
-            CostKind::ExileFromTop => exile(vec![Zone::Library], Whose::Payer)?,
-            CostKind::ExileAnyGrave => exile(vec![Zone::Graveyard], Whose::Anyone)?,
-            CostKind::ExileSameGrave => exile(vec![Zone::Graveyard], Whose::OnePlayer)?,
-            CostKind::ExileCtrlOrGrave => exile(vec![Zone::Battlefield, Zone::Graveyard], Whose::Payer)?,
+            CostKind::Exile => exile(vec![Zone::Battlefield], Owners::Payer)?,
+            CostKind::ExileFromHand => exile(vec![Zone::Hand], Owners::Payer)?,
+            CostKind::ExileFromGrave => exile(vec![Zone::Graveyard], Owners::Payer)?,
+            CostKind::ExileFromTop => exile(vec![Zone::Library], Owners::Payer)?,
+            CostKind::ExileAnyGrave => exile(vec![Zone::Graveyard], Owners::Anyone)?,
+            CostKind::ExileSameGrave => exile(vec![Zone::Graveyard], Owners::OnePlayer)?,
+            CostKind::ExileCtrlOrGrave => exile(vec![Zone::Battlefield, Zone::Graveyard], Owners::Payer)?,
             CostKind::Return => Pay::Return(what()?),
             CostKind::Reveal => {
                 Pay::Reveal(vec![Zone::Hand], if part.arg(1) == Some("Hand") { What::Hand } else { what()? })
@@ -270,10 +262,10 @@ impl Lower<'_> {
             CostKind::Blight => {
                 Pay::PutCounters(crate::rules::CounterKind::M1M1, What::Cards(self.filter("Creature.YouCtrl")?))
             }
-            CostKind::PutCardToLibFromHand => library(Zone::Hand, Whose::Payer, what()?)?,
-            CostKind::PutCardToLibFromGrave => library(Zone::Graveyard, Whose::Payer, what()?)?,
-            CostKind::PutCardToLibFromSameGrave => library(Zone::Graveyard, Whose::OnePlayer, what()?)?,
-            CostKind::PutCardToLibFromBattlefield => library(Zone::Battlefield, Whose::Payer, what()?)?,
+            CostKind::PutCardToLibFromHand => library(Zone::Hand, Owners::Payer, what()?)?,
+            CostKind::PutCardToLibFromGrave => library(Zone::Graveyard, Owners::Payer, what()?)?,
+            CostKind::PutCardToLibFromSameGrave => library(Zone::Graveyard, Owners::OnePlayer, what()?)?,
+            CostKind::PutCardToLibFromBattlefield => library(Zone::Battlefield, Owners::Payer, what()?)?,
             CostKind::ExiledMoveToGrave => Pay::ExiledToGraveyard(match what()? {
                 What::Cards(f) => f,
                 _ => return Err(missing()),
@@ -319,10 +311,6 @@ impl Lower<'_> {
             sorcery_speed: r.flag("SorcerySpeed")?,
             your_turn: r.flag("PlayerTurn")?,
             opponents_turn: r.flag("OpponentTurn")?,
-            phases: match r.get("ActivationPhases") {
-                None => Vec::new(),
-                Some(p) => phases(p).ok_or_else(|| r.bad("ActivationPhases", p))?,
-            },
             first_combat: r.flag("ActivationFirstCombat")?,
             per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
                 (None, exhaust) => exhaust.then_some(1),
@@ -552,32 +540,6 @@ impl Lower<'_> {
             conditions,
         })
     }
-}
-
-/// `Upkeep->BeginCombat`, `Main1,Main2->Cleanup` (Java: `PhaseType.parseRange`).
-fn phases(text: &str) -> Option<Vec<Phase>> {
-    use Phase as P;
-    const ORDER: [(&str, Phase); 12] = [
-        ("Untap", P::Untap),
-        ("Upkeep", P::Upkeep),
-        ("Draw", P::Draw),
-        ("Main1", P::Main1),
-        ("BeginCombat", P::BeginCombat),
-        ("Declare Attackers", P::DeclareAttackers),
-        ("Declare Blockers", P::DeclareBlockers),
-        ("Combat Damage", P::CombatDamage),
-        ("EndCombat", P::EndCombat),
-        ("Main2", P::Main2),
-        ("End of Turn", P::End),
-        ("Cleanup", P::Cleanup),
-    ];
-    let at = |name: &str| ORDER.iter().position(|(n, _)| *n == name.trim());
-    let mut out = Vec::new();
-    for range in text.split(',') {
-        let (from, to) = range.split_once("->").unwrap_or((range, range));
-        out.extend(ORDER[at(from)?..=at(to)?].iter().map(|(_, p)| *p));
-    }
-    Some(out)
 }
 
 fn any_counter(name: Option<&str>) -> Lowered<Option<crate::rules::CounterKind>> {
