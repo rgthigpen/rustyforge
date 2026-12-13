@@ -146,6 +146,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
+        Question::Band(id) => format!("Which attacker does {} form a band with?", game.name(*id)),
         Question::Block(id) => format!("{} blocks:", permanent(game, *id)),
         Question::CombatDamage(a, b) => {
             format!("How much damage does {} deal to {}?", game.name(*a), game.name(*b))
@@ -153,6 +154,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
+        Question::Keyword => "Which keyword?".to_owned(),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),

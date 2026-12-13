@@ -6,25 +6,30 @@ use forge_cards::{ApiType, CoreType};
 
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Deed, Defined, Duration, Effect, KwSet, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, Step, Target};
+use crate::rules::{AbilityChange, Amount, Deed, Defined, Effect, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 mod actions;
+mod animate;
 mod attach;
 mod cards;
 mod chance;
 mod change_zone;
 mod choose;
 mod control;
+mod copy;
 mod counters;
 mod damage;
 mod dig;
 mod fight;
+mod gain_control;
 mod gone;
 mod life;
 mod make_card;
+mod pump;
 mod reveal;
 mod stack;
 mod tokens;
@@ -47,6 +52,7 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
     actions::lower,
+    animate::lower,
     attach::lower,
     cards::lower,
     chance::lower,
@@ -54,14 +60,17 @@ const FAMILIES: &[Family] = &[
     choose::lower,
     control::lower,
     control::lower_more,
+    copy::lower,
     counters::lower,
     damage::lower,
     damage::lower_tap,
     dig::lower,
     fight::lower,
+    gain_control::lower,
     gone::lower,
     life::lower,
     make_card::lower,
+    pump::lower,
     reveal::lower,
     stack::lower,
     tokens::lower,
@@ -283,13 +292,10 @@ impl Game {
             Op::Pump { what, power, toughness, kws, duration } => {
                 let affected = self.defined_cards(what, ctx, steps);
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
-                self.change(affected, p, t, *kws, *duration);
-            }
-            Op::PumpAll { whose, filter, power, toughness, kws } => {
-                let affected =
-                    self.find_of(Zone::Battlefield, whose, filter, ctx, steps).iter().map(|id| self.obj(*id)).collect();
-                let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
-                self.change(affected, p, t, *kws, Duration::EndOfTurn);
+                if let Some(until) = self.until(*duration, ctx) {
+                    let what = vec![What::Size(p, t), What::Abilities(Arc::new(AbilityChange::keywords(*kws)))];
+                    self.alter(affected, what, until);
+                }
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
@@ -367,7 +373,8 @@ impl Game {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && host != ctx.source.obj.id
+                    && self.can_attach(ctx.source.obj.id, host, false)
+                    && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     let time = self.tick();
                     let card = self.card_mut(ctx.source.obj.id);
@@ -404,7 +411,14 @@ impl Game {
             if let Some(enchant) = self.card(id).rules.enchant.clone().filter(|_| !attached) {
                 let you = how.controller.unwrap_or(self.card(id).owner);
                 let ctx = Ctx { you, ..self.ctx(id) };
-                let fits = |h: &CardId| *h != id && self.matches(&enchant, &self.snap(*h), &ctx);
+                // a copy can be a creature, and those are never attached
+                let creature = self.card(id).rules.is(forge_cards::CoreType::Creature);
+                let fits = |h: &CardId| {
+                    *h != id
+                        && !creature
+                        && self.matches(&enchant, &self.snap(*h), &ctx)
+                        && !self.guarded_from_attachment(*h, id, false)
+                };
                 let hosts: Vec<_> = self.battlefield.iter().copied().filter(fits).collect();
                 if hosts.is_empty() && !self.cards_in(Zone::Graveyard).iter().any(fits) {
                     continue;
@@ -461,11 +475,6 @@ impl Game {
 
     fn on_battlefield_only(&self, cards: Vec<Obj>) -> Vec<CardId> {
         cards.into_iter().filter(|o| self.on_battlefield(*o)).map(|o| o.id).collect()
-    }
-
-    pub(crate) fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
-        let until_end_of_turn = duration == Duration::EndOfTurn;
-        self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
     }
 
     pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {

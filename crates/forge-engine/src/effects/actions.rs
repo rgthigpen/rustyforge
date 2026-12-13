@@ -8,8 +8,9 @@ use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, CardRules, CounterKind, Defined, Effect, Op};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Effect, Op};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::triggers::Flag;
 use crate::turn::Stop;
@@ -49,8 +50,7 @@ struct Withdraw {
 #[derive(Debug)]
 struct Goad {
     who: Defined,
-    /// Until the next turn of whoever goads, or as long as it stays.
-    ends: bool,
+    duration: Duration,
     stop: bool,
     remember: bool,
 }
@@ -69,11 +69,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             Arc::new(Withdraw { who: aim.who("Self")?, remember: r.flag("RememberRemovedFromCombat")? })
         }
         ApiType::Goad => Arc::new(Goad {
-            ends: match r.get("Duration").unwrap_or("UntilYourNextTurn") {
-                "UntilYourNextTurn" => true,
-                "Permanent" => false,
-                other => return Err(r.bad("Duration", other)),
-            },
+            duration: if r.peek("Duration").is_some() { l.duration(r)? } else { Duration::YourNextTurn },
             who: aim.who("Self")?,
             stop: r.flag("NoLonger")?,
             remember: r.flag("RememberGoaded")?,
@@ -241,11 +237,14 @@ impl Act for Goad {
                 continue;
             }
             if self.stop {
-                g.card_mut(o.id).goaded.clear();
+                for l in g.lasting.iter_mut().filter(|l| l.what.iter().any(|w| matches!(w, What::Goad(_)))) {
+                    l.affected.retain(|a| *a != o);
+                }
                 continue;
             }
             g.say(|g| format!("{} goads {}", g.player(ctx.you).name, g.name(o.id)));
-            g.card_mut(o.id).goaded.push((ctx.you, self.ends));
+            let Some(until) = g.until(self.duration, ctx) else { continue };
+            g.alter(vec![o], vec![What::Goad(ctx.you)], until);
             if self.remember {
                 g.remember(ctx, [Target::Card(o)]);
             }

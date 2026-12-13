@@ -453,8 +453,7 @@ impl Game {
         if cards.is_empty() {
             return 0;
         }
-        // a card that sets its own size has it wherever it is
-        let stats = |stat: &Stat| cards.iter().map(|c| stat_of(&self.sized(Arc::clone(c)), stat)).collect::<Vec<_>>();
+        let stats = |stat: &Stat| cards.iter().map(|c| stat_of(c, stat)).collect::<Vec<_>>();
         let distinct = |mut list: Vec<i32>| {
             list.sort_unstable();
             list.dedup();

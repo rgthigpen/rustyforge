@@ -2,13 +2,17 @@
 
 use std::sync::Arc;
 
+use forge_cards::types::TypeChange;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
+use crate::continuous::Granted;
 use crate::decide::Question;
 use crate::events::Arrival;
-use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, keywords};
-use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, KwSet, Op, Zone};
+use crate::layers::What;
+use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind};
+use crate::rules::{AbilityChange, Amount, CardRules, CounterKind, Defined, Duration, KwSet, Op, Zone};
 use crate::state::{Attack, CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -22,7 +26,7 @@ struct Make {
     power: Option<Amount>,
     toughness: Option<Amount>,
     counters: Option<(CounterKind, Amount)>,
-    kws: KwSet,
+    gain: Option<Arc<AbilityChange>>,
     duration: Duration,
     /// Whom the tokens attack when they enter attacking.
     attacking: Option<Attacked>,
@@ -30,6 +34,7 @@ struct Make {
     remember: bool,
     remember_source: bool,
     imprint: bool,
+    at_end: Option<AtEnd>,
 }
 
 #[derive(Debug)]
@@ -53,6 +58,7 @@ struct Investigate {
 struct Amass {
     army: Arc<CardRules>,
     subtype: String,
+    change: Arc<TypeChange>,
     who: Defined,
     amount: Amount,
     remember: bool,
@@ -88,10 +94,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCountersAmount").unwrap_or("1"))?)),
                     None => None,
                 },
-                kws: keywords(r.get("PumpKeywords").unwrap_or_default())?,
+                gain: match r.get("PumpKeywords") {
+                    None => None,
+                    Some(text) => {
+                        let Granted { gain, hidden: KwSet::EMPTY, switches: 0 } = l.granted(text)? else {
+                            return Err(r.bad("PumpKeywords", text));
+                        };
+                        Some(Arc::new(AbilityChange { gain, ..AbilityChange::default() }))
+                    }
+                },
                 duration: match r.get("PumpDuration") {
                     None => Duration::Permanent,
-                    Some("UntilYourNextTurn") => return Err("value Token PumpDuration".to_owned()),
+                    Some("UntilYourNextTurn") => Duration::YourNextTurn,
                     Some(_) => Duration::EndOfTurn,
                 },
                 attacking: match r.get("TokenAttacking") {
@@ -103,6 +117,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
                 imprint: r.flag("ImprintTokens")?,
+                at_end: at_end::lower(r)?,
             })
         }
         ApiType::Investigate => Arc::new(Investigate {
@@ -124,8 +139,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let mut types = forge_cards::types::TypeLine::clone(&army.types);
             types.subtypes = vec![subtype.clone(), "Army".to_owned()];
             army.types = Arc::new(types);
+            let mut change = TypeChange::new(l.types);
+            change.add.add(&subtype);
             Arc::new(Amass {
                 army: Arc::new(army),
+                change: Arc::new(change),
                 subtype,
                 who: aim.who("You")?,
                 amount: l.amount(r.get("Num").unwrap_or("1"))?,
@@ -163,7 +181,8 @@ impl Game {
         let attacker = self.obj(id);
         if let (Some(defender), Some(combat)) = (chosen.first().copied(), &mut self.combat) {
             combat.attacks.retain(|a| a.attacker != attacker);
-            combat.attacks.push(Attack { attacker, defender, blocked: false, blockers: Vec::new() });
+            let band = combat.attacks.iter().map(|a| a.band + 1).max().unwrap_or(0);
+            combat.attacks.push(Attack { attacker, defender, band, blocked: false, blockers: Vec::new() });
         }
         Ok(())
     }
@@ -171,6 +190,7 @@ impl Game {
 
 impl Act for Make {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut all = Vec::new();
         let n = g.amount(&self.amount, ctx, steps);
         if n < 1 {
             return Ok(());
@@ -202,10 +222,11 @@ impl Act for Make {
                     }
                     None => g.make_tokens(&token, p, n, how),
                 };
-                if self.kws != KwSet::EMPTY {
+                if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {
                     let made = made.iter().map(|id| g.obj(*id)).collect();
-                    g.change(made, 0, 0, self.kws, self.duration);
+                    g.alter(made, vec![What::Abilities(Arc::clone(gain))], until);
                 }
+                all.extend(made.iter().map(|id| g.obj(*id)));
                 if let Some(whom) = &self.attacking {
                     for id in &made {
                         let whom = match whom {
@@ -229,6 +250,7 @@ impl Act for Make {
                 }
             }
         }
+        g.at_end(&self.at_end, &all, ctx);
         Ok(())
     }
 }
@@ -274,7 +296,7 @@ impl Act for Amass {
         }
         g.add_counters(army.id, &CounterKind::P1P1, n, p);
         if !g.card(army.id).rules.types.has_subtype(&self.subtype) {
-            g.added_types.push((army, self.subtype.clone()));
+            g.alter(vec![army], vec![What::Types(Arc::clone(&self.change))], Vec::new());
             g.refresh();
         }
         Ok(())

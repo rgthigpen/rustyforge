@@ -146,9 +146,10 @@ impl Game {
                 card.attacking && attacks.filter(|a| self.is_current(a.attacker)).count() == 1
             }
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
-            Fact::Goaded => self.is_current(card.obj) && !self.card(card.obj.id).goaded.is_empty(),
+            Fact::Goaded => card.now.goaded_by != 0,
             Fact::EnchantedByAny(f) => {
-                card.attachments.iter().filter_map(|o| self.known(*o)).any(|a| self.matches(f, &a, ctx))
+                let on = if card.attachments.is_some() { card.attached.clone() } else { self.attached_to(card.obj.id) };
+                on.into_iter().any(|id| self.matches(f, &self.look(id), ctx))
             }
             Fact::BlockedThisTurn => self.blocked_this_turn.contains(&card.obj),
             Fact::SameController(d) => {
@@ -176,7 +177,12 @@ impl Game {
                 card.fight.blocked_by.contains(&source) || self.on_battlefield(source) && { attacks }.any(still)
             }
             Fact::Modified => {
-                card.equipped || !card.counters.is_empty() || card.enchanted_by.contains(&card.controller)
+                let on = if card.attachments.is_some() { card.attached.clone() } else { self.attached_to(card.obj.id) };
+                let modifies = |id: &crate::state::CardId| {
+                    let (c, of) = (self.card(*id), |subtype| self.card(*id).rules.types.has_subtype(subtype));
+                    of("Equipment") || of("Aura") && c.controller == card.controller
+                };
+                !card.counters.is_empty() || on.iter().any(modifies)
             }
             Fact::EqualSize => card.now.power == card.now.toughness,
             Fact::HasAny(names) => {

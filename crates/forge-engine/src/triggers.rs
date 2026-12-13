@@ -543,6 +543,7 @@ impl Trigger {
             | Event::Discarded { card, .. } => maybe(card),
             Event::Damage { source, target, .. } => maybe(source) || maybe(target),
             Event::Explored { explorer, .. } => maybe(explorer),
+            Event::TargetedByOpponent => true,
             Event::LifeGained { .. } | Event::Phase { .. } | Event::State | Event::Did { .. } => false,
             Event::Moves { .. } | Event::Watched(_) => by_test(),
         }
@@ -558,7 +559,8 @@ impl Cause {
             _ => None,
         });
         let moved = self.moves.iter().map(|(.., new)| new.obj.id);
-        self.card.iter().map(|s| s.obj.id).chain(target).chain(listed).chain(moved).collect()
+        let more = self.more_targets.iter().map(|s| s.obj.id);
+        self.card.iter().map(|s| s.obj.id).chain(target).chain(more).chain(listed).chain(moved).collect()
     }
 
     pub(crate) fn with(mut self, key: Key, things: impl IntoIterator<Item = Thing>) -> Self {

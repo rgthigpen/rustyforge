@@ -254,7 +254,7 @@ impl Act for ChooseCard {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
                 let found = self.from.iter().flat_map(|z| g.cards_in(*z));
-                let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.sized_snap(*id), ctx));
+                let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx));
                 found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
         };
