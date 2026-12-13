@@ -1550,11 +1550,11 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
     },
-    /// `made` are the kinds of mana that count.
+    /// `made` are the kinds of mana that count, or nothing if it has to be of the chosen color.
     TappedForMana {
         card: Option<Filter>,
         player: Option<Filter>,
-        made: u8,
+        made: Option<u8>,
     },
 }
 

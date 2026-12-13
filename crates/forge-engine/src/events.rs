@@ -768,7 +768,7 @@ impl Game {
 
     pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
         let Event::TappedForMana { card: f, player, made: wanted } = e else { return false };
-        wanted & made != 0
+        wanted.unwrap_or_else(|| self.chosen(ctx).colors.0) & made != 0
             && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
             && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
     }

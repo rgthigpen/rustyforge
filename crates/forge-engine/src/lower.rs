@@ -1929,8 +1929,9 @@ impl<'a> Lower<'a> {
                 card: filter("ValidCard")?,
                 player: filter("Activator")?,
                 made: match r.get("Produced") {
-                    None => 63,
-                    Some(text) => mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?,
+                    None => Some(63),
+                    Some("ChosenColor") => None,
+                    Some(text) => Some(mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?),
                 },
             },
             T::Discarded => Event::Discarded {

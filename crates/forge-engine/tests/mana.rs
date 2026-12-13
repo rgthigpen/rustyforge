@@ -385,3 +385,19 @@ fn splicing_can_cost_cards() {
     assert_eq!((p.zone(bears), p.game.player(ME).exile.len()), (Zone::Graveyard, 4), "{}", p.log());
     assert_eq!(tapped(&p, ME), 1);
 }
+
+#[test]
+fn lands_can_make_more_of_a_chosen_color() {
+    // {5} from five lands, and then one Forest is enough for two green mana
+    let mut p = with(&["Mountain", "Mountain", "Mountain", "Mountain", "Mountain", "Forest"]);
+    p.hand(ME, &["Gauntlet of Power", "Grizzly Bears"]);
+    p.moves(ME, &["cast Gauntlet of Power", "green", "cast Grizzly Bears"]);
+    p.run(1);
+    let bears = *p.game.battlefield.last().unwrap();
+    assert_eq!(
+        (p.game.name(bears), p.game.snap(bears).now.power, tapped(&p, ME)),
+        ("Grizzly Bears", 3, 6),
+        "{}",
+        p.log()
+    );
+}
