@@ -113,6 +113,7 @@ impl Game {
         self.creature_died = false;
         self.abilities_resolved.clear();
         self.moves.clear();
+        self.ghosts.clear();
         self.resolved = 0;
         for card in &mut self.cards {
             card.detained.retain(|by| *by != p);

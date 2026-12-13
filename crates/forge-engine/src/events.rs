@@ -200,7 +200,7 @@ impl Game {
         let (time, turn) = (self.tick(), self.turn);
         let from_stack = old.zone == Zone::Stack;
         let card = self.card_mut(id);
-        card.last = Some(Arc::clone(old));
+        let before = card.last.replace(Arc::clone(old));
         card.stay += 1;
         card.zone = to;
         card.timestamp = time;
@@ -245,6 +245,7 @@ impl Game {
         }
         // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
         let ceases = self.card(id).token && !matches!(to, Zone::Battlefield | Zone::Stack);
+        self.ghosts.extend(before);
         if let Some(list) = self.zone_list(owner, to).filter(|_| !ceases) {
             match usize::try_from(how.position) {
                 Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),

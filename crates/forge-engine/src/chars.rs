@@ -580,14 +580,16 @@ impl Game {
     /// card that is gone share what it remembers, as they do in Java, where the old card is still there.
     fn gone<'a>(&'a self, ctx: &'a Ctx) -> &'a Snap {
         let source = ctx.source.obj;
-        self.card(source.id).last.as_ref().filter(|s| s.obj == source).unwrap_or(&ctx.source)
+        let before = || self.ghosts.iter().find(|s| s.obj == source);
+        self.card(source.id).last.as_ref().filter(|s| s.obj == source).or_else(before).unwrap_or(&ctx.source)
     }
 
     fn gone_mut<'a>(&'a mut self, ctx: &'a mut Ctx) -> &'a mut Snap {
         let source = ctx.source.obj;
-        match &mut self.card_mut(source.id).last {
-            Some(s) if s.obj == source => Arc::make_mut(s),
-            _ => Arc::make_mut(&mut ctx.source),
+        let last = self.cards[source.id.0 as usize].last.as_mut().filter(|s| s.obj == source);
+        match last.or_else(|| self.ghosts.iter_mut().find(|s| s.obj == source)) {
+            Some(s) => Arc::make_mut(s),
+            None => Arc::make_mut(&mut ctx.source),
         }
     }
 

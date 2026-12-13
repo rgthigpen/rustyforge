@@ -460,6 +460,9 @@ pub struct Game {
     pub holding_moves: u32,
     /// Damage that several effects deal as one, until they are done.
     pub held_damage: Option<Vec<(Arc<Snap>, Target, i32)>>,
+    /// What moved more than once this turn, as it was before the last move but one, if its abilities
+    /// can still ask what it remembers.
+    pub ghosts: Vec<Arc<Snap>>,
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
@@ -504,6 +507,7 @@ impl Game {
             batch: Batch::default(),
             holding_moves: 0,
             held_damage: None,
+            ghosts: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
             returning: Vec::new(),
