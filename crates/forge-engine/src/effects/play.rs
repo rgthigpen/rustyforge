@@ -100,7 +100,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         (true, None) => Price::Free,
         (false, None) => Price::Usual,
         (false, Some(text)) => {
-            let cost = ScriptCost::parse(text).map_err(|_| r.bad("PlayCost", text))?;
+            // that of the card, whatever face of it is played: `PlayEffect` asks before it looks at those
+            let of_card = text.replace("ConvertedManaCost", "WholeManaCost");
+            let cost = ScriptCost::parse(&of_card).map_err(|_| r.bad("PlayCost", text))?;
             Price::Instead(Box::new(l.cost(&cost)?))
         }
         (true, Some(_)) => return Err("param Play PlayCost".to_owned()),

@@ -49,6 +49,11 @@ fn use_of(pay: &Pay) -> Option<Use> {
     }
 }
 
+/// How many counters of this kind a card has, or of any.
+fn count_in(card: &Snap, kind: &Option<CounterKind>) -> i32 {
+    kind.as_ref().map_or_else(|| card.counters.iter().map(|(_, n)| n).sum(), |k| card.counters(k))
+}
+
 impl Game {
     fn sick(&self, id: CardId) -> bool {
         let c = self.card(id);
@@ -60,7 +65,11 @@ impl Game {
             self.card(s).rules.statics.iter().any(|st| match &**st {
                 Static::ActivateAsIfHaste(f, conditions) => {
                     let ctx = self.ctx(s);
-                    self.matches(f, &card, &ctx) && self.all_hold(conditions, &ctx)
+                    let awake = self.matches(f, &card, &ctx) && self.all_hold(conditions, &ctx);
+                    if awake {
+                        crate::seen::worked(&**st);
+                    }
+                    awake
                 }
                 _ => false,
             })
@@ -131,7 +140,7 @@ impl Game {
             Pay::Counters(kind, what) => {
                 let enough = |id: &CardId| self.counters_of(*id, kind) >= n;
                 match what {
-                    What::Source => enough(&id),
+                    What::Source => self.lost_source(bill).map_or_else(|| enough(&id), |s| count_in(&s, kind) >= n),
                     _ => self.payable_with(part, bill).iter().any(enough),
                 }
             }
@@ -163,8 +172,16 @@ impl Game {
     }
 
     fn counters_of(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
-        let snap = self.snap(id);
-        kind.as_ref().map_or_else(|| snap.counters.iter().map(|(_, n)| n).sum(), |k| snap.counters(k))
+        count_in(&self.snap(id), kind)
+    }
+
+    /// The source of an ability as it was, if it is gone.
+    ///
+    /// Java pays with the counters of that copy (`CostRemoveCounter.canPay` asks `getHostCard`), so
+    /// Magnanimous Magistrate can return a creature that died together with it.
+    fn lost_source(&self, bill: &Bill<'_>) -> Option<Arc<Snap>> {
+        let o = bill.ctx.source.obj;
+        (!bill.is_spell() && !self.is_current(o)).then(|| Arc::clone(&bill.ctx.source))
     }
 
     /// The cards a part of a cost can be paid with.
@@ -576,6 +593,7 @@ impl Game {
         let mut note = |g: &Self, what, cards: &[CardId]| {
             receipt.cards.extend(cards.iter().map(|id| (what, g.snap(*id))));
         };
+        crate::seen::worked(part);
         match &part.pay {
             Pay::Tap => {
                 if self.tap(id) {
@@ -746,7 +764,8 @@ impl Game {
                         None => return Ok(false),
                     }
                 }
-                if !self.pay_counters(io, bill, from, kind, n)? {
+                let gone = *what == What::Source && self.lost_source(bill).is_some();
+                if !gone && !self.pay_counters(io, bill, from, kind, n)? {
                     return Ok(false);
                 }
             }
@@ -767,7 +786,8 @@ impl Game {
                     to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
                 }
                 for id in to {
-                    self.add_counters(io, p, id, kind, n)?;
+                    let puts = vec![(Target::Card(self.obj(id)), kind.clone(), n)];
+                    self.put_counters_by(io, puts, (p, matches!(bill.of, Of::Effect)))?;
                 }
             }
             Pay::ToLibrary { whose, what, bottom, .. } => {
@@ -889,7 +909,8 @@ impl Game {
     /// Whether a tapped permanent would untap, in the untap step of `step` if that is why.
     pub(crate) fn can_untap(&self, id: CardId, step: Option<PlayerId>) -> bool {
         let card = self.card(id);
-        if !card.tapped || step.is_some() && self.has(id, Kw::StaysTapped) {
+        // others that untap something in their own step do not ask for that
+        if !card.tapped || step == Some(card.controller) && self.has(id, Kw::StaysTapped) {
             return false;
         }
         let event = Attempt {
@@ -919,6 +940,7 @@ impl Game {
                     if player.as_ref().is_none_or(|f| self.player_matches(f, p, &ctx))
                         && self.all_hold(conditions, &ctx)
                     {
+                        crate::seen::worked(&**s);
                         out |= kinds;
                     }
                 }

@@ -760,6 +760,8 @@ pub struct Game {
     pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
+    /// Auras whose rules are ignored this turn, with the creature that is enchanted.
+    pub ignoring: Vec<(Obj, Obj)>,
     /// Those of them that are about to.
     pub returning: Vec<(Obj, Zone)>,
     /// Spells and abilities that resolved this turn.
@@ -824,6 +826,7 @@ impl Game {
             later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
+            ignoring: Vec::new(),
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),

@@ -324,7 +324,8 @@ impl Game {
             }
         }
         for id in self.battlefield.clone() {
-            if self.card(id).controller != p && self.card(id).tapped && self.untaps_with(id, p) {
+            let card = self.card(id);
+            if card.controller != p && card.tapped && !card.exerted_by.contains(&p) && self.untaps_with(id, p) {
                 self.untap(id, Some(p));
             }
         }
@@ -340,7 +341,7 @@ impl Game {
         let p = self.active;
         let sagas = self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p && self.is_saga(*id));
         let puts = sagas.map(|id| (Target::Card(self.obj(id)), CounterKind::Lore, 1)).collect();
-        self.put_counters(io, puts, p)
+        self.put_counters_by(io, puts, (p, false))
     }
 
     fn is_saga(&self, id: CardId) -> bool {

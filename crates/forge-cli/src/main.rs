@@ -3,11 +3,12 @@
 mod coverage;
 mod dump;
 mod games;
+mod idle;
 mod lockstep;
 mod playable;
 mod terminal;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,7 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use forge_cards::ability::SVar;
 use forge_cards::db::CardDb;
 use forge_cards::script::Code;
-use forge_engine::Library;
+use forge_engine::{Library, seen};
 
 const USAGE: &str = "\
 Usage: forge [--res DIR] COMMAND
@@ -31,6 +32,9 @@ Usage: forge [--res DIR] COMMAND
   playable [-v]   count the cards the engine can play and what the others need
   playable --names          list the cards the engine can play
   playable --for REASON     list the cards that wait for something, and what else they need
+  idle [-v]       list parts of playable cards that are read but make no difference
+  proven DIR... [-v]        replay recorded games and list the building blocks of playable cards that did
+                            nothing in any of them
   decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
@@ -42,6 +46,36 @@ Usage: forge [--res DIR] COMMAND
   dump            write every parsed value as text, for tools/parity.sh
 
 DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
+
+/// The building blocks that playable cards have and that had no effect in the games of these folders.
+fn proven(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
+    seen::start();
+    for folder in folders {
+        // how far the games agree is said there; what worked up to a difference counts
+        let _ = lockstep::run(res, folder, None, false)?;
+    }
+    let seen = seen::all();
+    let library = Library::load(res)?;
+    let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut known = 0;
+    for rules in library.cards.entries.iter().filter_map(|e| library.rules(e).ok()) {
+        let mut blocks = BTreeSet::new();
+        seen::blocks(&format!("{rules:?}"), &mut blocks);
+        known += blocks.iter().filter(|b| seen.contains(*b)).count();
+        for b in blocks.into_iter().filter(|b| !seen.contains(b) && seen::is_noted(b)) {
+            missing.entry(b).or_default().push(rules.name.clone());
+        }
+    }
+    println!("\n{known} uses of building blocks were seen to work. Not seen, with the cards that have them:");
+    let mut missing: Vec<_> = missing.into_iter().collect();
+    missing.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    for (block, mut cards) in missing {
+        let n = cards.len();
+        cards.truncate(if verbose { usize::MAX } else { 3 });
+        println!("{n:>6}  {block}: {}", cards.join("; "));
+    }
+    Ok(ExitCode::SUCCESS)
+}
 
 const FOLDERS: [&str; 2] = ["cardsfolder", "tokenscripts"];
 
@@ -79,6 +113,8 @@ fn main() -> ExitCode {
             playable::print(&library, verbose);
             ExitCode::SUCCESS
         }),
+        ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
+        ["idle"] => idle::run(&res, verbose),
         ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),
         ["sim", a, b, ref rest @ ..] if rest.len() <= 2 => {
             games::simulate(&res, a, b, number(rest, 0, Some(100)), number(rest, 1, Some(1)))

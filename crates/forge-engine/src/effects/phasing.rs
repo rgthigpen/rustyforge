@@ -98,6 +98,7 @@ impl Game {
         if self.card(id).attached_to.is_some_and(|to| self.card(to).zone != Zone::Battlefield) {
             self.card_mut(id).attached_to = None;
         }
+        self.phased_in_event(id);
     }
 
     /// CR 502.1: before anything untaps. Java: `Untap.doPhasing`.

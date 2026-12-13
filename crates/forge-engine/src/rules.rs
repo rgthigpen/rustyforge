@@ -70,7 +70,6 @@ evergreen! {
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
-    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
     MayStayTapped = "may stay tapped",
@@ -518,6 +517,8 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
+    /// Of the spell that is cast, as it is cast.
+    SpellManaValue,
     /// Of the card that is played, with the face that it has outside the stack.
     PlayedManaValue,
     /// Whether the source matches chooses between the two.
@@ -1656,6 +1657,20 @@ pub enum Event {
     TurnedUp {
         card: Filter,
     },
+    /// An Aura or Equipment becomes attached to something.
+    Attached {
+        what: Option<Filter>,
+        to: Option<Filter>,
+        /// What it is attached to, as seen from what is attached.
+        seen_from_it: Option<Filter>,
+    },
+    Unattached {
+        what: Option<Filter>,
+        from: Option<Filter>,
+    },
+    PhasedIn {
+        card: Option<Filter>,
+    },
     Plotted {
         card: Filter,
     },
@@ -2067,6 +2082,8 @@ pub enum Special {
     /// Open the other door of a Room.
     UnlockLeft,
     UnlockRight,
+    /// The controller of an enchanted creature pays to ignore what the Aura does this turn.
+    Ignore,
 }
 
 /// How the cost of an [`AltCast`] combines with what the spell costs anyway.
@@ -2189,6 +2206,16 @@ pub struct Way {
     /// Which of the [`CardRules::ways`] of that face.
     pub alt: Option<usize>,
     pub permit: Option<Permit>,
+}
+
+impl Way {
+    /// The card whose static ability allows it.
+    pub fn allowed_by(self) -> Option<CardId> {
+        match self.permit {
+            Some(Permit::Static(id, _)) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// Something that is settled before a permanent begins to enter, or that only a few cards do. The rest
@@ -2347,6 +2374,9 @@ impl Event {
             },
             Self::Transformed { .. } => "Transformed",
             Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Attached { .. } => "Attached",
+            Self::PhasedIn { .. } => "PhaseIn",
+            Self::Unattached { .. } => "Unattached",
             Self::Plotted { .. } => "BecomesPlotted",
             Self::Mutated { .. } => "Mutates",
             Self::Unlocked { .. } => "UnlockDoor",

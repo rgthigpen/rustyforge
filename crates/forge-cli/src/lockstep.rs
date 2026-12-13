@@ -253,6 +253,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
         } else if self.too_few_counters(self.at, start) {
             self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
+        } else if let Some(odd) = self.paid_too_much(g, start, &differences) {
+            self.fail(format!("{AI_ODDITY}{odd}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -282,6 +284,35 @@ impl Follower {
         let records = &self.records[from..to];
         let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
         records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+    }
+
+    /// The AI looks at every way to cast a card, and these do not leave each other alone. All copies of a
+    /// spell share the list of colors that are taken off (`SpellAbility.pipsToReduce`), and looking at
+    /// another way empties it. A permission can be applied to a spell that has it already.
+    fn paid_too_much(&self, g: &Game, until: usize, differences: &[String]) -> Option<&'static str> {
+        let [one] = differences else { return None };
+        let (what, values) = one.split_once(": Java ")?;
+        let (java, here) = values.split_once(", here ")?;
+        let sum = |s: &str| s.split(',').map(|n| n.parse::<i32>()).sum::<Result<i32, _>>().ok();
+        let more = sum(here)? - sum(java)?;
+        // what triggers because of the spell can have costs of its own
+        let of_spell = |r: &Record| r.kind() == "costs" && (r.get(3).contains("Reduce") || r.get(4).contains("/card/"));
+        let at = (self.at..until).rev().find(|i| of_spell(&self.records[*i]))?;
+        let (costs, spell) = (&self.records[at], self.records[at].id(1));
+        let before = |kind: &str, field: usize| {
+            self.records[self.at..at].iter().rev().find(|r| r.kind() == kind && r.id(field) == spell)
+        };
+        if what.ends_with(" mana") && costs.get(3).contains("Reduce") {
+            let paid = before("paid", 2)?.get(4).split(',').filter(|m| !m.is_empty()).count();
+            let spent = g.card(*self.ids.get(&spell)?).spent.len();
+            return (more == 1 && paid == spent + 1)
+                .then_some("it paid life to pay less mana, and then all of the mana");
+        }
+        if what.ends_with(" life") && before("act", 3)?.get(10) == "other" {
+            let life: i32 = costs.get(4).split_once("/card/")?.0.parse().ok()?;
+            return (more * 2 == life).then_some("it paid the life for a spell twice");
+        }
+        None
     }
 
     /// `AiCostDecision.visit(CostRemoveAnyCounter)` goes on with the counters it did not mind losing,
@@ -480,10 +511,7 @@ impl Follower {
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
         let own = |k: &Kw| {
-            let compared = !matches!(
-                k,
-                Kw::Ascend | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist | Kw::MustBlock
-            );
+            let compared = !matches!(k, Kw::Ascend | Kw::Phasing | Kw::SplitSecond | Kw::StartYourEngines | Kw::Enlist);
             compared && k.name().starts_with(char::is_uppercase)
         };
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
@@ -1076,8 +1104,14 @@ impl Follower {
         let r = &self.records[act];
         let fits = d.choices.iter().enumerate().filter_map(|(i, c)| match c {
             Choice::CastAs(id, way) if *id == card && r.get(2) == "cast" => {
-                let alt = way.alt.filter(|_| way_fits(g, r, &self.ids, extra, card, *way))?;
-                Some((i, g.as_face(card, way.face).rules.ways[alt].cost.mana.mana_value()))
+                if !way_fits(g, r, &self.ids, extra, card, *way) {
+                    return None;
+                }
+                let rules = &g.as_face(card, way.face).rules;
+                let instead = g.may_play(way.permit).filter(|m| m.instead_of_mana).and_then(|m| m.cost);
+                let usual = || rules.mana_cost.as_ref().map(|m| m.mana_value());
+                let cost = instead.map(|c| c.mana.mana_value());
+                Some((i, cost.or_else(|| way.alt.map(|a| rules.ways[a].cost.mana.mana_value())).or_else(usual)?))
             }
             _ => None,
         });
@@ -2197,7 +2231,9 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
             (price == "other") == g.may_play(way.permit).is_some_and(|m| m.free || m.cost.is_some())
         });
     if g.may_play(way.permit).is_some_and(|m| m.instead_of_mana) {
-        return r.get(7) == format!("{:?}", way.face) && r.get(8) == "OtherCost" && r.get(9) == "-";
+        // together with a permission or something optional the line does not tell, but the mana does
+        let told = r.get(8) == "OtherCost" || r.get(8) == "-" && r.get(10) == "-";
+        return r.get(7) == format!("{:?}", way.face) && told;
     }
     let alt = match g.way_alt(card, way) {
         // Java knows this from the face alone
@@ -2592,6 +2628,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
 }
 
 fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, String> {
+    forge_engine::seen::next_game();
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
     skip_inner_picks(&mut records);

@@ -47,6 +47,8 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 | Taps an artifact for mana and counts the same one for "tap another artifact": Network Terminal with a Talisman | mana payment | Traced |
 | Breaks off the game when it pays for Station and its creatures have no power: those are taken away only after they were counted | `ComputerUtil.chooseTapType` | Traced, with a random player that paid with the AI's code |
 | Exiles a card from its graveyard for mana, and the same one again for the cost that the mana is for: Molt Tender with Great Arashin City | mana payment | Traced |
+| Pays the life for a spell twice, 6 instead of 3: Krovikan Rot, cast from the library with Gwenom, Remorseless | `ComputerUtilAbility.getSpellAbilities` keeps the ways to cast a card if the usual one is not possible, and `getOriginalAndAltCostAbilities` then applies the same permission to them once more | Read in Java |
+| Pays 2 life so that a spell costs one colored mana less, and then all of the mana: Defiler of Instinct, if there is another way to cast the spell (Dream Halls) | all copies of a spell share `SpellAbility.pipsToReduce`, and `getOriginalAndAltCostAbilities` empties it when it looks at the next way | Read in Java |
 
 **In Rust:** choose and pay one part at a time, or take what is already chosen out of every later
 choice, mana included.

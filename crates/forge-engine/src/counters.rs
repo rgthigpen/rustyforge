@@ -156,6 +156,16 @@ impl Game {
     /// Puts all counters of one effect, which some abilities look at together. Java:
     /// `GameEntityCounterTable.replaceCounterEffect`.
     pub(crate) fn put_counters(&mut self, io: Io<'_, '_>, puts: Puts, by: PlayerId) -> Result<(), Stop> {
+        self.put_counters_by(io, puts, (by, true))
+    }
+
+    /// The same, where `by` also says whether that is an effect, and not a cost, a special action or a rule.
+    pub(crate) fn put_counters_by(
+        &mut self,
+        io: Io<'_, '_>,
+        puts: Puts,
+        (by, effect): (PlayerId, bool),
+    ) -> Result<(), Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
             let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
@@ -167,7 +177,7 @@ impl Game {
         let mut together: Puts = Vec::new();
         for (t, list) in wanted {
             let card = if let Target::Card(o) = t { Some(self.snap(o.id)) } else { None };
-            let what = replace::What::Counters { by, list };
+            let what = replace::What::Counters { by, effect, list };
             let mut event = Attempt { what, affected: t, card, outcome: None, counting: None };
             if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
                 && let replace::What::Counters { list, .. } = event.what

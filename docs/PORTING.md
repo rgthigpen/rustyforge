@@ -107,6 +107,11 @@ target/release/forge playable --names > target/known.txt     # before you start
    way. With `--random`, `--only-ai`, `--used` or `--unused` it lists them. `--random` and `--used` make
    a list that can stand in for `target/known.txt`, so that the next decks are full of the other cards.
 
+Something can be read and then make no difference, and the card still counts as playable. Two commands
+find that: `forge idle` lists the parts of scripts that can be left out without changing what is made of
+them, and `forge proven DIR...` replays recorded games and lists the building blocks, such as a property in
+a filter, that were never seen to do anything. Most of what they list is harmless. Look at what is yours.
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.

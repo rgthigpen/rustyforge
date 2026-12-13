@@ -32,6 +32,7 @@ pub mod protection;
 pub mod replace;
 pub mod rng;
 pub mod rules;
+pub mod seen;
 pub mod state;
 pub mod statics;
 pub mod triggers;

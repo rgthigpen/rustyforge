@@ -786,6 +786,9 @@ impl Game {
                     live[next].affects = Some(self.affected_cards(&live[next]));
                 }
                 let affects = live[next].affects.clone().unwrap_or_default();
+                if !affects.is_empty() {
+                    crate::seen::worked(&*live[next].ability);
+                }
                 self.apply_to_players(&live[next], layer);
                 self.apply_static(&live[next], layer, &affects);
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
@@ -894,6 +897,9 @@ impl Game {
         let ctx = self.ctx(l.host);
         let players: Vec<_> =
             self.player_ids().filter(|p| !self.player(*p).lost && self.player_matches(f, *p, &ctx)).collect();
+        if !players.is_empty() {
+            crate::seen::worked(&*l.ability);
+        }
         for p in players {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);

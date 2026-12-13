@@ -97,9 +97,7 @@ impl Game {
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
     pub(crate) fn attach(&mut self, id: CardId, host: CardId) {
         if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
-            let time = self.tick();
-            let card = self.card_mut(id);
-            (card.attached_to, card.timestamp) = (Some(host), time);
+            self.set_host(id, host);
         }
     }
 }
