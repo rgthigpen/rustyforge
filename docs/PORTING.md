@@ -37,6 +37,9 @@ else reads them.
   `FAMILIES` in `effects/mod.rs`.
 - Triggers are `Event` in `rules.rs`, read in `lower.rs` and matched in `events.rs`.
 - Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
+- `Card::whole` is a card with all its faces and `Card::printed` the face that counts now; `faces.rs`
+  turns them over. Other ways to cast a card are `AltCast`, read and offered in `ways.rs`. An effect
+  that lets a player cast something while it resolves goes through `effects/play.rs`.
 - If a group of keywords or statics needs more than a few lines, give it a file too.
 - `Card::rules` is what a card is now; `Card::printed` is what it says. Anything that changes types,
   colours or abilities has to be applied in `Game::refresh`, which starts over from `printed`.
