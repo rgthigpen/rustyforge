@@ -60,6 +60,8 @@ const HAND: &[&str] = &[
     "Pacifism",
     "Forest",
     "Lightning Helix",
+    "Llanowar Elves",
+    "Craw Wurm",
     "Glacial Ray",
     "Serra Angel",
 ];
@@ -203,7 +205,7 @@ fn never(around: &Around, rules: &Arc<CardRules>) -> Vec<String> {
     let mut ways: Vec<(Zone, How)> = Vec::new();
     for face in faces.iter().filter_map(|f| rules.face(*f)) {
         if face.mana_cost.is_some() || face.is(CoreType::Land) {
-            ways.push((Zone::Hand, (face.face, None)));
+            ways.push((if face.aftermath { Zone::Graveyard } else { Zone::Hand }, (face.face, None)));
         }
         let others = face.ways.iter().enumerate().filter(|(_, w)| matches!(w.from, Zone::Hand | Zone::Graveyard));
         ways.extend(others.map(|(i, w)| (w.from, (face.face, Some(i)))));

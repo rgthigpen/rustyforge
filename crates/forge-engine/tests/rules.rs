@@ -2543,3 +2543,12 @@ fn a_spell_can_be_exiled_to_pay() {
     p.run(1);
     assert!(all.iter().all(|id| p.zone(*id) == Zone::Exile) && p.life(YOU) == 17, "{}", p.log());
 }
+
+#[test]
+fn cards_can_be_exiled_from_hand_instead_of_paying_mana() {
+    let mut p = with_lands();
+    let [rider, bear, wurm] = p.hand(ME, &["Allosaurus Rider", "Grizzly Bears", "Craw Wurm"])[..] else { panic!() };
+    p.moves(ME, &["cast Allosaurus Rider with AltCost"]);
+    p.run(1);
+    assert_eq!([rider, bear, wurm].map(|c| p.zone(c)), [Zone::Battlefield, Zone::Exile, Zone::Exile], "{}", p.log());
+}
