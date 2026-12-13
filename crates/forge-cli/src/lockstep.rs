@@ -486,6 +486,10 @@ impl Follower {
                 let find = |same| d.choices.iter().position(|c| of(c, same));
                 Some(vec![find(true).or_else(|| find(false))?])
             }
+            Question::DamageSource => {
+                let wanted = self.next("choose", |r| Some(r.id(2)) == source)?.id(3);
+                Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(wanted, *id)))?])
+            }
             Question::Mulligan | Question::Bottom => None,
         }
     }

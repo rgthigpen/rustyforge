@@ -75,6 +75,8 @@ pub struct Card {
     /// What was resolving when such an effect was made.
     pub made_during: Option<u64>,
     pub chosen_number: Option<i32>,
+    /// How much damage it can still take care of.
+    pub shield: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +111,31 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// A token that could be made.
+    pub(crate) fn imagined(rules: &Arc<CardRules>, controller: PlayerId) -> Self {
+        Self {
+            obj: Obj { id: CardId(u32::MAX), stay: 0 },
+            rules: Arc::clone(rules),
+            owner: controller,
+            controller,
+            zone: Zone::Nowhere,
+            token: true,
+            now: Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws },
+            tapped: false,
+            counters: Vec::new(),
+            attached_to: None,
+            enchanted: false,
+            equipped: false,
+            attacking: false,
+            blocking: false,
+            entered_this_turn: false,
+            x_paid: 0,
+            kicked: false,
+            remembered: Vec::new(),
+            uses: Vec::new(),
+        }
+    }
+
     pub fn types(&self) -> &TypeLine {
         &self.rules.types
     }
@@ -133,6 +160,8 @@ pub struct Player {
     pub pool: [i32; 6],
     pub lands_played: u32,
     pub drew_from_empty: bool,
+    /// Cards drawn in this draw step.
+    pub drawn_this_step: u32,
     pub lost: bool,
 }
 
@@ -353,6 +382,7 @@ impl Game {
             effect_of: None,
             made_during: None,
             chosen_number: None,
+            shield: None,
         });
         id
     }

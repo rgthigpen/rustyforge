@@ -249,6 +249,10 @@ pub enum Count {
     RecalledToughness,
     RecalledManaValue,
     ChosenNumber,
+    /// What is left of a shield that starts with this much.
+    Shield(i32),
+    /// How much of something is about to happen, for what replaces it.
+    Replaced,
     /// Cards and players among these that match.
     Matching(Defined, Filter),
     /// In a static: the amount with the affected card in place of the source.
@@ -295,8 +299,10 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
-    /// The card that the event a replacement effect changes is about.
+    /// The card or player that the event a replacement effect changes is about.
     Replaced,
+    /// Where the damage comes from.
+    ReplacedSource,
     /// The card an effect in the command zone comes from.
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
@@ -601,7 +607,10 @@ pub enum Event {
     Reflexive,
     /// Something its source remembers went from one of these zones to another, and became something
     /// else there.
-    RememberedLeft { from: Vec<Zone>, to_any: bool },
+    RememberedLeft {
+        from: Vec<Zone>,
+        to_any: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

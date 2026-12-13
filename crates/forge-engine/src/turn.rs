@@ -2,8 +2,8 @@
 
 use forge_cards::{CoreType, Supertype};
 
-use crate::lasting::When;
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::lasting::When;
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
@@ -114,6 +114,7 @@ impl Game {
         if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
             self.phase = Phase::Draw;
             self.reset_triggers();
+            self.players.iter_mut().for_each(|p| p.drawn_this_step = 0);
             self.draw(io, p, 1)?;
             self.step(io, Phase::Draw)?;
         }

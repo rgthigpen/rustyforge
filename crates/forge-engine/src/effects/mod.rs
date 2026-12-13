@@ -7,7 +7,7 @@ use forge_cards::ApiType;
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::replace::{Attempt, What};
+use crate::replace::{Attempt, Outcome, What};
 use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
@@ -15,8 +15,12 @@ use crate::turn::Stop;
 mod effect;
 mod entering;
 mod fight;
+mod replacing;
+mod shield;
 
+pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use replacing::shield_of;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -28,13 +32,18 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
     fn is_harmful(&self) -> bool {
         false
     }
+
+    /// For effects that change damage: how much of it at most.
+    fn shield(&self) -> Option<Amount> {
+        None
+    }
 }
 
 /// Reads an effect, or says `None` if it is not one of its own.
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower, effect::lower];
+const FAMILIES: &[Family] = &[fight::lower, effect::lower, shield::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -47,7 +56,10 @@ pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 /// Effects that do something else, or only make sense, as part of a replacement effect.
 pub(crate) fn lower_replacing(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Option<Op>> {
-    entering::lower(l, api, r)
+    match entering::lower(l, api, r)? {
+        None => replacing::lower(l, api, r),
+        op => Ok(op),
+    }
 }
 
 impl Game {
@@ -278,13 +290,13 @@ impl Game {
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
                 for o in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.add_counters(io, o, kind, n)?;
+                    self.add_counters(io, ctx.you, o, kind, n)?;
                 }
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
                 let n = amount(self, n);
                 for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
-                    self.add_counters(io, id, kind, n)?;
+                    self.add_counters(io, ctx.you, id, kind, n)?;
                 }
             }
             Op::Destroy { what, regenerate } => {
@@ -338,8 +350,16 @@ impl Game {
             Op::Token { token, amount: n, owner, tapped } => {
                 let n = amount(self, n);
                 for p in self.defined_players(owner, ctx, steps) {
-                    let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), p, Zone::Nowhere, true)).collect();
-                    self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
+                    let mut event = Attempt::about_player(p, What::Tokens(vec![(Arc::clone(token), p, n)]));
+                    if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
+                        continue;
+                    }
+                    let What::Tokens(list) = event.what else { continue };
+                    let mut made = Vec::new();
+                    for (token, p, n) in list {
+                        self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
+                        made.extend((0..n).map(|_| self.create(Arc::clone(&token), p, Zone::Nowhere, true)));
+                    }
                     let how = Arrival { tapped: *tapped, ..Arrival::default() };
                     self.move_cards_with(io, &made, Zone::Battlefield, &how)?;
                 }
@@ -426,6 +446,7 @@ impl Game {
                         affected: Target::Card(o),
                         card: Some(self.snap(o.id)),
                         outcome: None,
+                        counting: None,
                     };
                     if !self.cant_happen(&event) {
                         self.say(|g| format!("{} is countered", g.name(o.id)));

@@ -192,6 +192,7 @@ impl Game {
                 affected: Target::Card(old.obj),
                 card: Some(Arc::new(becomes)),
                 outcome: None,
+                counting: None,
             };
             let outcome = self.replace(io, &mut event)?;
             if outcome.is_some_and(|o| o != Outcome::Updated) {
@@ -382,8 +383,16 @@ impl Game {
 
     // --- life, damage and cards ---
 
-    pub(crate) fn gain_life(&mut self, _io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
-        if n > 0 && !self.player(p).lost && !self.cant_gain_life(p) {
+    pub(crate) fn gain_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
+        if n <= 0 || self.player(p).lost || self.cant_gain_life(p) {
+            return Ok(());
+        }
+        let mut event = Attempt::about_player(p, What::GainLife(n));
+        if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) || event.affected != Target::Player(p) {
+            return Ok(());
+        }
+        let n = event.amount();
+        if n > 0 {
             self.player_mut(p).life += n;
             self.say(|g| format!("{} gains {n} life ({})", g.player(p).name, g.player(p).life));
             self.happen(Happened::LifeGained { player: p }, Cause { player: Some(p), amount: n, ..Cause::default() });
@@ -391,86 +400,38 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn lose_life(&mut self, _io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
-        if n > 0 && !self.cant_lose_life(p) {
+    pub(crate) fn lose_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<i32, Stop> {
+        self.reduce_life(io, p, n, false)
+    }
+
+    /// Java: `Player.loseLife`. Returns how much was lost.
+    pub(crate) fn reduce_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32, damage: bool) -> Result<i32, Stop> {
+        if n <= 0 || self.cant_lose_life(p) {
+            return Ok(0);
+        }
+        let mut event = Attempt::about_player(p, What::LoseLife { amount: n, damage });
+        if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) || event.affected != Target::Player(p) {
+            return Ok(0);
+        }
+        let n = event.amount().max(0);
+        if n > 0 {
             self.player_mut(p).life -= n;
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
         }
-        Ok(())
-    }
-
-    /// Deals damage from several sources at once. Java: `GameAction.dealDamage`.
-    pub(crate) fn deal_damage(&mut self, io: Io<'_, '_>, hits: &[Hit], combat: bool) -> Result<(), Stop> {
-        // one amount for each source and target
-        let mut table: Vec<Hit> = Vec::new();
-        for (source, target, n) in hits.iter().filter(|h| h.2 > 0) {
-            match table.iter_mut().find(|h| h.0.obj == source.obj && h.1 == *target) {
-                Some(same) => same.2 += n,
-                None => table.push((Arc::clone(source), *target, *n)),
-            }
-        }
-        let mut sources: Vec<Arc<Snap>> = Vec::new();
-        for (source, ..) in &table {
-            if sources.iter().all(|s| s.obj != source.obj) {
-                sources.push(Arc::clone(source));
-            }
-        }
-        let mut lost = vec![0; self.players.len()];
-        for source in sources {
-            let mut sum = 0;
-            for (_, target, n) in table.iter().filter(|h| h.0.obj == source.obj) {
-                let snap = match target {
-                    Target::Player(p) if !self.player(*p).lost => {
-                        lost[usize::from(p.0)] += n;
-                        None
-                    }
-                    Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {
-                        let snap = self.snap(o.id);
-                        let card = self.card_mut(o.id);
-                        card.damage += n;
-                        card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
-                        Some(snap)
-                    }
-                    _ => continue,
-                };
-                sum += n;
-                self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
-                let cause = Cause {
-                    card: Some(Arc::clone(&source)),
-                    target: Some(*target),
-                    target_snap: snap.clone(),
-                    player: Some(source.controller),
-                    amount: *n,
-                    ..Cause::default()
-                };
-                let event = Happened::Damage { source: Arc::clone(&source), target: *target, snap, combat };
-                if combat || matches!(target, Target::Card(_)) {
-                    self.happen_later(event, cause, Arc::default());
-                } else {
-                    self.happen(event, cause);
-                }
-            }
-            // lifelink is one gain for everything a source dealt
-            if sum > 0 && source.now.kws.has(Kw::Lifelink) {
-                self.gain_life(io, source.controller, sum)?;
-            }
-        }
-        for p in self.player_ids() {
-            self.lose_life(io, p, lost[usize::from(p.0)])?;
-        }
-        if combat {
-            self.run_waiting(io)?;
-        }
-        Ok(())
+        Ok(n)
     }
 
     pub(crate) fn draw(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
         for _ in 0..n {
+            if self.replace(io, &mut Attempt::about_player(p, What::Draw))?.is_some() {
+                continue;
+            }
             let Some(&id) = self.player(p).library.first() else {
                 self.player_mut(p).drew_from_empty = true;
                 return Ok(());
             };
             self.move_cards(io, &[id], Zone::Hand)?;
+            self.player_mut(p).drawn_this_step += 1;
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
@@ -503,6 +464,7 @@ impl Game {
                 affected: Target::Card(self.obj(id)),
                 card: Some(self.snap(id)),
                 outcome: None,
+                counting: None,
             };
             if self.replace(io, &mut event)?.is_none() {
                 self.say(|g| format!("{} is destroyed", g.name(id)));
@@ -528,8 +490,30 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn add_counters(&mut self, _io: Io<'_, '_>, id: CardId, kind: &CounterKind, n: i32) -> Result<(), Stop> {
-        self.put_counters(id, kind, n);
+    /// `by` puts counters on a permanent.
+    pub(crate) fn add_counters(
+        &mut self,
+        io: Io<'_, '_>,
+        by: PlayerId,
+        id: CardId,
+        kind: &CounterKind,
+        n: i32,
+    ) -> Result<(), Stop> {
+        if n <= 0 {
+            return Ok(());
+        }
+        let mut event = Attempt {
+            what: What::Counters { by, list: vec![(kind.clone(), n)] },
+            affected: Target::Card(self.obj(id)),
+            card: Some(self.snap(id)),
+            outcome: None,
+            counting: None,
+        };
+        if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
+            && let What::Counters { list, .. } = event.what
+        {
+            list.iter().filter(|(_, n)| *n > 0).for_each(|(kind, n)| self.put_counters(id, kind, *n));
+        }
         Ok(())
     }
 
@@ -563,6 +547,3 @@ impl Game {
         Ok(true)
     }
 }
-
-/// Damage from one source to one target.
-pub(crate) type Hit = (Arc<Snap>, Target, i32);

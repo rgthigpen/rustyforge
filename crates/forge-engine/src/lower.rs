@@ -18,7 +18,7 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
-use crate::replace::{Layer, Occasion, Outcome, Replacement};
+use crate::replace::{Occasion, Replacement};
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op, Phase,
@@ -37,8 +37,17 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None, replacing: None, replaces_self: false, in_effect: false, recalls: false }
-        .face()
+    Lower {
+        face,
+        types,
+        tokens,
+        trigger: None,
+        replacing: None,
+        replaces_self: false,
+        in_effect: false,
+        recalls: false,
+    }
+    .face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -342,6 +351,14 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" => count(Count::TriggerCardPower),
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
+            "ReplaceCount" => match (self.replacing, e.body.as_str()) {
+                (Some(ReplacementType::DamageDone), "DamageAmount")
+                | (Some(ReplacementType::GainLife), "LifeGained")
+                | (Some(ReplacementType::LifeReduced), "Amount")
+                | (Some(ReplacementType::AddCounter), "CounterNum")
+                | (Some(ReplacementType::CreateToken), "TokenNum") => count(Count::Replaced),
+                _ => Err(missing()),
+            },
             "TriggerRemembered" if self.recalls => match e.body.as_str() {
                 "Amount" => count(Count::Recalled),
                 "CardPower" => count(Count::RecalledPower),
@@ -538,7 +555,16 @@ impl<'a> Lower<'a> {
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
-            "ReplacedCard" | "ReplacedCardLKI" if self.replacing.is_some() => Defined::Replaced,
+            "ReplacedCard" | "ReplacedCardLKI" | "ReplacedPlayer" | "ReplacedTarget" if self.replacing.is_some() => {
+                Defined::Replaced
+            }
+            "ReplacedCardController" | "ReplacedTargetController" if self.replacing.is_some() => {
+                controller(Defined::Replaced)
+            }
+            "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
+            "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
+                controller(Defined::ReplacedSource)
+            }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
             "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
@@ -1004,6 +1030,19 @@ impl<'a> Lower<'a> {
         Ok(trigger)
     }
 
+    fn replaces(self, event: ReplacementType) -> bool {
+        self.replacing == Some(event)
+    }
+
+    /// An amount that can be the name of a shield, which then gets smaller with use.
+    pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
+        match self.face.svars.get(text) {
+            Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
+            Some(SVar::Expr(e)) => self.expr(e),
+            _ => self.amount(text),
+        }
+    }
+
     /// For what the trigger of a `DelayedTrigger` effect does.
     pub(crate) fn recalling(self) -> Self {
         Self { recalls: true, ..self }
@@ -1244,16 +1283,8 @@ impl<'a> Lower<'a> {
             "Unblockable" | "CARDNAME can't be blocked." => rules.kws = rules.kws.with(Kw::Unblockable),
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                rules.replacements.push(Arc::new(Replacement {
-                    on: Occasion::Countered { card: itself },
-                    layer: Layer::CantHappen,
-                    zones: None,
-                    conditions: Vec::new(),
-                    optional: None,
-                    effect: None,
-                    outcome: Outcome::Replaced,
-                    text: raw.to_owned(),
-                }));
+                let on = Occasion::Countered { card: itself };
+                rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             name => return Err(format!("keyword line {name}")),
         }

@@ -4,6 +4,7 @@ pub mod agents;
 mod cast;
 mod chars;
 mod combat;
+pub mod damage;
 pub mod decide;
 pub mod effects;
 mod events;

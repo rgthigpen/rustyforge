@@ -33,11 +33,11 @@ struct MakeEffect {
 /// Takes the triggering card out of what an effect remembers, and ends the effect once no card is
 /// left. Java: `getForgetSpellAbility`.
 #[derive(Debug)]
-struct Forget;
+pub(super) struct Forget;
 
 /// Java: `getExileSpellAbility`.
 #[derive(Debug)]
-struct End;
+pub(super) struct End;
 
 /// Java: `DelayedTriggerEffect` and `ImmediateTriggerEffect`.
 #[derive(Debug)]

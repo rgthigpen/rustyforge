@@ -271,9 +271,7 @@ impl Game {
         }
         let despite = || {
             self.any_law(None, |rule, ctx| match rule {
-                Rule::CanAttack { card: c, whom } => {
-                    self.fits(c, &card, ctx) && self.fits_player(whom, defender, ctx)
-                }
+                Rule::CanAttack { card: c, whom } => self.fits(c, &card, ctx) && self.fits_player(whom, defender, ctx),
                 _ => false,
             })
         };

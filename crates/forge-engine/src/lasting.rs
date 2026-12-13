@@ -68,7 +68,10 @@ pub enum When {
     /// In the next cleanup step after this one.
     NextCleanup,
     /// In the cleanup step of this player's turn. `now` is false while the turn has to be a later one.
-    CleanupOf { player: PlayerId, now: bool },
+    CleanupOf {
+        player: PlayerId,
+        now: bool,
+    },
     CombatEnds,
     TurnOf(PlayerId),
     UpkeepOf(PlayerId),

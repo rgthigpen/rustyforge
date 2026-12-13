@@ -49,6 +49,7 @@ import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
 import forge.game.phase.PhaseType;
+import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
@@ -431,6 +432,16 @@ public final class Record {
         @Override
         public boolean confirmTrigger(WrappedAbility sa) {
             return yes("trigger " + sa.getHostCard().getId(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public <T extends GameEntity> T chooseSingleEntityForEffect(FCollectionView<T> options, DelayedReveal reveal, SpellAbility sa,
+                String title, boolean isOptional, Player targeted, Map<String, Object> params) {
+            T chosen = super.chooseSingleEntityForEffect(options, reveal, sa, title, isOptional, targeted, params);
+            if (chosen != null) {
+                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(), Recorder.target(chosen));
+            }
+            return chosen;
         }
 
         @Override

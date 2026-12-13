@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
+use crate::replace::What;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
     Static, Zone,
@@ -197,9 +198,7 @@ impl Game {
             Prop::YouDontOwn => card.owner != ctx.you,
             Prop::IsYou | Prop::IsOpponent => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
-            Prop::Recalled => {
-                ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id))
-            }
+            Prop::Recalled => ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id)),
             Prop::EffectSource => {
                 self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
             }
@@ -363,6 +362,8 @@ impl Game {
             Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
             Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
+            Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
+            Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::Matching(d, f) => {
                 let fits = |t: &Target| match t {
                     Target::Player(p) => self.player_matches(f, *p, ctx),
@@ -499,7 +500,17 @@ impl Game {
                 root.map(|s| Target::Card(s.obj)).into_iter().collect()
             }
             Defined::Recalled => ctx.recalled.clone(),
-            Defined::Replaced => ctx.attempt.iter().map(|e| e.affected).collect(),
+            Defined::Replaced => {
+                let more = |e: &crate::replace::Attempt| match &e.what {
+                    What::Damage(d) => d.more_targets.clone(),
+                    _ => Vec::new(),
+                };
+                ctx.attempt.iter().flat_map(|e| std::iter::once(e.affected).chain(more(e))).collect()
+            }
+            Defined::ReplacedSource => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(What::Damage(d)) => d.sources.iter().map(|s| Target::Card(s.obj)).collect(),
+                _ => Vec::new(),
+            },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {
                 let cards: Vec<_> = match &**d {

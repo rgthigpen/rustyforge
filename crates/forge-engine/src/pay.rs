@@ -296,6 +296,7 @@ impl Game {
             affected: Target::Card(self.obj(id)),
             card: Some(self.snap(id)),
             outcome: None,
+            counting: None,
         };
         if !self.card(id).tapped || self.cant_happen(&event) {
             return false;

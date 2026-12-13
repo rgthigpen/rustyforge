@@ -46,6 +46,8 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// Whose damage a shield that can't take all of it takes first.
+    DamageSource,
     /// Which of several replacement effects is applied first.
     Replacement,
     /// Which of several legendary permanents with one name to keep.
