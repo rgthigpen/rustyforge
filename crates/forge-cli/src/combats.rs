@@ -26,6 +26,9 @@ struct Total {
     /// Those that cannot be set up here, or look different already.
     skipped: BTreeMap<String, usize>,
     single: usize,
+    /// How often the answer would be another one if what a creature has to block came in the opposite order. Java
+    /// has that order from a `HashMap` with timestamps. It is written down, so these are compared like the others.
+    arbitrary: usize,
     /// Positions where Java refuses all blocks that were tried.
     stuck: usize,
     attacks: [usize; 2],
@@ -90,11 +93,20 @@ impl Board {
         format!("[{}]", list.split(',').filter(|p| !p.is_empty()).map(pair).collect::<Vec<_>>().join(", "))
     }
 
+    /// Turns around the order of what each creature has to block.
+    fn turn_orders(&mut self) {
+        for id in self.ids.values() {
+            self.game.card_mut(*id).marks.must_block.reverse();
+        }
+    }
+
     /// Checks that everything looks the same before anything is declared.
     fn look(&mut self, lines: &[Vec<&str>]) {
         self.game.refresh();
         for l in lines.iter().filter(|l| l[0] == "card") {
             let Some(id) = self.card(l[1]) else { continue };
+            // a new controller has it since this turn, unless Forge says otherwise
+            self.game.card_mut(id).settled = l[5] == "ready";
             let c = self.game.card(id);
             let here = if c.rules.is(forge_cards::CoreType::Creature) {
                 format!("{}/{}", c.now.power, c.now.toughness)
@@ -199,6 +211,9 @@ impl Total {
             "block" => {
                 let Some(blocks) = board.blocks(l[1]) else { return };
                 let refusal = board.game.refuses_blocks(you, &blocks);
+                board.turn_orders();
+                self.arbitrary += usize::from(board.game.refuses_blocks(you, &blocks).is_some() != refusal.is_some());
+                board.turn_orders();
                 let changed = board.game.changes_blocks(you, &blocks);
                 let fine = if refusal.is_some() { matches!(changed, Some((_, true))) } else { changed.is_none() };
                 if board.possible && !fine {
@@ -297,6 +312,9 @@ pub fn run(res: &Path, files: &[&str], verbose: bool) -> io::Result<ExitCode> {
     }
     if total.stuck > 0 {
         println!("{} positions where Java refuses whatever was tried, also no block at all", total.stuck);
+    }
+    if total.arbitrary > 0 {
+        println!("{} groups of blocks where the arbitrary order of what has to be blocked decides", total.arbitrary);
     }
     let different: usize = total.found.values().map(Vec::len).sum();
     let ([attacks, no_attacks], [blocks, no_blocks]) = (total.attacks, total.blocks);
