@@ -335,3 +335,53 @@ fn triggers_can_be_limited_to_phases() {
         assert_eq!((p.life(YOU), p.zone(servant)), (14, Zone::Battlefield));
     }
 }
+
+#[test]
+fn a_spell_can_cost_less_in_a_phase() {
+    for (when, lands) in [("main1", 5), ("end", 3)] {
+        let mut p = with(&["Plains", "Swamp", "Swamp", "Swamp", "Swamp"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Closing Statement"]);
+        p.moves(ME, &[when, "cast Closing Statement", "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!((p.zone(bears), tapped(&p, ME)), (Zone::Graveyard, lands), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_spell_knows_whether_its_other_cost_was_paid() {
+    // black or green ones, or any
+    for (cast, card) in [("cast Graveyard Dig", "Grizzly Bears"), ("cast Graveyard Dig with AltCost", "Raging Goblin")]
+    {
+        let mut p = with(&["Swamp"; 4]);
+        let cards = p.put(ME, Zone::Graveyard, &["Grizzly Bears", "Raging Goblin"]);
+        p.hand(ME, &["Graveyard Dig"]);
+        p.moves(ME, &[cast, card]);
+        p.run(1);
+        let back = cards.iter().filter(|id| p.zone(**id) == Zone::Hand).map(|id| p.game.name(*id)).collect::<Vec<_>>();
+        assert_eq!(back, [card], "{}", p.log());
+    }
+}
+
+#[test]
+fn attacking_can_cost_a_permanent() {
+    for (pays, life) in [("yes", 16), ("no", 20)] {
+        let mut p = with(&["Floodtide Serpent", "Glorious Anthem"]);
+        p.moves(ME, &["attack Floodtide Serpent", pays]);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+        assert_eq!(p.board(ME).contains(&"Glorious Anthem"), pays == "no");
+    }
+}
+
+#[test]
+fn splicing_can_cost_cards() {
+    let mut p = with(&["Island", "Swamp"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.put(ME, Zone::Graveyard, &["Forest"; 4]);
+    p.hand(ME, &["Reach Through Mists", "Horobi's Whisper"]);
+    p.moves(ME, &["cast Reach Through Mists", "Horobi's Whisper", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.player(ME).exile.len()), (Zone::Graveyard, 4), "{}", p.log());
+    assert_eq!(tapped(&p, ME), 1);
+}

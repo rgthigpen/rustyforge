@@ -451,6 +451,10 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(("AltCost", rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let paid = self.filter_with("Card", Prop::CastFor(Alt::AltCost))?;
+                    count(Count::SourceIs(paid, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
@@ -2056,6 +2060,16 @@ impl<'a> Lower<'a> {
             None => {}
             Some(c) => conditions.push(self.named_condition(c)?),
         }
+        if let Some(names) = r.get("Phases") {
+            let value = Amount::Count(Box::new(Count::During(phases(names)?)));
+            conditions.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
+        }
+        match r.get("PlayerTurn") {
+            None => {}
+            Some("You") => conditions.push(self.named_condition("PlayerTurn")?),
+            Some("Opponent") => conditions.push(self.named_condition("NotPlayerTurn")?),
+            Some(who) => return Err(r.bad("PlayerTurn", who)),
+        }
         if let Some(n) = r.get("Station") {
             let to = Amount::Fixed(n.parse().map_err(|_| r.bad("Station", n))?);
             let value = Amount::Count(Box::new(Count::SourceCounters(counter_kind("CHARGE")?)));
@@ -2153,7 +2167,7 @@ impl<'a> Lower<'a> {
         let simple = Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() };
         // these are the parts that can be added up
         if cost != simple
-            || cost.parts.iter().any(|p| !matches!(p.pay, Pay::Sacrifice(_)))
+            || cost.parts.iter().any(|p| !matches!(p.pay, Pay::Sacrifice(_) | Pay::Return(_) | Pay::Life))
             || cost.mana.symbols.contains(&ManaSymbol::X)
         {
             return Err("cost to attack".to_owned());
@@ -2215,7 +2229,8 @@ impl<'a> Lower<'a> {
             (Keyword::Splice, _) => {
                 let (onto, cost) = k.details.split_once(':').ok_or("keyword Splice")?;
                 let cost = self.cost(&ScriptCost::parse(cost).map_err(|_| "keyword Splice cost".to_owned())?)?;
-                if cost != (Cost { mana: cost.mana.clone(), ..Cost::default() }) {
+                // it is added to the cost of the spell
+                if cost != (Cost { mana: cost.mana.clone(), parts: cost.parts.clone(), ..Cost::default() }) {
                     return Err("keyword Splice cost".to_owned());
                 }
                 rules.splice = Some((self.filter(onto)?, cost));
