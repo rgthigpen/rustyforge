@@ -57,6 +57,8 @@ const OTHER_X: &str = "it chose a target for another X than it paid";
 
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
+const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
+
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
@@ -247,6 +249,8 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{PAID_TWICE}"));
         } else if self.too_few_counters(self.at, start) {
             self.fail(format!("{AI_ODDITY}it paid fewer counters than a cost asks for"));
+        } else if (self.at..start).any(|i| self.free_of_extra(g, i)) {
+            self.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
         } else if self.left_equipment(g, start, end) {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
@@ -257,9 +261,18 @@ impl Follower {
     /// `PlayerControllerAi.playSaFromPlayEffect` casts a spell that costs one of several things in addition
     /// without choosing any of them. People have to.
     fn forgot_extra(&self, g: &Game, d: &Decision) -> bool {
-        let Some(id) = d.source else { return false };
-        let costs = self.find("costs", |r| Some(r.id(1)) == self.java(id));
-        !g.card(id).rules.one_of.is_empty() && costs.is_some_and(|i| self.records[i].get(4).is_empty())
+        let costs = self.find("costs", |r| Some(r.id(1)) == d.source.and_then(|id| self.java(id)));
+        costs.is_some_and(|i| self.free_of_extra(g, i))
+    }
+
+    /// Whether this is what such a spell cost, and it was nothing.
+    fn free_of_extra(&self, g: &Game, i: usize) -> bool {
+        let r = &self.records[i];
+        let free = |p: &Record| p.kind() == "paying" && p.id(2) == r.id(1) && p.get(3) == "{0}";
+        r.kind() == "costs"
+            && r.get(4).is_empty()
+            && self.ids.get(&r.id(1)).is_some_and(|id| !g.card(*id).whole.one_of.is_empty())
+            && self.records[self.at..i].iter().any(free)
     }
 
     /// The X that a triggered ability is paid with as it resolves. The AI decides that again then, whatever
@@ -2100,7 +2113,7 @@ impl Agent for Seat {
             match f.answer(g, d) {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {
-                    f.fail(format!("{AI_ODDITY}it cast a spell without paying what that always costs in addition"));
+                    f.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
                 }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));
@@ -2365,8 +2378,17 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
 }
 
 fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, String> {
-    let records: Vec<_> =
+    let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
+    // a game that was stopped can end in the middle of a state
+    if let [.., last, end] = &records[..]
+        && end.get(1) != "done"
+        && STATE.contains(&last.kind())
+        && let Some(state) = records.iter().rposition(|r| r.kind() == "state")
+    {
+        let end = records.len() - 1;
+        records.drain(state..end);
+    }
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();

@@ -915,7 +915,10 @@ fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
 /// The same with these extras, for each thing that can be paid in addition. `rules` are those of the
 /// face it is cast as.
 fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, terms: Option<&Terms>) -> Vec<Cost> {
-    let mut cost = plain_cost(listed, way, terms);
+    // `GameActionUtil.getAdditionalCostSpell` copies the spell for each of several costs, and what the
+    // permission to cast it costs is lost on the way: Into the Pit asks for no sacrifice then
+    let kept = terms.cloned().map(|t| Terms { raise: t.raise.filter(|_| rules.one_of.is_empty()), ..t });
+    let mut cost = plain_cost(listed, way, kept.as_ref());
     for (i, (extra, more)) in rules.optional.iter().enumerate() {
         // it is on the list as often as it is offered
         if rules.optional[..i].iter().any(|(e, _)| e == extra) {
