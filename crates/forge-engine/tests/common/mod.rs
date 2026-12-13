@@ -16,7 +16,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\n[WalkerTypes]\nJace\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 7] = [
@@ -48,7 +48,7 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             return Ok(rules(name));
         }
         Ok(rules(match script {
-            "b_1_1_bat_flying" => "Bat Token",
+            "b_1_1_bat_flying" | "u_1_1_faerie_flying" => "Bat Token",
             "w_1_1_cat_lifelink" => "Cat Token",
             "wu_2_2_detective" => "Detective Token",
             "r_1_1_goblin" => "Goblin Token",
@@ -57,7 +57,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "w_2_2_knight_vigilance" => "Knight Token",
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
-            "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",
+            "c_3_3_a_phyrexian_golem"
+            | "g_x_x_phyrexian_wurm_trample_toxic"
+            | "u_3_3_illusion_villain"
+            | "plaguebearer_of_nurgle" => "Phyrexian Golem Token",
             "c_a_food_sac" => "Food Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             other => panic!("no test token {other}"),
