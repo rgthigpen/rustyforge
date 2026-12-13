@@ -307,6 +307,8 @@ impl Landing {
         for id in ids {
             if g.card(*id).zone == Zone::Stack && self.ends_spell {
                 g.stack.retain(|s| s.spell != Some(*id));
+                // Java: `ChangeZoneEffect.removeFromStack`
+                g.offer_exits(*id, true);
             } else {
                 let permanent = g.card(*id).rules.is_permanent();
                 for s in g.stack.iter_mut().filter(|s| s.spell == Some(*id)) {
@@ -319,7 +321,7 @@ impl Landing {
             }
             g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
         }
-        let (mut how, mut entering) = (how, Vec::new());
+        let (mut how, mut entering) = (Arrival { with_spell: self.ends_spell, ..how }, Vec::new());
         for id in ids {
             let types = &g.card(*id).rules.types;
             if self.attach_to.is_some()
@@ -350,6 +352,7 @@ impl Landing {
         }
         let effect = how.effect;
         let after = g.arrive(io, &entering, to, how)?;
+        g.exits.clear();
         for o in &after {
             self.hides.hide(g, *o, ctx.you);
             g.arrange_parts(io, o.id, position)?;

@@ -19,6 +19,7 @@ pub mod decide;
 pub mod designations;
 pub mod effects;
 mod events;
+mod exits;
 mod faces;
 pub mod filters;
 mod keywords;

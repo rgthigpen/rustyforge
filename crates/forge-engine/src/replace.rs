@@ -337,7 +337,8 @@ impl Game {
                 && c.counters(&crate::counters::shield()) > 0
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
-        self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
+        leaves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -435,6 +436,11 @@ impl Game {
                 look(&|| self.snap(id), &rules.replacements, Zone::Battlefield);
             } else if c.zone != Zone::Nowhere {
                 look(&|| self.snap(id), &c.rules.replacements, c.zone);
+            }
+        }
+        if matches!(&event.what, What::Move { how, .. } if how.with_spell) {
+            for (id, r) in self.exits.iter().filter(|(id, _)| event.affected == Target::Card(self.obj(*id))) {
+                look(&|| self.snap(*id), std::slice::from_ref(r), Zone::Stack);
             }
         }
         if let (What::Damage(d), Layer::Other) = (&event.what, layer) {

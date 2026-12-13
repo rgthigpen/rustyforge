@@ -16,7 +16,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nDog\nMinotaur\nGenasi\nBarbarian\nDrake\n[WalkerTypes]\nJace\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nDog\nMinotaur\nGenasi\nBarbarian\nDrake\nCrocodile\nDruid\nEldrazi\nGod\nHomunculus\nMutant\nNinja\nProcessor\nRat\nScorpion\nTiefling\nWolf\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 7] = [
@@ -56,7 +56,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "r_1_1_goblin" => "Goblin Token",
             "r_1_1_elemental" => "Elemental Token",
             "g_3_3_beast" => "Beast Token",
-            "w_2_2_knight_vigilance" => "Knight Token",
+            "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
+            "w_2_2_soldier" => "Soldier Token",
+            "b_2_2_zombie" => "Zombie Token",
+            "g_2_2_wolf" => "Wolf Token",
             "b_5_5_demon_flying" => "Goblin Token",
             "r_2_2_rebel" => "Rebel Token",
             "c_3_3_a_phyrexian_golem" => "Phyrexian Golem Token",

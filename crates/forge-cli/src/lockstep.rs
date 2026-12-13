@@ -510,7 +510,11 @@ impl Follower {
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
-            field("face", r.get(12), &format!("{:?}", java_face(c.rules.face)));
+            let face = match &c.specialized {
+                Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
+                None => format!("{:?}", java_face(c.rules.face)),
+            };
+            field("face", r.get(12), &face);
         }
     }
 
@@ -929,7 +933,6 @@ impl Follower {
             Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
             // `AiController.chooseSingleReplacementEffect` takes the first, and effects in the command zone
             // come before spells on the stack in `Game.forEachCardInGame`
-            Question::ExileInstead => yes_no(true),
             Question::DiscardInstead => {
                 let i = self.find("picks", |r| r.get(3) == "unless" && player(r.get(1)) == Some(d.player))?;
                 yes_no(list(self.records[i].get(4)).count() == 1)
@@ -1068,7 +1071,10 @@ impl Follower {
                     _ => false,
                 };
                 let find = |same| d.choices.iter().position(|c| of(c, same));
-                Some(vec![find(true).or_else(|| find(false))?])
+                // what an effect says about a card comes from that effect in Java, and from the card here
+                let said =
+                    || d.choices.iter().position(|c| matches!(c, Choice::Replacement { text: t, .. } if *t == text));
+                Some(vec![find(true).or_else(|| find(false)).or_else(said)?])
             }
             // what it decided is written down with the next state
             Question::Untap => {
@@ -2076,7 +2082,7 @@ fn effect_name(name: &str) -> String {
     if name.starts_with("Static Effect #") {
         return "Static Effect".to_owned();
     }
-    if !["'s Effect", "'s Boon", "'s Regeneration"].iter().any(|kind| name.ends_with(kind)) {
+    if !["'s Effect", "'s Boon", "'s Regeneration", "'s Heist Effect"].iter().any(|kind| name.ends_with(kind)) {
         return name.to_owned();
     }
     // an effect made by an effect has the names of both
@@ -2530,6 +2536,15 @@ impl Agent for Seat {
         let f = self.0.borrow();
         let i = f.find("draft", |r| player(r.get(1)) == Some(p))?;
         f.records[i].get(2).split('|').map(|name| names.iter().position(|n| *n == name)).collect()
+    }
+
+    fn offered_cards(&mut self, _: &Game, p: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
+        let f = self.0.borrow();
+        let picked = |r: &Record| list(r.get(4)).find_map(|id| f.ids.get(&id).filter(|id| from.contains(id)));
+        let i = f.find("picks", |r| player(r.get(1)) == Some(p) && picked(r).is_some())?;
+        // only the one that was chosen is known
+        let one = *picked(&f.records[i])?;
+        Some([one].into_iter().chain(from.iter().copied().filter(|id| *id != one)).take(n).collect())
     }
 
     fn move_order(&mut self, _: &Game, cards: &[CardId]) -> Option<Vec<CardId>> {

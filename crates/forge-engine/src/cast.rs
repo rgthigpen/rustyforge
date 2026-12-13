@@ -75,7 +75,7 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying
-                    if a.zone == zone
+                    if (a.zone == zone || a.also == Some(zone))
                         && (!mana || offer_mana)
                         && (mana || !split_second)
                         && self.can_activate(p, id, i, a)

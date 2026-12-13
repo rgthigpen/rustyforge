@@ -416,6 +416,10 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
+            // only says for whom something is noted
+            if ["NoteCardsFor", "ClearNotedCardsFor", "NoteNumber"].iter().all(|key| r.peek(key).is_none()) {
+                r.get("Defined");
+            }
             let with = |key: &str| {
                 let parts = r.get(key).map(|d| d.split(" & ").map(|d| l.defined_with(d, aim.targets)));
                 parts.map(|p| p.collect::<Lowered<_>>().map(Defined::All)).transpose()

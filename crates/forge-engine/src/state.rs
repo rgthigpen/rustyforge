@@ -165,6 +165,8 @@ pub struct Card {
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
+    /// What it has specialized into, and what it was before.
+    pub specialized: Option<(u8, Arc<CardRules>)>,
     /// When it last transformed.
     pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
@@ -695,6 +697,8 @@ pub struct Game {
     pub battlefield: Vec<CardId>,
     pub phased: Vec<PhasedOut>,
     pub stack: Vec<StackItem>,
+    /// What the spell that is leaving the stack can do instead of that.
+    pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -792,6 +796,7 @@ impl Game {
             battlefield: Vec::new(),
             phased: Vec::new(),
             stack: Vec::new(),
+            exits: Vec::new(),
             resolving_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -915,6 +920,7 @@ impl Game {
             own_token: false,
             prepared: None,
             prepared_by: None,
+            specialized: None,
             transformed: 0,
             remembered: Vec::new(),
             chosen: Chosen::default(),

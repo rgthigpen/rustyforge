@@ -322,6 +322,8 @@ pub enum Prop {
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
+    /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
+    ChosenLand,
     Fact(Fact),
     /// It shows its back.
     BackSide,
@@ -1414,6 +1416,7 @@ pub enum Pay {
     Forage,
     /// It does not untap in its controller's next untap step.
     Exert(What),
+    ChooseColor,
 }
 
 impl Pay {
@@ -1435,7 +1438,7 @@ impl Pay {
             | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
@@ -1569,6 +1572,8 @@ pub struct Activated {
     pub cost: Cost,
     pub effect: Arc<Effect>,
     pub zone: Zone,
+    /// Another zone that it can be activated from.
+    pub also: Option<Zone>,
     pub tag: Tag,
     /// CR 605.1a: does not use the stack.
     pub is_mana: bool,
@@ -2022,6 +2027,8 @@ pub enum Face {
     Bestowed,
     /// The front with other numbers and colours.
     Prototype,
+    /// What the card becomes for good when it specializes into this colour, in WUBRG order.
+    Specialized(u8),
 }
 
 impl Face {

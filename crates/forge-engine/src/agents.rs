@@ -246,7 +246,6 @@ impl Agent for Simple {
             | Question::Untap
             | Question::DiscardInstead => vec![0],
             // what its own text does is better
-            Question::ExileInstead => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Source => vec![0],
             Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),

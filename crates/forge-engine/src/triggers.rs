@@ -19,6 +19,9 @@ pub struct Waiting {
     cause: Arc<Cause>,
     /// The battlefield as abilities that look back in time see it.
     before: Arc<Vec<Arc<Snap>>>,
+    /// What the same effect put onto the battlefield, which does not look back at it. Java:
+    /// `CardZoneTable.triggerChangesZoneAll`.
+    newcomers: Arc<Vec<Obj>>,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
 }
@@ -54,22 +57,29 @@ pub enum Starts {
 impl Game {
     /// Something happened. Triggers are looked for now, unless the stack is frozen.
     pub(crate) fn happen(&mut self, event: Happened, cause: Cause) {
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before: Arc::default(), found: None };
-        if !self.frozen {
-            waiting.found = Some(self.find_triggers(&waiting, false));
-        }
-        self.waiting.push(waiting);
+        self.happen_after(event, cause, Arc::default());
     }
 
     /// Something happened, and triggers are looked for later in any case. `before` is the
     /// battlefield as abilities that look back in time see it.
     pub(crate) fn happen_later(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
-        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, found: None });
+        self.happen_together(event, cause, before, Arc::default());
+    }
+
+    pub(crate) fn happen_together(
+        &mut self,
+        event: Happened,
+        cause: Cause,
+        before: Arc<Vec<Arc<Snap>>>,
+        newcomers: Arc<Vec<Obj>>,
+    ) {
+        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, newcomers, found: None });
     }
 
     /// Something happened after `before`, which is the battlefield as abilities that look back see it.
     pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before, found: None };
+        let newcomers = Arc::default();
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before, newcomers, found: None };
         if !self.frozen {
             waiting.found = Some(self.find_triggers(&waiting, false));
         }
@@ -176,7 +186,13 @@ impl Game {
 
     /// What has to happen during this event, such as adding mana while something is paid for.
     pub(crate) fn triggers_at_once(&self, event: &Happened, cause: &Cause) -> Vec<PendingTrigger> {
-        let w = Waiting { event: event.clone(), cause: Arc::new(cause.clone()), before: Arc::default(), found: None };
+        let w = Waiting {
+            event: event.clone(),
+            cause: Arc::new(cause.clone()),
+            before: Arc::default(),
+            newcomers: Arc::default(),
+            found: None,
+        };
         self.find_triggers(&w, true)
     }
 
@@ -220,7 +236,9 @@ impl Game {
             }
             let looks_back = trigger.event.looks_back();
             // what arrived during the event does not look back at it, and what left only does that
-            let arrived = now.zone == Zone::Battlefield && !w.before.is_empty() && then.is_none();
+            let arrived = now.zone == Zone::Battlefield
+                && then.is_none()
+                && (!w.before.is_empty() || w.newcomers.contains(&now.obj));
             // nor does something in a graveyard notice what died together with it
             let along = now.zone == Zone::Graveyard && w.before.iter().any(|s| s.obj.id == now.obj.id);
             if looks_back && (arrived || along) || !looks_back && gone {

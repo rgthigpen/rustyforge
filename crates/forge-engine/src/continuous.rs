@@ -128,9 +128,12 @@ impl<'a> Lower<'a> {
             return Err("param Continuous size of cards in other zones".to_owned());
         }
         check_players(&affected, &modifiers)?;
-        // triggers are only looked for on the battlefield
+        // what a card gets only in some zones could have to go along when it is cast
         let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());
-        if affected_zones[..] != [Zone::Battlefield] && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
+        let everywhere = r.get("AffectedZone") == Some("All");
+        if !everywhere
+            && affected_zones[..] != [Zone::Battlefield]
+            && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
         {
             return Err(format!("trigger for cards in {}", r.get("AffectedZone").unwrap_or_default()));
         }

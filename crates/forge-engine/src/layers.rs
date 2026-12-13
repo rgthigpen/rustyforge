@@ -581,7 +581,7 @@ impl Card {
         }
     }
 
-    fn apply_changes(&mut self) {
+    pub(crate) fn apply_changes(&mut self) {
         self.rules = self.changed_rules();
         self.apply_keywords();
         self.apply_size();

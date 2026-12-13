@@ -90,8 +90,6 @@ pub enum Question {
     DrawUpTo,
     /// Whether to discard one card of a certain kind instead of the usual number.
     DiscardInstead,
-    /// Whether the effect that let a spell be cast exiles it, instead of what its own text does with it.
-    ExileInstead,
     /// Who chooses, or is chosen.
     Who,
     /// Cards to put into the graveyard; the rest stay on top of the library in order.
@@ -315,6 +313,11 @@ pub trait Agent {
 
     /// The order of this player's library after shuffling, top card first, or `None` for a
     /// random one.
+    /// Cards that were picked at random for a player to choose one of.
+    fn offered_cards(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
+        None
+    }
+
     fn shuffled(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<CardId>> {
         None
     }

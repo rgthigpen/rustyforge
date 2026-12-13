@@ -1298,7 +1298,8 @@ fn cascade_finds_a_cheaper_spell() {
 
 #[test]
 fn an_adventure_that_would_be_exiled_anyway_goes_where_its_controller_wants() {
-    for (answer, again) in [("yes", false), ("no", true)] {
+    let exiled = "If that card would be put into your graveyard this turn, exile it instead.";
+    for (answer, again) in [(exiled, false), ("Adventure", true)] {
         let mut p = with_lands();
         p.field(ME, &["Grizzly Bears"]);
         let knight = p.put(ME, Zone::Graveyard, &["Rimrock Knight"])[0];

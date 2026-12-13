@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
+use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, CardRules, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Defined, Effect, Face, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -21,6 +22,15 @@ struct Draft {
     spellbook: Vec<Arc<CardRules>>,
     amount: Amount,
     remember: bool,
+}
+
+/// Java: `HeistEffect`.
+#[derive(Debug)]
+struct Heist {
+    who: Defined,
+    amount: Amount,
+    /// Lets the cards be played that were taken.
+    play: Arc<Effect>,
 }
 
 /// Java: `IntensifyEffect`.
@@ -66,9 +76,54 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: l.amount(r.get("Amount").unwrap_or("1"))?,
             })
         }
+        ApiType::Heist => Arc::new(Heist {
+            who: aim.who("Opponent")?,
+            amount: l.amount(r.get("Num").unwrap_or("1"))?,
+            play: l.recalling().effect_of_lines(
+                "SVar:KwEffect:DB$ Effect | Name$ CARDNAME's Heist Effect | StaticAbilities$ KwPlay | Duration$ Permanent \
+                 | RememberObjects$ DelayTriggerRememberedLKI | ForgetOnMoved$ Exile\n\
+                 SVar:KwPlay:Mode$ Continuous | MayPlay$ True | MayPlayIgnoreType$ True | EffectZone$ Command \
+                 | Affected$ Card.IsRemembered | AffectedZone$ Exile | Description$ You may play the heisted card for as \
+                 long as it remains exiled, and mana of any type can be spent to cast it.",
+            )?,
+        }),
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
+}
+
+impl Act for Heist {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&from) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let mut taken = Vec::new();
+        for _ in 0..g.amount(&self.amount, ctx, steps) {
+            let mut pool = g.player(from).library.clone();
+            pool.retain(|id| !g.card(*id).rules.is(CoreType::Land));
+            if pool.is_empty() {
+                continue;
+            }
+            let offered = io[usize::from(ctx.you.0)].offered_cards(g, ctx.you, &pool, OFFERED).unwrap_or_else(|| {
+                g.rng.shuffle(&mut pool);
+                pool.truncate(OFFERED);
+                pool
+            });
+            let choices = offered.into_iter().map(Choice::Card).collect();
+            let question = Question::Find("a card to heist".to_owned());
+            let picked = g.ask_cards(io, ctx.you, question, Some(ctx.source.obj.id), choices, 1, 1)?;
+            let how = Arrival { exiled_with: g.exiling(ctx, Zone::Exile), ..Arrival::default() };
+            for o in g.move_cards_with(io, &picked, Zone::Exile, &how)? {
+                if g.card(o.id).zone == Zone::Exile {
+                    g.show_face(o.id, Face::FaceDown);
+                    g.card_mut(o.id).seen_by.push(ctx.you);
+                }
+                taken.push(Target::Card(o));
+            }
+        }
+        if !taken.is_empty() {
+            g.run_nested(io, &self.play, &mut Ctx { recalled: taken, ..ctx.clone() }, &[])?;
+        }
+        Ok(())
+    }
 }
 
 impl Act for Draft {

@@ -102,3 +102,133 @@ fn legends_band_together() {
         assert_eq!(p.life(YOU), life, "{}", p.log());
     }
 }
+
+/// Six lands, Lukamina, and these cards to discard.
+fn druid(cards: &[&str]) -> (Position, forge_engine::state::CardId) {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 6]);
+    let druid = p.field(ME, &["Lukamina, Moon Druid"])[0];
+    p.hand(ME, cards);
+    (p, druid)
+}
+
+#[test]
+fn a_card_specializes_for_good() {
+    let (mut p, druid) = druid(&["Plains", "Grizzly Bears"]);
+    p.field(YOU, &["Swamp", "Swamp", "Swamp"]);
+    p.hand(YOU, &["Murder"]);
+    // only the land goes with white
+    p.moves(ME, &["use Lukamina, Moon Druid", "white"]);
+    p.run(1);
+    assert_eq!(p.game.name(druid), "Lukamina, Hawk Form", "{}", p.log());
+    assert_eq!(p.game.player(ME).graveyard.len(), 1, "{}", p.log());
+    let tapped = |p: &Position| p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped(&p), 3, "{}", p.log());
+    // it stays what it is elsewhere, and in Java this one does not find itself again
+    p.moves(YOU, &["cast Murder", "Lukamina, Hawk Form"]);
+    p.run(2);
+    assert_eq!((p.zone(druid), p.game.name(druid)), (Zone::Graveyard, "Lukamina, Hawk Form"), "{}", p.log());
+}
+
+#[test]
+fn a_card_can_unspecialize() {
+    let (mut p, druid) = druid(&["Island"]);
+    p.field(YOU, &["Swamp", "Swamp", "Swamp", "Hill Giant"]);
+    p.hand(YOU, &["Murder"]);
+    p.moves(ME, &["use Lukamina, Moon Druid", "blue"]);
+    p.moves(YOU, &["main2", "cast Murder", "Lukamina, Crocodile Form"]);
+    p.run(2);
+    assert_eq!((p.zone(druid), p.game.name(druid)), (Zone::Battlefield, "Lukamina, Moon Druid"), "{}", p.log());
+    assert!(p.game.card(druid).tapped, "{}", p.log());
+}
+
+#[test]
+fn a_colour_without_a_card_for_it_is_taken_back() {
+    let (mut p, druid) = druid(&["Plains"]);
+    p.moves(ME, &["use Lukamina, Moon Druid", "red"]);
+    p.run(1);
+    assert_eq!(p.game.name(druid), "Lukamina, Moon Druid", "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.iter().filter(|id| p.game.name(**id) == "Plains").count(), 1, "{}", p.log());
+    assert!(p.game.battlefield.iter().all(|id| !p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn one_specializes_in_the_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 6]);
+    p.field(YOU, &["Hill Giant"]);
+    let karlach = p.put(ME, Zone::Graveyard, &["Karlach, Raging Tiefling"])[0];
+    p.hand(ME, &["Mountain"]);
+    p.moves(ME, &["use Karlach, Raging Tiefling", "red"]);
+    p.run(1);
+    assert_eq!(p.zone(karlach), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.name(karlach), "Karlach, Tiefling Berserker", "{}", p.log());
+}
+
+const LEYLINE: &str = "If a card would be put into an opponent's graveyard from anywhere, exile it instead.";
+
+#[test]
+fn an_omen_and_a_leyline_both_want_the_card() {
+    for (text, zone) in [("Omen", Zone::Library), (LEYLINE, Zone::Exile)] {
+        let mut p = Position::new();
+        p.field(ME, &["Plains", "Plains"]);
+        p.field(YOU, &["Leyline of the Void"]);
+        let dragon = p.hand(ME, &["Riling Dawnbreaker"])[0];
+        p.moves(ME, &["cast Signaling Roar", text]);
+        p.run(1);
+        assert_eq!(p.zone(dragon), zone, "{}", p.log());
+    }
+}
+
+#[test]
+fn what_arrives_does_not_look_back() {
+    // it has gained an ability for when it leaves the graveyard
+    for (spell, zombies) in [("Raise Dead", 1), ("Zombify", 0)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Oglor, Devoted Assistant"]);
+        p.hand(ME, &[spell]);
+        let before = p.game.player(ME).library.len();
+        p.put(ME, Zone::Library, &["Hill Giant", "Swamp"]);
+        p.game.player_mut(ME).library.rotate_left(before);
+        p.moves(ME, &["Hill Giant", &format!("cast {spell}")]);
+        p.run(1);
+        assert_eq!(p.board(ME).iter().filter(|n| **n == "Zombie Token").count(), zombies, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_perpetual_ward_counts_on_the_battlefield() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 7]);
+    p.put(ME, Zone::Graveyard, &["Wilson, Bear Comrade"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wilson = p.game.player(ME).graveyard[0];
+    // as if it had specialized before it died
+    assert!(p.game.specialize_into(wilson, 4));
+    p.field(YOU, &["Swamp", "Swamp", "Swamp"]);
+    p.hand(YOU, &["Murder"]);
+    p.moves(ME, &["use Wilson, Majestic Bear"]);
+    p.moves(YOU, &["main2", "cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    // nobody can pay for ward
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+    assert!(p.log().contains("Murder is countered"), "{}", p.log());
+}
+
+#[test]
+fn a_heisted_card_can_be_played_with_any_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp", "Swamp"]);
+    p.hand(ME, &["Grave Expectations"]);
+    // the only card there that is not a land
+    let library = std::mem::take(&mut p.game.player_mut(YOU).library);
+    let giant = p.put(YOU, Zone::Library, &["Hill Giant"])[0];
+    p.game.player_mut(YOU).library.extend(library.iter().copied().filter(|id| *id != giant));
+    let heist = "Heist target opponent's library.";
+    p.moves(ME, &["cast Grave Expectations", heist, "cast Hill Giant"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.card(giant).controller, ME, "{}", p.log());
+    // what let it be played is over
+    assert!(p.game.player(ME).command.is_empty(), "{}", p.log());
+}

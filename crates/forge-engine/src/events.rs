@@ -42,6 +42,8 @@ pub struct Arrival {
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
     pub fizzled: Option<bool>,
+    /// A spell leaves the stack, and not just its card. Java: `AbilityKey.StackSa`.
+    pub with_spell: bool,
     /// Moved from the stack by something that does not stop the spell.
     pub spell_goes_on: bool,
     /// What chose haste when it entered.
@@ -399,6 +401,9 @@ impl Game {
                 self.counters_together(counters, by);
             }
         }
+        let effects =
+            batch.moved.iter().zip(&batch.by).filter(|((.., to), by)| *to == Zone::Battlefield && by.is_some());
+        let newcomers = Arc::new(effects.map(|((_, new, _), _)| *new).collect::<Vec<_>>());
         for ((old, new, to), by) in batch.moved.into_iter().zip(batch.by) {
             // what left is judged by how it was, everything else by how it is
             let left = old.zone == Zone::Battlefield;
@@ -417,7 +422,8 @@ impl Game {
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
             let now = self.snap(new.id);
-            self.happen_later(Happened::Moved { from: old.zone, to, card, now }, cause, Arc::clone(&batch.field));
+            let event = Happened::Moved { from: old.zone, to, card, now };
+            self.happen_together(event, cause, Arc::clone(&batch.field), Arc::clone(&newcomers));
             // it went to its owner's side
             if left && old.controller != old.owner {
                 let (card, from) = (Arc::clone(&old), old.controller);

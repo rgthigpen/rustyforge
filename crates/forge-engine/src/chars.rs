@@ -96,6 +96,10 @@ impl Game {
                 let first = Colors(c.0 & c.0.wrapping_neg());
                 card.rules.colors.intersects(if *any { c } else { first })
             }),
+            Prop::ChosenLand => self.chosen(ctx).colors.is_some_and(|c| {
+                let lands = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+                lands.get(c.0.trailing_zeros() as usize).is_some_and(|land| types.has_subtype(land))
+            }),
             Prop::Fact(f) => self.fact_holds(f, card, ctx),
             // Java only compares ids here, so a card that went somewhere and came back is the same
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,

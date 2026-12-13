@@ -61,6 +61,17 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
              T:Mode$ AttackerBlocked | ValidCard$ Card.Self | Execute$ KwEffect\n\
              SVar:KwEffect:DB$ Pump | Defined$ Self | NumAtt$ {n} | NumDef$ {n}"
         ),
+        K::Specialize => {
+            let (flavor, rule, extra) = (field(1), field(2), details.splitn(4, ':').nth(3).unwrap_or_default());
+            let flavor = if flavor.is_empty() { String::new() } else { format!("{flavor} - ") };
+            let rule = if rule.is_empty() { String::new() } else { format!(". {rule}") };
+            let extra = if extra.is_empty() { String::new() } else { format!(" | {extra}") };
+            format!(
+                "A:AB$ SetState | Cost$ {n} ChooseColor<1> Discard<1/Card.ChosenColor;\
+                 Card.AssociatedWithChosenColor/card of the chosen color or its associated basic land type> \
+                 | Mode$ Specialize | SorcerySpeed$ True | SpellDescription$ {flavor}Specialize {n}{rule}{extra}"
+            )
+        }
         K::Crew => {
             let more = field(1);
             let more = if more.is_empty() { String::new() } else { format!(" | {more}") };

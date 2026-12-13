@@ -41,7 +41,6 @@ mod lessen;
 mod life;
 mod make_card;
 mod manifest;
-mod memory;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod phasing;
@@ -111,7 +110,6 @@ const FAMILIES: &[Family] = &[
     gone::lower,
     life::lower,
     make_card::lower,
-    memory::lower,
     manifest::lower,
     merge::lower,
     play::lower,

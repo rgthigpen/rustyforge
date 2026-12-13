@@ -1141,6 +1141,7 @@ impl<'a> Lower<'a> {
             "IsNotChosenType" => return no(Prop::ChosenType),
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
+            "AssociatedWithChosenColor" => return yes(Prop::ChosenLand),
             "ChosenCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::ChosenPlayer))),
             "BackSide" => return yes(Prop::BackSide),
             "FrontSide" => return no(Prop::BackSide),
@@ -2490,7 +2491,11 @@ impl<'a> Lower<'a> {
                 crate::ways::may_play(self, &r, conditions)?
             }
             StaticMode::Continuous if r.get("MayLookAt").is_some() => crate::ways::may_look(self, &r, conditions)?,
-            StaticMode::Continuous => self.continuous(&r, conditions)?,
+            StaticMode::Continuous => {
+                // Java: `StaticAbilityContinuous` only looks at this together with `MayPlay$`
+                r.get("MayPlayWithoutManaCost");
+                self.continuous(&r, conditions)?
+            }
             StaticMode::AlternativeCost => crate::ways::cost_for_others(self, &r, conditions)?,
             StaticMode::CantAttackUnless => {
                 r.get("Trigger");
@@ -2826,6 +2831,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         cost,
         effect,
         zone: Zone::Battlefield,
+        also: None,
         tag: Tag::Plain,
         is_mana: false,
         sorcery_speed: false,
