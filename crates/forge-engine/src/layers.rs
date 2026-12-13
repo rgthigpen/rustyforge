@@ -346,7 +346,7 @@ impl CardRules {
         self.statics.clear();
         self.enters.clear();
         self.ways.clear();
-        (self.daybound, self.nightbound, self.rebound) = (false, false, false);
+        (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
         (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
         self.cant_be_countered = false;

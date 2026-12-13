@@ -208,7 +208,11 @@ impl Play {
         let usual = self.terms.price == Price::Usual;
         let mut out = Vec::new();
         for &face in faces {
-            let Some(rules) = whole.face(face) else { continue };
+            if whole.face(face).is_none() {
+                continue;
+            }
+            let now = g.as_face(id, face);
+            let rules = &now.rules;
             let way = Way { face, alt: None, permit: Some(crate::rules::Permit::Effect) };
             if rules.is(CoreType::Land) {
                 if g.active == p && g.has_land_play(p) && self.spell.is_none() {

@@ -88,7 +88,12 @@ impl Game {
         let warped = c.zone == Zone::Exile && c.warped && c.owner == p && c.entered_turn < self.turn;
         let allowed = warped || c.zone == Zone::Exile && c.adventurer == Some(p);
         for face in faces {
-            let Some(rules) = c.whole.face(face) else { continue };
+            if c.whole.face(face).is_none() {
+                continue;
+            }
+            // something can have taken its abilities away
+            let now = self.as_face(id, face);
+            let rules = &now.rules;
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
             let way = Way { face, alt: None, permit: None };
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };

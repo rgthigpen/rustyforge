@@ -659,3 +659,15 @@ Name:Moonrise
 ManaCost:U
 Types:Instant
 A:SP$ SetState | ValidTgts$ Creature | Mode$ Transform | SpellDescription$ Transform target creature.
+
+Name:Yixlid Jailer
+ManaCost:1 B
+Types:Creature Zombie Wizard
+PT:2/1
+S:Mode$ Continuous | Affected$ Card | AffectedZone$ Graveyard | RemoveAllAbilities$ True | Description$ Cards in graveyards lose all abilities.
+
+Name:Firebolt
+ManaCost:R
+Types:Sorcery
+K:Flashback:4 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.

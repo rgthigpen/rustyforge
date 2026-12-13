@@ -1080,3 +1080,18 @@ fn what_becomes_a_copy_only_gets_the_side_that_is_up() {
     // CR 202.3b: only the back itself has the mana value of its front
     assert_eq!((copy.mana_value, original.mana_value), (None, Some(2)));
 }
+
+#[test]
+fn flashback_is_an_ability_that_can_be_lost() {
+    let mut p = with_lands();
+    let jailer = p.field(YOU, &["Yixlid Jailer"])[0];
+    let bolt = p.put(ME, Zone::Graveyard, &["Firebolt"])[0];
+    p.run(1);
+    assert!(p.game.card(bolt).rules.ways.is_empty());
+    // and it is back when the Jailer is gone
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Yixlid Jailer", "cast Firebolt with Flashback", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(jailer), p.zone(bolt)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+}

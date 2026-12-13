@@ -610,15 +610,15 @@ impl Game {
             }
             Special::Foretell => {
                 let mana = ManaCost { generic: 2, symbols: Vec::new() };
-                rules.foretell.then(|| Cost { mana, ..Cost::default() })
+                self.card(id).rules.foretell.then(|| Cost { mana, ..Cost::default() })
             }
-            Special::Plot => rules.plot.clone(),
+            Special::Plot => self.card(id).rules.plot.clone(),
             Special::UnlockLeft | Special::UnlockRight => {
                 let door = if kind == Special::UnlockLeft { Face::LeftSplit } else { Face::RightSplit };
                 let half = self.card(id).original().face(door).filter(|_| self.is_locked(id, door))?;
                 half.mana_cost.clone().map(|mana| Cost { mana, ..Cost::default() })
             }
-            Special::Suspend => rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
+            Special::Suspend => self.card(id).rules.suspend.as_ref().map(|(_, cost)| cost.clone()),
         }
     }
 
