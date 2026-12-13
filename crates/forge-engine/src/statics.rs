@@ -114,7 +114,11 @@ pub enum Rule {
         optional: bool,
     },
     MustBlock(Option<Filter>),
-    CantSacrifice(Option<Filter>),
+    CantSacrifice {
+        card: Option<Filter>,
+        /// Only because of a spell or ability of one of these players that is resolving.
+        by: Option<Filter>,
+    },
     /// These can't be attached to those.
     CantAttach {
         card: Option<Filter>,
@@ -359,7 +363,14 @@ impl Lower<'_> {
                     except: filter("Exceptions")?,
                     only_stays: r.get("ExceptionSBA").is_some(),
                 }],
-                M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
+                M::CantSacrifice => {
+                    let by = match (r.get("ValidCause"), r.get("ForCost")) {
+                        (None, None) => None,
+                        (Some("SpellAbility.OppCtrl"), Some("False")) => Some(self.filter("Opponent")?),
+                        _ => return Err("param CantSacrifice ValidCause".to_owned()),
+                    };
+                    vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
+                }
                 M::CantPutCounter => {
                     // players do not get counters yet
                     let kind = r.get("CounterType").map(counter_kind).transpose()?;
@@ -757,11 +768,18 @@ impl Game {
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
-        if !self.knows(|r| matches!(r, Rule::CantSacrifice(_))) {
+        if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
             return false;
         }
         let card = self.snap(id);
-        self.any_law(None, |rule, ctx| matches!(rule, Rule::CantSacrifice(c) if self.fits(c, &card, ctx)))
+        let cause = self.resolving_item.as_ref().map(|i| i.ctx.you);
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantSacrifice { card: c, by } => {
+                by.as_ref().is_none_or(|f| cause.is_some_and(|p| self.player_matches(f, p, ctx)))
+                    && self.fits(c, &card, ctx)
+            }
+            _ => false,
+        })
     }
 
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {

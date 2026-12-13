@@ -539,3 +539,148 @@ fn its_own_higher_cost_is_also_that_of_spells_cast_in_response() {
     assert_eq!((tapped(ME), tapped(YOU)), (4, 10), "{}", p.log());
     assert_eq!(p.life(YOU), 18, "{}", p.log());
 }
+
+#[test]
+fn lands_are_tapped_and_their_mana_lost() {
+    let mut p = with(&["Island", "Island", "Island"]);
+    p.hand(ME, &["Mana Short"]);
+    p.field(YOU, &["Mountain", "Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Mana Short", "you"]);
+    p.run(1);
+    let yours = p.game.battlefield.iter().map(|id| p.game.card(*id)).filter(|c| c.controller == YOU && c.tapped);
+    assert_eq!((yours.count(), p.game.player(YOU).pool.len()), (2, 0), "{}", p.log());
+}
+
+#[test]
+fn an_attacker_becomes_blocked_by_nothing() {
+    let mut p = with(&["Grizzly Bears"]);
+    p.field(YOU, &["Plains", "Plains"]);
+    p.hand(YOU, &["Curtain of Light"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.moves(YOU, &["cast Curtain of Light"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+}
+
+#[test]
+fn all_of_a_type_are_tapped_or_untapped() {
+    for (which, tapped) in [("tap", true), ("untap", false)] {
+        let mut p = with(&["Island"; 4]);
+        p.hand(ME, &["Turnabout"]);
+        let bears = p.field(YOU, &["Grizzly Bears"])[0];
+        p.game.card_mut(bears).tapped = !tapped;
+        p.moves(ME, &["cast Turnabout", "you", "Creature", which]);
+        p.run(1);
+        assert_eq!(p.game.card(bears).tapped, tapped, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_game_can_be_drawn() {
+    let mut p = Position::new();
+    let card = p.field(ME, &["Divine Intervention"])[0];
+    p.game.card_mut(card).counters.push((CounterKind::Named("INTERVENTION".into()), 1));
+    p.run(1);
+    assert_eq!(p.game.winner, Some(None), "{}", p.log());
+}
+
+#[test]
+fn a_fight_can_be_declined() {
+    for (answer, dragon) in [("yes", Zone::Graveyard), ("no", Zone::Battlefield)] {
+        let mut p = with(&["Forest"; 2]);
+        p.put(ME, Zone::Graveyard, &["Grizzly Bears"]);
+        p.hand(ME, &["Kraul Harpooner"]);
+        let angel = p.field(YOU, &["Serra Angel"])[0];
+        p.moves(ME, &["cast Kraul Harpooner", "Serra Angel", answer]);
+        p.run(1);
+        assert_eq!(p.zone(angel), dragon, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_opponent_chooses_one_of_their_own_creatures() {
+    let mut p = with(&["Arena", "Forest", "Forest", "Forest", "Serra Angel"]);
+    let bears = p.field(YOU, &["Grizzly Bears", "Wall of Wood"])[0];
+    p.moves(ME, &["use Arena", "Serra Angel"]);
+    p.moves(YOU, &["Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.board(ME).len(), 5, "{}", p.log());
+}
+
+#[test]
+fn only_effects_of_opponents_cannot_make_it_sacrifice() {
+    let mut p = with(&["Sigarda, Host of Herons", "Grizzly Bears"]);
+    p.field(YOU, &["Swamp", "Swamp"]);
+    p.hand(YOU, &["Diabolic Edict"]);
+    p.moves(YOU, &["cast Diabolic Edict", "me"]);
+    p.run(2);
+    assert_eq!(p.board(ME).len(), 2, "{}", p.log());
+}
+
+#[test]
+fn it_is_sacrificed_after_it_made_an_effect() {
+    let mut p = with(&["Varchild's Crusader"]);
+    let crusader = p.game.battlefield[0];
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["use Varchild's Crusader", "attack Varchild's Crusader"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(crusader)), (17, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn x_takes_mana_of_one_color_only() {
+    let mut p = with(&["Crimson Hellkite", "Mountain", "Mountain", "Forest"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Crimson Hellkite", "2", "Grizzly Bears"]);
+    p.run(1);
+    let forest = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Forest").copied().unwrap();
+    assert!(!p.game.card(forest).tapped && p.zone(bears) == Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn copies_of_tokens_and_of_what_is_not_there() {
+    let mut p = with(&["Plains", "Goblin Token"]);
+    let token = p.game.battlefield[1];
+    p.game.card_mut(token).token = true;
+    p.hand(ME, &["Wake the Reflections"]);
+    p.moves(ME, &["cast Wake the Reflections"]);
+    p.run(1);
+    assert_eq!(p.board(ME), ["Goblin Token", "Goblin Token", "Plains"], "{}", p.log());
+
+    let mut p = with(&["Forest", "Forest"]);
+    p.hand(ME, &["Domesticated Mammoth"]);
+    p.moves(ME, &["cast Domesticated Mammoth"]);
+    p.run(1);
+    let find = |name| *p.game.battlefield.iter().find(|id| p.game.name(**id) == name).unwrap();
+    assert_eq!(p.game.card(find("Pacifism")).attached_to, Some(find("Domesticated Mammoth")), "{}", p.log());
+}
+
+#[test]
+fn copies_enter_attacking_or_with_counters() {
+    let mut p = with(&["Echoing Assault", "Serra Angel"]);
+    p.moves(ME, &["attack Serra Angel"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.board(ME).len()), (15, 2), "{}", p.log());
+
+    let mut p = with(&["Littjara Mirrorlake", "Forest", "Forest", "Island", "Forest", "Forest", "Grizzly Bears"]);
+    p.moves(ME, &["use Littjara Mirrorlake", "Grizzly Bears"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).copied().unwrap();
+    assert_eq!(p.game.snap(token).now.power, 3, "{}", p.log());
+}
+
+#[test]
+fn it_becomes_the_chosen_color() {
+    for (color, zone) in [("red", Zone::Graveyard), ("green", Zone::Battlefield)] {
+        let mut p = with(&["Wild Mongrel"]);
+        p.hand(ME, &["Forest"]);
+        // which has protection from green
+        let outlaw = p.field(YOU, &["Dunerider Outlaw"])[0];
+        p.moves(ME, &["attack Wild Mongrel", "use Wild Mongrel", color]);
+        p.moves(YOU, &["Dunerider Outlaw blocks Wild Mongrel"]);
+        p.run(1);
+        assert_eq!(p.zone(outlaw), zone, "{}", p.log());
+    }
+}

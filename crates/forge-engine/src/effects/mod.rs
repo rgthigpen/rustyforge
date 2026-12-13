@@ -46,6 +46,7 @@ mod manifest;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod phasing;
+mod plain;
 pub(crate) mod play;
 mod poison;
 mod protect;
@@ -141,6 +142,7 @@ const FAMILIES: &[Family] = &[
     poison::lower,
     named::lower,
     phasing::lower,
+    plain::lower,
     lessen::lower,
     retarget::lower,
     |_, api, r, aim| rooms::lower(api, r, aim),

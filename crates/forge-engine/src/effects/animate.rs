@@ -25,6 +25,8 @@ struct Animate {
     toughness: Option<Amount>,
     types: Option<Arc<TypeChange>>,
     colors: Option<ColorChange>,
+    /// It gets the chosen colors instead.
+    chosen_colors: bool,
     abilities: Option<Arc<AbilityChange>>,
     hidden: KwSet,
     duration: Duration,
@@ -93,8 +95,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         power: r.get("Power").map(|n| l.amount(n)).transpose()?,
         toughness: r.get("Toughness").map(|n| l.amount(n)).transpose()?,
         types,
+        chosen_colors: r.get("Colors") == Some("ChosenColor"),
         colors: match r.get("Colors") {
             None => None,
+            // filled in later
+            Some("ChosenColor") => Some(ColorChange { colors: forge_cards::mana::Colors::NONE, add: !overwrite }),
             Some(c) => Some(ColorChange { colors: colors(c, ",")?, add: !overwrite }),
         },
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
@@ -120,7 +125,9 @@ impl Act for Animate {
         }
         let mut what = Vec::new();
         what.extend(self.types.clone().map(What::Types));
-        what.extend(self.colors.map(What::Colors));
+        let chosen = self.chosen_colors.then(|| g.chosen_colors(ctx));
+        let colors = self.colors.map(|c| ColorChange { colors: chosen.unwrap_or(c.colors), ..c });
+        what.extend(colors.map(What::Colors));
         what.extend(self.abilities.clone().map(What::Abilities));
         if size != (None, None) {
             what.push(What::SetSize(size.0, size.1));

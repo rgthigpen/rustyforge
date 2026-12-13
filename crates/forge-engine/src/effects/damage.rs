@@ -328,7 +328,7 @@ pub(super) fn lower_tap(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_
             exactly,
         }))));
     }
-    let more = r.peek("CardChoices").is_some() || r.peek("RememberTapped").is_some();
+    let more = ["CardChoices", "RememberTapped"].iter().any(|key| r.peek(key).is_some());
     if api != ApiType::TapOrUntap && !(api == ApiType::Tap && more) {
         return Ok(None);
     }

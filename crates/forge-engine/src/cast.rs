@@ -889,7 +889,8 @@ impl Game {
     pub(crate) fn kept_controller(&self, t: Target, spec: &TargetSpec, step: &Step) -> bool {
         let Target::Card(o) = t else { return true };
         let now = (o.id, self.card(o.id).controller);
-        !spec.limits.contains(&TargetLimit::EachPlayer) || step.controllers.contains(&now)
+        let bound = |l: &TargetLimit| matches!(l, TargetLimit::EachPlayer | TargetLimit::Choosers);
+        !spec.limits.iter().any(bound) || step.controllers.contains(&now)
     }
 
     /// Whether a target goes together with the others of the same effect.
@@ -906,6 +907,11 @@ impl Game {
         let size = |s: &Arc<Snap>| s.now.power;
         spec.limits.iter().all(|l| match l {
             TargetLimit::ControllerIn(d) => self.defined_players(d, ctx, steps).contains(&card.controller),
+            TargetLimit::Choosers => {
+                // any of them while it is not known which one it will be
+                let who = spec.chooser.as_ref().map_or_else(Vec::new, |d| self.defined_players(d, ctx, steps));
+                who.contains(&card.controller)
+            }
             TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
@@ -1117,6 +1123,9 @@ impl Game {
             }
         };
         let mut legal = self.legal_targets(spec, ctx, steps);
+        if spec.limits.contains(&TargetLimit::Choosers) {
+            legal.retain(|t| matches!(t, Target::Card(o) if self.card(o.id).controller == p));
+        }
         // how many there can be may depend on what was targeted before
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);

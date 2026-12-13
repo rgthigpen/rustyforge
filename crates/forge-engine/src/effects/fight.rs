@@ -6,6 +6,7 @@ use forge_cards::{ApiType, CoreType};
 
 use super::dying::Dying;
 use super::{Act, Io};
+use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Op};
 use crate::state::{Ctx, Game, Obj, Step, Target};
@@ -16,6 +17,8 @@ struct Fight {
     a: Defined,
     /// Without this the first two of the others.
     b: Option<Defined>,
+    /// Whoever controls the card is asked first.
+    optional: bool,
     dying: Option<Dying>,
 }
 
@@ -38,7 +41,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         (None, false) => return Err("param Fight without Defined and target".to_owned()),
     };
     aim.mark();
-    Ok(Some(Op::Act(Arc::new(Fight { a, b, dying: Dying::lower(l, r, aim.targets)? }))))
+    Ok(Some(Op::Act(Arc::new(Fight { a, b, optional: r.flag("Optional")?, dying: Dying::lower(l, r, aim.targets)? }))))
 }
 
 impl Act for Fight {
@@ -54,6 +57,11 @@ impl Act for Fight {
             None => a.get(1).cloned(),
         };
         if let (Some(a), Some(b)) = (a.into_iter().next(), b) {
+            let host = g.card(ctx.source.obj.id).controller;
+            let text = format!("have {} fight {}", a.rules.name, b.rules.name);
+            if self.optional && !g.ask_yes(io, host, Question::May(text), Some(ctx.source.obj.id))? {
+                return Ok(());
+            }
             let hits = vec![
                 (Arc::clone(&a), Target::Card(b.obj), a.now.power),
                 (Arc::clone(&b), Target::Card(a.obj), b.now.power),

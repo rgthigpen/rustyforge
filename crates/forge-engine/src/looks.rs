@@ -42,6 +42,13 @@ pub enum Look {
     Size(Size, Cmp, Amount),
     /// Its power is not what it says it is.
     PowerChanged,
+    PowerRaised,
+    /// One of these blocks it now.
+    BlockedBy(Defined),
+    /// Controlled by whoever the first remembered card attacks.
+    DefenderOfRemembered,
+    /// Has a chosen color.
+    ChosenColorSource,
     AllColors,
     /// Exactly two colors that are enemies.
     Enemies,
@@ -228,6 +235,10 @@ impl Lower<'_> {
         }
         Ok(Some(match name {
             "powerNOTbasePower" => Look::PowerChanged,
+            "powerGTbasePower" => Look::PowerRaised,
+            "isBlockedByRemembered" => Look::BlockedBy(Defined::Remembered),
+            "DefenderCtrlForRemembered" => Look::DefenderOfRemembered,
+            "ChosenColorSource" => Look::ChosenColorSource,
             "AllColors" => Look::AllColors,
             "EnemyColor" => Look::Enemies,
             "CostsHybridMana" => Look::Hybrid,
@@ -337,6 +348,18 @@ impl Game {
                 cmp.test(size, self.amount(n, ctx, &[]))
             }
             Look::PowerChanged => card.now.power != card.now.own_size.0,
+            Look::PowerRaised => card.now.power > card.now.own_size.0,
+            Look::BlockedBy(d) => {
+                let blockers = attacks().filter(|a| a.attacker == card.obj).flat_map(|a| &a.blockers);
+                let these = self.defined_cards(d, ctx, &[]);
+                blockers.into_iter().any(|b| these.contains(b))
+            }
+            Look::DefenderOfRemembered => {
+                let first = self.defined_cards(&Defined::Remembered, ctx, &[]).into_iter().next();
+                let attacker = first.and_then(|o| self.known(o));
+                attacker.and_then(|a| self.defender_of(&a)) == Some(card.controller)
+            }
+            Look::ChosenColorSource => card.rules.colors.0 & self.chosen_colors(ctx).0 != 0,
             Look::AllColors => card.rules.colors.count() == 5,
             Look::Enemies => {
                 // neighbors on the wheel are friends

@@ -105,6 +105,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("Attacks", "ValidSource"),
     ("CantSacrifice", "ActiveZones"),
     ("CastWithFlash", "AffectedZone"),
+    ("ChangeZone", "Amount"),
     ("ChangeZone", "AnyNumber"),
     ("ChangeZone", "ChoiceZone"),
     ("ChangeZone", "NumCards"),
@@ -1821,6 +1822,7 @@ impl<'a> Lower<'a> {
             ("TargetsWithSameController", TargetLimit::SameController),
             ("TargetsWithDifferentControllers", TargetLimit::DifferentControllers),
             ("TargetsForEachPlayer", TargetLimit::EachPlayer),
+            ("TargetingPlayerControls", TargetLimit::Choosers),
             ("TargetsWithDifferentCMC", TargetLimit::DifferentManaValue),
             ("TargetsWithDifferentNames", TargetLimit::DifferentNames),
             ("TargetsWithSameCreatureType", TargetLimit::SameCreatureType),
@@ -3207,6 +3209,18 @@ pub(crate) fn color_name(letter: &str) -> String {
         other => other,
     };
     name.to_owned()
+}
+
+/// `R` for `Red`. Java: `MagicColor.toShortString`.
+pub(crate) fn color_letter(name: &str) -> &str {
+    match name {
+        "White" => "W",
+        "Blue" => "U",
+        "Black" => "B",
+        "Red" => "R",
+        "Green" => "G",
+        other => other,
+    }
 }
 
 /// `NonTargeted` is everyone but some, and `OppNonRemembered` all opponents but some.

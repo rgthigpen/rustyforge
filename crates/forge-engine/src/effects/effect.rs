@@ -7,6 +7,7 @@ use forge_cards::ApiType;
 use forge_cards::ability::SVar;
 
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::lower::{Aim, Lower, Lowered, Reader, any_zones, counter_kind, simple};
 use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Event, Op, Static, Trigger, Zone};
 use crate::state::{Ctx, Game, Step, Target};
@@ -28,6 +29,8 @@ struct MakeEffect {
     unique: bool,
     number: Option<Amount>,
     imprint: Option<Defined>,
+    /// What happens later to the card that made it.
+    at_end: Option<AtEnd>,
 }
 
 /// Takes the triggering card out of what an effect remembers, and ends the effect once no card is
@@ -44,6 +47,8 @@ pub(super) struct End;
 struct Later {
     trigger: Arc<Trigger>,
     remember: Vec<Defined>,
+    /// Each of them remembers one.
+    each: bool,
     amount: Option<Amount>,
     times: Amount,
     this_turn: bool,
@@ -141,6 +146,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
         imprint: r.get("ImprintCards").map(|d| l.defined(d)).transpose()?,
+        at_end: at_end::lower(r)?,
     })
 }
 
@@ -185,10 +191,12 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
 }
 
 fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<Later> {
-    for key in ["RememberNumber", "RememberEach"] {
-        if r.get(key).is_some() {
-            return Err(format!("param {api} {key}"));
-        }
+    if r.get("RememberNumber").is_some() {
+        return Err(format!("param {api} RememberNumber"));
+    }
+    let each = r.flag("RememberEach")?;
+    if each && api == ApiType::DelayedTrigger {
+        return Err(format!("param {api} RememberEach"));
     }
     let text = r.get("TriggerDescription").or_else(|| r.get("SpellDescription")).unwrap_or_default();
     let trigger = if api == ApiType::DelayedTrigger {
@@ -196,7 +204,10 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
     } else {
         let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
         Trigger {
-            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+            optional: match r.get("OptionalDecider") {
+                Some(d) => Some(l.defined(d)?),
+                None => cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+            },
             cost,
             ..Trigger::new(Event::Reflexive, effect, String::new())
         }
@@ -205,6 +216,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
     Ok(Later {
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),
         remember: remembered(l, r, targets)?,
+        each,
         amount: r.get("RememberSVarAmount").map(|n| l.amount(n)).transpose()?,
         times: l.amount(r.get("TriggerAmount").unwrap_or("1"))?,
         this_turn: r.get("ThisTurn").is_some() || turn_of.is_none() && r.get("NextTurn").is_some(),
@@ -248,6 +260,8 @@ impl Act for MakeEffect {
             card.chosen = chosen.clone();
             card.chosen.number = number.or(card.chosen.number);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
+            // what made it, not the effect
+            g.at_end(&self.at_end, &[ctx.source.obj], ctx);
         }
         Ok(())
     }
@@ -294,11 +308,13 @@ impl Act for Later {
             None => Starts::Now,
         };
         let amount = self.amount.as_ref().map_or(0, |n| g.amount(n, ctx, steps));
-        for _ in 0..g.amount(&self.times, ctx, steps) {
+        for i in 0..g.amount(&self.times, ctx, steps) {
+            let recalled =
+                if self.each { recalled.get(i as usize).copied().into_iter().collect() } else { recalled.clone() };
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts
                 x: if ctx.cause.is_some() && !ctx.x_is_own { 0 } else { ctx.x },
-                recalled: recalled.clone(),
+                recalled,
                 recalled_amount: amount,
                 targets: Vec::new(),
                 attempt: None,

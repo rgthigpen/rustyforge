@@ -424,3 +424,138 @@ Types:Instant
 S:Mode$ RaiseCost | Affected$ Card.Self | Type$ Spell | Condition$ NotPlayerTurn | EffectZone$ All | Amount$ 3 | Description$ As long as it's not your turn, this spell costs {3} more to cast.
 A:SP$ ChangeZoneAll | ChangeType$ Permanent.nonLand | Origin$ Battlefield | Destination$ Hand | SubAbility$ DBEndTurn | SpellDescription$ Return all nonland permanents to their owners' hands.
 SVar:DBEndTurn:DB$ EndTurn | SpellDescription$ End the turn. (Exile all spells and abilities from the stack, including this card. The player whose turn it is discards down to their maximum hand size. Damage wears off, and "this turn" and "until end of turn" effects end.)
+
+Name:Mana Short
+ManaCost:2 U
+Types:Instant
+A:SP$ TapAll | ValidTgts$ Player | ValidCards$ Land | SubAbility$ DrainMana | SpellDescription$ Tap all lands target player controls and that player loses all unspent mana.
+SVar:DrainMana:DB$ DrainMana | Defined$ Targeted
+
+Name:Curtain of Light
+ManaCost:1 W
+Types:Instant
+Text:Cast CARDNAME only during combat after blockers are declared.
+A:SP$ BecomesBlocked | ValidTgts$ Creature.attacking+unblocked | TgtPrompt$ Select target unblocked attacking creature | SubAbility$ Draw | ActivationPhases$ Declare Blockers->EndCombat | ActivationAfterBlockers$ True | SpellDescription$ Target unblocked attacking creature becomes blocked. (This spell works on creatures that can't be blocked.) Draw a card.
+SVar:Draw:DB$ Draw
+
+Name:Turnabout
+ManaCost:2 U U
+Types:Instant
+A:SP$ ChooseType | Type$ Card | ValidTypes$ Artifact,Creature,Land | AILogic$ Turnabout | SubAbility$ DBTapOrUntapAll | SpellDescription$ Choose artifact, creature, or land. Tap all untapped permanents of the chosen type target player controls, or untap all tapped permanents of that type that player controls.
+SVar:DBTapOrUntapAll:DB$ TapOrUntapAll | ValidTgts$ Player | ValidCards$ Card.ChosenType | ValidMessage$ permanents of the chosen type target player controls
+
+Name:Divine Intervention
+ManaCost:6 W W
+Types:Enchantment
+K:etbCounter:INTERVENTION:2
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigRemoveCtr | TriggerDescription$ At the beginning of your upkeep, remove an intervention counter from CARDNAME.
+SVar:TrigRemoveCtr:DB$ RemoveCounter | Defined$ Self | CounterType$ INTERVENTION | CounterNum$ 1
+T:Mode$ CounterRemoved | ValidCard$ Card.Self | ValidPlayer$ You | TriggerZones$ Battlefield | CounterType$ INTERVENTION | NewCounterAmount$ 0 | Execute$ GameIsADraw | TriggerDescription$ When you remove the last intervention counter from CARDNAME, the game is a draw.
+SVar:GameIsADraw:DB$ GameDrawn
+
+Name:Nessian Wilds Ravager
+ManaCost:4 G G
+Types:Creature Hydra
+PT:6/6
+K:Tribute:6
+SVar:TrigNotTribute:DB$ Fight | Optional$ True | Defined$ Self | ValidTgts$ Creature.Other | TgtPrompt$ Select another target creature | SpellDescription$ When CARDNAME enters, if tribute wasn't paid, you may have CARDNAME fight another target creature.
+SVar:TributeAILogic:Never
+
+Name:Dream Eater
+ManaCost:4 U U
+Types:Creature Nightmare Sphinx
+PT:4/3
+K:Flash
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigSurveil | TriggerDescription$ When CARDNAME enters, surveil 4. When you do, you may return target nonland permanent an opponent controls to its owner's hand.
+SVar:TrigSurveil:DB$ Surveil | Amount$ 4 | SubAbility$ TrigImmediate
+SVar:TrigImmediate:DB$ ImmediateTrigger | Execute$ TrigBounce | OptionalDecider$ You | TriggerDescription$ When you do, you may return target nonland permanent an opponent controls to its owner's hand.
+SVar:TrigBounce:DB$ ChangeZone | ValidTgts$ Permanent.nonLand+OppCtrl | TgtPrompt$ Select target nonland permanent an opponent controls | Origin$ Battlefield | Destination$ Hand
+
+Name:Varchild's Crusader
+ManaCost:3 R
+Types:Creature Human Knight
+PT:3/2
+A:AB$ Effect | Cost$ 0 | AtEOT$ Sacrifice | StaticAbilities$ KWPump | SpellDescription$ CARDNAME can't be blocked this turn except by Walls. Sacrifice CARDNAME at the beginning of the next end step.
+SVar:KWPump:Mode$ CantBlockBy | ValidAttacker$ Creature.EffectSource | ValidBlocker$ Creature.nonWall | Description$ EFFECTSOURCE can't be blocked this turn except by Walls.
+
+Name:Crimson Hellkite
+ManaCost:6 R R R
+Types:Creature Dragon
+PT:6/6
+A:AB$ DealDamage | Cost$ T X | XColor$ Red | ValidTgts$ Creature | NumDmg$ X | SpellDescription$ CARDNAME deals X damage to target creature. Spend only red mana on X.
+K:Flying
+SVar:X:Count$xPaid
+
+Name:Sigarda, Host of Herons
+ManaCost:2 G W W
+Types:Legendary Creature Angel
+PT:5/5
+K:Flying
+K:Hexproof
+S:Mode$ CantSacrifice | ValidCard$ Card.YouCtrl | ValidCause$ SpellAbility.OppCtrl | ForCost$ False | Description$ Spells and abilities your opponents control can't cause you to sacrifice permanents.
+
+Name:Diabolic Edict
+ManaCost:1 B
+Types:Instant
+A:SP$ Sacrifice | ValidTgts$ Player | SacValid$ Creature | SpellDescription$ Target player sacrifices a creature.
+
+Name:Arena
+ManaCost:no cost
+Types:Land
+A:AB$ Tap | Cost$ 3 T | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | SubAbility$ DBTap | AILogic$ Arena | SpellDescription$ Tap target creature you control and target creature of an opponent's choice they control. Those creatures fight each other. (Each deals damage equal to its power to the other.)
+SVar:DBTap:DB$ Tap | TargetingPlayer$ Player.Opponent | TargetingPlayerControls$ True | ValidTgts$ Creature | TgtPrompt$ Select target creature you control | SubAbility$ DBFight
+SVar:DBFight:DB$ Fight | Defined$ Targeted
+
+Name:Wake the Reflections
+ManaCost:W
+Types:Sorcery
+A:SP$ CopyPermanent | Populate$ True
+
+Name:Echoing Assault
+ManaCost:4 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.token+YouCtrl | AddKeyword$ Menace | Description$ Creature tokens you control have menace.
+T:Mode$ AttackersDeclaredOneTarget | ValidAttackers$ Creature.YouCtrl | AttackedTarget$ Player | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever you attack a player, choose target nontoken creature that's attacking that player. Create a token that's a copy of that creature, except it's 1/1. The token enters tapped and attacking that player. Sacrifice it at the beginning of the next end step.
+SVar:TrigCopy:DB$ CopyPermanent | ValidTgts$ Creature.!token+attacking TriggeredAttackedTarget | TgtPrompt$ Select target nontoken creature attacking that player | SetPower$ 1 | SetToughness$ 1 | TokenTapped$ True | TokenAttacking$ TriggeredAttackedTarget | AtEOT$ Sacrifice
+
+Name:Littjara Mirrorlake
+ManaCost:no cost
+Types:Land
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ U | SpellDescription$ Add {U}.
+A:AB$ CopyPermanent | Cost$ 2 G G U T Sac<1/CARDNAME> | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | WithCountersType$ P1P1 | SorcerySpeed$ True | SpellDescription$ Create a token that's a copy of target creature you control, except it enters with an additional +1/+1 counter on it. Activate only as a sorcery.
+
+Name:Domesticated Mammoth
+ManaCost:1 G
+Types:Snow Creature Mammoth
+PT:5/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigToken | Static$ True | TriggerDescription$ CARDNAME enters with a token copy of Pacifism attached to it.
+SVar:TrigToken:DB$ CopyPermanent | DefinedName$ Pacifism | AttachedTo$ Self
+
+Name:Wild Mongrel
+ManaCost:1 G
+Types:Creature Dog
+PT:2/2
+A:AB$ Pump | Cost$ Discard<1/Card> | Defined$ Self | NumAtt$ +1 | NumDef$ +1 | SubAbility$ ChangeColor | SpellDescription$ CARDNAME gets +1/+1 and becomes the color of your choice until end of turn.
+SVar:ChangeColor:DB$ ChooseColor | Defined$ You | SubAbility$ Animate
+SVar:Animate:DB$ Animate | Defined$ Self | Colors$ ChosenColor | OverwriteColors$ True
+
+Name:Kutzil, Malamet Exemplar
+ManaCost:1 G W
+Types:Legendary Creature Cat Warrior
+PT:3/3
+S:Mode$ CantBeCast | ValidCard$ Card | Condition$ PlayerTurn | Caster$ Opponent | Description$ Your opponents can't cast spells during your turn.
+T:Mode$ DamageDoneOnce | CombatDamage$ True | ValidSource$ Creature.YouCtrl+powerGTbasePower | ValidTarget$ Player | Execute$ TrigDraw | TriggerZones$ Battlefield | TriggerDescription$ Whenever one or more creatures you control each with power greater than its base power deals combat damage to a player, draw a card.
+SVar:TrigDraw:DB$ Draw
+
+Name:Kraul Harpooner
+ManaCost:1 G
+Types:Creature Insect Warrior
+PT:3/2
+K:Reach
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ Undergrowth — When CARDNAME enters, choose up to one target creature with flying you don't control. CARDNAME gets +X/+0 until end of turn, where X is the number of creature cards in your graveyard, then you may have CARDNAME fight that creature.
+SVar:TrigPump:DB$ Pump | Defined$ Self | NumAtt$ +X | SubAbility$ DBFight
+SVar:DBFight:DB$ Fight | Defined$ Self | ValidTgts$ Creature.withFlying+YouDontCtrl | TgtPrompt$ Select target creature with flying you don't control | TargetMin$ 0 | TargetMax$ 1 | Optional$ True
+SVar:X:Count$ValidGraveyard Creature.YouOwn

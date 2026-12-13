@@ -38,9 +38,27 @@ struct Make {
 }
 
 #[derive(Debug)]
-enum Attacked {
+pub(super) enum Attacked {
     Anyone,
     These(Defined),
+}
+
+impl Attacked {
+    pub(super) fn lower(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Option<Self>> {
+        Ok(match r.get("TokenAttacking") {
+            None => None,
+            Some("True") => Some(Self::Anyone),
+            Some(d) => Some(Self::These(l.defined_with(d, targets)?)),
+        })
+    }
+
+    /// What can be attacked, if not anything.
+    pub(super) fn among(&self, g: &Game, ctx: &Ctx, steps: &[Step]) -> Option<Vec<Target>> {
+        match self {
+            Self::Anyone => None,
+            Self::These(d) => Some(g.defined(d, ctx, steps)),
+        }
+    }
 }
 
 /// Java: `InvestigateEffect`.
@@ -129,11 +147,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some("UntilYourNextTurn") => Duration::YourNextTurn,
                     Some(_) => Duration::EndOfTurn,
                 },
-                attacking: match r.get("TokenAttacking") {
-                    None => None,
-                    Some("True") => Some(Attacked::Anyone),
-                    Some(d) => Some(Attacked::These(l.defined_with(d, aim.targets)?)),
-                },
+                attacking: Attacked::lower(l, r, aim.targets)?,
                 attached_to,
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
@@ -292,10 +306,7 @@ impl Act for Make {
                 let (mut how, enchanted) = kind.map_or_else(added, |(_, how, on)| (how.clone(), *on));
                 if let Some(attacked) = &self.attacking {
                     for id in &made {
-                        let these = match attacked {
-                            Attacked::Anyone => None,
-                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
-                        };
+                        let these = attacked.among(g, ctx, steps);
                         how.attacks.extend(g.attack_on_arrival(io, ctx, &rules, p, these)?.map(|t| (*id, t)));
                     }
                 }

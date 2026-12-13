@@ -85,7 +85,11 @@ impl Lower<'_> {
         cost.x_max = r.get("XMax").map(|n| self.amount(n)).transpose()?;
         if let Some(color) = r.get("XColor") {
             let one = |s: &ManaSymbol| s.colors().count() == 1;
-            cost.x_kind = Some(ManaSymbol::parse(color).filter(one).ok_or_else(|| r.bad("XColor", color))?);
+            cost.x_kind = Some(
+                ManaSymbol::parse(crate::lower::color_letter(color))
+                    .filter(one)
+                    .ok_or_else(|| r.bad("XColor", color))?,
+            );
         }
         if let Some(text) = r.get("ReduceCost") {
             let mana = match r.get("ReduceAmount") {

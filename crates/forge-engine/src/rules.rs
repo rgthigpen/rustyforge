@@ -969,6 +969,8 @@ pub enum TargetLimit {
     DifferentControllers,
     /// One for each player. A target whose controller changes is no longer legal.
     EachPlayer,
+    /// Controlled by the player who chooses them, and still so later.
+    Choosers,
     /// The mana values add up to no more than this.
     TotalManaValue(Amount),
     TotalPower(Amount),
