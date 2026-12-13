@@ -785,6 +785,24 @@ fn serra_avatar_is_shuffled_away_from_wherever_it_dies() {
 }
 
 #[test]
+fn narcomoeba_only_returns_from_the_library() {
+    let mut p = with_lands();
+    let top = on_top(&mut p, &["Narcomoeba"])[0];
+    p.hand(ME, &["Consider"]);
+    p.moves(ME, &["cast Consider", "Narcomoeba", "yes"]);
+    p.run(1);
+    assert_eq!(p.zone(top), Zone::Battlefield, "{}", p.log());
+
+    let mut p = with_lands();
+    let held = p.hand(YOU, &["Narcomoeba", "Shock"])[0];
+    p.hand(ME, &["Mind Rot"]);
+    p.moves(ME, &["cast Mind Rot", "you"]);
+    p.moves(YOU, &["yes"]);
+    p.run(1);
+    assert_eq!(p.zone(held), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
 fn a_condition_can_be_about_what_the_effect_targets() {
     for (mine, dies) in [("Isamaru, Hound of Konda", true), ("Grizzly Bears", false)] {
         let mut p = with_lands();
