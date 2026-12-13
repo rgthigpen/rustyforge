@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::effects::{Act, Io};
 use crate::events::{Arrival, Happened};
 use crate::rules::{CardRules, Cost, Defined, Effect, Event, Op, Trigger, Unless, Zone};
-use crate::state::{Cause, Ctx, Game, Step, Target};
+use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 pub(crate) fn add(cost: Cost, text: String, rules: &mut CardRules) {
@@ -54,6 +54,11 @@ impl Game {
         if let Some(top) = self.stack.last_mut() {
             top.ctx.item = item;
         }
+        self.notice_targets(by, item, targets);
+    }
+
+    /// These are targeted now by what `by` controls, which is this item on the stack.
+    pub(crate) fn notice_targets(&mut self, by: PlayerId, item: u64, targets: Vec<Obj>) {
         for o in targets.into_iter().filter(|o| self.on_battlefield(*o)).collect::<Vec<_>>() {
             let card = self.snap(o.id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(by), item: Some(item), ..Cause::default() };

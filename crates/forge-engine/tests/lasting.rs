@@ -761,3 +761,17 @@ fn a_curse_can_be_ignored_for_a_turn() {
     assert_eq!(p.life(YOU), 14, "{}", p.log());
     assert_eq!(p.board(ME).len(), 11, "{}", p.log());
 }
+
+/// `ChangeTargetsEffect` tells what the spell targets now.
+#[test]
+fn ward_notices_a_spell_that_is_redirected() {
+    let mut p = with_lands();
+    let bear = p.field(YOU, &["Warded Bear"])[0];
+    p.hand(ME, &["Shock"]);
+    p.hand(YOU, &["Deflection"]);
+    p.moves(ME, &["cast Shock", "you", "no"]);
+    p.moves(YOU, &["respond", "cast Deflection", "Warded Bear"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Battlefield, 20), "{}", p.log());
+    assert!(p.log().contains("Shock is countered"), "{}", p.log());
+}

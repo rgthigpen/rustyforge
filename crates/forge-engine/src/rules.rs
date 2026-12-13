@@ -67,7 +67,6 @@ evergreen! {
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
-    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
     MayStayTapped = "may stay tapped",

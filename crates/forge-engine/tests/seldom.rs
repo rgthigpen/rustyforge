@@ -371,3 +371,152 @@ fn days_undoing_ends_the_turn() {
     assert_eq!(p.game.cards_in(Zone::Hand).len(), 14, "{}", p.log());
     assert_eq!(p.game.cards_in(Zone::Exile).len(), 1, "{}", p.log());
 }
+
+#[test]
+fn aegis_of_honor_sends_damage_back_once() {
+    let mut p = with_lands();
+    p.field(ME, &["Aegis of Honor"]);
+    p.hand(YOU, &["Shock", "Shock"]);
+    p.moves(YOU, &["cast Shock", "me", "main2", "cast Shock", "me"]);
+    p.moves(ME, &["respond", "use Aegis of Honor"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 18), "{}", p.log());
+}
+
+#[test]
+fn blood_frenzy_destroys_what_it_helped() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Blood Frenzy"]);
+    p.moves(ME, &["attack Grizzly Bears", "cast Blood Frenzy"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bears)), (14, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn a_bullwhip_makes_a_creature_attack() {
+    let mut p = with_lands();
+    p.field(ME, &["Bullwhip"]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Bullwhip", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(wurm)), (14, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn what_cant_stay_away_is_exiled_when_it_dies() {
+    let mut p = with_lands();
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Can't Stay Away", "Shock"]);
+    p.moves(ME, &["cast Can't Stay Away", "main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_cauldron_dance_returns_one_and_sacrifices_the_other() {
+    let mut p = with_lands();
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.field(ME, &["Raging Goblin"]);
+    p.hand(ME, &["Cauldron Dance"]);
+    let wurm = p.hand(ME, &["Craw Wurm"])[0];
+    p.moves(ME, &["attack Raging Goblin", "cast Cauldron Dance", "yes", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(wurm)), (Zone::Hand, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn delirium_turns_a_creature_on_its_controller() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(YOU, &["Delirium"]);
+    p.moves(YOU, &["cast Delirium"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (14, 20), "{}", p.log());
+}
+
+#[test]
+fn two_blockers_fight_each_other() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm", "Raging Goblin"]);
+    let blockers = p.field(YOU, &["Grizzly Bears", "Giant Spider"]);
+    p.hand(ME, &["Dissension in the Ranks"]);
+    p.moves(ME, &["attack Craw Wurm", "attack Raging Goblin", "cast Dissension in the Ranks"]);
+    p.moves(YOU, &["Grizzly Bears blocks Raging Goblin", "Giant Spider blocks Raging Goblin"]);
+    p.run(1);
+    // the spider has four toughness, and the goblin does one more damage to it
+    let zones = [p.zone(blockers[0]), p.zone(blockers[1])];
+    assert_eq!(zones, [Zone::Graveyard, Zone::Battlefield], "{}", p.log());
+}
+
+#[test]
+fn even_the_odds_counts_the_creatures_of_others() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Even the Odds"]);
+    p.moves(ME, &["cast Even the Odds"]);
+    p.run(1);
+    assert_eq!(p.board(ME).len(), 15 + 1 + 3, "{}", p.log());
+}
+
+#[test]
+fn magus_of_the_unseen_gives_an_artifact_back_tapped() {
+    let mut p = with_lands();
+    let whip = p.field(YOU, &["Bullwhip"])[0];
+    p.field(ME, &["Magus of the Unseen"]);
+    p.moves(ME, &["use Magus of the Unseen"]);
+    p.run(1);
+    assert_eq!((p.game.card(whip).controller, p.game.card(whip).tapped), (YOU, true), "{}", p.log());
+}
+
+#[test]
+fn panic_draws_a_card_in_the_next_upkeep() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Panic"]);
+    p.moves(ME, &["cast Panic", "Craw Wurm", "attack Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    assert_eq!(p.game.cards_in(Zone::Hand).len(), 2, "{}", p.log());
+}
+
+#[test]
+fn peace_talks_last_until_the_end_of_the_next_turn() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Peace Talks"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Peace Talks"]);
+    p.moves(YOU, &["main2", "cast Shock", "me", "attack Grizzly Bears"]);
+    p.run(4);
+    let log = p.log();
+    let (talks, shock) = (log.find("casts Peace Talks"), log.find("casts Shock"));
+    let fourth = log.find("--- Turn 4");
+    assert!(talks < shock && shock < fourth && fourth < log.find("Grizzly Bears attacks"), "{log}");
+    assert_eq!(p.life(ME), 16, "{log}");
+}
+
+#[test]
+fn blocking_costs_mana_after_a_war_cadence() {
+    let mut p = with_lands();
+    p.field(ME, &["War Cadence", "Grizzly Bears"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use War Cadence", "3", "attack Grizzly Bears"]);
+    p.moves(YOU, &["Craw Wurm blocks Grizzly Bears"]);
+    p.run(1);
+    let tapped = |g: &forge_engine::Game, id| g.card(id).controller == YOU && g.card(id).tapped;
+    assert_eq!(p.game.battlefield.iter().filter(|id| tapped(&p.game, **id)).count(), 3, "{}", p.log());
+}
+
+#[test]
+fn teleport_gets_an_attacker_through() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Teleport"]);
+    p.moves(ME, &["attack Grizzly Bears", "cast Teleport", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}

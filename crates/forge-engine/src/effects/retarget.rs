@@ -52,6 +52,7 @@ impl Act for ChangeTargets {
             if self.optional && !g.ask_yes(io, ctx.you, question, source)? {
                 continue;
             }
+            let mut new_ones = Vec::new();
             for part in 0..g.stack[at].steps.len() {
                 let Some(spec) = g.stack[at].steps[part].effect.target.clone() else { continue };
                 let item = g.stack[at].clone();
@@ -92,6 +93,14 @@ impl Act for ChangeTargets {
                     Target::Player(_) => None,
                 });
                 let controllers = cards.collect();
+                for t in &targets {
+                    if let Target::Card(o) = t
+                        && !item.steps[part].targets.contains(t)
+                        && !new_ones.contains(o)
+                    {
+                        new_ones.push(*o);
+                    }
+                }
                 let step = &mut g.stack[at].steps[part];
                 if targets.len() < step.shares.len() {
                     // what one target gets of a divided effect is all of it then
@@ -101,6 +110,8 @@ impl Act for ChangeTargets {
             }
             let names: Vec<_> = g.stack[at].steps.iter().flat_map(|s| &s.targets).map(|t| g.target_name(*t)).collect();
             g.say(|g| format!("{} now targets {}", g.name(spell.id), names.join(", ")));
+            let (by, number) = (g.stack[at].ctx.you, g.stack[at].ctx.item);
+            g.notice_targets(by, number, new_ones);
         }
         Ok(())
     }
