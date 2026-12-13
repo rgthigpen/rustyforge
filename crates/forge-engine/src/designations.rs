@@ -10,6 +10,7 @@ use forge_cards::types::TypeLists;
 use crate::effects::{Act, named};
 use crate::lower::{Lower, Lowered, Tokens, simple};
 use crate::poison::rad;
+use crate::quirks::Quirk;
 use crate::rules::{CardRules, Deed, Kw, Op, Zone};
 use crate::state::{CardId, Game, PendingTrigger, PlayerId, Target};
 
@@ -199,7 +200,7 @@ impl Game {
 
     /// Java: `GameAction.becomeMonarch`.
     pub(crate) fn become_monarch(&mut self, p: PlayerId) {
-        if self.monarch == Some(p) || self.player(p).lost {
+        if self.monarch == Some(p) || self.player(p).lost || self.is_odd(Quirk::NeverMonarch, None, Some(p)) {
             return;
         }
         if let Some(previous) = self.monarch {

@@ -10,6 +10,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::Refusal;
+use crate::quirks::Quirk;
 use crate::rules::Kw;
 use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
 
@@ -335,7 +336,7 @@ impl Game {
     pub(crate) fn blocks_at_all(&self, card: &Snap) -> bool {
         card.types().is(CoreType::Creature)
             && !card.types().is(CoreType::Battle)
-            && !card.tapped
+            && (!card.tapped || self.is_odd(Quirk::BlocksTapped, Some(card), None))
             && !self.cant_block(card)
             && (!card.now.kws.has(Kw::NotBlockingAlone) || self.creatures_of(card.controller) > 1)
             && self.card(card.obj.id).detained.is_empty()

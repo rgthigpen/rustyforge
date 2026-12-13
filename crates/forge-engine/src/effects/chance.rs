@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use forge_cards::ability::Ability;
 use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, Rolling, What};
 use crate::rules::{Amount, Defined, Effect, Op};
-use crate::state::{Cause, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 use crate::watched::{Die, Flag, Key, Thing};
 
@@ -29,6 +31,13 @@ struct Roll {
     other: Option<String>,
     difference: bool,
     each: bool,
+    highest_only: bool,
+    /// Which numbers other effects can ask for: how many results are even and odd, or different, and
+    /// whether some are the same.
+    parity: bool,
+    different: bool,
+    doubles: bool,
+    remember_highest: bool,
     /// How many of the lowest do not count.
     ignored: Amount,
     /// Its roller visits Attractions with the result.
@@ -47,6 +56,12 @@ struct Flip {
     until_lost: bool,
     remember_winner: bool,
     remember_loser: bool,
+    /// Remembers how many were won, or lost.
+    remember_number: Option<bool>,
+    /// The name of the number of heads or tails.
+    named: Option<String>,
+    /// One flip for each of these players, who are remembered while the effects happen.
+    each: Option<Defined>,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -80,6 +95,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 other: named("OtherSVar"),
                 difference: r.get("UseDifferenceBetweenRolls").is_some(),
                 each: r.get("SubsForEach").is_some(),
+                highest_only: r.get("UseHighestRoll").is_some(),
+                parity: r.get("EvenOddResults").is_some(),
+                different: r.get("DifferentResults").is_some(),
+                doubles: r.get("NoteDoubles").is_some(),
+                remember_highest: {
+                    // Java never asks whether it is about something that enters
+                    r.get("ETB");
+                    r.get("RememberHighestPlayer").is_some()
+                },
                 ignored: l.amount(r.get("IgnoreLower").unwrap_or("0"))?,
                 visits: r.get("ToVisitYourAttractions").is_some(),
             })
@@ -92,9 +116,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let (won, lost) =
                 if no_call { ("HeadsSubAbility", "TailsSubAbility") } else { ("WinSubAbility", "LoseSubAbility") };
             let amount = r.get("Amount");
-            if no_call && amount.is_some() {
-                return Err("param FlipCoin Amount with NoCall".to_owned());
-            }
             Arc::new(Flip {
                 who: l.defined_with(r.get("Flipper").unwrap_or("You"), aim.targets)?,
                 amount: l.amount(amount.unwrap_or("1"))?,
@@ -104,6 +125,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 until_lost: r.get("FlipUntilYouLose").is_some(),
                 remember_winner: r.get("RememberWinner").is_some(),
                 remember_loser: r.get("RememberLoser").is_some(),
+                remember_number: match r.get("RememberNumber") {
+                    None => None,
+                    Some("Wins") => Some(true),
+                    Some("Losses") => Some(false),
+                    Some(what) => return Err(r.bad("RememberNumber", what)),
+                },
+                named: (no_call && amount.is_some()).then(|| r.get("SaveNumFlipsToSVar").unwrap_or("X").to_owned()),
+                each: r.get("ForEachPlayer").map(|d| l.defined(d)).transpose()?,
             })
         }
         _ => return Ok(None),
@@ -111,9 +140,16 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(op)))
 }
 
+/// Whether an effect leaves a number under the name `X`. Java: `SaveNumFlipsToSVar`.
+pub(crate) fn counts_flips(a: &Ability) -> bool {
+    let has = |key| a.params.get(key).is_some();
+    a.api == ApiType::FlipCoin && has("NoCall") && has("Amount") && !has("SaveNumFlipsToSVar")
+}
+
 impl Game {
     fn roll_die(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32) -> i32 {
         let given = io[self.who_decides(p)].die(self, sides);
+        self.past_mut(p).dice += 1;
         given.unwrap_or_else(|| self.rng.below(sides.max(1) as usize) as i32 + 1)
     }
 
@@ -125,6 +161,7 @@ impl Game {
         p: PlayerId,
         (n, sides, modifier): (i32, i32, i32),
         ignored: i32,
+        highest_only: bool,
         visits: bool,
     ) -> Result<Vec<i32>, Stop> {
         if n == 0 {
@@ -147,6 +184,10 @@ impl Game {
                 place.map(|i| rolls.remove(i));
             }
         }
+        if highest_only && rolls.len() > 1 {
+            rolls.drain(..rolls.len() - 1);
+        }
+        self.past_mut(p).rolls.extend(&rolls);
         // Java counts from how many there were to be at first
         let before = self.player(p).rolls + rolling.dice - n;
         self.player_mut(p).rolls += rolling.dice.max(0);
@@ -166,9 +207,41 @@ impl Game {
         Ok(rolls)
     }
 
-    fn flip_coin(&mut self, io: Io<'_, '_>, p: PlayerId) -> bool {
+    /// Whether `p` wins a flip, or gets heads if nobody calls it. Java: `FlipCoinEffect.flipCoin`.
+    pub(crate) fn flips(&mut self, io: Io<'_, '_>, p: PlayerId, by: CardId, no_call: bool) -> Result<bool, Stop> {
+        let fixed = self.is_odd(Quirk::WinsFlips, None, Some(p));
+        let either = || Question::Choose(Wanted::Either);
+        let mut call = true;
+        if !no_call && !fixed {
+            let choices = vec![Choice::Text("heads".to_owned()), Choice::Text("tails".to_owned())];
+            call = self.ask(io, p, either(), Some(by), choices, 1, 1)? == [0];
+        }
         let given = io[self.who_decides(p)].coin(self, p);
-        given.unwrap_or_else(|| self.rng.below(2) == 1)
+        let heads = if fixed {
+            true
+        } else if let Some(heads) = given {
+            heads
+        } else {
+            let coins = 1 << self.odd_sum(Quirk::MoreCoins, p).1;
+            let first = self.rng.below(2) == 1;
+            let mut other = false;
+            for _ in 1..coins {
+                other |= (self.rng.below(2) == 1) != first;
+            }
+            // one of them counts
+            let wants_heads = other && {
+                let choices = vec![Choice::Text("heads".to_owned()), Choice::Text("tails".to_owned())];
+                self.ask(io, p, either(), Some(by), choices, 1, 1)? == [0]
+            };
+            if other { wants_heads } else { first }
+        };
+        let won = heads == call;
+        self.past_mut(p).flips += 1;
+        self.say(|g| format!("{} {} a coin flip", g.player(p).name, if won { "wins" } else { "loses" }));
+        if !no_call || fixed {
+            self.player_event(TriggerType::FlippedCoin, p, 0, won.then_some(Flag::Won));
+        }
+        Ok(won)
     }
 }
 
@@ -183,14 +256,27 @@ impl Ctx {
 impl Act for Roll {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let (n, sides) = (g.amount(&self.amount, ctx, steps), g.amount(&self.sides, ctx, steps));
+        let mut totals = Vec::new();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let modifier = g.amount(&self.modifier, ctx, steps);
             let ignored = g.amount(&self.ignored, ctx, steps);
-            let rolls = g.roll_for(io, p, (n, sides, modifier), ignored, self.visits)?;
-            let mut total: i32 = rolls.iter().map(|r| r + modifier).sum();
+            let rolls = g.roll_for(io, p, (n, sides, modifier), ignored, self.highest_only, self.visits)?;
+            let modified: Vec<i32> = rolls.iter().map(|r| r + modifier).collect();
+            let count = |odd: bool| modified.iter().filter(|r| (*r % 2 != 0) == odd).count() as i32;
+            if self.parity {
+                ctx.set("EvenResults", count(false));
+                ctx.set("OddResults", count(true));
+            }
+            if self.different {
+                let mut different = modified.clone();
+                different.dedup();
+                ctx.set("DifferentResults", different.len() as i32);
+            }
+            let mut total: i32 = modified.iter().sum();
             if self.difference {
                 total = rolls.last().unwrap_or(&0) - rolls.first().unwrap_or(&0);
             }
+            totals.push((p, total));
             if let Some(name) = &self.total {
                 ctx.set(name, total);
             }
@@ -204,14 +290,45 @@ impl Act for Roll {
                     ctx.set(name, rolls.iter().skip(1).copied().find(|r| *r != chosen).unwrap_or(first));
                 }
             }
-            for result in if self.each { rolls } else { vec![total] } {
-                let effect = self.results.iter().find(|(from, to, _)| (*from..=*to).contains(&result));
-                if let Some(effect) = effect.map(|(.., e)| e).or(self.otherwise.as_ref()) {
-                    g.run_nested(io, effect, ctx, steps)?;
+            if self.doubles {
+                let mut shown = rolls.clone();
+                shown.dedup();
+                // only noted once the effects of the results have happened
+                if shown.len() < rolls.len() {
+                    self.resolve(g, io, ctx, steps, &rolls, total)?;
+                    ctx.set("Doubles", 1);
+                    continue;
                 }
             }
+            self.resolve(g, io, ctx, steps, &rolls, total)?;
             if self.visits {
                 g.visit_attractions(p, total);
+            }
+        }
+        if self.remember_highest {
+            let highest = totals.iter().map(|(_, n)| *n).max().unwrap_or(0);
+            let best: Vec<_> = totals.iter().filter(|(_, n)| *n == highest).map(|(p, _)| Target::Player(*p)).collect();
+            g.remember(ctx, best);
+        }
+        Ok(())
+    }
+}
+
+impl Roll {
+    /// What the script wants to happen for these results.
+    fn resolve(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        rolls: &[i32],
+        total: i32,
+    ) -> Result<(), Stop> {
+        for result in if self.each { rolls.to_vec() } else { vec![total] } {
+            let effect = self.results.iter().find(|(from, to, _)| (*from..=*to).contains(&result));
+            if let Some(effect) = effect.map(|(.., e)| e).or(self.otherwise.as_ref()) {
+                g.run_nested(io, effect, ctx, steps)?;
             }
         }
         Ok(())
@@ -221,25 +338,38 @@ impl Act for Roll {
 impl Act for Flip {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
+        let source = ctx.source.obj.id;
         for p in g.defined_players(&self.who, ctx, steps) {
+            if let Some(each) = &self.each {
+                let mut players = [Vec::new(), Vec::new()];
+                for q in g.defined_players(each, ctx, steps) {
+                    let won = g.flips(io, p, source, false)?;
+                    players[usize::from(!won)].push(Target::Player(q));
+                }
+                for (players, (name, effect)) in players.into_iter().zip([("Wins", &self.won), ("Losses", &self.lost)])
+                {
+                    if let Some(effect) = effect.as_ref().filter(|_| !players.is_empty()) {
+                        ctx.set(name, players.len() as i32);
+                        let before = g.memory(ctx);
+                        g.forget_all(ctx);
+                        g.remember(ctx, players);
+                        g.run_nested(io, effect, ctx, steps)?;
+                        g.forget_all(ctx);
+                        g.remember(ctx, before);
+                    }
+                }
+                if n > 0 {
+                    g.player_event(TriggerType::FlippedCoinOnce, p, 0, None);
+                }
+                continue;
+            }
             let (mut wins, mut flips) = (0, 0);
             loop {
                 let mut won = false;
                 for _ in 0..n {
-                    let call = if self.no_call {
-                        true
-                    } else {
-                        let question = Question::Choose(Wanted::Either);
-                        let choices = vec![Choice::Text("heads".to_owned()), Choice::Text("tails".to_owned())];
-                        g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)? == [0]
-                    };
-                    won = g.flip_coin(io, p) == call;
-                    g.say(|g| format!("{} {} a coin flip", g.player(p).name, if won { "wins" } else { "loses" }));
+                    won = g.flips(io, p, source, self.no_call)?;
                     wins += i32::from(won);
                     flips += 1;
-                    if !self.no_call {
-                        g.player_event(TriggerType::FlippedCoin, p, 0, won.then_some(Flag::Won));
-                    }
                 }
                 if !(self.until_lost && won && flips < 1000) {
                     break;
@@ -258,8 +388,14 @@ impl Act for Flip {
                 }
                 if let Some(effect) = effect {
                     ctx.set(name, count);
+                    if let Some(name) = &self.named {
+                        ctx.set(name, count);
+                    }
                     g.run_nested(io, effect, ctx, steps)?;
                 }
+            }
+            if let Some(won) = self.remember_number {
+                g.chosen_mut(ctx).numbers.push(if won { wins } else { losses });
             }
             if n > 0 {
                 g.player_event(TriggerType::FlippedCoinOnce, p, 0, None);

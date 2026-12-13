@@ -7,6 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question, Refusal, Then};
+use crate::quirks::Quirk;
 use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -56,7 +57,10 @@ impl Game {
         let (has, can) = (|k| a.now.kws.has(k), |k| b.now.kws.has(k));
         let artifact = b.types().is(CoreType::Artifact);
         self.blocks_at_all(&b)
-            && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
+            && (!has(Kw::Flying)
+                || can(Kw::Flying)
+                || can(Kw::Reach)
+                || self.is_odd_towards(Quirk::ReachesFlyers, Some(&b), Some(&a), None))
             && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
@@ -149,6 +153,7 @@ impl Game {
         let (made, attacked) = (made.collect(), attacked.collect());
         self.combat = Some(Combat { attacks: made, attacked, declared, ..Combat::default() });
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
+        tapped.retain(|id| !self.is_odd(Quirk::AttacksUntapped, Some(&self.snap(*id)), None));
         tapped.retain(|id| self.tap(*id));
         self.tapped_together(&tapped);
         self.attackers_event(&attacks);
@@ -160,6 +165,11 @@ impl Game {
             let first = card.attacks_this_turn == 1;
             self.attack_event(*id, *defender, &others, first);
             self.attacked_this_turn.push((self.snap(*id), *defender));
+            let o = self.obj(*id);
+            match self.annals.attacks.iter_mut().find(|(a, _)| *a == o) {
+                Some((_, n)) => *n += 1,
+                None => self.annals.attacks.push((o, 1)),
+            }
         }
         Ok(())
     }

@@ -158,6 +158,7 @@ impl Game {
     fn take_turn(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.turn += 1;
         let p = self.active;
+        self.close_annals(p);
         self.first = self.first.or(Some(p));
         let ended = self.last_active;
         // Java: `ControlPlayerEffect`, around the cleanup steps
@@ -258,6 +259,7 @@ impl Game {
                 .unwrap_or_else(|| self.next_player(self.active));
             let is_extra = !self.extra_turns.is_empty();
             if self.replace(io, &mut Attempt::about_player(next, What::Turn { extra: is_extra }))?.is_none() {
+                self.annals.extra_turn = is_extra;
                 // what is only about this turn
                 self.delayed.extend(extra.into_iter().flat_map(|e| e.triggers));
                 return Ok(next);
@@ -481,7 +483,7 @@ impl Game {
             if !quiet {
                 self.settle(io)?;
             }
-            self.empty_pools();
+            self.empty_pools(io)?;
             if quiet {
                 break;
             }
@@ -523,7 +525,7 @@ impl Game {
                 player = self.next_player(player);
                 if passes >= self.alive().len() {
                     if self.stack.is_empty() {
-                        self.empty_pools();
+                        self.empty_pools(io)?;
                         return Ok(());
                     }
                     self.resolved += 1;
@@ -532,7 +534,7 @@ impl Game {
                     }
                     self.resolve_top(io)?;
                     if self.turn_over {
-                        self.empty_pools();
+                        self.empty_pools(io)?;
                         return Ok(());
                     }
                     (player, passes) = (self.active, 0);

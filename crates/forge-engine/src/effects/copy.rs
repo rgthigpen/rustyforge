@@ -13,11 +13,11 @@ use crate::continuous::{colors, lost_keywords};
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
-use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::mechanics::Marks;
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
-    Op, Static, Trigger, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, CounterKind, Defined, Duration, Enters, Face, Filter,
+    Gained, KwSet, Op, Static, Trigger, Zone,
 };
 use crate::state::{Ctx, Game, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -216,6 +216,8 @@ enum Original {
         filter: Filter,
         by: Defined,
         optional: bool,
+        /// Any number of them, with different names.
+        several: bool,
     },
     /// A card that does not have to be in the game.
     Named(Arc<CardRules>),
@@ -249,6 +251,10 @@ struct CopyTokens {
     optional: bool,
     remember: bool,
     at_end: Option<AtEnd>,
+    counters: Option<(CounterKind, Amount)>,
+    attached_to: Option<Defined>,
+    /// What each token remembers.
+    remembers: Option<Defined>,
 }
 
 /// Java: `CloneEffect`.
@@ -306,6 +312,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             },
             end: at_end::own_trigger(r)?.map(Arc::new),
             imprint: r.flag("ImprintTokens")?,
+            counters: match r.get("WithCountersType") {
+                Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCountersAmount").unwrap_or("1"))?)),
+                None => None,
+            },
+            attached_to: r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+            remembers: r.get("TokenRemembered").map(|d| l.defined(d)).transpose()?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
             except,
@@ -361,6 +373,7 @@ fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original
         filter: l.filter(filter)?,
         by: r.get("Chooser").map_or(Ok(Defined::You), |d| l.defined_with(d, aim.targets))?,
         optional: r.flag("ChoiceOptional")?,
+        several: r.flag("WithDifferentNames")?,
     })
 }
 
@@ -375,6 +388,10 @@ impl Original {
                 // as it was when it had the ability, even if it has died since
                 return g.known(ctx.source.obj).into_iter().collect();
             }
+            if *d == Defined::TriggerCard {
+                // a copy of the card as it was when this triggered, face down if it was
+                return g.as_they_were(d, ctx, steps);
+            }
             let found = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                 Target::Card(o) => g.known(o),
                 Target::Player(_) | Target::Ability(_) => None,
@@ -384,7 +401,7 @@ impl Original {
         let found = match self {
             Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
             Self::These(d) => known(d),
-            Self::Chosen { among, zone, filter, by, optional } => {
+            Self::Chosen { among, zone, filter, by, optional, several } => {
                 let mut open = match among {
                     Some(d) => known(d),
                     // something that enters: what it can copy is decided by how that looked before
@@ -397,6 +414,31 @@ impl Original {
                     open.retain(|s| g.matches(filter, s, ctx));
                 }
                 let Some(&p) = g.defined_players(by, ctx, steps).first() else { return Ok(Vec::new()) };
+                if *several {
+                    let mut chosen: Vec<Arc<Snap>> = Vec::new();
+                    while !open.is_empty() {
+                        let choices: Vec<_> = open.iter().map(|s| Target::Card(s.obj)).collect();
+                        let picked = g.choose_objects(io, p, ctx.source.obj.id, &choices, (0, 1))?;
+                        let Some(one) = open.iter().find(|s| picked.first() == Some(&Target::Card(s.obj))) else {
+                            // Java asks whether that was meant
+                            let question = Question::May("choose no more".to_owned());
+                            if g.ask_yes(io, p, question, Some(ctx.source.obj.id))? {
+                                break;
+                            }
+                            continue;
+                        };
+                        let one = Arc::clone(one);
+                        open.retain(|s| s.rules.name != one.rules.name);
+                        chosen.push(one);
+                    }
+                    return Ok(chosen
+                        .into_iter()
+                        .map(|s| {
+                            let (rules, face) = copied(g, &s, token);
+                            (Some(s.obj), rules, face)
+                        })
+                        .collect());
+                }
                 let choices = open.iter().map(|s| Choice::Card(s.obj.id)).collect();
                 let question =
                     if token { Question::Find("what to copy".to_owned()) } else { Question::Choose(Wanted::Objects) };
@@ -449,7 +491,22 @@ impl Act for CopyTokens {
                 // every one is an original of its own, so that the tokens made of it can be told apart
                 copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
             }
-            let made = g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
+            let mut made =
+                g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
+            let mut how = Arrival { tapped: self.tapped, ..Arrival::default() };
+            if let Some((kind, n)) = &self.counters {
+                how.counters.push((kind.clone(), g.amount(n, ctx, steps)));
+            }
+            if let Some(host) = &self.attached_to {
+                let host = g.defined_cards(host, ctx, steps).first().copied().filter(|h| g.on_battlefield(*h));
+                // CR 303.4i: an Aura that cannot be attached to it is not created
+                made.retain(|id| {
+                    let rules = Arc::clone(&g.card(*id).rules);
+                    let fits = host.filter(|h| g.could_attach(&rules, p, h.id));
+                    how.hosts.extend(fits.map(|h| (*id, h.id)));
+                    fits.is_some() || !rules.types.has_subtype("Aura")
+                });
+            }
             // whom each of them was made for
             let mut made_for = Vec::new();
             for id in &made {
@@ -467,7 +524,6 @@ impl Act for CopyTokens {
                 g.card_mut(*id).remembered.extend(other.map(Target::Player));
                 made_for.push(other);
             }
-            let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)
@@ -501,6 +557,12 @@ impl Act for CopyTokens {
                 }
             }
             tokens.extend(&moved);
+            if let Some(d) = &self.remembers {
+                let what = g.defined(d, ctx, steps);
+                for o in &moved {
+                    g.card_mut(o.id).remembered.extend(what.iter().copied());
+                }
+            }
             if self.imprint {
                 let new: Vec<_> = moved.iter().copied().map(Target::Card).collect();
                 g.change_memory(ctx, |_, imprinted| imprinted.extend(&new));

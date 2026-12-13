@@ -5,10 +5,12 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
+use crate::annals::Used;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
 use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
+use crate::quirks::Quirk;
 use crate::replace::{Attempt, What as About};
 use crate::rules::{
     Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone,
@@ -144,7 +146,9 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::Exert(What::Source) | Pay::ChooseColor => true,
+            Pay::Exert(What::Source) | Pay::Flip | Pay::ChooseColor | Pay::AddMana(_) => true,
+            Pay::PlayerCounters(_) | Pay::Exile { what: What::All, .. } => true,
+            Pay::HalfLife => payer.life <= 0 || !self.cant_pay_life(bill.payer),
             // Java: `CostSacrifice.canPay` wants every one of them to go
             Pay::SacrificeAll(_) => self.payable_with(part, bill).into_iter().all(|id| !self.cant_sacrifice(id)),
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
@@ -171,7 +175,7 @@ impl Game {
             }
             Pay::Sacrifice(What::Source)
             | Pay::Unattach(_)
-            | Pay::Discard(What::Source)
+            | Pay::Discard(What::Source | What::LastDrawn)
             | Pay::Return(What::Source)
             | Pay::Reveal(_, What::Source)
             | Pay::Exile { what: What::Source | What::This(_), .. }
@@ -256,7 +260,8 @@ impl Game {
                 match what {
                     What::Source | What::This(_) => here(Zone::Hand),
                     What::Hand => hand.collect(),
-                    What::Random => hand.filter(|id| *id != source).collect(),
+                    What::Random | What::All => hand.filter(|id| *id != source).collect(),
+                    What::LastDrawn => hand.filter(|id| self.past_of(p).last_drawn == Some(*id)).collect(),
                     // Java: `CostDiscard.canPay` takes any card while no colour is chosen
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
@@ -387,7 +392,7 @@ impl Game {
                         }
                         continue;
                     }
-                    Pay::Discard(What::Hand) | Pay::SacrificeAll(_) => continue,
+                    Pay::Discard(What::Hand) | Pay::SacrificeAll(_) | Pay::Exile { what: What::All, .. } => continue,
                     Pay::Sacrifice(What::Source)
                     | Pay::Discard(What::Source)
                     | Pay::Return(What::Source)
@@ -620,6 +625,9 @@ impl Game {
         ctx.choose.clone_from(&u.made);
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
+        let source = self.snap(u.card);
+        self.annals.used.push(Used { ability: Arc::clone(ability), source, by: p });
+        self.past_mut(p).tapped_land |= ctx.tapped_for_mana && ctx.source.types().is(CoreType::Land);
         // Java: `MagicStack.add`, which carries mana abilities out instead of putting them on the stack
         self.activated_this(&StackItem {
             spell: None,
@@ -661,6 +669,21 @@ impl Game {
             Pay::Life => {
                 self.lose_life(io, p, n)?;
             }
+            Pay::HalfLife => {
+                let half = (self.player(p).life + 1).div_euclid(2).max(0);
+                self.lose_life(io, p, half)?;
+            }
+            Pay::Flip => {
+                for _ in 0..n {
+                    self.flips(io, p, id, false)?;
+                }
+            }
+            Pay::AddMana(kind) => {
+                let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
+                let mana = Mana { kind: *kind, snow: false, source, spec: None };
+                self.player_mut(p).pool.extend(std::iter::repeat_n(mana, count));
+            }
+            Pay::PlayerCounters(kind) => self.add_player_counters(io, p, kind, n, p)?,
             Pay::Energy => {
                 self.remove_player_counters(p, &crate::poison::energy(), n);
             }
@@ -766,8 +789,8 @@ impl Game {
             Pay::Discard(what) => {
                 let mut cards = self.payable_with(part, bill);
                 match what {
-                    What::Source | What::This(_) => {}
-                    What::Hand => cards = self.in_graveyard_order(io, &cards),
+                    What::Source | What::This(_) | What::LastDrawn => {}
+                    What::All | What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
                         cards = match io[self.who_decides(p)].random_cards(self, p, &cards, count) {
                             Some(given) => given,
@@ -787,7 +810,7 @@ impl Game {
                 let mut cards = self.payable_with(part, bill);
                 if from[..] == [Zone::Library] {
                     cards.truncate(count);
-                } else if !matches!(what, What::Source | What::This(_)) {
+                } else if !matches!(what, What::Source | What::This(_) | What::All) {
                     let question = Question::Pay(Paying::Exile);
                     cards = self.pick_of(io, bill, question, cards, n, *whose)?;
                 }
@@ -1071,8 +1094,9 @@ impl Game {
     }
 
     /// Mana that nothing keeps is lost at the end of each step (Java: `ManaPool.clearPool`).
-    pub(crate) fn empty_pools(&mut self) {
+    pub(crate) fn empty_pools(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         let phase = self.phase;
+        let had: Vec<_> = self.players.iter().map(|p| p.pool.len()).collect();
         let becomes = |p| if self.player(p).pool.is_empty() { None } else { self.lost_mana_becomes(p) };
         let kept: Vec<_> = self.player_ids().map(|p| (self.kinds_kept(p), becomes(p))).collect();
         for (p, (kept, becomes)) in self.players.iter_mut().zip(kept) {
@@ -1087,6 +1111,13 @@ impl Game {
                     })
             });
         }
+        for (p, had) in self.player_ids().zip(had).collect::<Vec<_>>() {
+            let lost = had - self.player(p).pool.len();
+            if lost > 0 && self.is_odd(Quirk::ManaBurns, None, Some(p)) {
+                self.lose_life(io, p, lost as i32)?;
+            }
+        }
+        Ok(())
     }
 }
 

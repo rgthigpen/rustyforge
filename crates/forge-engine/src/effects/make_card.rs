@@ -8,7 +8,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Op, Zone};
+use crate::rules::{Amount, CardRules, CounterKind, Deed, Defined, Filter, Op, Zone};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -43,6 +43,7 @@ enum What {
         from: Vec<Arc<CardRules>>,
         amount: Amount,
         random: bool,
+        filter: Option<Filter>,
     },
 }
 
@@ -67,7 +68,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         What::Same(l.defined(d)?)
     } else if let Some(names) = r.get("Spellbook").or_else(|| r.get("Choices")) {
         let amount = l.amount(r.get("SpellbookAmount").unwrap_or("1"))?;
-        What::Pick { from: list(names)?, amount, random: r.flag("AtRandom")? }
+        What::Pick {
+            from: list(names)?,
+            amount,
+            random: r.flag("AtRandom")?,
+            filter: r.get("Filter").map(|f| l.filter(f)).transpose()?,
+        }
     } else {
         return Err("param MakeCard without a name".to_owned());
     };
@@ -117,8 +123,16 @@ impl MakeCard {
                 });
                 cards.map(|c| Arc::clone(&c.whole)).collect()
             }
-            What::Pick { from, amount, random } => {
+            What::Pick { from, amount, random, filter } => {
                 let mut open = from.clone();
+                if let Some(f) = filter {
+                    let like = |rules: &Arc<CardRules>| {
+                        let mut snap = crate::state::Snap::clone(&ctx.source);
+                        snap.rules = Arc::clone(rules);
+                        g.matches(f, &snap, ctx)
+                    };
+                    open.retain(like);
+                }
                 let mut picked = Vec::new();
                 for _ in 0..g.amount(amount, ctx, steps) {
                     if open.is_empty() {

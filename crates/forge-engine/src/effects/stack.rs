@@ -10,6 +10,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::quirks::Quirk;
 use crate::replace::{self, Attempt};
 use crate::rules::{Amount, CardRules, Defined, Face, Filter, Op, Zone};
 use crate::state::{CardId, Cast, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
@@ -203,7 +204,12 @@ impl Game {
                 Target::Player(_) => false,
             })
         };
-        self.defined(d, ctx, steps).into_iter().filter_map(at).collect()
+        let mut what = self.defined(d, ctx, steps);
+        if matches!(d, Defined::Valid(Zone::Stack, _)) {
+            // Java looks through the stack from the top
+            what.reverse();
+        }
+        what.into_iter().filter_map(at).collect()
     }
 
     /// The same for what triggered an ability, which is found by its number if it is no spell.
@@ -285,6 +291,7 @@ impl Game {
         self.say(|g| format!("{} copies {}", g.player(you).name, ctx.source.rules.name));
         self.stack.push(StackItem { spell, ctx, steps, ..item.clone() });
         self.number_top();
+        self.note_stack();
         io[self.who_decides(you)].stacked(self, you);
         self.copied_event(true);
         self.targets_event();
@@ -345,6 +352,7 @@ impl Act for Copy {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
         let mut spells = g.spells(&self.what, ctx, steps);
+        spells.retain(|item| !g.is_odd(Quirk::CantBeCopied, Some(&item.ctx.source), None));
         spells.retain(|i| !i.steps.iter().any(|s| matches!(&s.effect.op, Op::Act(a) if a.cant_be_copied())));
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             for item in &spells {

@@ -1440,16 +1440,25 @@ impl Game {
         rules: &Arc<CardRules>,
         chosen: Option<&crate::state::Chosen>,
     ) -> Arc<CardRules> {
-        // only worth trying if something could make it another kind of card, and if something asks for that
+        let gives = |s: &Arc<Static>| match &**s {
+            Static::Continuous { modifiers: m, .. } => {
+                m.abilities.as_ref().is_some_and(|a| gives_replacements(&a.gain))
+            }
+            _ => false,
+        };
+        // only worth trying if something could make it another kind of card or give it what decides how it
+        // enters, and if something asks for that
         let changes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
                 m.types.is_some()
                     || m.colors.is_some()
                     || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+                    || gives(s)
             }
             _ => false,
         };
-        let about_entering = |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering());
+        let about_entering =
+            |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering()) || c.rules.statics.iter().any(gives);
         let counts = |(i, c): &(usize, &Card)| {
             *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
@@ -1489,6 +1498,10 @@ impl What {
             Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny | Self::Goad(_) => Layer::Rules,
         }
     }
+}
+
+fn gives_replacements(gain: &Gained) -> bool {
+    !gain.replacements.is_empty() || gain.named.iter().any(|n| gives_replacements(&n.gain))
 }
 
 fn gives_statics(gain: &Gained) -> bool {
