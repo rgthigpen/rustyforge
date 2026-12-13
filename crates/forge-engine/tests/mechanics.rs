@@ -458,3 +458,21 @@ fn blocking_can_cost_mana() {
         assert_eq!(p.life(YOU), life);
     }
 }
+
+#[test]
+fn a_card_notices_where_it_came_from() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"]);
+    p.field(ME, &["Swamp"; 5]);
+    p.hand(ME, &["Contaminated Drink"]);
+    let blessing = p.put(ME, Zone::Library, &["Gaea's Blessing"])[0];
+    p.moves(ME, &["main2", "cast Contaminated Drink", "4"]);
+    p.run(2);
+    // second from the top, so that it is milled after the next draw
+    let library = p.game.zone_list(ME, Zone::Library).unwrap();
+    library.retain(|id| *id != blessing);
+    library.insert(1, blessing);
+    p.run(1);
+    assert_eq!(p.zone(blessing), Zone::Library, "{}", p.log());
+    assert_eq!(p.game.player(ME).graveyard.len(), 0);
+}

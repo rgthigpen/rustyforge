@@ -945,8 +945,10 @@ impl Event {
     /// ability works in that zone, not on the battlefield.
     pub fn follows_card(&self) -> bool {
         match self {
-            Self::ZoneChange { from: None, to: Some(to), card } => {
-                !to.contains(&Zone::Battlefield)
+            Self::ZoneChange { from, to: Some(to), card } => {
+                // from the battlefield it is noticed there
+                from.as_ref().is_none_or(|from| !from.contains(&Zone::Battlefield))
+                    && !to.contains(&Zone::Battlefield)
                     && card.0.iter().any(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard))
             }
             _ => false,
