@@ -25,6 +25,8 @@ pub struct ColorChange {
     pub colors: Colors,
     /// In addition to the colours it has.
     pub add: bool,
+    /// The color that the source has chosen, whatever `colors` says.
+    pub chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +94,8 @@ pub struct Modifiers {
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
+    /// Also the type that the source has chosen.
+    pub chosen_type: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -769,15 +773,19 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
+                let change =
+                    if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Types(Arc::clone(change))));
+                    self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();
                 }
             }
             Layer::Colors => {
-                let Some(change) = &m.colors else { return };
+                let Some(change) = m.colors else { return };
+                // before one is chosen this does nothing
+                let Some(change) = self.with_chosen_color(change, &self.ctx(l.host)) else { return };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Colors(*change)));
+                    self.card_mut(id).put(new(What::Colors(change)));
                     self.card_mut(id).rules = self.card(id).changed_rules();
                 }
             }
@@ -1052,6 +1060,24 @@ impl Game {
         }
         ahead.refresh();
         Some(Arc::clone(&ahead.card(id).rules))
+    }
+
+    /// With the color that was chosen, if it is about that. `None` if none was.
+    pub(crate) fn with_chosen_color(&self, change: ColorChange, ctx: &Ctx) -> Option<ColorChange> {
+        if !change.chosen {
+            return Some(change);
+        }
+        let colors = self.chosen_colors(ctx);
+        (colors != Colors::NONE).then_some(ColorChange { colors, chosen: false, ..change })
+    }
+
+    /// With the type that was chosen, if there is one.
+    pub(crate) fn with_chosen_type(&self, change: &Arc<TypeChange>, ctx: &Ctx) -> Arc<TypeChange> {
+        let mut change = Arc::clone(change);
+        if let Some(t) = &self.chosen(ctx).types {
+            Arc::make_mut(&mut change).add.add(t);
+        }
+        change
     }
 
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).

@@ -118,7 +118,9 @@ impl Game {
             | Prop::HasPoison(_) => false,
             Prop::SharesMostCommonColor => card.rules.colors.intersects(self.most_common_colors()),
             Prop::MostCommonColor(c) => c.intersects(self.most_common_colors()),
-            Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed => false,
+            Prop::Monarch | Prop::Initiative | Prop::Ventured | Prop::Blessed | Prop::Noted(_) | Prop::Attacked => {
+                false
+            }
             Prop::Tributed => card.marks.tributed,
             Prop::Paired => self.pair_of(card.obj.id).is_some(),
             Prop::PairedWithSource => self.pair_of(card.obj.id) == Some(ctx.source.obj.id),
@@ -296,6 +298,12 @@ impl Game {
                     Prop::Monarch => self.monarch == Some(p),
                     Prop::Initiative => self.initiative == Some(p),
                     Prop::Ventured => self.player(p).ventured > 0,
+                    Prop::Noted(name) => self.has_noted(p, name, ctx.source.obj.id),
+                    Prop::Fact(Fact::MostLife) => {
+                        self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
+                    }
+                    Prop::Fact(Fact::OpponentOf(d)) => self.defined_players(d, ctx, &[]).into_iter().all(|q| q != p),
+                    Prop::Attacked => self.combat.as_ref().is_some_and(|c| c.attacked.contains(&p)),
                     Prop::Blessed => self.player(p).standing.blessed,
                     Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
@@ -817,6 +825,11 @@ impl Game {
         if self.is_current(source) { &self.card(source.id).chosen } else { &self.gone(ctx).chosen }
     }
 
+    /// The colors chosen for the source.
+    pub(crate) fn chosen_colors(&self, ctx: &Ctx) -> Colors {
+        self.chosen(ctx).colors.unwrap_or_default()
+    }
+
     pub(crate) fn chosen_mut<'a>(&'a mut self, ctx: &'a mut Ctx) -> &'a mut Chosen {
         let source = ctx.source.obj;
         if entering(ctx) {
@@ -1049,6 +1062,15 @@ impl Game {
                 let some = self.defined_players(some, ctx, steps);
                 let all = self.defined_players(all, ctx, steps).into_iter();
                 all.filter(|p| !some.contains(p)).map(Target::Player).collect()
+            }
+            Defined::TargetedSources => {
+                let of = |t: &Target| match t {
+                    Target::Card(o) if self.known(*o).is_some_and(|s| s.zone == Zone::Stack) => Some(*t),
+                    Target::Ability(a) => Some(Target::Card(a.source)),
+                    _ => None,
+                };
+                let own: Vec<_> = steps.iter().flat_map(|s| &s.targets).filter_map(of).collect();
+                if own.is_empty() { ctx.targets.iter().filter_map(of).collect() } else { own }
             }
             Defined::Radiant(d) => {
                 let mut found = self.defined(d, ctx, steps);

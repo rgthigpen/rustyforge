@@ -54,6 +54,24 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             ATTACKS,
             &format!("DB$ Sacrifice | Defined$ TriggeredDefendingPlayer | SacValid$ Permanent | Amount$ {n}"),
         ),
+        K::Decayed => format!(
+            "S:Mode$ CantBlock | ValidCard$ Creature.Self\n\
+             T:{ATTACKS} | Execute$ KwEffect\n\
+             SVar:KwEffect:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | Execute$ KwSacrifice \
+             | TriggerDescription$ At end of combat, sacrifice CARDNAME.\n\
+             SVar:KwSacrifice:DB$ Sacrifice"
+        ),
+        K::LivingMetal => {
+            "S:Mode$ Continuous | Affected$ Card.Self | AddType$ Creature | Condition$ PlayerTurn".to_owned()
+        }
+        K::Recover => trigger(
+            &format!("{DIES} | ValidCard$ Creature.Other+YouOwn | TriggerZones$ Graveyard"),
+            &format!(
+                "DB$ ChangeZone | Defined$ Self | Origin$ Graveyard | Destination$ Hand | UnlessCost$ {n} \
+                 | UnlessPayer$ You | UnlessSwitched$ True | UnlessResolveSubs$ WhenNotPaid | SubAbility$ KwExile\n\
+                 SVar:KwExile:DB$ ChangeZone | Defined$ Self | Origin$ Graveyard | Destination$ Exile"
+            ),
+        ),
         K::BattleCry => trigger(ATTACKS, "DB$ PumpAll | ValidCards$ Creature.attacking+Other | NumAtt$ 1"),
         K::Bushido => format!(
             "T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ KwEffect\n\
@@ -229,6 +247,9 @@ impl Lower<'_> {
             }
             rules.triggers.push(Arc::new(trigger));
         }
+        for s in &face.statics {
+            rules.statics.extend(l.static_ability(s).map_err(blamed)?.into_iter().map(Arc::new));
+        }
         for r in &face.replacements {
             rules.replacements.push(Arc::new(l.replacement(r).map_err(blamed)?));
         }
@@ -251,7 +272,13 @@ mod tests {
             let (card, problems) = compile(&raw, &TypeLists::default(), |_| None);
             assert!(problems.is_empty(), "{k}: {problems:?}");
             let face = card.face(0).unwrap();
-            assert!(!face.triggers.is_empty() || !face.abilities.is_empty() || !face.replacements.is_empty(), "{k}");
+            assert!(
+                !face.statics.is_empty()
+                    || !face.triggers.is_empty()
+                    || !face.abilities.is_empty()
+                    || !face.replacements.is_empty(),
+                "{k}"
+            );
         }
     }
 }

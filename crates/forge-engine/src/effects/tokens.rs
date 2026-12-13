@@ -38,40 +38,9 @@ struct Make {
 }
 
 #[derive(Debug)]
-pub(super) enum Attacked {
+enum Attacked {
     Anyone,
     These(Defined),
-}
-
-impl Attacked {
-    pub(super) fn lower(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Option<Self>> {
-        Ok(match r.get("TokenAttacking") {
-            None => None,
-            Some("True") => Some(Self::Anyone),
-            Some(d) => Some(Self::These(l.defined_with(d, targets)?)),
-        })
-    }
-
-    /// Whom each of these tokens attacks as it enters.
-    pub(super) fn attacks(
-        &self,
-        g: &Game,
-        io: Io<'_, '_>,
-        ctx: &Ctx,
-        steps: &[Step],
-        made: &[CardId],
-        p: PlayerId,
-    ) -> Result<Vec<(CardId, Target)>, Stop> {
-        let mut out = Vec::new();
-        for id in made {
-            let these = match self {
-                Self::Anyone => None,
-                Self::These(d) => Some(g.defined(d, ctx, steps)),
-            };
-            out.extend(g.attack_on_arrival(io, ctx, &g.card(*id).rules, p, these)?.map(|t| (*id, t)));
-        }
-        Ok(out)
-    }
 }
 
 /// Java: `InvestigateEffect`.
@@ -91,6 +60,15 @@ struct Incubate {
     who: Defined,
     amount: Amount,
     times: Amount,
+}
+
+/// Java: `EmpowerEffect`.
+#[derive(Debug)]
+struct Empower {
+    walker: Arc<CardRules>,
+    subtype: String,
+    who: Defined,
+    amount: Amount,
 }
 
 /// Java: `AmassEffect`.
@@ -169,7 +147,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     Some("UntilYourNextTurn") => Duration::YourNextTurn,
                     Some(_) => Duration::EndOfTurn,
                 },
-                attacking: Attacked::lower(l, r, aim.targets)?,
+                attacking: match r.get("TokenAttacking") {
+                    None => None,
+                    Some("True") => Some(Attacked::Anyone),
+                    Some(d) => Some(Attacked::These(l.defined_with(d, aim.targets)?)),
+                },
                 attached_to,
                 remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
                 remember_source: r.flag("RememberSource")?,
@@ -190,6 +172,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             amount: l.amount(r.get("Amount").unwrap_or("1"))?,
             times: l.amount(r.get("Times").unwrap_or("1"))?,
         }),
+        ApiType::Empower => {
+            let subtype = r.need("Type")?.to_owned();
+            Arc::new(Empower {
+                walker: l.token(&format!("u_empower_{}", subtype.to_lowercase()))?,
+                subtype,
+                who: aim.who("You")?,
+                amount: l.amount(r.get("Num").unwrap_or("1"))?,
+            })
+        }
         ApiType::Amass => {
             let subtype = r.need("Type")?.to_owned();
             let script = format!("b_0_0_{}_army", subtype.to_lowercase());
@@ -328,7 +319,13 @@ impl Act for Make {
                 let kind = kinds.iter().find(|(token, ..)| Arc::ptr_eq(token, &rules));
                 let (mut how, enchanted) = kind.map_or_else(Default::default, |(_, how, on)| (how.clone(), *on));
                 if let Some(attacked) = &self.attacking {
-                    how.attacks = attacked.attacks(g, io, ctx, steps, &made, p)?;
+                    for id in &made {
+                        let these = match attacked {
+                            Attacked::Anyone => None,
+                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
+                        };
+                        how.attacks.extend(g.attack_on_arrival(io, ctx, &rules, p, these)?.map(|t| (*id, t)));
+                    }
                 }
                 how.enchants = made.iter().copied().filter_map(|id| Some((id, enchanted?))).collect();
                 g.choose_entry(io, &made, &mut how)?;
@@ -375,6 +372,27 @@ impl Act for Incubate {
                 }
                 g.moves_event();
             }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Empower {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let n = g.amount(&self.amount, ctx, steps);
+        let own = |g: &Game| -> Vec<Target> {
+            let tokens = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p && g.card(*id).token);
+            let fit = tokens.filter(|id| g.snap(*id).types().has_subtype(&self.subtype));
+            fit.map(|id| Target::Card(g.obj(id))).collect()
+        };
+        if own(g).is_empty() {
+            g.enter_tokens(io, &self.walker, p, 1)?;
+            g.moves_event();
+        }
+        let chosen = g.choose_objects(io, p, ctx.source.obj.id, &own(g), (1, 1))?;
+        if let Some(Target::Card(o)) = chosen.first() {
+            g.add_counters(io, p, o.id, &CounterKind::Loyalty, n)?;
         }
         Ok(())
     }

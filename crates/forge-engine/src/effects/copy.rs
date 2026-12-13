@@ -7,17 +7,16 @@ use forge_cards::types::{Kinds, TypeLine, TypeLists};
 use forge_cards::{ApiType, CoreType, Supertype};
 
 use super::pump::On;
-use super::tokens::Attacked;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, lost_keywords};
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
-use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind};
+use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, CounterKind, Defined, Duration, Face, Filter, Gained,
-    KwSet, Op, Static, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Filter, Gained, KwSet, Op,
+    Static, Zone,
 };
 use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -68,8 +67,8 @@ impl Except {
             return Err(format!("sub-ability {name}"));
         }
         let colors = match (r.get("SetColor"), r.get("AddColors")) {
-            (Some(c), _) => Some(ColorChange { colors: colors(c, ",")?, add: false }),
-            (None, Some(c)) => Some(ColorChange { colors: colors(c, ",")?, add: true }),
+            (Some(c), _) => Some(ColorChange { colors: colors(c, ",")?, add: false, chosen: false }),
+            (None, Some(c)) => Some(ColorChange { colors: colors(c, ",")?, add: true, chosen: false }),
             (None, None) => None,
         };
         let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeywords"))?;
@@ -112,8 +111,8 @@ impl Except {
             rules.name.clone_from(name);
         }
         match self.colors {
-            Some(ColorChange { colors, add: true }) => rules.colors = rules.colors.union(colors),
-            Some(ColorChange { colors, add: false }) => rules.colors = colors,
+            Some(ColorChange { colors, add: true, .. }) => rules.colors = rules.colors.union(colors),
+            Some(ColorChange { colors, add: false, .. }) => rules.colors = colors,
             None => {}
         }
         let mut types = TypeLine::clone(&rules.types);
@@ -197,30 +196,10 @@ fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     (rules, if back { Face::Backside } else { Face::Original })
 }
 
-/// What is copied is chosen as the effect resolves.
-#[derive(Debug)]
-struct Choose {
-    from: Filter,
-    /// Only out of what the effect is about.
-    defined: bool,
-    chooser: Defined,
-    /// As many as they like, with different names.
-    different_names: bool,
-}
-
 /// Java: `CopyPermanentEffect`.
 #[derive(Debug)]
 struct CopyTokens {
     of: Defined,
-    choose: Option<Choose>,
-    /// A card that is not in the game.
-    named: Option<Arc<CardRules>>,
-    /// One for each of these players, who it attacks if anyone.
-    for_each: Option<Defined>,
-    ask_each: bool,
-    attacking: Option<Attacked>,
-    counters: Option<(CounterKind, Amount)>,
-    imprint: bool,
     who: Defined,
     amount: Amount,
     except: Except,
@@ -256,56 +235,23 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     if !matches!(api, ApiType::CopyPermanent | ApiType::Clone) {
         return Ok(None);
     }
+    for missing in ["Choices", "Populate"] {
+        if api == ApiType::CopyPermanent && r.get(missing).is_some() {
+            return Err(format!("param {api} {missing}"));
+        }
+    }
     let pump =
         AbilityChange { gain: l.granted(r.get("PumpKeywords").unwrap_or_default())?.gain, ..AbilityChange::default() };
     let pump_until = match r.get("PumpDuration") {
         None => Duration::Permanent,
-        Some("EOT") => Duration::EndOfTurn,
         Some(_) => l.duration_of(r, "PumpDuration")?,
     };
     let except = Except::lower(l, r)?;
     Ok(Some(Op::Act(if api == ApiType::CopyPermanent {
-        let populate = r.get("Populate").is_some();
-        let choices = match r.get("Choices") {
-            Some(f) => Some(l.filter(f)?),
-            None if populate => Some(l.filter("Creature.token+YouCtrl")?),
-            None => None,
-        };
-        let choose = match choices {
-            None => None,
-            Some(from) => Some(Choose {
-                from,
-                defined: r.get("Defined").is_some(),
-                chooser: l.defined_with(r.get("Chooser").unwrap_or("You"), aim.targets)?,
-                different_names: r.get("WithDifferentNames").is_some(),
-            }),
-        };
-        // as Java adds it
-        r.get("CleanupForEach");
+        if r.get("DefinedName").is_some() {
+            return Err("param CopyPermanent DefinedName".to_owned());
+        }
         Arc::new(CopyTokens {
-            choose,
-            named: match r.get("DefinedName") {
-                None => None,
-                Some("NamedCard") => return Err("value CopyPermanent DefinedName$ NamedCard".to_owned()),
-                Some(name) => Some(l.card(name)?),
-            },
-            for_each: r.get("ForEach").map(|d| l.defined_with(d, aim.targets)).transpose()?,
-            ask_each: r.get("OptionalForEach").is_some(),
-            attacking: match r.get("TokenAttacking") {
-                // they attack whom they are made for, and with two players there is never anybody like that
-                Some("RememberedPlayer & Valid Planeswalker.ControlledBy Remembered")
-                    if r.peek("ForEach") == Some("OppNonDefendingPlayer") =>
-                {
-                    None
-                }
-                Some(text) if r.peek("ForEach").is_some() => return Err(r.bad("TokenAttacking", text)),
-                _ => Attacked::lower(l, r, aim.targets)?,
-            },
-            counters: match r.get("WithCountersType") {
-                None => None,
-                Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCountersAmount").unwrap_or("1"))?)),
-            },
-            imprint: r.get("ImprintTokens").is_some(),
             of: aim.defined_or_targets("Self")?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
@@ -361,51 +307,27 @@ impl Act for CopyTokens {
         }
         let mut tokens = Vec::new();
         for p in who {
-            let mut of = match &self.choose {
-                None => g.defined(&self.of, ctx, steps),
-                Some(choose) => choose.run(g, io, ctx, steps, &self.of)?,
-            };
-            of.retain(|t| matches!(t, Target::Card(_)));
-            let known = of.into_iter().filter_map(|t| if let Target::Card(o) = t { g.known(o) } else { None });
-            let of: Vec<_> =
-                known.filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery)).collect();
+            let of: Vec<_> = g
+                .defined(&self.of, ctx, steps)
+                .into_iter()
+                .filter_map(|t| match t {
+                    Target::Card(o) => g.known(o),
+                    Target::Player(_) | Target::Ability(_) => None,
+                })
+                .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
+                .collect();
             let copies = of.iter().map(|s| {
                 let (rules, face) = copied(g, s, true);
                 (Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps))), face)
             });
-            let mut copies: Vec<_> = match &self.named {
-                Some(rules) => vec![(Arc::new(CardRules::clone(rules)), Face::Original)],
-                None => copies.collect(),
-            };
-            if let Some(d) = &self.for_each {
-                let mut wanted = 0;
-                for q in g.defined_players(d, ctx, steps) {
-                    let question = Question::May(format!("create a copy for {}", g.player(q).name));
-                    if !self.ask_each || g.ask_yes(io, ctx.you, question, Some(ctx.source.obj.id))? {
-                        wanted += 1;
-                    }
-                }
-                let one = std::mem::take(&mut copies);
-                for _ in 0..wanted {
-                    copies.extend(one.iter().map(|(rules, face)| (Arc::new(CardRules::clone(rules)), *face)));
-                }
-            }
+            let copies: Vec<_> = copies.collect();
             let made = g.make_tokens(io, p, copies.iter().map(|(rules, _)| (Arc::clone(rules), p, n)).collect())?;
             for id in &made {
                 let face = copies.iter().find(|(rules, _)| Arc::ptr_eq(rules, &g.card(*id).whole)).map(|(_, f)| *f);
                 face.map(|face| g.show_face(*id, face));
             }
-            let mut how = Arrival { tapped: self.tapped, ..Arrival::default() };
-            if let Some((kind, n)) = &self.counters {
-                how.counters.push((kind.clone(), g.amount(n, ctx, steps)));
-            }
-            if let Some(attacked) = &self.attacking {
-                how.attacks = attacked.attacks(g, io, ctx, steps, &made, p)?;
-            }
+            let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
-            if self.imprint {
-                g.imprint(ctx, moved.clone());
-            }
             if *self.pump != AbilityChange::default()
                 && let Some(until) = g.until(self.pump_until, ctx)
             {
@@ -419,31 +341,6 @@ impl Act for CopyTokens {
         // Java sets this up even if there was nothing to copy
         g.at_end(&self.at_end, &tokens, ctx);
         Ok(())
-    }
-}
-
-impl Choose {
-    fn run(&self, g: &Game, io: Io<'_, '_>, ctx: &Ctx, steps: &[Step], of: &Defined) -> Result<Vec<Target>, Stop> {
-        let p = g.defined_players(&self.chooser, ctx, steps).first().copied().unwrap_or(ctx.you);
-        let mut open = if self.defined {
-            g.defined(of, ctx, steps)
-        } else {
-            g.battlefield.iter().map(|id| Target::Card(g.obj(*id))).collect()
-        };
-        open.retain(|t| g.target_matches(&self.from, *t, ctx));
-        let source = ctx.source.obj.id;
-        if !self.different_names {
-            let least = usize::from(!open.is_empty());
-            return g.choose_objects(io, p, source, &open, (least, 1));
-        }
-        let mut out = Vec::new();
-        while !open.is_empty() {
-            let Some(Target::Card(o)) = g.choose_objects(io, p, source, &open, (0, 1))?.first().copied() else { break };
-            out.push(Target::Card(o));
-            let name = g.snap(o.id).rules.name.clone();
-            open.retain(|t| matches!(t, Target::Card(c) if g.snap(c.id).rules.name != name));
-        }
-        Ok(out)
     }
 }
 

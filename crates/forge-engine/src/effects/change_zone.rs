@@ -9,6 +9,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
@@ -40,6 +41,7 @@ struct Landing {
     ends_spell: bool,
     other: Option<OtherPlace>,
     memory: Memory,
+    at_end: Option<AtEnd>,
 }
 
 /// What cards are attached to as they enter: what the text refers to, or else anything that matches.
@@ -156,6 +158,7 @@ impl Landing {
             }
         };
         Ok(Self {
+            at_end: at_end::lower(r)?,
             to: zone(r.need("Destination")?)?,
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
             tapped: r.flag("Tapped")?,
@@ -330,6 +333,10 @@ impl Landing {
 
     /// Remembers to bring the cards back.
     fn expect_return(&self, g: &mut Game, ctx: &Ctx, moved: &[(Obj, Zone, Obj)]) {
+        let now: Vec<_> = moved.iter().map(|(_, _, new)| *new).collect();
+        if !now.is_empty() {
+            g.at_end(&self.at_end, &now, ctx);
+        }
         if !self.until_left {
             return;
         }

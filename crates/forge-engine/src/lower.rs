@@ -517,6 +517,17 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn expr(self, e: &Expr) -> Lowered<Amount> {
         let missing = || format!("count {}", e.head());
+        // about the mana for the spell that the source was, whatever ability asks
+        if e.scope.as_deref() == Some("CastSA")
+            && e.source == "Count"
+            && e.operators.is_empty()
+            && let Some(Amount::Count(c)) = self.spent(&e.body)?
+            && let Count::AtLeast(Amount::Count(spent), n, yes, no) = *c
+            && let Count::SpentOnThis(what) = *spent
+        {
+            let spent = Amount::Count(Box::new(Count::SpentToCast(what)));
+            return Ok(Amount::Count(Box::new(Count::AtLeast(spent, n, yes, no))));
+        }
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
         }
@@ -1240,6 +1251,12 @@ impl<'a> Lower<'a> {
         if let Some(p) = name.strip_prefix("non").and_then(|n| self.type_or_color(n)) {
             return no(p);
         }
+        if name.starts_with("Triggered")
+            && self.trigger.is_some()
+            && let Ok(d) = self.defined(name)
+        {
+            return yes(Prop::In(d));
+        }
         if let Some(d) = name.strip_prefix("NotDefined") {
             return no(Prop::In(self.defined(d)?));
         }
@@ -1273,6 +1290,12 @@ impl<'a> Lower<'a> {
             "isMonarch" => Prop::Monarch,
             "hasInitiative" => Prop::Initiative,
             "VenturedThisTurn" => Prop::Ventured,
+            "BeenAttackedThisCombat" => Prop::Attacked,
+            "withMostLife" => Prop::Fact(Fact::MostLife),
+            _ if name.starts_with("OpponentOf ") => {
+                Prop::Fact(Fact::OpponentOf(self.defined(&name["OpponentOf ".len()..])?))
+            }
+            _ if name.starts_with("NotedFor") => Prop::Noted(name["NotedFor".len()..].to_owned()),
             "hasBlessing" => Prop::Blessed,
             "IsPoisoned" => Prop::HasPoison(1),
             "IsCorrupted" => Prop::HasPoison(3),
@@ -1347,6 +1370,7 @@ impl<'a> Lower<'a> {
             "ThisTargetedController" if targets => controller(Defined::Targets),
             "ThisTargetedOwner" if targets => owner(Defined::Targets),
             "ParentTarget" => Defined::ParentTargets,
+            "TargetedSource" => Defined::TargetedSources,
             "ParentTargetedController" => controller(Defined::ParentTargets),
             "Remembered" | "RememberedCard" | "Player.IsRemembered" => Defined::Remembered,
             "RememberedLKI" => Defined::RememberedLki,
@@ -1539,9 +1563,6 @@ impl<'a> Lower<'a> {
         let r = Reader::new(a.api.name(), &a.params);
         let free = r.get("Cost") == Some("0");
         let cost = a.cost.as_ref().map(|c| self.cost(c)).transpose()?;
-        if cost.as_ref().is_some_and(|c| c.mana.symbols.contains(&ManaSymbol::X)) {
-            return Err("cost with X in a trigger".to_owned());
-        }
         let effect = self.effect_from(a, &r)?;
         r.finish()?;
         Ok((effect, cost.filter(|_| !free)))
@@ -1721,6 +1742,7 @@ impl<'a> Lower<'a> {
         let whose = || aim.whose();
         let amount = |key: &str, default: &str| self.amount(r.get(key).unwrap_or(default));
         let op = match api {
+            ApiType::Nothing => Op::Nothing,
             ApiType::TargetOnly if !["RememberObjects", "ImprintCards"].iter().any(|key| r.peek(key).is_some()) => {
                 aim.mark();
                 Op::Nothing
@@ -2068,27 +2090,20 @@ impl<'a> Lower<'a> {
     pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
+        if matches!(a.api, ApiType::PermanentCreature | ApiType::PermanentNoncreature) {
+            // only there to say what has to be paid in addition
+            r.get("SP");
+            r.get("AdditionalDesc");
+            self.spell_cost(a, &r, rules)?;
+            return r.finish();
+        }
         let effect = self.effect_from(a, &r)?;
         match a.kind {
             AbilityKind::Spell => {
                 if rules.spell.is_some() {
                     return Err("ability second spell".to_owned());
                 }
-                if a.cost.is_none() {
-                    self.own_changes(&r, &mut rules.extra_cost)?;
-                }
-                if let Some(c) = &a.cost {
-                    let mut cost = self.cost(c)?;
-                    self.own_changes(&r, &mut cost)?;
-                    // the script repeats the mana cost
-                    if c.mana.is_some() && c.mana != self.face.mana_cost {
-                        return Err("cost differs from mana cost".to_owned());
-                    }
-                    cost.mana = Default::default();
-                    cost.x = cost.x.or_else(|| rules.extra_cost.x.take());
-                    cost.more.append(&mut rules.extra_cost.more);
-                    rules.extra_cost = cost;
-                }
+                self.spell_cost(a, &r, rules)?;
                 let mut only = self.conditions(&r, "")?;
                 for (key, yes) in [("PlayerTurn", true), ("OpponentTurn", false)] {
                     if r.flag(key)? {
@@ -2116,6 +2131,22 @@ impl<'a> Lower<'a> {
             }
             AbilityKind::Static | AbilityKind::Sub => return Err("ability kind".to_owned()),
         }
+        Ok(())
+    }
+
+    /// What an `SP$` line says about the cost of its spell.
+    fn spell_cost(self, a: &Ability, r: &Reader<'_>, rules: &mut CardRules) -> Lowered<()> {
+        let Some(c) = &a.cost else { return self.own_changes(r, &mut rules.extra_cost) };
+        let mut cost = self.cost(c)?;
+        self.own_changes(r, &mut cost)?;
+        // the script repeats the mana cost
+        if c.mana.is_some() && c.mana != self.face.mana_cost {
+            return Err("cost differs from mana cost".to_owned());
+        }
+        cost.mana = Default::default();
+        cost.x = cost.x.or_else(|| rules.extra_cost.x.take());
+        cost.more.append(&mut rules.extra_cost.more);
+        rules.extra_cost = cost;
         Ok(())
     }
 
@@ -2636,8 +2667,9 @@ impl<'a> Lower<'a> {
                 types.every_creature = true;
                 let changeling = keyword == Keyword::Changeling;
                 let modifiers = Modifiers {
+                    chosen_type: false,
                     types: changeling.then(|| Arc::new(types)),
-                    colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false }),
+                    colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false, chosen: false }),
                     ..Modifiers::default()
                 };
                 rules.statics.push(Arc::new(Static::Continuous {

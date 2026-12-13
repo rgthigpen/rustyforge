@@ -83,6 +83,8 @@ struct Follower {
     floating: bool,
     /// Whether a triggered ability gets the X that Forge's AI chose again for it.
     take_x: bool,
+    /// The X that Forge's AI wanted to pay when a triggered ability went on the stack.
+    announced: Vec<(CardId, i32)>,
     /// The first ability for which it did.
     other_x: Option<String>,
     /// Something odd that Forge's AI did since the last state, in case the next one differs.
@@ -552,6 +554,15 @@ impl Follower {
         }
     }
 
+    /// What has just gone on the stack, with the line that Java has about it.
+    fn compare_stacked(&mut self, g: &Game, r: &[String], top: &StackItem) {
+        let mut differences = Vec::new();
+        self.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
+        if !differences.is_empty() {
+            self.fail(differences.join("\n"));
+        }
+    }
+
     // --- answering ---
 
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
@@ -636,6 +647,10 @@ impl Follower {
                 let i = self.find("made", |r| Some(r.id(2)) == source)?;
                 number(self.records[i].get(6).parse().ok()?)
             }
+            Question::X if self.announced.iter().any(|(id, _)| Some(*id) == d.source) => {
+                let i = self.announced.iter().rposition(|(id, _)| Some(*id) == d.source)?;
+                number(self.announced.remove(i).1)
+            }
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
@@ -694,9 +709,7 @@ impl Follower {
                 let named = targets.split(',').filter(|t| !t.is_empty() && *t != "-");
                 let wanted = named.skip(left.0).take(left.1).map(|t| {
                     let t = self.target(t)?;
-                    d.choices.iter().position(|c| match (c, t) {
-                        (c, t) => is_choice(c, t),
-                    })
+                    d.choices.iter().position(|c| is_choice(c, t))
                 });
                 let wanted: Option<Vec<_>> = wanted.collect();
                 // `CharmEffect` copies the chosen mode, but the mode itself keeps the targets the AI gave
@@ -2350,6 +2363,11 @@ impl Agent for Seat {
         // DamageDealAi, for example, calls setXManaCostPaid while it thinks about a triggered ability that
         // uses the X of its spell, and so gets to choose X again without paying anything
         let x: i32 = r[4].parse().unwrap_or(0);
+        if top.trigger.as_ref().and_then(|t| t.cost.as_ref()).is_some_and(|c| c.mana.symbols.contains(&ManaSymbol::X)) {
+            f.announced.push((top.ctx.source.obj.id, x));
+            f.compare_stacked(g, &r, top);
+            return None;
+        }
         let uses_x = || top.trigger.as_ref().is_some_and(|t| format!("{:?}", t.effect).contains("XPaid"));
         let chosen = (r[1] == "trigger" && x != 0 && x != top.ctx.x && uses_x()).then_some(x);
         if chosen.is_some() && f.other_x.is_none() {
@@ -2359,11 +2377,7 @@ impl Agent for Seat {
             f.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
             return None;
         }
-        let mut differences = Vec::new();
-        f.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
-        if !differences.is_empty() {
-            f.fail(differences.join("\n"));
-        }
+        f.compare_stacked(g, &r, top);
         chosen.filter(|_| f.take_x)
     }
 
@@ -2582,6 +2596,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         acting_for_mana: false,
         floating: false,
         take_x,
+        announced: Vec::new(),
         other_x: None,
         suspect: None,
     };

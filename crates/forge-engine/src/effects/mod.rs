@@ -41,6 +41,7 @@ mod life;
 mod make_card;
 mod manifest;
 pub(crate) mod named;
+mod notes;
 mod phasing;
 pub(crate) mod play;
 mod poison;
@@ -93,6 +94,8 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
+    // before what else is kept in mind
+    notes::lower,
     actions::lower,
     animate::lower,
     attach::lower,

@@ -307,9 +307,7 @@ impl Game {
         }
         let Some((filter, wanted)) = &p.target else { return true };
         let Some(steps) = bill.steps else { return hopeful };
-        let hit = steps.iter().flat_map(|s| &s.targets).any(|t| match t {
-            t => self.target_matches(filter, *t, &ctx),
-        });
+        let hit = steps.iter().flat_map(|s| &s.targets).any(|t| self.target_matches(filter, *t, &ctx));
         hit == *wanted
     }
 

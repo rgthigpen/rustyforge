@@ -45,6 +45,18 @@ pub enum Fact {
     /// Has counters, is equipped, or is enchanted by its controller.
     Modified,
     EqualSize,
+    /// Its toughness is greater than its power.
+    Tough,
+    /// Attacking one of these.
+    Attacking(Defined),
+    /// It was exiled with the source until it left exile.
+    WasExiledWithSource,
+    /// It has a keyword that starts like this.
+    Keyword(String),
+    /// About players: nobody has more life.
+    MostLife,
+    /// About players: an opponent of all of these.
+    OpponentOf(Defined),
     /// Has one of these creature types.
     HasAny(&'static [&'static str]),
     Extreme {
@@ -81,10 +93,18 @@ impl Lower<'_> {
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
             "equalPT" => Fact::EqualSize,
+            "powerLTtoughness" => Fact::Tough,
+            "ExiledWithSourceLKI" => Fact::WasExiledWithSource,
             "Outlaw" => Fact::HasAny(OUTLAWS),
             "Party" => Fact::HasAny(PARTY),
             _ => {
-                if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
+                let keyword = name.strip_prefix("with").or_else(|| name.strip_prefix("hasKeyword"));
+                let keyword = keyword.filter(|k| forge_cards::Keyword::ALL.iter().any(|known| known.name() == *k));
+                if let Some(k) = keyword {
+                    Fact::Keyword(k.to_owned())
+                } else if let Some(d) = name.strip_prefix("attacking ") {
+                    Fact::Attacking(of(d)?)
+                } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
@@ -137,7 +157,18 @@ impl Game {
                 these(d).iter().any(on)
             }
             Fact::New => card.new,
-            Fact::LostLife | Fact::Criminal => false,
+            Fact::LostLife | Fact::Criminal | Fact::MostLife | Fact::OpponentOf(_) => false,
+            Fact::Tough => card.now.power < card.now.toughness,
+            Fact::Attacking(d) => {
+                let whom = self.defined(d, ctx, &[]);
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                attacks.filter(|a| a.attacker == card.obj).any(|a| whom.contains(&a.defender))
+            }
+            Fact::WasExiledWithSource => {
+                let last = self.card(card.obj.id).last.as_ref().filter(|s| s.zone == Zone::Exile);
+                card.exiled_with.or_else(|| last.and_then(|s| s.exiled_with)) == Some(ctx.source.obj)
+            }
+            Fact::Keyword(k) => card.rules.named.iter().any(|n| n.name.starts_with(k.as_str())),
             Fact::Really(zone) => self.is_current(card.obj) && card.zone == *zone,
             Fact::DealtDamage => self.damage_this_turn.iter().any(|(by, ..)| *by == card.obj),
             Fact::DealtDamageToYou => {

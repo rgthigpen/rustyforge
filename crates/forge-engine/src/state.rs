@@ -411,6 +411,8 @@ pub struct Player {
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
     pub lands_played: u32,
+    /// Cards noted under some name.
+    pub notes: Vec<(String, CardId)>,
     /// How often they ventured into a dungeon this turn.
     pub ventured: u32,
     /// Dungeons they have completed.
@@ -673,6 +675,8 @@ pub struct Combat {
     pub attacks: Vec<Attack>,
     pub blocks_declared: bool,
     pub dealt_first_strike: Vec<Obj>,
+    /// Players whom creatures were declared to attack.
+    pub attacked: Vec<PlayerId>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.

@@ -77,11 +77,6 @@ PT:1/1
 K:etbCounter:P1P1:2
 A:AB$ GainLife | Cost$ T | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
 
-Name:Second Harvest
-ManaCost:W
-Types:Sorcery
-A:SP$ CopyPermanent | Populate$ True
-
 Name:Triple Doom
 ManaCost:W
 Types:Sorcery
@@ -91,3 +86,43 @@ Name:Iron Bear
 ManaCost:2
 Types:Artifact Creature Bear
 PT:2/2
+
+Name:Rotting Bear
+ManaCost:1
+Types:Creature Bear
+PT:2/2
+K:Decayed
+
+Name:Steel Cart
+ManaCost:1
+Types:Artifact Vehicle
+PT:3/3
+K:Living metal
+
+Name:Painted Golem
+ManaCost:1
+Types:Artifact Creature Golem
+PT:2/2
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | SpellDescription$ As CARDNAME enters, choose a color.
+S:Mode$ Continuous | AffectedDefined$ Self | SetColor$ ChosenColor | Description$ CARDNAME is the chosen color.
+
+Name:Pious Blast
+ManaCost:W
+Types:Creature Bear
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you may pay {X}. If you do, you gain X life.
+SVar:TrigGain:AB$ GainLife | Cost$ X | LifeAmount$ X
+SVar:X:Count$xPaid
+
+Name:Mixed Blessing
+ManaCost:W
+Types:Instant
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ DBDamage | SpellDescription$ Put a +1/+1 counter on target creature.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Creature | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to target creature.
+
+Name:Echo Chamber
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Instant | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever you cast an instant spell, copy it for each other creature it could target.
+SVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Controller$ You | CopyForEachCanTarget$ Creature

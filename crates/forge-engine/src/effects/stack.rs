@@ -264,9 +264,8 @@ impl Act for Copy {
                 for aim in aims {
                     let mut item = item.clone();
                     if let Some((part, t)) = aim {
-                        item.steps[part].controllers = g.controllers(&[t]);
-                        item.steps[part].targets = vec![t];
-                        item.steps[part].shares.truncate(1);
+                        let from = if matches!(self.others, Some(Others::These(_))) { part } else { 0 };
+                        aim_at(g, &mut item, from, part, t);
                     }
                     let copy = g.copy_spell(io, &item, p, self.new_targets && aim.is_none())?;
                     if self.remember {
@@ -382,6 +381,18 @@ impl Copy {
             }
         }
         Ok(out.into_iter().map(|t| Some((part, t))).collect())
+    }
+}
+
+/// Java: `CopySpellAbilityEffect.resetFirstTargetOnCopy`. Every part that has targets gets the new one,
+/// whether or not it could be chosen there, from the part `from` on. `aimed` is the one that says how
+/// much a target gets.
+fn aim_at(g: &Game, item: &mut StackItem, from: usize, aimed: usize, t: Target) {
+    let share: Vec<_> = item.steps[aimed].shares.first().copied().into_iter().collect();
+    for step in item.steps.iter_mut().skip(from).filter(|s| s.effect.target.is_some()) {
+        step.controllers = g.controllers(&[t]);
+        step.targets = vec![t];
+        step.shares.clone_from(&share);
     }
 }
 

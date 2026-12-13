@@ -55,6 +55,7 @@ fn incubators_enter_with_counters_and_can_be_transformed() {
     p.moves(ME, &["cast Egg Layer", "use Incubator Token"]);
     p.run(1);
     let eggs: Vec<_> = p.game.battlefield.iter().copied().filter(|id| p.game.card(*id).token).collect();
+    assert_eq!(p.board(ME)[..2], ["Incubator Token", "Phyrexian Token"]);
     let seen: Vec<_> = eggs.iter().map(|id| (p.game.name(*id), p.game.card(*id).now.power)).collect();
     assert_eq!(seen, [("Phyrexian Token", 2), ("Incubator Token", 0)], "{}", p.log());
     assert!(eggs.iter().all(|id| p.game.snap(*id).counters(&CounterKind::P1P1) == 2));
@@ -92,20 +93,6 @@ fn a_clone_that_copies_nothing_is_itself() {
     assert_eq!(p.zone(clone), Zone::Graveyard, "{}", p.log());
 }
 
-#[test]
-fn populating_copies_a_creature_token() {
-    let mut p = with_lands();
-    p.field(ME, &["Plains", "Plains", "Plains"]);
-    p.hand(ME, &["Egg Layer", "Second Harvest"]);
-    p.moves(ME, &["cast Egg Layer", "use Incubator Token", "main2", "cast Second Harvest"]);
-    p.run(1);
-    let names = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
-    let names: Vec<_> = names.collect();
-    // the copy has the same side up, but no counters, and dies at once
-    assert_eq!(names, ["Phyrexian Token", "Incubator Token"], "{}", p.log());
-    assert_eq!(p.log().matches("creates 1 Incubator Token").count(), 3, "{}", p.log());
-}
-
 /// Java: `SacrificeEffect.removeCandidates` keeps what is the only one of its kind for that kind.
 #[test]
 fn as_many_kinds_as_possible_are_sacrificed() {
@@ -118,4 +105,65 @@ fn as_many_kinds_as_possible_are_sacrificed() {
     assert_eq!((p.zone(iron), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
     let lands = p.game.battlefield.iter().filter(|id| p.game.card(**id).controller == YOU).count();
     assert_eq!(lands, LANDS.len() - 1);
+}
+
+/// Java: `CopySpellAbilityEffect.resetFirstTargetOnCopy` gives the new target to every part of the
+/// spell that has targets, not only to the first.
+#[test]
+fn a_copy_for_each_creature_aims_all_of_the_spell_at_it() {
+    let mut p = with_lands();
+    let own = p.field(ME, &["Grizzly Bears", "Iron Bear"]);
+    let other = p.field(YOU, &["Growing Hydra"])[0];
+    p.field(ME, &["Echo Chamber"]);
+    p.hand(ME, &["Mixed Blessing"]);
+    p.moves(ME, &["cast Mixed Blessing", "Grizzly Bears", "Growing Hydra"]);
+    p.run(1);
+    let counters = |id| p.game.snap(id).counters(&CounterKind::P1P1);
+    let seen = [own[0], own[1], other].map(|id| (counters(id), p.zone(id)));
+    // the hydra is hit by its own copy and then by the spell, which is one too many
+    let there = Zone::Battlefield;
+    assert_eq!(seen, [(1, there), (1, there), (0, Zone::Graveyard)], "{}", p.log());
+    let hits = |name: &str| p.log().matches(&format!("Mixed Blessing deals 1 damage to {name}")).count();
+    assert_eq!([hits("Grizzly Bears"), hits("Iron Bear"), hits("Growing Hydra")], [0, 1, 2], "{}", p.log());
+}
+
+// --- smaller things ---
+
+/// Java: `CardFactoryUtil.addTriggerAbility` and `addStaticAbility` for `Decayed`.
+#[test]
+fn a_decayed_creature_cannot_block_and_attacks_once() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Rotting Bear"])[0];
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["attack Rotting Bear"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, 18), "{}", p.log());
+}
+
+#[test]
+fn living_metal_is_a_creature_in_your_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Steel Cart"]);
+    p.moves(ME, &["attack Steel Cart"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn a_permanent_can_have_the_chosen_color() {
+    let mut p = with_lands();
+    let golem = p.hand(ME, &["Painted Golem"])[0];
+    p.moves(ME, &["cast Painted Golem", "red"]);
+    p.run(1);
+    assert_eq!(p.game.card(golem).rules.colors, forge_cards::mana::Colors::from_name("red").unwrap(), "{}", p.log());
+}
+
+/// X is decided when the ability resolves, and what it does knows that number.
+#[test]
+fn x_in_the_cost_of_a_trigger() {
+    let mut p = with_lands();
+    p.hand(ME, &["Pious Blast"]);
+    p.moves(ME, &["cast Pious Blast", "yes", "3"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
 }

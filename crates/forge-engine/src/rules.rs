@@ -365,6 +365,10 @@ pub enum Prop {
     SharesMostCommonColor,
     /// Whether this color is the most common one among permanents, whatever the card is.
     MostCommonColor(Colors),
+    /// For players: has noted the source under this name.
+    Noted(String),
+    /// For players: was attacked in this combat.
+    Attacked,
     /// Has ventured into a dungeon this turn.
     Ventured,
     Blessed,
@@ -823,6 +827,8 @@ pub enum Defined {
     Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
     First(Box<Defined>),
+    /// The cards that targeted spells and abilities come from.
+    TargetedSources,
     /// These, and whatever else could be targeted and shares a color with one of them. Java:
     /// `CardUtil.getRadiance`.
     Radiant(Box<Defined>),

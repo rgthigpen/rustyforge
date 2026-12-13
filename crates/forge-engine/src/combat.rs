@@ -128,7 +128,8 @@ impl Game {
             blocked: false,
             blockers: Vec::new(),
         });
-        self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
+        let attacked = attacks.iter().filter_map(|(_, t)| if let Target::Player(p) = t { Some(*p) } else { None });
+        self.combat = Some(Combat { attacks: made.collect(), attacked: attacked.collect(), ..Combat::default() });
         let mut tapped: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
         tapped.retain(|id| self.tap(*id));
         self.tapped_together(&tapped);

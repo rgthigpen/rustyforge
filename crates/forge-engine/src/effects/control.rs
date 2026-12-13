@@ -764,9 +764,7 @@ impl Act for Piles {
                 (one, pool)
             };
             let text = |g: &Game, pile: &[Target]| {
-                let names = pile.iter().map(|t| match t {
-                    t => g.target_name(*t),
-                });
+                let names = pile.iter().map(|t| g.target_name(*t));
                 Choice::Text(format!("[{}]", names.collect::<Vec<_>>().join(", ")))
             };
             let choices = vec![text(g, &one), text(g, &two)];
