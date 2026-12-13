@@ -26,6 +26,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Cascade",
     "Disturb",
     "Embalm",
+    "Flanking",
     "Flashback",
     "Foretell",
     "Madness",
@@ -189,7 +190,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 unique: false,
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
+                spells: None,
                 limits: Vec::new(),
             };
             let mutate =
@@ -311,7 +315,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 limits: Vec::new(),
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
+                spells: None,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,

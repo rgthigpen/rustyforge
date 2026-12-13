@@ -430,73 +430,97 @@ impl Game {
             marks.enchants = how.enchants.iter().find(|(c, _)| *c == id).map(|(_, p)| *p);
             let old = self.snap(id);
             let you = how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner });
-            let ctx = Ctx { you, ..self.ctx_of(old) };
-            let mut counters = |n: i32| how.own_counters.push((id, CounterKind::P1P1, n));
-            for e in &rules.enters {
-                match e {
-                    Enters::Prepared => {}
-                    Enters::Day => {
-                        if self.night.is_none() {
-                            self.set_night(false);
-                        }
-                    }
-                    Enters::Riot => {
-                        // a counter is the price for not getting haste
-                        if self.ask_yes(
-                            io,
-                            you,
-                            Question::PayUnless {
-                                text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
-                                paid: false,
-                            },
-                            Some(id),
-                        )? {
-                            counters(1);
-                        } else {
-                            how.haste.push(id);
-                        }
-                    }
-                    Enters::Protector(opponent) => {
-                        marks.protector = self.choose_protector(io, you, id, *opponent)?;
-                    }
-                    Enters::Tribute(n) => {
-                        let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
-                        let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
-                        let Some(Choice::Player(p)) = picked.first().map(|i| &choices[*i]) else { continue };
-                        if self.ask_yes(
-                            io,
-                            *p,
-                            Question::May("Tribute: let it enter with more +1/+1 counters".to_owned()),
-                            Some(id),
-                        )? {
-                            counters(*n);
-                            marks.tributed = true;
-                        }
-                    }
-                    Enters::Amplify(n) => {
-                        let own = self.snap(id);
-                        // what enters together with it can no longer be shown
-                        let shares =
-                            |c: &CardId| !ids.contains(c) && crate::chars::same_creature_type(&own, &self.snap(*c));
-                        let hand: Vec<_> = self.player(you).hand.iter().copied().filter(shares).collect();
-                        let most = hand.len();
-                        let choices = hand.into_iter().map(Choice::Card).collect();
-                        let shown = self.ask_cards(io, you, Question::Reveal, Some(id), choices, 0, most)?;
-                        for c in &shown {
-                            self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
-                        }
-                        counters(shown.len() as i32 * n);
-                    }
-                    Enters::Devour(filter, n) => {
-                        let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
-                        let known = self.card(id).remembered.len();
-                        counters((gone.len() + known) as i32 * n);
+            self.choose_entry_of(io, ids, id, &rules, marks, you, how)?;
+        }
+        Ok(())
+    }
+
+    /// The same for one card, with the abilities that it will have.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn choose_entry_of(
+        &mut self,
+        io: Io<'_, '_>,
+        ids: &[CardId],
+        id: CardId,
+        rules: &CardRules,
+        mut marks: Marks,
+        you: PlayerId,
+        how: &mut Arrival,
+    ) -> Result<(), Stop> {
+        let ctx = Ctx { you, ..self.ctx_of(self.snap(id)) };
+        let mut counters = |kind, n: i32| how.own_counters.push((id, kind, n));
+        for e in &rules.enters {
+            match e {
+                Enters::Prepared => {}
+                Enters::Day => {
+                    if self.night.is_none() {
+                        self.set_night(false);
                     }
                 }
+                Enters::Riot => {
+                    // a counter is the price for not getting haste
+                    if self.ask_yes(
+                        io,
+                        you,
+                        Question::PayUnless {
+                            text: "Riot: haste unless you put a +1/+1 counter on it".to_owned(),
+                            paid: false,
+                        },
+                        Some(id),
+                    )? {
+                        counters(CounterKind::P1P1, 1);
+                    } else {
+                        how.haste.push(id);
+                    }
+                }
+                Enters::Protector(opponent) => {
+                    marks.protector = self.choose_protector(io, you, id, *opponent)?;
+                }
+                Enters::Tribute(n) => {
+                    let choices = self.opponents(you).into_iter().map(Choice::Player).collect::<Vec<_>>();
+                    let picked = self.ask(io, you, Question::Who, Some(id), choices.clone(), 1, 1)?;
+                    let Some(Choice::Player(p)) = picked.first().map(|i| &choices[*i]) else { continue };
+                    if self.ask_yes(
+                        io,
+                        *p,
+                        Question::May("Tribute: let it enter with more +1/+1 counters".to_owned()),
+                        Some(id),
+                    )? {
+                        counters(CounterKind::P1P1, *n);
+                        marks.tributed = true;
+                    }
+                }
+                Enters::Amplify(n) => {
+                    let own = self.snap(id);
+                    // what enters together with it can no longer be shown
+                    let shares =
+                        |c: &CardId| !ids.contains(c) && crate::chars::same_creature_type(&own, &self.snap(*c));
+                    let hand: Vec<_> = self.player(you).hand.iter().copied().filter(shares).collect();
+                    let most = hand.len();
+                    let choices = hand.into_iter().map(Choice::Card).collect();
+                    let shown = self.ask_cards(io, you, Question::Reveal, Some(id), choices, 0, most)?;
+                    for c in &shown {
+                        self.say(|g| format!("{} reveals {}", g.player(you).name, g.name(*c)));
+                    }
+                    counters(CounterKind::P1P1, shown.len() as i32 * n);
+                }
+                Enters::Compleated => counters(CounterKind::Loyalty, -self.card(id).compleated),
+                Enters::ReadAhead => {
+                    let chapters = (1..=rules.chapters).collect();
+                    let n = self.choose_number(io, you, id, chapters)?;
+                    counters(CounterKind::Lore, n);
+                }
+                Enters::Devour(filter, n) => {
+                    let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
+                    marks.devoured.extend(gone.iter().map(|s| s.obj));
+                    // Java counts whom a token was made for as well
+                    let known = self.card(id).remembered.len();
+                    counters(CounterKind::P1P1, (gone.len() + known) as i32 * n);
+                }
             }
-            if marks != Marks::default() {
-                how.marks.push((id, marks));
-            }
+        }
+        if marks != Marks::default() {
+            how.marks.push((id, marks));
         }
         Ok(())
     }

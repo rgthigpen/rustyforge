@@ -138,7 +138,7 @@ impl Game {
         let choices: Vec<_> = self.battlefield.iter().copied().filter(|c| can(self, c)).map(Choice::Card).collect();
         let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
-        if self.tap(helper) {
+        if self.tap_by(helper, Some(p)) {
             self.tapped_together(&[helper]);
         }
         let (by, card) = (self.snap(id), self.snap(helper));

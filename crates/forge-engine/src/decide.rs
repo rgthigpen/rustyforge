@@ -203,6 +203,13 @@ pub enum Choice {
         about: Vec<Target>,
         text: String,
     },
+    /// An ability on the stack.
+    Ability {
+        source: CardId,
+        /// How many spells and abilities are below it.
+        below: usize,
+        text: String,
+    },
     /// A replacement effect and the card it is on.
     Replacement {
         source: CardId,
@@ -280,6 +287,11 @@ pub trait Agent {
     /// Whether a coin this player flips comes up heads, or `None` to leave it to the engine.
     fn coin(&mut self, _game: &Game, _player: PlayerId) -> Option<bool> {
         None
+    }
+
+    /// Whether this player chooses targets that should be random. Forge's AI does that.
+    fn chooses_random_targets(&self) -> bool {
+        false
     }
 
     /// A copy of a spell was made and is about to go on the stack.

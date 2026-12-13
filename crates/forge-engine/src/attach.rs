@@ -119,7 +119,7 @@ impl Game {
             let c = self.card(id);
             let enchants = |p: PlayerId| {
                 let fits = |f| self.player_matches(f, p, &self.ctx(id));
-                !self.player(p).lost && c.rules.enchant.as_ref().is_some_and(fits)
+                !self.player(p).lost && !self.player(p).untouchable && c.rules.enchant.as_ref().is_some_and(fits)
             };
             let cursed = c.marks.enchants.is_some_and(enchants);
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {

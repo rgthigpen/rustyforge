@@ -58,6 +58,20 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             ATTACKS,
             &format!("DB$ Sacrifice | Defined$ TriggeredDefendingPlayer | SacValid$ Permanent | Amount$ {n}"),
         ),
+        K::Decayed => format!(
+            "S:Mode$ CantBlock | ValidCard$ Creature.Self\n\
+             T:{ATTACKS} | Execute$ KwEffect\n\
+             SVar:KwEffect:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | Execute$ KwSacrifice \
+             | TriggerDescription$ At end of combat, sacrifice CARDNAME.\n\
+             SVar:KwSacrifice:DB$ Sacrifice"
+        ),
+        K::LivingMetal => {
+            "S:Mode$ Continuous | Affected$ Card.Self | AddType$ Creature | Condition$ PlayerTurn".to_owned()
+        }
+        K::Increment => trigger(
+            "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Increment$ True",
+            "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1",
+        ),
         K::BattleCry => trigger(ATTACKS, "DB$ PumpAll | ValidCards$ Creature.attacking+Other | NumAtt$ 1"),
         K::Bushido => format!(
             "T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ KwEffect\n\

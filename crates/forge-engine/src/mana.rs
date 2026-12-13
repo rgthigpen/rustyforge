@@ -450,7 +450,7 @@ impl Game {
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
             || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)
-            || a.loyalty && self.used_loyalty(id)
+            || a.loyalty && self.used_loyalty(id) > i32::from(self.twice_loyal(id))
             || !self.card(id).detained.is_empty()
         {
             return false;
@@ -467,12 +467,13 @@ impl Game {
             || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
     }
 
-    /// Whether one of its loyalty abilities was activated this turn.
-    fn used_loyalty(&self, id: CardId) -> bool {
+    /// How often its loyalty abilities were activated this turn.
+    fn used_loyalty(&self, id: CardId) -> i32 {
         let c = self.card(id);
         let loyal = |i: &usize| c.rules.activated[*i].loyalty;
-        let mut own = (0..c.rules.activated.len()).filter(loyal).map(|i| AbilityRef::activated(&c.rules, i));
-        own.any(|a| c.uses.iter().any(|(used, _)| *used == a))
+        let own: Vec<_> =
+            (0..c.rules.activated.len()).filter(loyal).map(|i| AbilityRef::activated(&c.rules, i)).collect();
+        c.uses.iter().filter(|(used, _)| own.contains(used)).map(|(_, n)| *n as i32).sum()
     }
 
     fn mana_ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {

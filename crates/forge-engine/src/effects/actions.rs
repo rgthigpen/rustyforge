@@ -14,6 +14,13 @@ use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 use crate::watched::Flag;
 
+/// Java: `RecruitEffect`.
+#[derive(Debug)]
+struct Recruit {
+    soldier: Arc<CardRules>,
+    who: Defined,
+}
+
 /// Java: `ConniveEffect`.
 #[derive(Debug)]
 struct Connive {
@@ -61,6 +68,9 @@ struct Detain(Defined);
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
+        ApiType::Recruit => {
+            Arc::new(Recruit { soldier: l.token("w_1_1_human_soldier")?, who: aim.targets_first("You")? })
+        }
         ApiType::Connive => {
             Arc::new(Connive { who: aim.who("Self")?, amount: l.amount(r.get("ConniveNum").unwrap_or("1"))? })
         }
@@ -91,6 +101,29 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
+}
+
+impl Act for Recruit {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            g.draw(io, p, 1)?;
+            g.moves_event();
+            g.collect_triggers(false);
+            let choices: Vec<_> = g.player(p).hand.iter().copied().map(Choice::Card).collect();
+            if choices.is_empty() {
+                continue;
+            }
+            let gone = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), choices, 1, 1)?;
+            let spell = gone.iter().any(|id| !g.card(*id).rules.is(CoreType::Land));
+            g.discard(io, &gone)?;
+            g.moves_event();
+            if spell {
+                g.enter_tokens(io, &self.soldier, p, 1)?;
+                g.moves_event();
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Act for Connive {

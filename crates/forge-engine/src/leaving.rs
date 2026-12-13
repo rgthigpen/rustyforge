@@ -31,6 +31,7 @@ impl Game {
                 }
             }
             self.replace_lost_monarch();
+            self.replace_lost_initiative();
             self.stack.retain(|s| s.ctx.you != p);
             self.pending.retain(|t| t.ctx.you != p);
             self.at_end_of_combat.retain(|t| t.ctx.you != p);

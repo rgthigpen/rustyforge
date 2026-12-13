@@ -179,6 +179,9 @@ impl Game {
                 sum += n;
                 self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
                 self.damage_this_turn.push((source.obj, *target, *n));
+                if combat {
+                    self.combat_damage_this_turn.push((Arc::clone(&source), *target, *n));
+                }
                 let cause = Cause {
                     card: Some(Arc::clone(&source)),
                     target: Some(*target),
@@ -214,6 +217,7 @@ impl Game {
             let total: i32 = dealt.iter().filter(|d| d.1 == Target::Card(o)).map(|d| d.3).sum();
             self.last_excess.push((o, total - n));
         }
+        self.excess_this_turn.extend(self.last_excess.iter().copied().filter(|(_, n)| *n > 0));
         for p in self.player_ids() {
             self.reduce_life(io, p, lost[usize::from(p.0)], true)?;
         }
@@ -226,10 +230,25 @@ impl Game {
             self.put_counters_by(io, puts, (by, !combat))?;
         }
         self.damaged_once_events(&dealt, combat);
+        self.excess_events(combat);
         if combat {
             self.run_waiting(io)?;
         }
         Ok(dealt.iter().map(|d| (d.0.obj.id, d.1)).collect())
+    }
+
+    /// Java: `CardDamageTable.triggerExcessDamage`.
+    fn excess_events(&mut self, combat: bool) {
+        let much: Vec<_> = self.last_excess.iter().copied().filter(|(_, n)| *n > 0).collect();
+        let all: Vec<_> = much.iter().filter_map(|(o, _)| self.known(*o)).map(Thing::Card).collect();
+        for ((_, amount), card) in much.iter().zip(&all) {
+            let cause = Cause { amount: *amount, combat, ..Cause::default() }.with(Key::Target, [card.clone()]);
+            self.happen_watched(TriggerType::ExcessDamage, cause);
+        }
+        if !all.is_empty() {
+            let cause = Cause { combat, ..Cause::default() }.with(Key::Targets, all);
+            self.happen_watched(TriggerType::ExcessDamageAll, cause);
+        }
     }
 
     /// Damage it takes to destroy a permanent. Java: `Card.getExcessDamageValue`.
@@ -249,7 +268,12 @@ impl Game {
         let once = |e: &Event| {
             matches!(
                 e,
-                Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce | TriggerType::DamageAll)
+                Event::Watched(
+                    TriggerType::DamageDealtOnce
+                        | TriggerType::DamageDoneOnce
+                        | TriggerType::DamageDoneOnceByController
+                        | TriggerType::DamageAll
+                )
             )
         };
         if dealt.is_empty() || !self.anything_triggers(once) {
@@ -258,6 +282,7 @@ impl Game {
         let thing = |t: &Target, snap: &Option<Arc<Snap>>| match (t, snap) {
             (Target::Player(p), _) => Some(Thing::Player(*p)),
             (Target::Card(_), snap) => snap.clone().map(Thing::Card),
+            (Target::Ability(_), _) => None,
         };
         let mut sources: Vec<&Arc<Snap>> = Vec::new();
         let mut targets: Vec<(Target, &Option<Arc<Snap>>)> = Vec::new();
@@ -288,6 +313,18 @@ impl Game {
                 .with(Key::AttackingPlayer, attacker)
                 .weighted(Key::Sources, by);
             self.happen_watched(TriggerType::DamageDoneOnce, cause);
+            let mut players: Vec<PlayerId> = Vec::new();
+            for (source, ..) in dealt.iter().filter(|d| d.1 == target) {
+                if !players.contains(&source.controller) {
+                    players.push(source.controller);
+                }
+            }
+            for p in players {
+                let cause = Cause { combat, copies: true, ..Cause::default() }
+                    .with(Key::Target, thing(&target, snap))
+                    .with(Key::Source, [Thing::Player(p)]);
+                self.happen_watched(TriggerType::DamageDoneOnceByController, cause);
+            }
         }
         self.happen_watched(TriggerType::DamageAll, all);
     }
@@ -304,7 +341,7 @@ impl Game {
         };
         let card = match target {
             Target::Card(o) => Some(self.snap(o.id)),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         };
         let event = Attempt { what: What::Damage(damage), affected: target, card, outcome: None, counting: None };
         Blow { event, tried: Vec::new() }
@@ -319,6 +356,7 @@ impl Game {
         let who = match target {
             Target::Player(p) => p,
             Target::Card(o) => self.card(o.id).controller,
+            Target::Ability(a) => a.you,
         };
         players.iter().position(|p| *p == who)
     }
@@ -500,7 +538,7 @@ impl Game {
                     let affected = targets.remove(0);
                     let card = match affected {
                         Target::Card(o) => Some(self.snap(o.id)),
-                        Target::Player(_) => None,
+                        Target::Player(_) | Target::Ability(_) => None,
                     };
                     let what =
                         Damage { amount: sum, sources, more_targets: targets, combat, preventable: true, prevented: 0 };
@@ -529,6 +567,7 @@ fn offer(list: &mut Vec<Candidate>, found: Vec<(Arc<Snap>, Arc<Replacement>)>, b
 pub(crate) fn can_take(g: &Game, t: Target) -> bool {
     match t {
         Target::Player(p) => !g.player(p).lost,
+        Target::Ability(_) => false,
         Target::Card(o) => {
             g.is_current(o) && g.card(o.id).zone == Zone::Battlefield && g.card(o.id).rules.can_be_damaged()
         }

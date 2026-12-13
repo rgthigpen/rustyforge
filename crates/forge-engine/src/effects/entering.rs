@@ -14,7 +14,8 @@ use crate::turn::Stop;
 #[derive(Debug)]
 enum Enters {
     Tapped(bool),
-    Counters(CounterKind, Amount),
+    /// So many of each kind.
+    Counters(Vec<CounterKind>, Amount),
 }
 
 /// Java: `TapEffect`, `UntapEffect` and `CountersPutEffect` with `ETB$ True`.
@@ -29,7 +30,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
     }
     Ok(Some(Op::Act(Arc::new(match api {
         ApiType::PutCounter => {
-            Enters::Counters(counter_kind(r.need("CounterType")?)?, l.amount(r.get("CounterNum").unwrap_or("1"))?)
+            let kinds = match r.get("CounterTypes") {
+                Some(list) => list.split(',').map(counter_kind).collect::<Lowered<_>>()?,
+                None => vec![counter_kind(r.need("CounterType")?)?],
+            };
+            Enters::Counters(kinds, l.amount(r.get("CounterNum").unwrap_or("1"))?)
         }
         _ => Enters::Tapped(api == ApiType::Tap),
     }))))
@@ -44,10 +49,14 @@ impl Act for Enters {
         let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() else { return Ok(()) };
         match self {
             Self::Tapped(tapped) => how.tapped = *tapped,
-            Self::Counters(kind, _) if n > 0 => match how.counters.iter_mut().find(|(k, _)| k == kind) {
-                Some((_, have)) => *have += n,
-                None => how.counters.push((kind.clone(), n)),
-            },
+            Self::Counters(kinds, _) if n > 0 => {
+                for kind in kinds {
+                    match how.counters.iter_mut().find(|(k, _)| k == kind) {
+                        Some((_, have)) => *have += n,
+                        None => how.counters.push((kind.clone(), n)),
+                    }
+                }
+            }
             Self::Counters(..) => {}
         }
         Ok(())
@@ -60,5 +69,5 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
 }
 
 pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Counters(kind, n))
+    Arc::new(Enters::Counters(vec![kind], n))
 }
