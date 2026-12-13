@@ -1299,3 +1299,92 @@ fn reconnaissance_takes_an_attacker_back() {
     p.run(1);
     assert_eq!((p.life(YOU), p.game.card(bears).tapped), (20, false), "{}", p.log());
 }
+
+// --- what the source itself allowed, and how that is paid ---
+
+#[test]
+fn cards_taken_by_a_spellbinder_cost_more() {
+    for (thief, more) in [("Elite Spellbinder", 2), ("Lightstall Inquisitor", 1)] {
+        let mut p = with_lands();
+        p.hand(ME, &[thief]);
+        p.hand(YOU, &["Craw Wurm"]);
+        p.moves(ME, &[&format!("cast {thief}"), "Craw Wurm"]);
+        p.moves(YOU, &["cast Craw Wurm"]);
+        p.run(2);
+        assert!(p.board(YOU).contains(&"Craw Wurm"), "{}", p.log());
+        assert_eq!(tapped(&p, YOU), 6 + more, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_land_taken_by_an_inquisitor_enters_tapped() {
+    let mut p = with_lands();
+    p.hand(ME, &["Lightstall Inquisitor"]);
+    let land = p.hand(YOU, &["Swamp"])[0];
+    p.moves(ME, &["cast Lightstall Inquisitor"]);
+    p.moves(YOU, &["play Swamp"]);
+    p.run(2);
+    assert_eq!((p.zone(land), p.game.card(land).tapped), (Zone::Battlefield, true), "{}", p.log());
+}
+
+#[test]
+fn chiss_goria_gives_affinity_to_what_it_lets_be_cast() {
+    let mut p = with_lands();
+    p.field(ME, &["Chiss-Goria, Forge Tyrant", "Trinket", "Trinket", "Trinket"]);
+    p.put(ME, Zone::Library, &["Door to Nothingness"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["attack Chiss-Goria, Forge Tyrant", "cast Door to Nothingness"]);
+    p.run(1);
+    // the dragon and the door itself enter or attack tapped
+    assert!(p.board(ME).contains(&"Door to Nothingness"), "{}", p.log());
+    assert_eq!(tapped(&p, ME), 2 + (5 - 3), "{}", p.log());
+}
+
+#[test]
+fn a_soul_jar_lets_dead_elves_be_cast() {
+    let mut p = with_lands();
+    p.field(ME, &["Serpent's Soul-Jar"]);
+    let elf = p.field(ME, &["Llanowar Elves"])[0];
+    p.hand(ME, &["Shock"]);
+    let moves = ["cast Shock", "Llanowar Elves", "main1", "use Serpent's Soul-Jar", "main2", "cast Llanowar Elves"];
+    p.moves(ME, &moves);
+    p.run(1);
+    assert_eq!((p.zone(elf), p.life(ME)), (Zone::Battlefield, 18), "{}", p.log());
+}
+
+#[test]
+fn a_myr_superion_is_paid_for_by_creatures() {
+    let mut p = with_lands();
+    let elves = p.field(ME, &["Llanowar Elves", "Llanowar Elves"]);
+    p.hand(ME, &["Myr Superion"]);
+    p.moves(ME, &["cast Myr Superion"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Myr Superion"), "{}", p.log());
+    assert!(elves.iter().all(|id| p.game.card(*id).tapped) && tapped(&p, ME) == 2, "{}", p.log());
+}
+
+#[test]
+fn a_casualty_copies_the_spell() {
+    for (answer, cards) in [("yes", 2), ("no", 1)] {
+        let mut p = with_lands();
+        let goblin = p.field(ME, &["Raging Goblin"])[0];
+        p.hand(ME, &["A Little Chat"]);
+        p.moves(ME, &["cast A Little Chat", answer]);
+        p.run(1);
+        assert_eq!(p.game.player(ME).hand.len(), cards, "{}", p.log());
+        assert_eq!(p.zone(goblin) == Zone::Graveyard, answer == "yes", "{}", p.log());
+    }
+}
+
+#[test]
+fn a_mastery_gives_a_card_if_it_was_cheap() {
+    for (how, cards, mana) in [("cast Baleful Mastery", 0, 4), ("cast Baleful Mastery with AltCost", 1, 2)] {
+        let mut p = with_lands();
+        let wurm = p.field(YOU, &["Craw Wurm"])[0];
+        p.hand(ME, &["Baleful Mastery"]);
+        p.moves(ME, &[how, "Craw Wurm"]);
+        p.run(1);
+        assert_eq!((p.zone(wurm), p.game.player(YOU).hand.len()), (Zone::Exile, cards), "{}", p.log());
+        assert_eq!(tapped(&p, ME), mana, "{}", p.log());
+    }
+}
