@@ -156,8 +156,9 @@ fn can_target(g: &Game, item: &StackItem, part: usize, t: Target, others: &[Targ
     spec.is_some_and(|spec| g.is_legal(t, spec, &item.ctx, &item.steps[..part], others))
 }
 
-/// What a part could target, in Java's order: the stack from the top, and with the ability that is
-/// resolving, which is still there in Java.
+/// What a part could target, in the order of Java's `TargetRestrictions.getAllCandidates`: the players as they
+/// sit and not the active one first, then cards, then the stack from the top. The ability that is resolving is
+/// one of them, as it is still there in Java.
 fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) -> Vec<Target> {
     let resolving = g.resolving_item.as_deref().filter(|i| i.spell.is_none()).cloned();
     let there = resolving.is_some();
@@ -167,6 +168,9 @@ fn open_targets(g: &mut Game, spec: &TargetSpec, item: &StackItem, part: usize) 
         g.stack.pop();
     }
     let (mut open, abilities): (Vec<_>, Vec<_>) = open.into_iter().partition(|t| !matches!(t, Target::Ability(_)));
+    let players = open.iter().filter(|t| matches!(t, Target::Player(_))).count();
+    // they come first in any case
+    open[..players].sort_unstable_by_key(|t| if let Target::Player(p) = t { p.0 } else { u8::MAX });
     open.extend(abilities.into_iter().rev());
     open
 }

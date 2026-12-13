@@ -1193,3 +1193,22 @@ fn mana_can_be_kept_for_special_actions() {
 fn mana_for_doors_turns_nothing_face_up() {
     face_up_with("Door Agent");
 }
+
+/// Java: `TargetRestrictions.getAllCandidates` goes through the players in the order of the game, so the same
+/// random number means the same player in whoever's turn it is.
+#[test]
+fn players_are_chosen_at_random_in_the_order_of_the_game() {
+    let target = |seed: u64, who| {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed as i64 * 7_919_000_011);
+        p.field(who, &["Grip of Doubt"]);
+        p.game.active = who;
+        p.hand(who, &["Welcome Bolt"]);
+        p.moves(who, &["cast Welcome Bolt", "you"]);
+        p.run(1);
+        p.life(ME) < p.life(YOU)
+    };
+    for seed in 0..8 {
+        assert_eq!(target(seed, ME), target(seed, YOU), "{seed}");
+    }
+}
