@@ -240,6 +240,11 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
+            // the permanent that a spell becomes has moved once more
+            Prop::SameCast => {
+                let (a, b) = (card, &ctx.source);
+                a.cast.is_some() && b.cast.is_some() && a.obj.id == b.obj.id && a.obj.stay.abs_diff(b.obj.stay) <= 1
+            }
             Prop::CastThisTurn => self.cast_this_turn.iter().any(|s| s.obj.id == card.obj.id),
             Prop::Enchants(f) => card.rules.enchant.as_ref() == Some(f),
             Prop::Landwalk(walk) => card.rules.statics.iter().any(

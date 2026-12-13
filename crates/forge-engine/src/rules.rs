@@ -377,6 +377,8 @@ pub enum Prop {
     ExiledWithEffectSource,
     /// As a spell.
     CastThisTurn,
+    /// It is the spell that the source is or was.
+    SameCast,
     /// An Aura that can enchant just this.
     Enchants(Filter),
     /// By the script name of the keyword.

@@ -1151,6 +1151,7 @@ impl<'a> Lower<'a> {
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
             "ThisTurnCast" => return yes(Prop::CastThisTurn),
+            "CastSaSource" => return yes(Prop::SameCast),
             "ExiledWithEffectSource" if self.in_effect => return yes(Prop::ExiledWithEffectSource),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
             "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),

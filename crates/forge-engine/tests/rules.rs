@@ -2291,3 +2291,14 @@ fn an_ability_can_take_off_the_equipment_that_gives_it() {
     assert_eq!((p.zone(wurm), p.game.card(seeker).attached_to), (Zone::Graveyard, None), "{}", p.log());
     assert!(p.game.card(bear).tapped && p.zone(seeker) == Zone::Battlefield, "{}", p.log());
 }
+
+#[test]
+fn suspend_can_cost_x_and_give_as_many_counters() {
+    let mut p = with_lands();
+    let fungus = p.hand(ME, &["Fungal Behemoth"])[0];
+    p.moves(ME, &["special Suspend Fungal Behemoth", "3"]);
+    p.run(1);
+    let time = CounterKind::Named("TIME".into());
+    let counters = p.game.card(fungus).counters.iter().find(|(k, _)| *k == time).map(|(_, n)| *n);
+    assert_eq!((p.zone(fungus), counters), (Zone::Exile, Some(3)), "{}", p.log());
+}

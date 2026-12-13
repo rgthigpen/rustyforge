@@ -330,7 +330,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let mut fields = k.details.split(':');
             let counters = l.amount(fields.next().unwrap_or_default())?;
             let cost = l.cost(c)?;
-            if fields.count() > 1 || cost.mana.symbols.contains(&ManaSymbol::X) {
+            if fields.count() > 1 {
                 return Err("keyword Suspend with parameters".to_owned());
             }
             rules.suspend = Some((counters, cost));

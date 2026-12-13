@@ -649,6 +649,11 @@ impl Follower {
                 let i = self.find("made", |r| Some(r.id(2)) == source)?;
                 number(self.records[i].get(6).parse().ok()?)
             }
+            Question::X if self.suspends(d).is_some() => {
+                let made = self.records[self.at..self.until].iter().filter(|r| r.kind() == "mana").count();
+                let cost = g.card(d.source?).rules.suspend.as_ref()?.1.mana.mana_value();
+                number(i32::try_from(made).ok()? - cost)
+            }
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
@@ -1060,6 +1065,13 @@ impl Follower {
             }
             Question::Mulligan | Question::Bottom => None,
         }
+    }
+
+    /// What was done if it was to suspend the card that asks.
+    fn suspends(&self, d: &Decision) -> Option<&Record> {
+        let source = d.source.and_then(|id| self.java(id))?;
+        let acts = self.records[self.at..self.until].iter().filter(|r| r.kind() == "act");
+        acts.filter(|r| r.get(2) == "special" && r.get(8) == "Suspend").find(|r| r.id(3) == source)
     }
 
     /// Which of several ways to cast a card that only differ in what they cost was used, such as warp twice.
