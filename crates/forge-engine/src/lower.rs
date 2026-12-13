@@ -771,7 +771,9 @@ impl<'a> Lower<'a> {
                 | (Some(ReplacementType::GainLife), "LifeGained")
                 | (Some(ReplacementType::LifeReduced), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
-                | (Some(ReplacementType::CreateToken), "TokenNum") => count(Count::Replaced),
+                | (Some(ReplacementType::CreateToken), "TokenNum")
+                | (Some(ReplacementType::RollDice), "Number") => count(Count::Replaced),
+                (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
                 _ => Err(missing()),
             },
             "TriggerRemembered" if self.recalls => match e.body.as_str() {

@@ -782,6 +782,11 @@ public final class Record {
         }
 
         @Override
+        public Integer chooseRollToIgnore(List<Integer> rolls) {
+            return chose(null, "number", () -> super.chooseRollToIgnore(rolls), n -> n);
+        }
+
+        @Override
         public int chooseSprocket(Card assignee, List<Integer> sprockets) {
             int n = super.chooseSprocket(assignee, sprockets);
             out.line("choose", Recorder.who(player), assignee.getId(), "number", n);

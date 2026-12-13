@@ -442,7 +442,7 @@ impl Game {
                 self.mains += 1;
                 if self.mains == 1 {
                     self.add_lore(io)?;
-                    self.roll_to_visit(io, self.active);
+                    self.roll_to_visit(io, self.active)?;
                 }
             }
             Phase::BeginCombat => self.combats += 1,

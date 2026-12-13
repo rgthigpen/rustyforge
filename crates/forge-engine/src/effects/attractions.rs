@@ -91,12 +91,13 @@ impl Game {
     }
 
     /// CR 703.4g. Java: `Player.rollToVisitAttractions`.
-    pub(crate) fn roll_to_visit(&mut self, io: Io<'_, '_>, p: PlayerId) {
+    pub(crate) fn roll_to_visit(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<(), Stop> {
         let attraction = |id: &CardId| self.card(*id).controller == p && self.is_attraction(*id);
         if self.battlefield.iter().any(attraction) {
-            let rolled = self.roll_for(io, p, (1, 6, 0), true);
+            let rolled = self.roll_for(io, p, (1, 6, 0), 0, true)?;
             self.visit_attractions(p, rolled.iter().sum());
         }
+        Ok(())
     }
 
     pub(crate) fn visit_attractions(&mut self, p: PlayerId, light: i32) {

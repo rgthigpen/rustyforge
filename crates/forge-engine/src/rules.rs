@@ -560,6 +560,8 @@ pub enum Count {
     CombatsOver,
     /// How many have begun.
     Combats,
+    /// How many of the lowest dice will not count.
+    IgnoredRolls,
     /// The highest of the dice that were just rolled.
     HighestRoll,
     Stickers(crate::effects::stickers::Stickers),

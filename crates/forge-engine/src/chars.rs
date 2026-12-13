@@ -604,6 +604,10 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(What::Roll(r)) => r.ignored,
+                _ => 0,
+            },
             Count::Combats => i32::try_from(self.combats).unwrap_or(i32::MAX),
             Count::Unspent(kinds) => {
                 let pool = &self.player(ctx.you).pool;

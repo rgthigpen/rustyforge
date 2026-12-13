@@ -7,6 +7,7 @@ use forge_cards::{ApiType, TriggerType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::{Attempt, Rolling, What};
 use crate::rules::{Amount, Defined, Effect, Op};
 use crate::state::{Cause, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -28,6 +29,8 @@ struct Roll {
     other: Option<String>,
     difference: bool,
     each: bool,
+    /// How many of the lowest do not count.
+    ignored: Amount,
     /// Its roller visits Attractions with the result.
     visits: bool,
 }
@@ -77,6 +80,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 other: named("OtherSVar"),
                 difference: r.get("UseDifferenceBetweenRolls").is_some(),
                 each: r.get("SubsForEach").is_some(),
+                ignored: l.amount(r.get("IgnoreLower").unwrap_or("0"))?,
                 visits: r.get("ToVisitYourAttractions").is_some(),
             })
         }
@@ -120,13 +124,32 @@ impl Game {
         io: Io<'_, '_>,
         p: PlayerId,
         (n, sides, modifier): (i32, i32, i32),
+        ignored: i32,
         visits: bool,
-    ) -> Vec<i32> {
-        let mut rolls: Vec<i32> = (0..n).map(|_| self.roll_die(io, p, sides)).collect();
+    ) -> Result<Vec<i32>, Stop> {
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let mut event = Attempt::about_player(p, What::Roll(Rolling { sides, dice: n, ignored, chosen: Vec::new() }));
+        self.replace(io, &mut event)?;
+        let What::Roll(rolling) = event.what else { return Ok(Vec::new()) };
+        let mut rolls: Vec<i32> = (0..rolling.dice).map(|_| self.roll_die(io, p, sides)).collect();
         rolls.sort_unstable();
         self.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
-        let before = self.player(p).rolls;
-        self.player_mut(p).rolls += n.max(0);
+        rolls.drain(..rolls.len().min(rolling.ignored.max(0) as usize));
+        for (chooser, n) in rolling.chosen {
+            for _ in 0..n {
+                let mut results = rolls.clone();
+                results.dedup();
+                let choices = results.iter().copied().map(Choice::Number).collect();
+                let picked = self.ask(io, chooser, Question::Choose(Wanted::Number), None, choices, 1, 1)?;
+                let place = picked.first().and_then(|i| rolls.iter().position(|r| *r == results[*i]));
+                place.map(|i| rolls.remove(i));
+            }
+        }
+        // Java counts from how many there were to be at first
+        let before = self.player(p).rolls + rolling.dice - n;
+        self.player_mut(p).rolls += rolling.dice.max(0);
         let mut happen = |mode, amount, die| {
             let flags = visits.then_some(Flag::Visiting).into_iter().collect();
             let cause = Cause { player: Some(p), amount, flags, die: Some(die), ..Cause::default() };
@@ -140,7 +163,7 @@ impl Game {
             let die = Die { sides, highest: highest + modifier, ..Die::default() };
             happen(TriggerType::RolledDieOnce, rolls.iter().map(|r| r + modifier).sum(), die);
         }
-        rolls
+        Ok(rolls)
     }
 
     fn flip_coin(&mut self, io: Io<'_, '_>, p: PlayerId) -> bool {
@@ -162,7 +185,8 @@ impl Act for Roll {
         let (n, sides) = (g.amount(&self.amount, ctx, steps), g.amount(&self.sides, ctx, steps));
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let modifier = g.amount(&self.modifier, ctx, steps);
-            let rolls = g.roll_for(io, p, (n, sides, modifier), self.visits);
+            let ignored = g.amount(&self.ignored, ctx, steps);
+            let rolls = g.roll_for(io, p, (n, sides, modifier), ignored, self.visits)?;
             let mut total: i32 = rolls.iter().map(|r| r + modifier).sum();
             if self.difference {
                 total = rolls.last().unwrap_or(&0) - rolls.first().unwrap_or(&0);

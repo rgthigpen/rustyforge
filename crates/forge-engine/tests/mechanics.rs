@@ -1183,3 +1183,19 @@ fn stickers_cost_tickets_and_stay_on_the_card_in_the_graveyard() {
     assert_eq!(p.game.card(bears).stickers.len(), 1);
     assert_eq!(p.game.card(bears).now.power, 3, "{}", p.log());
 }
+
+#[test]
+fn the_lowest_die_does_not_count() {
+    let mut p = Position::new();
+    p.field(ME, &["Pixie Guide"]);
+    let puzzle = p.field(ME, &["Vexing Puzzlebox"])[0];
+    p.field(ME, &["Chicken à la King"]);
+    p.moves(ME, &["use Chicken à la King"]);
+    p.run(1);
+    let rolls =
+        p.game.log.iter().flatten().find_map(|l| l.split_once("rolls [")?.1.strip_suffix(']').map(str::to_owned));
+    let rolls: Vec<i32> = rolls.iter().flat_map(|r| r.split(", ")).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(rolls.len(), 2, "{}", p.log());
+    let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
+    assert_eq!(Some(&charge), rolls.iter().max(), "{}", p.log());
+}
