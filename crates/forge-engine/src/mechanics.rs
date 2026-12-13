@@ -182,7 +182,7 @@ impl Lower<'_> {
 
     /// It enters with this many +1/+1 counters.
     fn enters_with_counters(self, n: Amount, text: &str) -> Lowered<Arc<Replacement>> {
-        let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, n)));
+        let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], n)));
         Ok(Arc::new(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text.to_owned())))
     }
 

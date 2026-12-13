@@ -480,3 +480,283 @@ fn it_has_flying_only_as_long_as_it_has_enough_counters() {
     p.run(1);
     assert!(p.game.snap(hero).now.kws.has(Kw::Flying), "{}", p.log());
 }
+
+// --- which counters, and on what ---
+
+fn kw(p: &Position, id: CardId, k: Kw) -> i32 {
+    counters(p, id, &CounterKind::Keyword(k))
+}
+
+/// Puts counters on something before the game goes on.
+fn with(p: &mut Position, id: CardId, kinds: &[(CounterKind, i32)]) {
+    p.game.card_mut(id).counters.extend(kinds.iter().cloned());
+}
+
+#[test]
+fn it_enters_with_a_counter_of_each_kind_that_the_source_has() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    let blue = p.field(ME, &["Blue, Loyal Raptor"])[0];
+    with(&mut p, blue, &[(CounterKind::P1P1, 2), (CounterKind::Keyword(Kw::Flying), 1)]);
+    let other = p.hand(ME, &["Frenzied Raptor"])[0];
+    p.moves(ME, &["cast Frenzied Raptor"]);
+    p.run(1);
+    assert_eq!((counters(&p, other, &CounterKind::P1P1), kw(&p, other, Kw::Flying)), (1, 1), "{}", p.log());
+}
+
+#[test]
+fn a_copy_enters_with_the_counters_of_what_it_copies() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 6]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    with(&mut p, bears, &[(CounterKind::P1P1, 2)]);
+    let it = p.hand(ME, &["Dominion Saboteur"])[0];
+    p.moves(ME, &["cast Dominion Saboteur", "then yes"]);
+    p.run(1);
+    assert_eq!((size(&p, it), counters(&p, it, &CounterKind::P1P1)), ((4, 4), 2), "{}", p.log());
+}
+
+#[test]
+fn counters_are_taken_off_again_in_the_cleanup_step() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 5]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Bounty of the Hunt"]);
+    p.moves(ME, &["cast Bounty of the Hunt", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), counters(&p, bears, &CounterKind::P1P1)), (15, 0), "{}", p.log());
+}
+
+#[test]
+fn it_has_a_counter_for_each_keyword_of_what_was_discarded() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Forest", "Forest", "Island", "Island"]);
+    let it = p.hand(ME, &["Indominus Rex, Alpha"])[0];
+    p.hand(ME, &["Serra Angel", "Grizzly Bears"]);
+    let before = p.game.player(ME).library.len();
+    p.moves(ME, &["cast Indominus Rex, Alpha", "then Serra Angel", "then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((kw(&p, it, Kw::Flying), kw(&p, it, Kw::Vigilance), kw(&p, it, Kw::Reach)), (1, 1, 0), "{}", p.log());
+    assert_eq!(before - p.game.player(ME).library.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn keywords_in_the_graveyard_become_counters_and_are_counted() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Plains", "Forest", "Forest"]);
+    p.put(ME, Zone::Graveyard, &["Serra Angel"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let it = p.hand(ME, &["Kathril, Aspect Warper"])[0];
+    p.moves(ME, &["cast Kathril, Aspect Warper", "then Grizzly Bears", "then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((kw(&p, bears, Kw::Flying), kw(&p, bears, Kw::Vigilance)), (1, 1), "{}", p.log());
+    assert_eq!(counters(&p, it, &CounterKind::P1P1), 2, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_creature_has_a_counter_more() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 4]);
+    p.field(ME, &["Grizzly Bears"]);
+    let it = p.hand(ME, &["Spark Double"])[0];
+    p.moves(ME, &["cast Spark Double", "then yes"]);
+    p.run(1);
+    assert_eq!((size(&p, it), counters(&p, it, &CounterKind::Loyalty)), ((3, 3), 0), "{}", p.log());
+}
+
+#[test]
+fn a_keyword_line_can_name_several_kinds() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Island", "Forest"]);
+    let it = p.hand(ME, &["Agent's Toolkit"])[0];
+    p.moves(ME, &["cast Agent's Toolkit"]);
+    p.run(1);
+    let each = [CounterKind::P1P1, CounterKind::Keyword(Kw::Flying), CounterKind::Keyword(Kw::Deathtouch)];
+    assert!(each.iter().all(|k| counters(&p, it, k) == 1), "{}", p.log());
+    assert_eq!(p.game.snap(it).counters.len(), 4, "{}", p.log());
+}
+
+#[test]
+fn text_that_is_no_condition_does_not_matter() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 3]);
+    let it = p.hand(ME, &["Sautekh Immortal"])[0];
+    p.moves(ME, &["cast Sautekh Immortal"]);
+    p.run(1);
+    assert_eq!(p.zone(it), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn whoever_takes_the_counters_is_goaded() {
+    let mut p = Position::new();
+    p.field(ME, &["Agitator Ant"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(YOU, &["then Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(counters(&p, bears, &CounterKind::P1P1), 2, "{}", p.log());
+    assert!(p.game.card(bears).now.goaded_by != 0, "{}", p.log());
+}
+
+#[test]
+fn a_kind_goes_from_one_thing_to_the_target_only_if_it_is_new_there() {
+    for (has, n) in [(false, 1), (true, 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Aven Courier"]);
+        let [from, to] = ["Craw Wurm", "Grizzly Bears"].map(|n| p.field(ME, &[n])[0]);
+        with(&mut p, from, &[(CounterKind::P1P1, 3)]);
+        if has {
+            with(&mut p, to, &[(CounterKind::P1P1, 1)]);
+        }
+        p.moves(ME, &["attack Aven Courier", "Grizzly Bears", "then Craw Wurm"][..if has { 3 } else { 2 }]);
+        p.run(1);
+        assert_eq!(counters(&p, to, &CounterKind::P1P1), n, "{}", p.log());
+    }
+}
+
+#[test]
+fn each_kind_there_is_or_another_one_instead() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 6]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    with(&mut p, wurm, &[(CounterKind::Keyword(Kw::Flying), 1), (CounterKind::Keyword(Kw::Reach), 1)]);
+    let it = p.hand(ME, &["Bribe Taker"])[0];
+    p.moves(ME, &["cast Bribe Taker", "then Flying", "then P1P1"]);
+    p.run(1);
+    let got = (kw(&p, it, Kw::Flying), kw(&p, it, Kw::Reach), counters(&p, it, &CounterKind::P1P1));
+    assert_eq!(got, (1, 0, 1), "{}", p.log());
+}
+
+#[test]
+fn one_dragon_of_each_color_gets_a_counter() {
+    let mut p = Position::new();
+    let source = p.field(ME, &["Call the Spirit Dragons"])[0];
+    let dragon = p.field(ME, &["Shivan Dragon"])[0];
+    p.run(1);
+    assert_eq!(counters(&p, dragon, &CounterKind::P1P1), 1, "{}", p.log());
+    assert_eq!(p.game.card(source).chosen.colors, None);
+}
+
+#[test]
+fn every_other_creature_gets_a_kind_that_one_has() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 3]);
+    let [one, other] = ["Craw Wurm", "Grizzly Bears"].map(|n| p.field(ME, &[n])[0]);
+    p.hand(ME, &["Contractual Safeguard"]);
+    p.moves(ME, &["main2", "cast Contractual Safeguard", "then Craw Wurm"]);
+    p.run(1);
+    let all = |id| p.game.snap(id).counters.len();
+    assert_eq!((all(one), all(other)), (1, 1), "{}", p.log());
+}
+
+#[test]
+fn it_gets_a_kind_that_it_does_not_have() {
+    let mut p = Position::new();
+    let it = p.field(ME, &["Crystalline Giant"])[0];
+    p.run(9);
+    let all = p.game.snap(it).counters.clone();
+    assert_eq!(all.len(), 5, "{all:?} {}", p.log());
+    assert!(all.iter().all(|(_, n)| *n == 1), "{all:?}");
+}
+
+#[test]
+fn each_kind_goes_on_one_of_the_tokens() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Island", "Island"]);
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    with(&mut p, wurm, &[(CounterKind::Keyword(Kw::Flying), 2), (CounterKind::P1P1, 1)]);
+    p.hand(ME, &["Exotic Pets"]);
+    p.moves(ME, &["cast Exotic Pets"]);
+    p.run(1);
+    let tokens: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).copied().collect();
+    let all: i32 = tokens.iter().flat_map(|id| p.game.snap(*id).counters.clone()).map(|(_, n)| n).sum();
+    assert_eq!((tokens.len(), all), (2, 2), "{}", p.log());
+}
+
+#[test]
+fn how_many_counters_there_were_decides_about_a_card() {
+    for (creatures, drawn) in [(1, 0), (2, 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Guinan, Ancient Advisor"]);
+        p.field(ME, &["Forest"; 5]);
+        p.hand(ME, &["Grizzly Bears"; 2][..creatures]);
+        let before = p.game.player(ME).library.len();
+        p.moves(ME, &["cast Grizzly Bears"; 2][..creatures]);
+        p.moves(ME, &["main2", "use Guinan, Ancient Advisor"]);
+        p.run(1);
+        assert_eq!(before - p.game.player(ME).library.len(), drawn, "{}", p.log());
+    }
+}
+
+#[test]
+fn the_kind_is_chosen_for_each_of_them() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 5]);
+    p.hand(ME, &["Invoke the Ancients"]);
+    p.moves(ME, &["cast Invoke the Ancients", "then Reach", "then Trample"]);
+    p.run(1);
+    let tokens: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).copied().collect();
+    let has = |k| tokens.iter().map(|id| kw(&p, *id, k)).sum::<i32>();
+    assert_eq!((has(Kw::Reach), has(Kw::Trample), has(Kw::Vigilance)), (1, 1, 0), "{}", p.log());
+}
+
+#[test]
+fn a_random_number_of_targets_shares_the_counters() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    let wurms = p.field(YOU, &["Craw Wurm"; 3]);
+    p.hand(ME, &["Orcish Catapult"]);
+    p.moves(ME, &["cast Orcish Catapult", "then 3"]);
+    p.run(1);
+    let all: Vec<i32> = wurms.iter().map(|id| p.game.snap(*id).now.toughness).collect();
+    assert_eq!(all.iter().sum::<i32>(), 9, "{all:?} {}", p.log());
+}
+
+#[test]
+fn counters_are_spread_among_creatures() {
+    let mut p = Position::new();
+    let from = p.field(ME, &["Forgotten Ancient"])[0];
+    with(&mut p, from, &[(CounterKind::P1P1, 3)]);
+    let [one, other] = ["Craw Wurm", "Grizzly Bears"].map(|n| p.field(ME, &[n])[0]);
+    p.moves(ME, &["then yes", "then Craw Wurm", "then Grizzly Bears", "then 2", "then 1"]);
+    p.run(1);
+    let on = |id| counters(&p, id, &CounterKind::P1P1);
+    assert_eq!((on(from), on(one) + on(other)), (0, 3), "{}", p.log());
+}
+
+#[test]
+fn as_many_counters_as_were_moved_are_life() {
+    let mut p = Position::new();
+    p.field(ME, &["Black Panther, Wakandan King", "Forest", "Forest"]);
+    let land = p.field(ME, &["Plains"])[0];
+    with(&mut p, land, &[(CounterKind::P1P1, 2)]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Black Panther, Wakandan King", "Plains", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((counters(&p, bears, &CounterKind::P1P1), p.life(ME)), (2, 22), "{}", p.log());
+}
+
+#[test]
+fn a_counter_is_moved_from_the_target_to_the_source() {
+    let mut p = Position::new();
+    let it = p.field(ME, &["Arcbound Fiend"])[0];
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    with(&mut p, it, &[(CounterKind::P1P1, 1)]);
+    with(&mut p, bears, &[(CounterKind::P1P1, 2)]);
+    p.moves(ME, &["Grizzly Bears", "then yes"]);
+    p.run(1);
+    let on = |id| counters(&p, id, &CounterKind::P1P1);
+    assert_eq!((on(it), on(bears)), (2, 1), "{}", p.log());
+}
+
+#[test]
+fn only_kinds_that_are_not_there_yet_are_moved() {
+    let mut p = Position::new();
+    let it = p.field(ME, &["Goldberry, River-Daughter"])[0];
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    with(&mut p, it, &[(CounterKind::P1P1, 1)]);
+    with(&mut p, bears, &[(CounterKind::P1P1, 2), (CounterKind::Keyword(Kw::Flying), 2)]);
+    p.moves(ME, &["use Goldberry, River-Daughter", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((counters(&p, it, &CounterKind::P1P1), kw(&p, it, Kw::Flying)), (1, 1), "{}", p.log());
+    assert_eq!((counters(&p, bears, &CounterKind::P1P1), kw(&p, bears, Kw::Flying)), (2, 1), "{}", p.log());
+}

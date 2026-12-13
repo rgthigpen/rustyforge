@@ -56,6 +56,7 @@ pub(crate) mod play;
 mod poison;
 mod protect;
 mod pump;
+mod put_kinds;
 mod replacing;
 mod retarget;
 mod reveal;

@@ -2035,6 +2035,7 @@ impl<'a> Lower<'a> {
                 divide: None,
                 chooser: None,
                 at_random: false,
+                random_number: false,
                 radiance: false,
                 targeting: None,
                 spells: None,
@@ -2109,6 +2110,7 @@ impl<'a> Lower<'a> {
             limits,
             divide,
             at_random: r.get("TargetsAtRandom").is_some(),
+            random_number: r.get("RandomNumTargets").is_some(),
             radiance: r.peek("Radiance").is_some(),
             chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
             targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
@@ -2974,7 +2976,7 @@ impl<'a> Lower<'a> {
     /// Counters that a card of some type always enters with.
     pub(crate) fn enters_with_own(self, kind: CounterKind, n: Amount) -> Lowered<Replacement> {
         let text = format!("CARDNAME enters with {} counters.", kind.name());
-        let put = simple(Op::Act(crate::effects::enters_with(kind, n)));
+        let put = simple(Op::Act(crate::effects::enters_with(vec![kind], n)));
         Ok(Replacement::entering(self.filter("Card.Self")?, put, Vec::new(), text))
     }
 
@@ -3171,7 +3173,7 @@ impl<'a> Lower<'a> {
             (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
-                let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, Amount::Fixed(1))));
+                let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], Amount::Fixed(1))));
                 let itself = self.filter("Card.Self")?;
                 rules.replacements.push(Arc::new(Replacement {
                     optional: Some(Defined::Players),
@@ -3185,7 +3187,7 @@ impl<'a> Lower<'a> {
                 let n = Amount::Fixed(k.details.parse().map_err(|_| "keyword Bloodthirst")?);
                 let damaged = Amount::Count(Box::new(Count::DamageTaken(Defined::Opponents)));
                 let condition = Condition { value: damaged, cmp: Cmp::Ge, to: Amount::Fixed(1) };
-                let put = simple(Op::Act(crate::effects::enters_with(CounterKind::P1P1, n)));
+                let put = simple(Op::Act(crate::effects::enters_with(vec![CounterKind::P1P1], n)));
                 let (itself, text) = (self.filter("Card.Self")?, format!("Bloodthirst {}", k.details));
                 rules.replacements.push(Arc::new(Replacement::entering(itself, put, vec![condition], text)));
             }
@@ -3292,10 +3294,16 @@ impl<'a> Lower<'a> {
             // only the effect that says so finds it
             text if text.starts_with("You can't enter this dungeon unless") => {}
             "etbCounter" => {
-                let kind = counter_kind(fields.next().unwrap_or_default())?;
+                let kinds = fields.next().unwrap_or_default();
+                let kinds = match kinds.strip_prefix("EACH ") {
+                    Some(list) => list.split(',').map(counter_kind).collect::<Lowered<Vec<_>>>()?,
+                    None => vec![counter_kind(kinds)?],
+                };
                 let amount = self.amount(fields.next().unwrap_or_default())?;
                 let conditions = match fields.next() {
-                    None | Some("" | "no Condition") => Vec::new(),
+                    None => Vec::new(),
+                    // Java reads it as parameters without a value, which nothing looks for
+                    Some(text) if !text.contains('$') => Vec::new(),
                     Some(text) => {
                         let (params, _) = Params::parse(text);
                         let r = Reader::new("etbCounter", &params);
@@ -3312,7 +3320,7 @@ impl<'a> Lower<'a> {
                         conditions
                     }
                 };
-                let put = simple(Op::Act(crate::effects::enters_with(kind, amount)));
+                let put = simple(Op::Act(crate::effects::enters_with(kinds, amount)));
                 let text = format!("{} enters with counters.", self.face.name);
                 let itself = self.filter("Card.Self")?;
                 rules.replacements.push(Arc::new(Replacement::entering(itself, put, conditions, text)));
@@ -3409,6 +3417,7 @@ impl CardRules {
             divide: None,
             chooser: None,
             at_random: false,
+            random_number: false,
             radiance: false,
             targeting: None,
             spells: None,

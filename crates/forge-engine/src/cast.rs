@@ -1394,7 +1394,19 @@ impl Game {
             legal.iter().map(choice).collect::<Vec<_>>()
         };
         if spec.at_random && total.is_none() && !io[self.who_decides(p)].chooses_random_targets() {
-            return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
+            let least = min.max(1);
+            let n = if spec.random_number && max.min(legal.len()) > least {
+                least + self.roll("TargetSelection", max.min(legal.len()) - least + 1)
+            } else {
+                min
+            };
+            let mut chosen = Vec::new();
+            for _ in 0..n {
+                let Some(t) = self.random_one("TargetSelection", &legal) else { break };
+                legal.retain(|l| *l != t);
+                chosen.push(t);
+            }
+            return Ok(Some((chosen, Vec::new())));
         }
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();

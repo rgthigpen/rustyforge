@@ -49,6 +49,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         divide: None,
         chooser: None,
         at_random: false,
+        random_number: false,
         radiance: false,
         targeting: None,
         spells: None,

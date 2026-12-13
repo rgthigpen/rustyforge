@@ -1056,6 +1056,8 @@ pub struct TargetSpec {
     pub chooser: Option<Defined>,
     /// Nobody chooses them.
     pub at_random: bool,
+    /// Nor how many there are.
+    pub random_number: bool,
     /// Spells and abilities on the stack only count if they target something like this.
     pub targeting: Option<Filter>,
     /// The effect also happens to whatever else could be targeted and shares a color with a target.
