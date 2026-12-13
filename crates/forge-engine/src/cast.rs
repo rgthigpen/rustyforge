@@ -11,6 +11,7 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
+use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
@@ -188,11 +189,9 @@ impl Game {
             if !offered.is_empty() {
                 Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).optional.splice(0..0, offered);
             }
-            let (more, pays_with) = self.more_ways(&snap);
-            if !more.is_empty() || pays_with != PaysWith::default() {
-                let rules = Arc::make_mut(&mut Arc::make_mut(&mut snap).rules);
-                rules.ways.extend(more);
-                rules.pays_with = rules.pays_with.and(pays_with);
+            let more = self.more_ways(&snap);
+            if more != Casting::default() {
+                more.add_to(Arc::make_mut(&mut Arc::make_mut(&mut snap).rules));
             }
         }
         snap
@@ -217,8 +216,8 @@ impl Game {
     }
 
     /// Ways to cast a card that it only has in combination, or only would have as a spell.
-    fn more_ways(&self, card: &Snap) -> (Vec<Arc<AltCast>>, PaysWith) {
-        let (mut out, mut pays_with) = (Vec::new(), PaysWith::default());
+    fn more_ways(&self, card: &Snap) -> Casting {
+        let mut out = Casting::default();
         // CR 601.3e: it can be cast as what it will be. Java: the end of `GameActionUtil.getAlternativeCosts`.
         let cast = Cast { way: Way::default(), alt: None, from: card.zone, by: card.owner };
         let mut spell = None;
@@ -241,16 +240,17 @@ impl Game {
                 };
                 let gains = || std::iter::once(&change.gain).chain(change.gain.named.iter().map(|n| &n.gain));
                 let ways: Vec<_> = gains().flat_map(|g| &g.casting.ways).filter(|w| w.is_spell()).cloned().collect();
-                let helps = gains().fold(PaysWith::default(), |all, g| all.and(g.casting.pays_with));
-                if ways.is_empty() && helps == PaysWith::default() || !zones.contains(&self.card(source).zone) {
+                let pays_with = gains().fold(PaysWith::default(), |all, g| all.and(g.casting.pays_with));
+                let optional = gains().flat_map(|g| &g.casting.optional).cloned().collect();
+                let gain = Casting { ways, pays_with, optional, ..Casting::default() };
+                if gain == Casting::default() || !zones.contains(&self.card(source).zone) {
                     continue;
                 }
                 let spell =
                     spell.get_or_insert_with(|| Snap { zone: Zone::Stack, cast: Some(cast), ..Snap::clone(card) });
                 let ctx = self.ctx(source);
                 if self.all_hold(conditions, &ctx) && self.matches(f, spell, &ctx) {
-                    out.extend(ways);
-                    pays_with = pays_with.and(helps);
+                    out.add(gain);
                 }
             }
         }
@@ -258,16 +258,16 @@ impl Game {
         if card.zone == Zone::Graveyard {
             let adds = card.rules.ways.iter().filter(|w| w.pays == Pays::Adds && w.from == Zone::Graveyard);
             for more in adds {
-                let others = card.rules.ways.iter().chain(&out).filter(|w| w.is_spell() && w.pays != Pays::Adds);
+                let others = card.rules.ways.iter().chain(&out.ways).filter(|w| w.is_spell() && w.pays != Pays::Adds);
                 let both: Vec<_> = others
                     .map(|w| {
                         Arc::new(AltCast { cost: w.cost.and(&more.cost), from: Zone::Graveyard, ..AltCast::clone(w) })
                     })
                     .collect();
-                out.extend(both);
+                out.ways.extend(both);
             }
         }
-        (out, pays_with)
+        out
     }
 
     /// Whether the player can play one more land this turn.
@@ -1144,7 +1144,13 @@ fn spell_costs(listed: &CardRules, rules: &CardRules, way: Way, extras: Extras, 
     let mut cost = plain_cost(listed, way, terms);
     for (extra, more) in &rules.optional {
         for _ in 0..extras.get(*extra) {
+            let own_mana = cost.own_mana;
             cost.add(more, true);
+            // replicate for the mana cost of the card
+            if more.own_mana {
+                cost.own_mana = own_mana;
+                cost.add(&Cost { mana: rules.mana_cost.clone().unwrap_or_default(), ..Cost::default() }, true);
+            }
         }
     }
     if rules.one_of.is_empty() {

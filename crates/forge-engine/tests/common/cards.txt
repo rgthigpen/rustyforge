@@ -1431,3 +1431,18 @@ SVar:TrigPut:DB$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterN
 SVar:X:Count$xPaid
 SVar:Y:Count$Valid Creature.YouCtrl$CardCounters.P1P1
 SVar:NeedsToPlay:Creature.YouCtrl
+
+Name:Djinn Illuminatus
+ManaCost:5 UR UR
+Types:Creature Djinn
+PT:3/5
+K:Flying
+S:Mode$ Continuous | AddKeyword$ Replicate:CardManaCost | Affected$ Instant.YouCtrl+wasCast,Sorcery.YouCtrl+wasCast | AffectedZone$ Stack | EffectZone$ Battlefield | Description$ Each instant and sorcery spell you cast has replicate. The replicate cost is equal to its mana cost. (When you cast it, copy it for each time you paid its replicate cost. You may choose new targets for the copies.)
+
+Name:Silverquill, the Disputant
+ManaCost:2 W B
+Types:Legendary Creature Elder Dragon
+PT:4/4
+K:Flying
+K:Vigilance
+S:Mode$ Continuous | Affected$ Instant.wasCastByYou,Sorcery.wasCastByYou | AffectedZone$ Stack | AddKeyword$ Casualty:1 | Description$ Each instant and sorcery spell you cast has casualty 1. (As you cast that spell, you may sacrifice a creature with power 1 or greater. When you do, copy the spell and you may choose new targets for the copy.)

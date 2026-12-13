@@ -15,8 +15,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet,
-    Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Extra, Face, Filter, Kinds, Kw,
+    KwSet, Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -73,6 +73,8 @@ pub struct Casting {
     pub miracle: Vec<Cost>,
     pub enchant: Option<Filter>,
     pub pays_with: PaysWith,
+    /// What can be paid in addition.
+    pub optional: Vec<(Extra, Cost)>,
 }
 
 impl Casting {
@@ -92,6 +94,7 @@ impl Casting {
             miracle: take(&mut rules.miracle),
             enchant: rules.enchant.take(),
             pays_with: take(&mut rules.pays_with),
+            optional: take(&mut rules.optional),
         }
     }
 
@@ -117,6 +120,7 @@ impl Casting {
             miracle,
             enchant,
             pays_with,
+            optional,
         } = self;
         rules.ways.extend(ways.iter().cloned());
         rules.when_cast.extend(when_cast.iter().cloned());
@@ -135,6 +139,7 @@ impl Casting {
             rules.enchant.clone_from(enchant);
         }
         rules.pays_with = rules.pays_with.and(*pays_with);
+        rules.optional.extend(optional.iter().cloned());
     }
 
     fn take_from(&self, rules: &mut CardRules) {
@@ -151,6 +156,7 @@ impl Casting {
             miracle,
             enchant,
             pays_with,
+            optional,
         } = self;
         rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
         rules.when_cast.retain(|t| !when_cast.iter().any(|lost| Arc::ptr_eq(t, lost)));
@@ -177,6 +183,11 @@ impl Casting {
             rules.enchant = None;
         }
         rules.pays_with = rules.pays_with.without(*pays_with);
+        for lost in optional {
+            if let Some(i) = rules.optional.iter().position(|have| have == lost) {
+                rules.optional.remove(i);
+            }
+        }
     }
 }
 

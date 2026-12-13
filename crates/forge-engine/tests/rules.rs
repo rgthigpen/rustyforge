@@ -2302,3 +2302,25 @@ fn suspend_can_cost_x_and_give_as_many_counters() {
     let counters = p.game.card(fungus).counters.iter().find(|(k, _)| *k == time).map(|(_, n)| *n);
     assert_eq!((p.zone(fungus), counters), (Zone::Exile, Some(3)), "{}", p.log());
 }
+
+#[test]
+fn a_spell_can_be_given_replicate_for_its_own_mana_cost() {
+    let mut p = Position::new();
+    p.field(ME, &["Djinn Illuminatus", "Mountain", "Mountain", "Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "2", "you"]);
+    p.run(1);
+    assert_eq!(p.log().matches("copies Shock").count(), 2, "{}", p.log());
+    assert_eq!(p.life(YOU) + p.life(ME), 40 - 6, "{}", p.log());
+}
+
+#[test]
+fn a_spell_can_be_given_casualty() {
+    let mut p = Position::new();
+    let token = p.field(ME, &["Silverquill, the Disputant", "Mountain", "Goblin Token"])[2];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "yes", "you", "Goblin Token"]);
+    p.run(1);
+    assert!(p.zone(token) != Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.log().matches("copies Shock").count(), 1, "{}", p.log());
+}

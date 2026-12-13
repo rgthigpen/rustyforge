@@ -121,12 +121,6 @@ impl<'a> Lower<'a> {
             return Err("param Continuous size of cards in other zones".to_owned());
         }
         check_players(&affected, &modifiers)?;
-        // triggers are only looked for on the battlefield
-        let triggers = |g: &Gained| !g.triggers.is_empty() || g.named.iter().any(|n| !n.gain.triggers.is_empty());
-        if affected_zones[..] != [Zone::Battlefield] && modifiers.abilities.as_ref().is_some_and(|a| triggers(&a.gain))
-        {
-            return Err(format!("trigger for cards in {}", r.get("AffectedZone").unwrap_or_default()));
-        }
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 
@@ -374,12 +368,15 @@ impl Gained {
         if let Some(plot) = &mut gain.casting.plot {
             plot.own_mana = true;
         }
+        for (_, cost) in &mut gain.casting.optional {
+            cost.own_mana = true;
+        }
         if let Some((cost, _)) = &mut gain.casting.mummy {
             cost.own_mana = true;
             return true;
         }
         let others = gain.casting.madness.is_some() || !gain.casting.miracle.is_empty();
-        !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty())
+        !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty() || !gain.casting.optional.is_empty())
     }
 
     pub(crate) fn add(&mut self, more: Self) {
