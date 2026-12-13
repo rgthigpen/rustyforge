@@ -10,8 +10,8 @@ use forge_cards::{CoreType, Supertype};
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
 use crate::rules::{
-    Activated, Alt, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, Static, What,
-    Zone,
+    Activated, Alt, COLORLESS_MANA, Cost, Effect, Event, Extras, Kinds, Like, ManaSpec, Op, Part, Pay, Produced,
+    Static, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::statics::{Law, Rule};
@@ -151,8 +151,11 @@ impl Game {
         !bill.is_spell()
             || card.rules.statics.iter().all(|s| match &**s {
                 Static::Law(Law { rule: Rule::ManaFrom { source: f, others, other_cost }, .. }) => {
-                    *other_cost && card.cast.is_none_or(|c| c.alt != Some(Alt::AltCost))
-                        || self.matches(f, source, bill.ctx) != *others
+                    // `GameActionUtil.addOptionalCosts` copies the spell without what it was told about mana
+                    let lost = || {
+                        card.cast.is_none_or(|c| c.alt != Some(Alt::AltCost)) || bill.ctx.extras != Extras::default()
+                    };
+                    *other_cost && lost() || self.matches(f, source, bill.ctx) != *others
                 }
                 _ => true,
             })

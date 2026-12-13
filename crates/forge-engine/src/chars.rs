@@ -562,6 +562,7 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::SpellManaValue => mana_value(&ctx.source),
             Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();

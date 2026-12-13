@@ -517,6 +517,8 @@ pub enum Count {
     PaidWith(Paid, OfCards),
     /// The mana value of the source.
     SourceManaValue,
+    /// Of the spell that is cast, as it is cast.
+    SpellManaValue,
     /// Of the card that is played, with the face that it has outside the stack.
     PlayedManaValue,
     /// Whether the source matches chooses between the two.
