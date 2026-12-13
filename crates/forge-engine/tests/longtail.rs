@@ -740,3 +740,15 @@ fn who_attacks_casts_no_spells_afterwards() {
         assert_eq!(p.game.player(ME).hand.len(), hand, "{}", p.log());
     }
 }
+
+#[test]
+fn damage_to_what_has_left_is_still_counted() {
+    let mut p = Position::new();
+    let wurm = p.field(ME, &["Grothama, All-Devouring"])[0];
+    p.game.card_mut(wurm).damage = 6;
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "Grothama, All-Devouring"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.player(YOU).hand.len()), (Zone::Graveyard, 2), "{}", p.log());
+}

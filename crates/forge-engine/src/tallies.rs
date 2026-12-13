@@ -76,7 +76,7 @@ impl Lower<'_> {
                         _ => match body.strip_prefix("TriggeredManaCostDevotion.") {
                             Some(color) => {
                                 let color = Colors::from_name(color).ok_or_else(missing)?;
-                                Some(Measured::Chroma(of("TriggeredCard")?, color))
+                                Some(Measured::Chroma(Group::Of(Defined::TriggerCard), color))
                             }
                             None => None,
                         },

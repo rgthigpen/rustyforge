@@ -218,7 +218,12 @@ impl Lower<'_> {
                 "TotalDamageReceivedThisTurn" => None,
                 _ => return Ok(None),
             };
-            return Ok(Some(Past::Taken { of: self.defined(of)?, by }));
+            // what has triggered is counted as it was then, not as what it has become
+            let of = match self.defined(of)? {
+                Defined::Now(of) => *of,
+                of => of,
+            };
+            return Ok(Some(Past::Taken { of, by }));
         }
         let (name, argument) = body.split_once('_').unwrap_or((body, ""));
         Ok(Some(match (word, name) {
