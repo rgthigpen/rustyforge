@@ -32,7 +32,7 @@ macro_rules! script_enum {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! keyword_enum {
-    ($($variant:ident($display:literal, $shape:ident)),* $(,)?) => {
+    ($($variant:ident($display:literal, $shape:ident, $redundant:literal)),* $(,)?) => {
         /// A keyword ability the rules engine knows by name.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum Keyword { $($variant),* }
@@ -47,6 +47,11 @@ macro_rules! keyword_enum {
             /// Which arguments follow the keyword.
             pub const fn shape(self) -> KeywordShape {
                 match self { $(Self::$variant => KeywordShape::$shape),* }
+            }
+
+            /// Whether having the same one twice is the same as having it once.
+            pub const fn is_redundant(self) -> bool {
+                match self { $(Self::$variant => $redundant),* }
             }
 
             pub fn from_script(text: &str) -> Option<Self> {

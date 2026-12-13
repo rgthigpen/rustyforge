@@ -57,7 +57,7 @@ impl Game {
 
     fn can_cast(&self, p: PlayerId, id: CardId) -> bool {
         let rules = &self.card(id).rules;
-        let instant = rules.is(CoreType::Instant) || rules.kws.has(Kw::Flash);
+        let instant = rules.is(CoreType::Instant) || self.has(id, Kw::Flash);
         if rules.mana_cost.is_none() || !(instant || self.sorcery_time(p)) {
             return false;
         }
@@ -82,7 +82,7 @@ impl Game {
     }
 
     fn can_activate(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
-        let used = self.uses(id, AbilityRef::Activated(index));
+        let used = self.uses(id, AbilityRef::activated(&self.card(id).rules, index));
         if a.sorcery_speed && !self.sorcery_time(p)
             || a.your_turn && self.active != p
             || a.per_turn.is_some_and(|n| used >= n)
@@ -161,6 +161,7 @@ impl Game {
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
         let ability = Arc::clone(&self.card(id).rules.activated[index]);
+        let used = AbilityRef::activated(&self.card(id).rules, index);
         let mut ctx = self.ctx(id);
         ctx.you = p;
         ctx.x = self.choose_x(io, p, &ability.cost, &ctx)?;
@@ -171,7 +172,7 @@ impl Game {
         if ability.discard_source {
             self.discard(&[id]);
         }
-        self.count_use(id, AbilityRef::Activated(index));
+        self.count_use(id, used);
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });
@@ -240,12 +241,16 @@ impl Game {
             return false;
         }
         match t {
-            Target::Player(p) => !self.player(p).lost && self.player_matches(&spec.filter, p, ctx),
+            Target::Player(p) => {
+                let kws = self.player(p).kws;
+                let protected = kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you;
+                !self.player(p).lost && !protected && self.player_matches(&spec.filter, p, ctx)
+            }
             Target::Card(o) => {
                 if !self.is_current(o) || self.card(o.id).zone != spec.zone {
                     return false;
                 }
-                let card = self.sized_snap(o.id);
+                let card = self.snap(o.id);
                 if card.zone == Zone::Stack && o == ctx.source.obj {
                     return false;
                 }

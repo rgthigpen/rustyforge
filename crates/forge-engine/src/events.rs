@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
+use crate::state::{
+    AbilityRef, CardId, Cause, Chars, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+};
 use crate::turn::Stop;
 
 /// How cards enter or move, where that is up to the effect moving them.
@@ -55,7 +57,7 @@ impl Game {
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for (old, new) in before.iter().zip(&moved) {
             // what left is judged by how it was, everything else by how it is
-            let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.sized_snap(new.id) };
+            let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.snap(new.id) };
             let cause = Cause {
                 card: Some(Arc::clone(&card)),
                 moved: Some(*new),
@@ -107,11 +109,12 @@ impl Game {
         card.stay += 1;
         card.zone = to;
         card.timestamp = time;
-        card.controller = owner;
+        (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
+        card.copied.clear();
+        card.changes.clear();
+        card.altered = false;
         card.rules = Arc::clone(&card.printed);
-        card.now.power = card.rules.power;
-        card.now.toughness = card.rules.toughness;
-        card.now.kws = card.rules.kws;
+        card.now = Chars::of(&card.rules);
         (card.tapped, card.settled, card.damage, card.deathtouched) = (false, false, 0, false);
         card.attached_to = None;
         card.counters.clear();
@@ -123,6 +126,10 @@ impl Game {
         card.entered_turn = turn;
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
+            (card.own_controller, card.side) = (card.controller, card.controller);
+            if how.controller.is_some_and(|p| p != owner) {
+                card.controlled_since = time;
+            }
             card.tapped = tapped;
             card.attached_to = how.attach_to;
         }
@@ -181,7 +188,10 @@ impl Game {
         for now in &self.watchers() {
             let left = !self.on_battlefield(now.obj);
             let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
-            for (i, trigger) in now.rules.triggers.iter().enumerate() {
+            // what it had before counts for abilities that look back, even if it has lost them since
+            let triggers = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());
+            let earlier = then.rules.triggers.iter().enumerate().filter(|(_, t)| t.event.looks_back());
+            for (i, trigger) in triggers.chain(earlier) {
                 let source = if trigger.event.looks_back() { then } else { now };
                 let mut ctx = self.ctx_of(Arc::clone(source));
                 if left && !trigger.event.looks_back() || !self.event_matches(&trigger.event, happened, &ctx) {
@@ -192,7 +202,7 @@ impl Game {
                     continue;
                 }
                 if let Some(limit) = trigger.per_turn
-                    && !self.use_trigger(now.obj, AbilityRef::Trigger(i), limit)
+                    && !self.use_trigger(now.obj, AbilityRef::trigger(&source.rules, i), limit)
                 {
                     continue;
                 }
@@ -252,7 +262,7 @@ impl Game {
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
-        let card = self.sized_snap(id);
+        let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         self.happen(&Happened::Cast { card: &card, player }, &cause);
     }

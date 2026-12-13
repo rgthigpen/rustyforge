@@ -6,12 +6,14 @@ use forge_cards::ApiType;
 
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Filter, KwSet, Op, Zone};
-use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
+use crate::rules::{AbilityChange, Amount, Defined, DiscardMode, Filter, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod fight;
+mod pump;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -29,7 +31,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower];
+const FAMILIES: &[Family] = &[fight::lower, pump::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -223,13 +225,10 @@ impl Game {
             Op::Pump { what, power, toughness, kws, duration } => {
                 let affected = self.defined_cards(what, ctx, steps);
                 let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
-                self.change(affected, p, t, *kws, *duration);
-            }
-            Op::PumpAll { whose, filter, power, toughness, kws } => {
-                let affected =
-                    self.find_of(Zone::Battlefield, whose, filter, ctx, steps).iter().map(|id| self.obj(*id)).collect();
-                let (p, t) = (self.amount(power, ctx, steps), self.amount(toughness, ctx, steps));
-                self.change(affected, p, t, *kws, Duration::EndOfTurn);
+                if let Some(until) = self.until(*duration, ctx) {
+                    let what = vec![What::Size(p, t), What::Abilities(Arc::new(AbilityChange::keywords(*kws)))];
+                    self.alter(affected, what, until);
+                }
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
@@ -279,13 +278,13 @@ impl Game {
             }
             Op::Untap { what } => {
                 for id in self.on_battlefield_only(self.defined_cards(what, ctx, steps)) {
-                    self.card_mut(id).tapped = false;
+                    self.untap(id);
                 }
             }
             Op::TapAll { whose, filter, untap } => {
                 for id in self.find_of(Zone::Battlefield, whose, filter, ctx, steps) {
                     if *untap {
-                        self.card_mut(id).tapped = false;
+                        self.untap(id);
                     } else {
                         self.tap(id);
                     }
@@ -461,11 +460,6 @@ impl Game {
 
     fn on_battlefield_only(&self, cards: Vec<Obj>) -> Vec<CardId> {
         cards.into_iter().filter(|o| self.on_battlefield(*o)).map(|o| o.id).collect()
-    }
-
-    fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
-        let until_end_of_turn = duration == Duration::EndOfTurn;
-        self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
     }
 
     fn search(

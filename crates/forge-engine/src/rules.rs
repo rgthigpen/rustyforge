@@ -10,6 +10,7 @@ use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
+pub use crate::layers::{AbilityChange, Blocks, ColorChange, Gained, Losing, MaxHand, Modifiers, Named};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -55,7 +56,7 @@ evergreen! {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KwSet(u32);
+pub struct KwSet(u64);
 
 impl KwSet {
     pub const EMPTY: Self = Self(0);
@@ -70,6 +71,10 @@ impl KwSet {
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     pub fn iter(self) -> impl Iterator<Item = Kw> {
@@ -316,10 +321,27 @@ pub struct Unless {
     pub switched: bool,
 }
 
+/// How long a change from a spell or ability lasts. `You` is its controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Duration {
     EndOfTurn,
     Permanent,
+    EndOfCombat,
+    /// Until the beginning of the next end step, whose ever it is.
+    NextEndStep,
+    YourNextTurn,
+    YourNextUpkeep,
+    YourNextEndStep,
+    EndOfYourNextTurn,
+    /// As long as the source is on the battlefield.
+    HostLeaves,
+    HostLeavesOrEndOfTurn,
+    /// As long as you control the source.
+    WhileControlled,
+    /// As long as the source is tapped.
+    WhileTapped,
+    /// As long as the source is attached to what it is attached to now.
+    WhileAttached,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,13 +408,6 @@ pub enum Op {
         toughness: Amount,
         kws: KwSet,
         duration: Duration,
-    },
-    PumpAll {
-        whose: Option<Defined>,
-        filter: Filter,
-        power: Amount,
-        toughness: Amount,
-        kws: KwSet,
     },
     PutCounters {
         what: Defined,
@@ -546,21 +561,12 @@ pub struct Trigger {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Affected {
+    /// Cards, players or both.
     Filter(Filter),
-    Source,
-    /// The source while it matches.
-    SourceIf(Filter),
-    /// The permanent the source is attached to, if the filter matches it.
-    AttachedTo(Filter),
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Modifiers {
-    pub set_power: Option<Amount>,
-    pub set_toughness: Option<Amount>,
-    pub power: Option<Amount>,
-    pub toughness: Option<Amount>,
-    pub kws: KwSet,
+    /// The source, if the filter matches it.
+    Source(Option<Filter>),
+    /// The permanent the source is attached to.
+    AttachedTo(Option<Filter>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -573,8 +579,14 @@ pub enum Static {
     },
     Continuous {
         affected: Affected,
-        modifiers: Modifiers,
+        modifiers: Box<Modifiers>,
         conditions: Vec<Condition>,
+        /// Where the source has to be.
+        zones: Vec<Zone>,
+        /// Where the cards are that a filter can find.
+        affected_zones: Vec<Zone>,
+        /// Defines what the card itself is, wherever it is.
+        cda: bool,
     },
     CantBlockBy {
         attacker: Filter,
@@ -600,6 +612,8 @@ pub struct CardRules {
     pub power: i32,
     pub toughness: i32,
     pub kws: KwSet,
+    /// Keywords that stand for abilities in the lists below.
+    pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.
@@ -611,6 +625,8 @@ pub struct CardRules {
     pub enters: Vec<Enters>,
     pub enchant: Option<Filter>,
     pub cant_be_countered: bool,
+    /// Whether a static ability functions somewhere else than on the battlefield.
+    pub works_elsewhere: bool,
     pub oracle: String,
 }
 

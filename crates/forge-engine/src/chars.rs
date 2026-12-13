@@ -5,11 +5,8 @@ use std::sync::Arc;
 use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
-use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
-    Static, Zone,
-};
-use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
+use crate::rules::{Alternative, Amount, Base, Condition, Count, Defined, Filter, Kw, MathOp, Prop, Static, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -29,129 +26,7 @@ impl Game {
         }
     }
 
-    // --- continuous effects ---
-
-    /// Works out every permanent's characteristics again (CR 613).
-    ///
-    /// Abilities are added before power and toughness, so later layers can depend on earlier ones.
-    pub(crate) fn refresh(&mut self) {
-        let ids = self.battlefield.clone();
-        for &id in &ids {
-            let c = self.card_mut(id);
-            c.rules = Arc::clone(&c.printed);
-            c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws: c.rules.kws };
-        }
-        let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
-        for &id in &ids {
-            let c = self.card(id);
-            statics.extend(c.rules.statics.iter().map(|s| (c.timestamp, id, Arc::clone(s))));
-        }
-        statics.sort_by_key(|(time, ..)| *time);
-
-        // layer 6: abilities
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers, conditions } = &**s
-                && modifiers.kws != KwSet::EMPTY
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let now = &mut self.card_mut(target).now;
-                    now.kws = now.kws.union(modifiers.kws);
-                }
-            }
-        }
-        let lasting = std::mem::take(&mut self.lasting);
-        for l in &lasting {
-            for o in &l.affected {
-                if self.on_battlefield(*o) {
-                    let now = &mut self.card_mut(o.id).now;
-                    now.kws = now.kws.union(l.kws);
-                }
-            }
-        }
-
-        // layers 7a and 7b: setting power and toughness
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers: m, conditions } = &**s
-                && (m.set_power.is_some() || m.set_toughness.is_some())
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let (p, t) = self.pair(&m.set_power, &m.set_toughness, *id, target);
-                    let now = &mut self.card_mut(target).now;
-                    now.power = p.unwrap_or(now.power);
-                    now.toughness = t.unwrap_or(now.toughness);
-                }
-            }
-        }
-
-        // layer 7c: counters and everything that adds
-        for &id in &ids {
-            let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1) - snap.counters(&CounterKind::M1M1);
-            let now = &mut self.card_mut(id).now;
-            now.power += n;
-            now.toughness += n;
-        }
-        for l in &lasting {
-            for o in &l.affected {
-                if self.on_battlefield(*o) {
-                    let now = &mut self.card_mut(o.id).now;
-                    now.power += l.power;
-                    now.toughness += l.toughness;
-                }
-            }
-        }
-        self.lasting = lasting;
-        for (_, id, s) in &statics {
-            if let Static::Continuous { affected, modifiers: m, conditions } = &**s
-                && (m.power.is_some() || m.toughness.is_some())
-            {
-                for target in self.affected(*id, affected, conditions) {
-                    let (p, t) = self.pair(&m.power, &m.toughness, *id, target);
-                    let now = &mut self.card_mut(target).now;
-                    now.power += p.unwrap_or(0);
-                    now.toughness += t.unwrap_or(0);
-                }
-            }
-        }
-    }
-
-    fn pair(
-        &self,
-        p: &Option<Amount>,
-        t: &Option<Amount>,
-        source: CardId,
-        target: CardId,
-    ) -> (Option<i32>, Option<i32>) {
-        let eval = |a: &Amount| {
-            let per_target = matches!(a, Amount::Count(c) if matches!(**c, Count::ForAffected(_)));
-            self.amount(a, &self.ctx(if per_target { target } else { source }), &[])
-        };
-        (p.as_ref().map(eval), t.as_ref().map(eval))
-    }
-
-    fn affected(&self, source: CardId, affected: &Affected, conditions: &[Condition]) -> Vec<CardId> {
-        let ctx = self.ctx(source);
-        if !self.all_hold(conditions, &ctx) {
-            return Vec::new();
-        }
-        match affected {
-            Affected::Source => vec![source],
-            Affected::SourceIf(f) => {
-                if self.matches(f, &self.snap(source), &ctx) {
-                    vec![source]
-                } else {
-                    Vec::new()
-                }
-            }
-            Affected::AttachedTo(f) => {
-                let to = self.card(source).attached_to.filter(|to| self.card(*to).zone == Zone::Battlefield);
-                to.filter(|to| self.matches(f, &self.snap(*to), &ctx)).into_iter().collect()
-            }
-            Affected::Filter(f) => {
-                self.battlefield.iter().copied().filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
-            }
-        }
-    }
+    // --- rules from static abilities ---
 
     /// Statics that forbid or require something are asked each time, not applied like abilities.
     pub(crate) fn is_under(&self, id: CardId, rule: Kw) -> bool {
@@ -425,22 +300,6 @@ impl Game {
             }
             t => t,
         }
-    }
-
-    /// Power and toughness that a card works out for itself count wherever it is.
-    pub(crate) fn own_size(&self, snap: &Arc<Snap>) -> Option<(i32, i32)> {
-        let mut size = None;
-        for s in &snap.rules.statics {
-            if let Static::Continuous { affected: Affected::Source, modifiers: m, conditions } = &**s
-                && conditions.is_empty()
-                && (m.set_power.is_some() || m.set_toughness.is_some())
-            {
-                let ctx = self.ctx_of(Arc::clone(snap));
-                let eval = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| self.amount(a, &ctx, &[]));
-                size = Some((eval(&m.set_power, snap.now.power), eval(&m.set_toughness, snap.now.toughness)));
-            }
-        }
-        size
     }
 
     pub(crate) fn defined(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {

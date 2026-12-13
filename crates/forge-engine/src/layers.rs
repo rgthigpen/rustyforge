@@ -1,0 +1,999 @@
+//! What every card currently is: changes to types, colours, abilities, size and control.
+//!
+//! Java keeps each change in a table on the card it applies to, ordered by timestamp, and works
+//! out the result when asked (`Card.java`). Changes from spells and abilities that resolved stay
+//! until they end; those from static abilities are taken away and applied again, layer by layer,
+//! in `GameAction.checkStaticAbilities`. [`Game::refresh`] does the same with [`Card::changes`].
+
+use std::sync::{Arc, LazyLock};
+
+use forge_cards::CoreType;
+use forge_cards::mana::Colors;
+use forge_cards::types::{TypeChange, TypeLine};
+
+use crate::lower::{activated, simple};
+use crate::rules::{
+    Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, KwSet, Op,
+    Produced, Prop, Static, Trigger, Zone,
+};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorChange {
+    pub colors: Colors,
+    /// In addition to the colours it has.
+    pub add: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Losing {
+    #[default]
+    Nothing,
+    NonMana,
+    All,
+}
+
+/// A keyword that is more than a yes or no, with the abilities that it stands for. Those are also
+/// in the lists of [`CardRules`]; this says which to take away if the keyword is lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    /// As the script has it.
+    pub name: Arc<str>,
+    /// Whether having it twice is the same as having it once.
+    pub redundant: bool,
+    pub gain: Gained,
+}
+
+/// Abilities that a card gets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gained {
+    pub kws: KwSet,
+    pub named: Vec<Named>,
+    pub activated: Vec<Arc<Activated>>,
+    pub triggers: Vec<Arc<Trigger>>,
+    pub statics: Vec<Arc<Static>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AbilityChange {
+    pub lose: Losing,
+    pub lose_kws: KwSet,
+    /// It also does not get these from anything else.
+    pub cant_have: KwSet,
+    /// Not abilities, so losing all abilities does not take them away. Java: hidden keywords.
+    pub hidden: KwSet,
+    pub gain: Gained,
+}
+
+impl AbilityChange {
+    pub fn keywords(kws: KwSet) -> Self {
+        Self { gain: Gained { kws, ..Gained::default() }, ..Self::default() }
+    }
+
+    /// Whether it touches more than yes-or-no keywords.
+    fn changes_rules(&self) -> bool {
+        let Gained { kws: _, named, activated, triggers, statics } = &self.gain;
+        self.lose != Losing::Nothing
+            || !(named.is_empty() && activated.is_empty() && triggers.is_empty() && statics.is_empty())
+    }
+}
+
+/// What a continuous static ability changes about what it affects.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Modifiers {
+    /// Who controls it.
+    pub control: Option<Defined>,
+    pub types: Option<Arc<TypeChange>>,
+    pub colors: Option<ColorChange>,
+    pub abilities: Option<Arc<AbilityChange>>,
+    pub set_power: Option<Amount>,
+    pub set_toughness: Option<Amount>,
+    pub power: Option<Amount>,
+    pub toughness: Option<Amount>,
+    pub hidden: KwSet,
+    pub blocks: Option<Blocks>,
+    pub max_hand: Option<MaxHand>,
+}
+
+/// How many more attackers than one it can block.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blocks {
+    More(Amount),
+    Any,
+}
+
+/// The maximum hand size of affected players.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MaxHand {
+    Unlimited,
+    Set(Amount),
+    Raise(Amount),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Layer {
+    Control,
+    Types,
+    Colors,
+    Abilities,
+    /// Power and toughness that a card defines for itself.
+    Characteristic,
+    SetSize,
+    ChangeSize,
+    Rules,
+}
+
+const LAYERS: [Layer; 8] = [
+    Layer::Control,
+    Layer::Types,
+    Layer::Colors,
+    Layer::Abilities,
+    Layer::Characteristic,
+    Layer::SetSize,
+    Layer::ChangeSize,
+    Layer::Rules,
+];
+
+impl Modifiers {
+    fn has(&self, layer: Layer, cda: bool) -> bool {
+        match layer {
+            Layer::Control => self.control.is_some(),
+            Layer::Types => self.types.is_some(),
+            Layer::Colors => self.colors.is_some(),
+            Layer::Abilities => self.abilities.is_some(),
+            Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
+            Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
+            Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
+            Layer::Rules => self.hidden != KwSet::EMPTY || self.blocks.is_some() || self.max_hand.is_some(),
+        }
+    }
+}
+
+/// One change to one card.
+#[derive(Clone, Debug)]
+pub enum What {
+    Control(PlayerId),
+    Types(Arc<TypeChange>),
+    Colors(ColorChange),
+    Abilities(Arc<AbilityChange>),
+    SetSize(Option<i32>, Option<i32>),
+    Size(i32, i32),
+    Hidden(KwSet),
+    /// Power and toughness trade places.
+    Switch,
+    /// Can block this many more creatures.
+    Blocks(i32),
+    BlocksAny,
+}
+
+/// A change together with its place in the order of changes.
+#[derive(Clone, Debug)]
+pub struct Applied {
+    pub time: u64,
+    /// Orders changes with the same timestamp; 0 for what came from a spell or ability.
+    order: u32,
+    /// From an ability that defines what the card itself is. These come first.
+    cda: bool,
+    pub what: What,
+}
+
+/// What ends a change that a spell or ability made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until {
+    EndOfTurn,
+    EndOfCombat,
+    /// The beginning of the next end step.
+    EndStep,
+    /// The beginning of this player's next turn, upkeep or end step.
+    Turn(PlayerId),
+    Upkeep(PlayerId),
+    EndStepOf(PlayerId),
+    /// The end of this player's next turn. Only counts once `armed`, which happens at the end of
+    /// the turn it began in if that is the player's own.
+    EndOfTurnOf {
+        player: PlayerId,
+        armed: bool,
+    },
+    Leaves(Obj),
+    /// Someone else gets control of it.
+    ControlOf(Obj, PlayerId),
+    Untaps(Obj),
+    Unattached(Obj, CardId),
+}
+
+/// Changes to particular cards from a spell or ability that has resolved.
+#[derive(Clone, Debug)]
+pub struct Lasting {
+    pub affected: Vec<Obj>,
+    pub time: u64,
+    pub what: Vec<What>,
+    /// Whatever happens first ends it. Without any it stays.
+    pub until: Vec<Until>,
+}
+
+/// A static ability that applies now.
+struct Live {
+    host: CardId,
+    ability: Arc<Static>,
+    /// Which of several identical ones this is.
+    nth: usize,
+    time: u64,
+    order: u32,
+    cda: bool,
+    /// CR 613.6: what it applies to stays the same once it has started.
+    affects: Option<Vec<CardId>>,
+}
+
+impl Live {
+    fn modifiers(&self) -> &Modifiers {
+        match &*self.ability {
+            Static::Continuous { modifiers, .. } => modifiers,
+            _ => unreachable!("only continuous ones are listed"),
+        }
+    }
+}
+
+/// CR 305.6: basic land types come with a mana ability.
+static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
+    [
+        ("Plains", Colors::WHITE),
+        ("Island", Colors::BLUE),
+        ("Swamp", Colors::BLACK),
+        ("Mountain", Colors::RED),
+        ("Forest", Colors::GREEN),
+    ]
+    .map(|(name, color)| {
+        let op = Op::Mana(Produced { kinds: color.0, amount: Amount::Fixed(1) });
+        let cost = Cost { tap: true, ..Cost::default() };
+        (name, Arc::new(activated(cost, simple(op), String::new())))
+    })
+});
+
+impl CardRules {
+    pub(crate) fn add_land_mana(&mut self) {
+        if self.types.is(CoreType::Land) {
+            let types = &self.types;
+            let mana = LAND_MANA.iter().filter(|(name, _)| types.has_subtype(name));
+            self.activated.extend(mana.map(|(_, mana)| Arc::clone(mana)));
+        }
+    }
+
+    /// Takes away everything CR 613.1f calls abilities, or everything but mana abilities.
+    fn lose_abilities(&mut self, lose: Losing) {
+        match lose {
+            Losing::Nothing => return,
+            Losing::NonMana => self.activated.retain(|a| matches!(a.effect.op, Op::Mana(_))),
+            Losing::All => self.activated.clear(),
+        }
+        self.kws = KwSet::EMPTY;
+        self.named.clear();
+        self.triggers.clear();
+        self.statics.clear();
+        self.enters.clear();
+        self.cant_be_countered = false;
+        if self.enchant.is_some() {
+            // an Aura that cannot enchant anything
+            self.enchant = Some(Filter(Vec::new()));
+        }
+    }
+
+    pub(crate) fn gain(&mut self, gain: &Gained) {
+        let Gained { kws, named, activated, triggers, statics } = gain;
+        self.kws = self.kws.union(*kws);
+        self.activated.extend(activated.iter().cloned());
+        self.triggers.extend(triggers.iter().cloned());
+        self.statics.extend(statics.iter().cloned());
+        for n in named {
+            if !(n.redundant && self.named.iter().any(|have| have.name == n.name)) {
+                self.gain(&n.gain);
+                self.named.push(n.clone());
+            }
+        }
+    }
+}
+
+impl Card {
+    /// What it says before anything but copying changes it.
+    pub(crate) fn base(&self) -> &Arc<CardRules> {
+        self.copied.last().map_or(&self.printed, |(_, rules)| rules)
+    }
+
+    /// Changes in the order in which they count.
+    fn in_order(&self) -> impl Iterator<Item = &Applied> {
+        self.changes.iter().filter(|a| a.cda).chain(self.changes.iter().filter(|a| !a.cda))
+    }
+
+    /// Java: `Card.getController`.
+    fn apply_control(&mut self) {
+        if self.zone == Zone::Battlefield {
+            let last = self.changes.iter().rev().find_map(|a| match a.what {
+                What::Control(p) if a.time > self.controlled_since => Some(p),
+                _ => None,
+            });
+            self.controller = last.unwrap_or(self.own_controller);
+        }
+    }
+
+    fn apply_changes(&mut self) {
+        self.rules = self.changed_rules();
+        self.apply_keywords();
+        self.apply_size();
+    }
+
+    fn changed_rules(&self) -> Arc<CardRules> {
+        let base = self.base();
+        let matters = |w: &What| match w {
+            What::Types(_) | What::Colors(_) => true,
+            What::Abilities(a) => a.changes_rules(),
+            _ => false,
+        };
+        if !self.changes.iter().any(|a| matters(&a.what)) {
+            return Arc::clone(base);
+        }
+        let mut rules = CardRules::clone(base);
+        let mut types: Option<(TypeLine, &TypeChange)> = None;
+        let mut lost_land_types = false;
+        for a in self.in_order() {
+            match &a.what {
+                What::Types(change) => {
+                    let line = types.take().map_or_else(|| TypeLine::clone(&base.types), |(line, _)| line);
+                    let (line, _) = types.insert((line, change));
+                    change.apply(line);
+                    // CR 305.7
+                    lost_land_types |= change.clear.lands && !a.cda;
+                }
+                What::Colors(c) => rules.colors = if c.add { Colors(rules.colors.0 | c.colors.0) } else { c.colors },
+                _ => {}
+            }
+        }
+        if let Some((mut line, last)) = types {
+            line.drop_unfit_subtypes(&last.lists);
+            rules.types = Arc::new(line);
+            if lost_land_types {
+                rules.lose_abilities(Losing::All);
+            } else {
+                rules.activated.retain(|a| !LAND_MANA.iter().any(|(_, mana)| Arc::ptr_eq(a, mana)));
+            }
+            rules.add_land_mana();
+        }
+        for a in self.in_order() {
+            if let What::Abilities(change) = &a.what {
+                rules.lose_abilities(change.lose);
+                rules.kws = rules.kws.without(change.lose_kws);
+                rules.gain(&change.gain);
+            }
+        }
+        Arc::new(rules)
+    }
+
+    fn apply_keywords(&mut self) {
+        let mut kws = self.base().kws;
+        let (mut cant_have, mut hidden) = (KwSet::EMPTY, KwSet::EMPTY);
+        if self.changes.iter().any(|a| !a.cda && matches!(&a.what, What::Types(t) if t.clear.lands)) {
+            kws = KwSet::EMPTY;
+        }
+        (self.now.more_blocks, self.now.blocks_any) = (0, false);
+        let changes = std::mem::take(&mut self.changes);
+        for a in &changes {
+            match &a.what {
+                What::Abilities(change) => {
+                    if change.lose != Losing::Nothing {
+                        kws = KwSet::EMPTY;
+                    }
+                    kws = kws.without(change.lose_kws).union(change.gain.kws);
+                    cant_have = cant_have.union(change.cant_have);
+                    hidden = hidden.union(change.hidden);
+                }
+                What::Hidden(more) => hidden = hidden.union(*more),
+                What::Blocks(n) => self.now.more_blocks += n,
+                What::BlocksAny => self.now.blocks_any = true,
+                _ => {}
+            }
+        }
+        self.changes = changes;
+        self.now.kws = kws.without(cant_have).union(hidden);
+    }
+
+    fn apply_size(&mut self) {
+        let base = self.base();
+        let (mut power, mut toughness) = (base.power, base.toughness);
+        if self.zone == Zone::Battlefield && !self.rules.is(CoreType::Creature) {
+            // CR 208.3
+            (self.now.power, self.now.toughness) = (0, 0);
+            return;
+        }
+        let (mut more, mut switched) = ((0, 0), false);
+        for a in self.in_order() {
+            match a.what {
+                What::SetSize(p, t) => (power, toughness) = (p.unwrap_or(power), t.unwrap_or(toughness)),
+                What::Size(p, t) => more = (more.0 + p, more.1 + t),
+                What::Switch => switched = !switched,
+                _ => {}
+            }
+        }
+        let count = |kind| self.counters.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
+        let counters = count(CounterKind::P1P1) - count(CounterKind::M1M1);
+        (power, toughness) = (power + more.0 + counters, toughness + more.1 + counters);
+        (self.now.power, self.now.toughness) = if switched { (toughness, power) } else { (power, toughness) };
+    }
+
+    fn put(&mut self, new: Applied) {
+        let kind = std::mem::discriminant(&new.what);
+        let same = |a: &&mut Applied| a.order == new.order && std::mem::discriminant(&a.what) == kind;
+        if new.order > 0
+            && let Some(old) = self.changes.iter_mut().find(same)
+        {
+            *old = new;
+            return;
+        }
+        let at = self.changes.partition_point(|a| (a.time, a.order) <= (new.time, new.order));
+        self.changes.insert(at, new);
+    }
+}
+
+impl Game {
+    /// Works out again what every card is.
+    pub(crate) fn refresh(&mut self) {
+        self.end_stale();
+        // again if something changed sides, which can end other changes
+        for _ in 0..10 {
+            self.start_over();
+            self.apply_statics();
+            if !self.correct_controllers() {
+                break;
+            }
+        }
+    }
+
+    /// Everything as it is without static abilities.
+    fn start_over(&mut self) {
+        for i in 0..self.cards.len() {
+            let id = CardId(i as u32);
+            if self.cards[i].zone != Zone::Battlefield && self.cards[i].changes.is_empty() {
+                continue;
+            }
+            let c = self.card_mut(id);
+            c.changes.clear();
+        }
+        let lasting = std::mem::take(&mut self.lasting);
+        for l in &lasting {
+            for o in &l.affected {
+                if !self.is_current(*o) {
+                    continue;
+                }
+                for what in &l.what {
+                    let new = Applied { time: l.time, order: 0, cda: false, what: what.clone() };
+                    self.card_mut(o.id).put(new);
+                }
+            }
+        }
+        self.lasting = lasting;
+        for c in &mut self.cards {
+            if c.zone == Zone::Battlefield {
+                c.apply_control();
+                c.apply_changes();
+            } else if c.altered || !c.changes.is_empty() {
+                c.altered = !c.changes.is_empty();
+                c.apply_changes();
+            }
+        }
+        for p in &mut self.players {
+            (p.kws, p.max_hand) = (KwSet::EMPTY, Some(HAND_SIZE));
+        }
+    }
+
+    /// Java: `GameAction.checkStaticAbilities`.
+    fn apply_statics(&mut self) {
+        let mut live = self.live_statics();
+        if live.is_empty() {
+            return;
+        }
+        for layer in LAYERS {
+            let in_layer = |l: &Live| l.modifiers().has(layer, l.cda);
+            let mut todo: Vec<usize> = (0..live.len()).filter(|i| in_layer(&live[*i])).collect();
+            let mut added: Vec<Live> = Vec::new();
+            while !todo.is_empty() {
+                // a card's own definition of itself does not depend on anything
+                let next = if live[todo[0]].cda { 0 } else { self.next_static(layer, &todo, &live) };
+                let next = todo.remove(next);
+                let start = live[next].affects.is_none();
+                if !self.applies(&live[next]) || start && !self.is_there(&live[next]) {
+                    continue;
+                }
+                if start {
+                    live[next].affects = Some(self.affected_cards(&live[next]));
+                }
+                let affects = live[next].affects.clone().unwrap_or_default();
+                self.apply_to_players(&live[next], layer);
+                self.apply(&live[next], layer, &affects);
+                let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
+                if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
+                    continue;
+                }
+                for id in affects {
+                    for mut new in self.statics_of(id) {
+                        let same =
+                            |l: &Live| l.host == new.host && Arc::ptr_eq(&l.ability, &new.ability) && l.nth == new.nth;
+                        if live.iter().any(same) {
+                            continue;
+                        }
+                        let order = added.iter().find(|l| same(l)).map(|l| l.order);
+                        new.order = order.unwrap_or((live.len() + added.len()) as u32 + 1);
+                        if in_layer(&new) && self.applies(&new) {
+                            let affects = self.affected_cards(&new);
+                            self.apply(&new, layer, &affects);
+                        }
+                        if order.is_none() {
+                            added.push(new);
+                        }
+                    }
+                }
+            }
+            live.extend(added);
+        }
+    }
+
+    fn live_statics(&self) -> Vec<Live> {
+        let mut live: Vec<Live> = Vec::new();
+        for (i, c) in self.cards.iter().enumerate() {
+            let counts = c.zone == Zone::Battlefield || c.altered || c.rules.works_elsewhere;
+            if counts && c.zone != Zone::Nowhere && !c.rules.statics.is_empty() {
+                live.extend(self.statics_of(CardId(i as u32)));
+            }
+        }
+        live.sort_by_key(|l| (!l.cda, l.time));
+        for (i, l) in live.iter_mut().enumerate() {
+            l.order = i as u32 + 1;
+        }
+        live
+    }
+
+    /// A card's continuous abilities that work where it is.
+    fn statics_of(&self, id: CardId) -> Vec<Live> {
+        let c = self.card(id);
+        let mut out: Vec<Live> = Vec::new();
+        for s in &c.rules.statics {
+            if let Static::Continuous { zones, cda, .. } = &**s
+                && (*cda || zones.contains(&c.zone))
+            {
+                let nth = out.iter().filter(|l| Arc::ptr_eq(&l.ability, s)).count();
+                let ability = Arc::clone(s);
+                out.push(Live { host: id, ability, nth, time: c.timestamp, order: 0, cda: *cda, affects: None });
+            }
+        }
+        out
+    }
+
+    /// Whether its host still has it. An earlier layer can take it away.
+    fn is_there(&self, l: &Live) -> bool {
+        self.card(l.host).rules.statics.iter().filter(|s| Arc::ptr_eq(s, &l.ability)).count() > l.nth
+    }
+
+    fn applies(&self, l: &Live) -> bool {
+        let Static::Continuous { conditions, .. } = &*l.ability else { return false };
+        conditions.is_empty() || self.all_hold(conditions, &self.ctx(l.host))
+    }
+
+    fn affected_cards(&self, l: &Live) -> Vec<CardId> {
+        let Static::Continuous { affected, affected_zones, .. } = &*l.ability else { return Vec::new() };
+        let ctx = || self.ctx(l.host);
+        let defined = |id: Option<CardId>, f: &Option<Filter>| {
+            let fits = |id: &CardId| f.as_ref().is_none_or(|f| self.matches(f, &self.snap(*id), &ctx()));
+            id.filter(fits).into_iter().collect()
+        };
+        match affected {
+            Affected::Source(f) => defined(Some(l.host), f),
+            Affected::AttachedTo(f) => {
+                let host = self.card(l.host).attached_to;
+                defined(host.filter(|h| self.card(*h).zone == Zone::Battlefield), f)
+            }
+            Affected::Filter(f) => {
+                if f.0.iter().all(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent)) {
+                    return Vec::new();
+                }
+                let ctx = ctx();
+                // a spell that is resolving is no longer listed, but still there
+                let on_stack = || (0..self.cards.len()).map(|i| CardId(i as u32));
+                let all = affected_zones.iter().flat_map(|z| match z {
+                    Zone::Stack => on_stack().filter(|id| self.card(*id).zone == Zone::Stack).collect(),
+                    z => self.cards_in(*z),
+                });
+                all.filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
+            }
+        }
+    }
+
+    fn apply_to_players(&mut self, l: &Live, layer: Layer) {
+        let m = l.modifiers();
+        let Static::Continuous { affected: Affected::Filter(f), .. } = &*l.ability else { return };
+        if !matches!(layer, Layer::Abilities | Layer::Rules) {
+            return;
+        }
+        let ctx = self.ctx(l.host);
+        let players: Vec<_> =
+            self.player_ids().filter(|p| !self.player(*p).lost && self.player_matches(f, *p, &ctx)).collect();
+        for p in players {
+            if layer == Layer::Abilities {
+                let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
+                self.player_mut(p).kws = self.player(p).kws.union(kws);
+            } else if let Some(max) = &m.max_hand {
+                let now = self.player(p).max_hand;
+                self.player_mut(p).max_hand = match max {
+                    MaxHand::Unlimited => None,
+                    MaxHand::Set(n) => Some(self.amount(n, &ctx, &[])),
+                    MaxHand::Raise(n) => now.map(|now| now + self.amount(n, &ctx, &[])),
+                };
+            }
+        }
+    }
+
+    /// Makes the changes that belong to this layer.
+    fn apply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+        let m = l.modifiers();
+        let new = |what| Applied { time: l.time, order: l.order, cda: l.cda, what };
+        match layer {
+            Layer::Control => {
+                let Some(who) = &m.control else { return };
+                let Some(p) = self.defined_players(who, &self.ctx(l.host), &[]).first().copied() else { return };
+                for &id in affects {
+                    self.card_mut(id).put(new(What::Control(p)));
+                    self.card_mut(id).apply_control();
+                }
+            }
+            Layer::Types => {
+                let Some(change) = &m.types else { return };
+                for &id in affects {
+                    self.card_mut(id).put(new(What::Types(Arc::clone(change))));
+                    self.card_mut(id).apply_changes();
+                }
+            }
+            Layer::Colors => {
+                let Some(change) = &m.colors else { return };
+                for &id in affects {
+                    self.card_mut(id).put(new(What::Colors(*change)));
+                    self.card_mut(id).rules = self.card(id).changed_rules();
+                }
+            }
+            Layer::Abilities => {
+                let Some(change) = &m.abilities else { return };
+                for &id in affects {
+                    let c = self.card_mut(id);
+                    c.put(new(What::Abilities(Arc::clone(change))));
+                    if change.changes_rules() || change.lose_kws != KwSet::EMPTY {
+                        c.rules = c.changed_rules();
+                    }
+                    c.apply_keywords();
+                }
+            }
+            Layer::Characteristic | Layer::SetSize => {
+                let sizes = self.pairs(&m.set_power, &m.set_toughness, l.host, affects);
+                for (&id, (p, t)) in affects.iter().zip(sizes) {
+                    self.card_mut(id).put(new(What::SetSize(p, t)));
+                    self.card_mut(id).apply_size();
+                }
+            }
+            Layer::ChangeSize => {
+                let sizes = self.pairs(&m.power, &m.toughness, l.host, affects);
+                for (&id, (p, t)) in affects.iter().zip(sizes) {
+                    self.card_mut(id).put(new(What::Size(p.unwrap_or(0), t.unwrap_or(0))));
+                    self.card_mut(id).apply_size();
+                }
+            }
+            Layer::Rules => {
+                let ctx = self.ctx(l.host);
+                let blocks = m.blocks.as_ref().map(|b| match b {
+                    Blocks::Any => What::BlocksAny,
+                    Blocks::More(n) => What::Blocks(self.amount(n, &ctx, &[])),
+                });
+                for &id in affects {
+                    if m.hidden != KwSet::EMPTY {
+                        self.card_mut(id).put(new(What::Hidden(m.hidden)));
+                    }
+                    if let Some(blocks) = &blocks {
+                        self.card_mut(id).put(new(blocks.clone()));
+                    }
+                    self.card_mut(id).apply_keywords();
+                }
+            }
+        }
+        for &id in affects {
+            let c = self.card_mut(id);
+            c.altered |= c.zone != Zone::Battlefield;
+        }
+    }
+
+    /// Takes the changes in this layer back.
+    fn unapply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+        for &id in affects {
+            let c = self.card_mut(id);
+            c.changes.retain(|a| a.order != l.order || a.what.layer(a.cda) != layer);
+            c.apply_changes();
+            c.apply_control();
+        }
+    }
+
+    /// A pair of amounts for each affected card.
+    fn pairs(
+        &self,
+        p: &Option<Amount>,
+        t: &Option<Amount>,
+        source: CardId,
+        affects: &[CardId],
+    ) -> Vec<(Option<i32>, Option<i32>)> {
+        // such amounts are worked out with the affected card in place of the source
+        let each = |a: &Amount| matches!(a, Amount::Count(c) if matches!(**c, Count::ForAffected(_)));
+        let ctx = self.ctx(source);
+        let once = |a: &Option<Amount>| a.as_ref().filter(|a| !each(a)).map(|a| self.amount(a, &ctx, &[]));
+        let shared = (once(p), once(t));
+        let own = |a: &Option<Amount>, id| a.as_ref().filter(|a| each(a)).map(|a| self.amount(a, &self.ctx(id), &[]));
+        affects.iter().map(|id| (own(p, *id).or(shared.0), own(t, *id).or(shared.1))).collect()
+    }
+
+    /// CR 613.8: which of the abilities left in a layer comes next. Usually the oldest, but one
+    /// that would change what another applies to goes first.
+    ///
+    /// Java: `GameAction.findStaticAbilityToApply`.
+    fn next_static(&mut self, layer: Layer, todo: &[usize], live: &[Live]) -> usize {
+        if todo.len() == 1 || matches!(layer, Layer::Colors | Layer::ChangeSize | Layer::Rules) {
+            return 0;
+        }
+        // what each depends on
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        for (i, a) in todo.iter().map(|i| &live[*i]).enumerate() {
+            let others: Vec<_> = (0..todo.len()).filter(|j| *j != i && can_matter(layer, a, &live[todo[*j]])).collect();
+            if !others.is_empty() {
+                let there = self.is_there(a);
+                let affects = if a.affects.is_none() { Some(self.affected_cards(a)) } else { None };
+                let gets_control = |g: &Self| {
+                    let who = a.modifiers().control.as_ref().filter(|_| layer == Layer::Control);
+                    who.map(|who| g.defined_players(who, &g.ctx(a.host), &[]))
+                };
+                let result = gets_control(self);
+                for j in others {
+                    let b = &live[todo[j]];
+                    if !self.applies(b) || b.affects.is_none() && !self.is_there(b) {
+                        continue;
+                    }
+                    let on = b.affects.clone().unwrap_or_else(|| self.affected_cards(b));
+                    self.apply(b, layer, &on);
+                    let depends = there != self.is_there(a)
+                        || affects.as_ref().is_some_and(|before| *before != self.affected_cards(a))
+                        || result != gets_control(self);
+                    self.unapply(b, layer, &on);
+                    if depends {
+                        edges.push((i, j));
+                    }
+                }
+            }
+            if i == 0 && edges.is_empty() {
+                return 0;
+            }
+        }
+        // CR 613.8b: a loop means that none of them counts as dependent
+        let reaches = |from: usize, to: usize| {
+            let (mut seen, mut open) = (vec![false; todo.len()], vec![from]);
+            while let Some(at) = open.pop() {
+                for (_, next) in edges.iter().filter(|(a, _)| *a == at) {
+                    if *next == to {
+                        return true;
+                    }
+                    if !std::mem::replace(&mut seen[*next], true) {
+                        open.push(*next);
+                    }
+                }
+            }
+            false
+        };
+        let waits = |i: usize| edges.iter().any(|(a, b)| *a == i && !reaches(*b, *a));
+        (0..todo.len()).filter(|i| !waits(*i)).min_by_key(|i| live[todo[*i]].time).unwrap_or(0)
+    }
+
+    /// Java: `GameAction.controllerChangeZoneCorrection`, for everything whose controller is no
+    /// longer the player on whose side it is. True if there was anything.
+    fn correct_controllers(&mut self) -> bool {
+        let mut moved: Vec<_> =
+            self.battlefield.iter().copied().filter(|id| self.card(*id).controller != self.card(*id).side).collect();
+        moved.sort_by_key(|id| self.card(*id).side);
+        for &id in &moved {
+            let o = self.obj(id);
+            self.lasting.retain(|l| !l.until.iter().any(|u| matches!(u, Until::ControlOf(host, _) if *host == o)));
+            let c = self.card_mut(id);
+            (c.side, c.settled) = (c.controller, false);
+            // it goes after everything else that its new controller has
+            self.battlefield.retain(|b| *b != id);
+            self.battlefield.push(id);
+            if let Some(combat) = &mut self.combat {
+                combat.attacks.retain(|a| a.attacker != o);
+                combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
+            }
+            self.say(|g| format!("{} gets control of {}", g.player(g.card(id).controller).name, g.name(id)));
+        }
+        !moved.is_empty()
+    }
+
+    // --- changes that last ---
+
+    /// Changes these cards from now on, until whatever ends it.
+    pub(crate) fn alter(&mut self, affected: Vec<Obj>, what: Vec<What>, until: Vec<Until>) {
+        let time = self.tick();
+        self.alter_at(time, affected, what, until);
+    }
+
+    pub(crate) fn alter_at(&mut self, time: u64, affected: Vec<Obj>, what: Vec<What>, until: Vec<Until>) {
+        if !affected.is_empty() && !what.is_empty() {
+            self.lasting.push(Lasting { affected, time, what, until });
+        }
+    }
+
+    /// What ends a change that starts now, or `None` if it cannot even start.
+    ///
+    /// Java: `SpellAbilityEffect.checkValidDuration` and `addUntilCommand`.
+    pub(crate) fn until(&self, duration: Duration, ctx: &Ctx) -> Option<Vec<Until>> {
+        let (you, host) = (ctx.you, ctx.source.obj);
+        let own_turn = self.active == you;
+        let there = self.on_battlefield(host);
+        Some(match duration {
+            Duration::EndOfTurn => vec![Until::EndOfTurn],
+            Duration::Permanent => Vec::new(),
+            Duration::EndOfCombat => vec![Until::EndOfCombat],
+            Duration::NextEndStep => vec![Until::EndStep],
+            Duration::YourNextTurn => vec![Until::Turn(you)],
+            Duration::YourNextUpkeep => vec![Until::Upkeep(you)],
+            Duration::YourNextEndStep => vec![Until::EndStepOf(you)],
+            Duration::EndOfYourNextTurn => vec![Until::EndOfTurnOf { player: you, armed: !own_turn }],
+            _ if !there => return None,
+            Duration::HostLeaves => vec![Until::Leaves(host)],
+            Duration::HostLeavesOrEndOfTurn => vec![Until::Leaves(host), Until::EndOfTurn],
+            Duration::WhileControlled => {
+                if self.card(host.id).controller != you {
+                    return None;
+                }
+                vec![Until::Leaves(host), Until::ControlOf(host, you)]
+            }
+            Duration::WhileTapped => {
+                if !self.card(host.id).tapped {
+                    return None;
+                }
+                vec![Until::Leaves(host), Until::Untaps(host)]
+            }
+            Duration::WhileAttached => {
+                let to = self.card(host.id).attached_to?;
+                vec![Until::Leaves(host), Until::Unattached(host, to)]
+            }
+        })
+    }
+
+    /// Ends the changes that last until this.
+    pub(crate) fn end(&mut self, now: impl Fn(&Until) -> bool) {
+        self.lasting.retain(|l| !l.until.iter().any(&now));
+    }
+
+    /// At the end of a turn, "until the end of your next turn" starts to count.
+    pub(crate) fn end_of_turn(&mut self) {
+        let active = self.active;
+        self.end(|u| *u == Until::EndOfTurn);
+        self.end(|u| *u == Until::EndOfTurnOf { player: active, armed: true });
+        for u in self.lasting.iter_mut().flat_map(|l| &mut l.until) {
+            if *u == (Until::EndOfTurnOf { player: active, armed: false }) {
+                *u = Until::EndOfTurnOf { player: active, armed: true };
+            }
+        }
+    }
+
+    /// Ends what depends on a permanent that has left, untapped or come loose.
+    fn end_stale(&mut self) {
+        if self.lasting.is_empty() {
+            return;
+        }
+        let lasting = std::mem::take(&mut self.lasting);
+        let stale = |u: &Until| match u {
+            Until::Leaves(o) => !self.on_battlefield(*o),
+            Until::Untaps(o) => !self.card(o.id).tapped,
+            Until::Unattached(o, to) => self.card(o.id).attached_to != Some(*to),
+            _ => false,
+        };
+        let lasting = lasting
+            .into_iter()
+            .filter(|l| !l.until.iter().any(stale) && l.affected.iter().any(|o| self.is_current(*o)))
+            .collect();
+        self.lasting = lasting;
+    }
+
+    /// The only way to untap something; changes can last as long as it stays tapped.
+    pub(crate) fn untap(&mut self, id: CardId) {
+        if self.card(id).tapped {
+            let o = self.obj(id);
+            self.end(|u| *u == Until::Untaps(o));
+            self.card_mut(id).tapped = false;
+        }
+    }
+}
+
+pub(crate) const HAND_SIZE: i32 = 7;
+
+impl What {
+    fn layer(&self, cda: bool) -> Layer {
+        match self {
+            Self::Control(_) => Layer::Control,
+            Self::Types(_) => Layer::Types,
+            Self::Colors(_) => Layer::Colors,
+            Self::Abilities(_) => Layer::Abilities,
+            Self::SetSize(..) if cda => Layer::Characteristic,
+            Self::SetSize(..) => Layer::SetSize,
+            Self::Size(..) => Layer::ChangeSize,
+            Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny => Layer::Rules,
+        }
+    }
+}
+
+fn gives_statics(gain: &Gained) -> bool {
+    !gain.statics.is_empty() || gain.named.iter().any(|n| gives_statics(&n.gain))
+}
+
+/// Whether applying `b` in this layer could change whether `a` exists or what it applies to. Only
+/// saves trying it; when in doubt this says yes.
+fn can_matter(layer: Layer, a: &Live, b: &Live) -> bool {
+    let removes = match layer {
+        Layer::Types => b.modifiers().types.as_ref().is_some_and(|t| t.clear.lands),
+        Layer::Abilities => b.modifiers().abilities.as_ref().is_some_and(|x| x.lose != Losing::Nothing),
+        _ => false,
+    };
+    if removes || layer == Layer::Control {
+        return true;
+    }
+    if a.affects.is_some() {
+        return false;
+    }
+    let Static::Continuous { affected, .. } = &*a.ability else { return false };
+    match affected {
+        Affected::Filter(f) => reads(layer, f),
+        Affected::Source(f) | Affected::AttachedTo(f) => f.as_ref().is_some_and(|f| reads(layer, f)),
+    }
+}
+
+/// Whether what a filter matches can depend on something this layer changes.
+fn reads(layer: Layer, f: &Filter) -> bool {
+    f.0.iter().any(|a| {
+        let base = match a.base {
+            Base::Card | Base::Spell | Base::Player | Base::You | Base::Opponent => false,
+            _ => layer == Layer::Types,
+        };
+        base || a.props.iter().any(|(_, p)| match p {
+            Prop::SelfCard
+            | Prop::Other
+            | Prop::YouOwn
+            | Prop::YouDontOwn
+            | Prop::YouControl
+            | Prop::YouDontControl
+            | Prop::Remembered
+            | Prop::Tapped
+            | Prop::Token
+            | Prop::Attacking
+            | Prop::Blocking
+            | Prop::Kicked
+            | Prop::HasSourceAttached
+            | Prop::EnteredThisTurn
+            | Prop::Color(_)
+            | Prop::Colorless
+            | Prop::Multicolor
+            | Prop::Monocolor
+            | Prop::Counters(..)
+            | Prop::HasCounters => false,
+            Prop::Core(_) | Prop::Super(_) | Prop::Sub(_) | Prop::Historic | Prop::Enchanted | Prop::Equipped => {
+                layer == Layer::Types
+            }
+            Prop::Kw(_) => layer == Layer::Abilities,
+            Prop::Power(_, Amount::Fixed(_)) | Prop::Toughness(_, Amount::Fixed(_)) => {
+                matches!(layer, Layer::Types | Layer::Characteristic | Layer::SetSize)
+            }
+            Prop::ManaValue(_, Amount::Fixed(_)) => false,
+            _ => true,
+        })
+    })
+}
+
+impl Chars {
+    pub(crate) fn of(rules: &CardRules) -> Self {
+        Self { power: rules.power, toughness: rules.toughness, kws: rules.kws, ..Self::default() }
+    }
+}

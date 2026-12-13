@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use forge_cards::types::TypeLine;
 
+use crate::layers::Applied;
+pub use crate::layers::Lasting;
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
 
@@ -34,17 +36,32 @@ pub struct Chars {
     pub power: i32,
     pub toughness: i32,
     pub kws: KwSet,
+    /// How many creatures it can block in addition to the usual one.
+    pub more_blocks: i32,
+    pub blocks_any: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Card {
     /// What the card itself says, before anything changes it.
     pub printed: Arc<CardRules>,
+    /// What it copies and since when. The last one counts instead of `printed`.
+    pub copied: Vec<(u64, Arc<CardRules>)>,
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
     pub rules: Arc<CardRules>,
+    /// The changes that make it what it is now, worked out by [`Game::refresh`].
+    pub changes: Vec<Applied>,
+    /// Whether it is changed although it is not on the battlefield.
+    pub altered: bool,
     pub owner: PlayerId,
+    /// Who controls it now.
     pub controller: PlayerId,
+    /// Who controls it as long as nothing changes that, and since when if it is not the owner.
+    pub own_controller: PlayerId,
+    pub controlled_since: u64,
+    /// On whose side of the battlefield it is. Follows `controller`.
+    pub side: PlayerId,
     pub zone: Zone,
     pub stay: u32,
     pub token: bool,
@@ -69,9 +86,26 @@ pub struct Card {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AbilityRef {
-    Activated(usize),
-    Trigger(usize),
+pub struct AbilityRef {
+    /// Where the ability itself is kept, which is the same for every card that has it.
+    ability: usize,
+    /// A card can have the same one several times.
+    nth: usize,
+}
+
+impl AbilityRef {
+    pub(crate) fn activated(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.activated, index)
+    }
+
+    pub(crate) fn trigger(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.triggers, index)
+    }
+
+    fn of<T>(list: &[Arc<T>], index: usize) -> Self {
+        let nth = list[..index].iter().filter(|a| Arc::ptr_eq(a, &list[index])).count();
+        Self { ability: Arc::as_ptr(&list[index]).addr(), nth }
+    }
 }
 
 /// A card as it was at one moment, for "last known information".
@@ -123,6 +157,10 @@ pub struct Player {
     pub lands_played: u32,
     pub drew_from_empty: bool,
     pub lost: bool,
+    /// Keywords that the player has.
+    pub kws: KwSet,
+    /// `None` if there is no maximum.
+    pub max_hand: Option<i32>,
 }
 
 /// What an ability remembers about the event that triggered it.
@@ -185,16 +223,6 @@ impl PendingTrigger {
         let about = card.into_iter().chain(cause.and_then(|c| c.target)).collect();
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
-}
-
-/// A change to particular permanents from a spell or ability that has resolved.
-#[derive(Clone, Debug)]
-pub struct Lasting {
-    pub affected: Vec<Obj>,
-    pub power: i32,
-    pub toughness: i32,
-    pub kws: KwSet,
-    pub until_end_of_turn: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +293,8 @@ impl Game {
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            game.players.push(Player { name, life: 20, library, ..Player::default() });
+            let max_hand = Some(crate::layers::HAND_SIZE);
+            game.players.push(Player { name, life: 20, library, max_hand, ..Player::default() });
         }
         game
     }
@@ -273,12 +302,18 @@ impl Game {
     /// Adds a card without putting it on any zone's list.
     pub fn create(&mut self, rules: Arc<CardRules>, owner: PlayerId, zone: Zone, token: bool) -> CardId {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
-        let now = Chars { power: rules.power, toughness: rules.toughness, kws: rules.kws };
+        let now = Chars::of(&rules);
         self.cards.push(Card {
             printed: Arc::clone(&rules),
+            copied: Vec::new(),
             rules,
+            changes: Vec::new(),
+            altered: false,
             owner,
             controller: owner,
+            own_controller: owner,
+            controlled_since: 0,
+            side: owner,
             zone,
             stay: 0,
             token,
@@ -399,17 +434,6 @@ impl Game {
             remembered: c.remembered.clone(),
             uses: c.uses.clone(),
         })
-    }
-
-    /// Like [`Game::snap`], also working out the size of a card that sets its own, which counts in
-    /// every zone. Counting cards uses plain snapshots, or such cards would count each other forever.
-    pub(crate) fn sized_snap(&self, id: CardId) -> Arc<Snap> {
-        let snap = self.snap(id);
-        let size = if snap.zone == Zone::Battlefield { None } else { self.own_size(&snap) };
-        let Some((power, toughness)) = size else { return snap };
-        let mut sized = Snap::clone(&snap);
-        (sized.now.power, sized.now.toughness) = (power, toughness);
-        Arc::new(sized)
     }
 
     /// The object now, or as it last was if it has moved since.

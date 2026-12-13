@@ -3,6 +3,7 @@
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::layers::Until;
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
@@ -96,11 +97,13 @@ impl Game {
             card.uses.clear();
         }
 
+        self.end(|u| *u == Until::Turn(p));
         self.phase = Phase::Untap;
+        self.refresh();
         for id in self.battlefield.clone() {
             if self.card(id).controller == p {
-                let card = self.card_mut(id);
-                (card.tapped, card.settled) = (false, true);
+                self.untap(id);
+                self.card_mut(id).settled = true;
             }
         }
 
@@ -124,6 +127,12 @@ impl Game {
             return Ok(());
         }
         self.phase = phase;
+        let active = self.active;
+        match phase {
+            Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
+            Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
+            _ => {}
+        }
         self.phase_event(phase);
         self.priority(io)
     }
@@ -155,6 +164,7 @@ impl Game {
         }
         self.step(io, Phase::EndCombat)?;
         self.combat = None;
+        self.end(|u| *u == Until::EndOfCombat);
         Ok(())
     }
 
@@ -164,7 +174,8 @@ impl Game {
             self.phase = Phase::Cleanup;
             let p = self.active;
             let hand = self.player(p).hand.clone();
-            let extra = hand.len().saturating_sub(HAND_SIZE);
+            let most = self.player(p).max_hand.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(0));
+            let extra = hand.len().saturating_sub(most);
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(&cards);
@@ -172,7 +183,7 @@ impl Game {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
             }
-            self.lasting.retain(|l| !l.until_end_of_turn);
+            self.end_of_turn();
             let quiet = !self.settle(io)?;
             self.empty_pools();
             if quiet {
