@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, Kw, Op, Phase, Zone};
+use crate::rules::{CardRules, Kw, Op, Pay, Phase, What, Zone};
 use crate::state::{CardId, Game, PlayerId, Target};
 
 /// Picks anything allowed. Finds engine bugs that sensible play never reaches.
@@ -99,7 +99,9 @@ fn ability_worth(g: &Game, me: PlayerId, id: CardId, index: usize) -> Option<i32
     if matches!(a.effect.op, Op::AttachSource) && card.attached_to.is_some() {
         return None;
     }
-    if a.cost.sacrifice.is_some() || a.cost.discard.is_some() || a.cost.sacrifice_source && g.turn < 8 {
+    let gives_up =
+        |p: &crate::rules::Part| matches!(p.pay, Pay::Sacrifice(What::Cards(_)) | Pay::Discard(What::Cards(_)));
+    if a.cost.parts.iter().any(gives_up) || a.cost.uses_up_source() && g.turn < 8 {
         return None;
     }
     effect_worth(g, me, &a.effect)
@@ -233,7 +235,8 @@ impl Agent for Simple {
                 answer if answer.is_empty() && d.min > 0 => vec![0],
                 answer => answer,
             },
-            Question::Kick
+            Question::Extra(_)
+            | Question::Exert
             | Question::Gift
             | Question::PayAttack(_)
             | Question::Enlist(_)
@@ -246,12 +249,13 @@ impl Agent for Simple {
             Question::ExileInstead => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Source => vec![0],
-            Question::X | Question::DrawUpTo => sorted(true, 1),
+            Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom | Question::Surveil => Vec::new(),
             // the first amount offered is the usual one
             Question::CombatDamage(..) => vec![0],
+            Question::Assist | Question::Help => (0..d.min).collect(),
             _ => (0..d.min.max(1).min(most)).collect(),
         }
     }

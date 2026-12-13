@@ -1,0 +1,457 @@
+//! What a spell or ability costs once everything that changes costs has had its say.
+//! Java: `CostAdjustment` and `ManaCostBeingPaid`.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use forge_cards::CoreType;
+use forge_cards::mana::{ManaCost, ManaSymbol};
+
+use crate::amounts::{self, Measured};
+use crate::rules::{
+    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
+    Static, Tag, Times, Zone,
+};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
+
+/// What is being paid for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Of<'a> {
+    Spell,
+    Ability(&'a Activated),
+    /// Part of something that is resolving. Nothing changes such costs.
+    Effect,
+    /// Cumulative upkeep.
+    Upkeep,
+    /// Something that neither uses the stack nor casts anything, such as turning a card face up. Java:
+    /// `AbilityStatic`, which is no activated ability.
+    Special,
+}
+
+/// A cost together with who pays it, and for what.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bill<'a> {
+    pub ctx: &'a Ctx,
+    pub payer: PlayerId,
+    pub of: Of<'a>,
+    /// Its effects with their targets, or `None` while only asking whether it could be paid.
+    pub steps: Option<&'a [Step]>,
+}
+
+impl<'a> Bill<'a> {
+    pub fn source(&self) -> CardId {
+        self.ctx.source.obj.id
+    }
+
+    pub fn is_spell(&self) -> bool {
+        matches!(self.of, Of::Spell)
+    }
+
+    /// The same, for the same thing with another context.
+    pub fn with<'b>(&self, ctx: &'b Ctx) -> Bill<'b>
+    where
+        'a: 'b,
+    {
+        Bill { ctx, ..*self }
+    }
+}
+
+/// Mana that still has to be paid. Symbols keep Forge's order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Owed {
+    pub generic: i32,
+    pub symbols: Vec<ManaSymbol>,
+}
+
+impl Owed {
+    pub fn new(mana: &ManaCost, x: i32) -> Self {
+        let xs = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
+        let mut symbols: Vec<_> = mana.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).collect();
+        symbols.sort_by_key(|s| s.rank());
+        Self { generic: mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0), symbols }
+    }
+
+    pub fn mana_value(&self) -> i32 {
+        self.generic + self.symbols.iter().map(|s| s.mana_value()).sum::<i32>()
+    }
+
+    pub fn is_nothing(&self) -> bool {
+        self.generic == 0 && self.symbols.is_empty()
+    }
+
+    /// Takes off up to `n` symbols that fit.
+    fn take(&mut self, n: &mut i32, fits: impl Fn(ManaSymbol) -> bool) {
+        self.symbols.retain(|s| {
+            let take = *n > 0 && fits(*s);
+            *n -= i32::from(take);
+            !take
+        });
+    }
+
+    /// Java: `decreaseGenericMana`. Generic mana can also be what is left of `{2/W}`.
+    pub fn less_generic(&mut self, n: i32) {
+        let mut left = n.max(0);
+        let taken = left.min(self.generic);
+        self.generic -= taken;
+        left -= taken;
+        let mut pairs = left / 2;
+        self.take(&mut pairs, |s| s.mana_value() == 2);
+    }
+
+    /// Java: `decreaseShard`. What is not there as such is taken from hybrid symbols.
+    pub fn less_symbol(&mut self, symbol: ManaSymbol, n: i32) {
+        let mut left = n.max(0);
+        self.take(&mut left, |s| s == symbol);
+        if symbol.colors().count() != 1 {
+            return;
+        }
+        let of_kind = |s: ManaSymbol| s.colors().intersects(symbol.colors());
+        self.take(&mut left, |s| of_kind(s) && s.colors().count() == 2);
+        self.take(&mut left, |s| of_kind(s) && s.mana_value() == 2);
+        self.take(&mut left, |s| of_kind(s) && s.kinds() & crate::rules::COLORLESS_MANA != 0);
+        self.take(&mut left, |s| of_kind(s) && s.is_phyrexian());
+    }
+
+    /// Java: `subtractManaCost`.
+    fn less(&mut self, mana: &ManaCost) {
+        for s in &mana.symbols {
+            if self.symbols.contains(s) {
+                self.less_symbol(*s, 1);
+            } else {
+                self.less_generic(s.mana_value());
+            }
+        }
+        self.less_generic(mana.generic);
+    }
+}
+
+impl Game {
+    /// Statics that change costs, in the order Forge collects them: permanents, the stack, and then
+    /// the card itself if it is somewhere else.
+    fn price_changes(&self, bill: &Bill<'_>) -> Vec<(CardId, std::sync::Arc<Static>)> {
+        let source = bill.source();
+        let on_stack = self.stack.iter().rev().filter_map(|s| s.spell);
+        let mut cards: Vec<_> = self.battlefield.iter().copied().chain(on_stack).collect();
+        if !cards.contains(&source) {
+            cards.push(source);
+        }
+        let mut out = Vec::new();
+        for id in cards {
+            for s in &self.card(id).rules.statics {
+                if matches!(&**s, Static::Price(_)) {
+                    out.push((id, std::sync::Arc::clone(s)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
+    pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
+        let mut out = Cow::Borrowed(cost);
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+            return out;
+        }
+        for more in &cost.more {
+            let extra = match more {
+                More::Generic(n) => {
+                    let generic = self.amount(n, bill.ctx, bill.steps.unwrap_or_default()).max(0);
+                    Cost { mana: ManaCost { generic, symbols: Vec::new() }, ..Cost::default() }
+                }
+                More::Cost(c) => (**c).clone(),
+                More::Modes(costs) => {
+                    let mut all = Cost::default();
+                    for text in chosen_modes(bill.steps.unwrap_or_default()) {
+                        costs.iter().filter(|(t, _)| t == text).for_each(|(_, c)| all.add(c, true));
+                    }
+                    all
+                }
+            };
+            out.to_mut().add(&extra, true);
+        }
+        for (id, s) in self.price_changes(bill) {
+            let Static::Price(p) = &*s else { continue };
+            let Change::More(more, times) = &p.change else { continue };
+            if !self.price_applies(id, p, bill, false) {
+                continue;
+            }
+            let n = self.times(id, times, cost, bill);
+            if n > 0 {
+                let mut total = more.clone();
+                for _ in 1..n {
+                    total.add(more, true);
+                }
+                out.to_mut().add(&total, false);
+            }
+        }
+        out
+    }
+
+    /// The mana to pay after reductions (Java: `adjust(ManaCostBeingPaid, ...)`).
+    pub(crate) fn owed(&self, cost: &Cost, x: i32, bill: &Bill<'_>) -> Owed {
+        let x = match &cost.x {
+            Some(amount) => self.amount(amount, bill.ctx, bill.steps.unwrap_or_default()).max(0),
+            None => x,
+        };
+        // Forge's AI pays at least one for such an X
+        let x = if cost.x_min > 0 { x.max(1) } else { x };
+        let mut owed = Owed::new(&cost.mana, x);
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+            return owed;
+        }
+        // Java: the part about power-up in `CostAdjustment.adjust`
+        let source = self.card(bill.source());
+        if matches!(bill.of, Of::Ability(a) if a.power_up)
+            && source.entered_turn == self.turn
+            && let Some(mana) = &source.rules.mana_cost
+        {
+            owed.less(mana);
+        }
+        let changes = self.price_changes(bill);
+        let mut generic = 0;
+        for (n, mana) in &cost.less {
+            // before there are targets, hope for the best
+            let n = match bill.steps {
+                None if about_targets(n) => 20,
+                steps => self.amount(n, bill.ctx, steps.unwrap_or_default()).max(0),
+            };
+            match mana {
+                Some(mana) => (0..n).for_each(|_| owed.less(mana)),
+                None => generic += n,
+            }
+        }
+        for (id, s) in &changes {
+            let Static::Price(p) = &**s else { continue };
+            let Change::Less { by, mana, only_colored, least } = &p.change else { continue };
+            if !self.price_applies(*id, p, bill, true) {
+                continue;
+            }
+            let n = self.times(*id, by, cost, bill);
+            match mana {
+                Some(mana) => {
+                    generic += mana.generic * n;
+                    for s in &mana.symbols {
+                        if *only_colored {
+                            owed.less_symbol(*s, n);
+                        } else {
+                            let symbols = vec![*s; usize::try_from(n).unwrap_or(0)];
+                            owed.less(&ManaCost { generic: 0, symbols });
+                        }
+                    }
+                }
+                None => generic += n.min((owed.mana_value() - least - generic).max(0)).max(0),
+            }
+        }
+        owed.less_generic(generic);
+        for (id, s) in &changes {
+            if let Static::Price(p) = &**s
+                && let Change::AtLeast(n) = p.change
+                && self.price_applies(*id, p, bill, false)
+            {
+                owed.generic += (n - owed.mana_value()).max(0);
+            }
+        }
+        owed
+    }
+
+    fn times(&self, id: CardId, times: &Times, cost: &Cost, bill: &Bill<'_>) -> i32 {
+        let steps = bill.steps.unwrap_or_default();
+        match times {
+            Times::Fixed(a) => self.amount(a, &self.ctx(id), &[]),
+            Times::Relative(a) => {
+                let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+                let ctx = Ctx { x: bill.ctx.x, extras: bill.ctx.extras, targets, you: bill.payer, ..self.ctx(id) };
+                self.amount(a, &ctx, steps)
+            }
+            Times::Affected(a) => {
+                let ctx = Ctx { you: self.card(id).controller, ..self.ctx(bill.source()) };
+                self.amount(a, &ctx, &[])
+            }
+            Times::Opponents => i32::try_from(self.opponents(bill.payer).len()).unwrap_or(0),
+            Times::Targets => i32::try_from(steps.iter().map(|s| s.targets.len()).sum::<usize>()).unwrap_or(0) - 1,
+            Times::Modes => i32::try_from(chosen_modes(steps).len()).unwrap_or(0) - 1,
+            Times::Symbols(colors) => {
+                let card = self.card_of(bill);
+                let mana = match bill.of {
+                    Of::Spell => card.rules.mana_cost.as_ref(),
+                    _ => Some(&cost.mana),
+                };
+                let of = |s: &&ManaSymbol| s.colors().0 & colors != 0;
+                mana.map_or(0, |m| i32::try_from(m.symbols.iter().filter(of).count()).unwrap_or(0))
+            }
+        }
+    }
+
+    /// Java: `checkRequirement`. `hopeful` says what to assume about targets not chosen yet.
+    fn price_applies(&self, id: CardId, p: &PriceChange, bill: &Bill<'_>, hopeful: bool) -> bool {
+        if !p.zones.is_empty() && !p.zones.contains(&self.card(id).zone) {
+            return false;
+        }
+        match (p.base, bill.of) {
+            (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
+            _ => return false,
+        }
+        let ctx = self.ctx(id);
+        let card = self.card_of(bill);
+        let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
+            && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
+            && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
+            && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
+            && self.all_hold(&p.conditions, &ctx);
+        if !holds {
+            return false;
+        }
+        let Some((filter, wanted)) = &p.target else { return true };
+        let Some(steps) = bill.steps else { return hopeful };
+        let hit = steps.iter().flat_map(|s| &s.targets).any(|t| match t {
+            Target::Player(p) => self.player_matches(filter, *p, &ctx),
+            Target::Card(o) => self.known(*o).is_some_and(|c| self.matches(filter, &c, &ctx)),
+        });
+        hit == *wanted
+    }
+
+    /// The card that a bill is about. One that is being cast can show another face than where it is.
+    pub(crate) fn card_of(&self, bill: &Bill<'_>) -> Arc<Snap> {
+        if bill.is_spell() { Arc::clone(&bill.ctx.source) } else { self.snap(bill.source()) }
+    }
+
+    /// Where a spell is cast from, or where the card with an ability is.
+    fn cast_from(&self, bill: &Bill<'_>) -> Zone {
+        let card = self.card_of(bill);
+        card.cast.filter(|_| bill.is_spell()).map_or(card.zone, |c| c.from)
+    }
+
+    /// Java: `SpellAbility.isValid`, for something about to be paid for.
+    pub(crate) fn sa_matches(&self, f: &SaFilter, bill: &Bill<'_>, ctx: &Ctx) -> bool {
+        let base = match f.base {
+            SaBase::Any => true,
+            SaBase::Spell => bill.is_spell(),
+            SaBase::Activated => matches!(bill.of, Of::Ability(_)),
+            // Forge looks at the spell even if it is resolving
+            SaBase::NotSpell => {
+                let resolving = matches!(bill.of, Of::Effect) && bill.ctx.source.zone == Zone::Stack;
+                !bill.is_spell() && !resolving
+            }
+            SaBase::Upkeep => matches!(bill.of, Of::Upkeep),
+            SaBase::Special => false,
+        };
+        let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
+        let holds = |p: &SaProp| match p {
+            SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
+            SaProp::Tag(t) => tag(*t),
+            SaProp::Kicked => bill.ctx.extras.times_kicked() > 0,
+            SaProp::Paid(extra) => bill.ctx.extras.get(*extra) > 0,
+            SaProp::YouControl => bill.payer == ctx.you,
+            SaProp::OpponentControls => bill.payer != ctx.you,
+            SaProp::ManaValue(cmp, to) => {
+                let card = self.card_of(bill);
+                cmp.test(crate::chars::mana_value(&card), self.amount(to, ctx, &[]))
+            }
+            SaProp::CostHas(symbol) => {
+                let card = self.card_of(bill);
+                let mana = match bill.of {
+                    Of::Ability(a) => Some(&a.cost.mana),
+                    _ => card.rules.mana_cost.as_ref(),
+                };
+                mana.is_some_and(|m| m.symbols.contains(symbol))
+            }
+            SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
+            SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
+            SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
+        };
+        (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
+    }
+
+    /// Creatures, and so on, that could be tapped or cards that could be exiled instead of paying mana.
+    pub(crate) fn helpers(&self, cost: &Cost, bill: &Bill<'_>) -> Helpers {
+        let mut out = Helpers::default();
+        if let Some(most) = &cost.waterbend {
+            let most = usize::try_from(self.amount(most, bill.ctx, bill.steps.unwrap_or_default())).unwrap_or(0);
+            let own = self.battlefield.iter().copied().filter(|id| {
+                let c = self.card(*id);
+                let fits = c.rules.is(CoreType::Artifact) || c.rules.is(CoreType::Creature);
+                c.controller == bill.payer && !c.tapped && fits && (!cost.has(&Pay::Tap) || *id != bill.source())
+            });
+            let mut own: Vec<_> = own.collect();
+            // creatures may have something better to do
+            own.sort_by_key(|id| self.card(*id).rules.is(CoreType::Creature));
+            own.truncate(most);
+            out.water = own;
+        }
+        if !bill.is_spell() {
+            return out;
+        }
+        let pays = self.card_of(bill).rules.pays_with;
+        let untapped = |t: CoreType| {
+            let own = self.battlefield.iter().copied();
+            own.filter(move |id| {
+                let c = self.card(*id);
+                c.controller == bill.payer && !c.tapped && c.rules.is(t)
+            })
+            .collect()
+        };
+        if pays.delve {
+            out.exile = self.player(bill.payer).graveyard.iter().copied().filter(|id| *id != bill.source()).collect();
+        }
+        if pays.convoke {
+            out.convoke = untapped(CoreType::Creature);
+        }
+        if pays.improvise {
+            out.improvise = untapped(CoreType::Artifact);
+        }
+        out
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Helpers {
+    pub exile: Vec<CardId>,
+    pub convoke: Vec<CardId>,
+    pub improvise: Vec<CardId>,
+    pub water: Vec<CardId>,
+}
+
+/// The texts of the modes that were chosen.
+fn chosen_modes(steps: &[Step]) -> Vec<&str> {
+    let modes = steps.iter().find_map(|s| match &s.effect.op {
+        Op::Charm { modes, .. } => Some(modes),
+        _ => None,
+    });
+    let chosen = |m: &std::sync::Arc<crate::rules::Effect>| steps.iter().any(|s| std::sync::Arc::ptr_eq(m, &s.effect));
+    modes.into_iter().flatten().filter(|(m, _)| chosen(m)).map(|(_, text)| text.as_str()).collect()
+}
+
+/// Whether an amount depends on what is targeted.
+fn about_targets(a: &Amount) -> bool {
+    match a {
+        Amount::Fixed(_) => false,
+        Amount::Count(c) => match &**c {
+            Count::Of(group, _) => targets_in(group),
+            Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
+            _ => false,
+        },
+        Amount::Math(a, _) => about_targets(a),
+    }
+}
+
+fn targets_in(group: &Group) -> bool {
+    match group {
+        Group::Defined(d) => is_target(d),
+        Group::Where(of, _) => targets_in(of),
+        _ => false,
+    }
+}
+
+fn is_target(d: &Defined) -> bool {
+    use Defined as D;
+    match d {
+        D::Targets | D::AllTargets | D::TargetedCards | D::TargetedPlayers | D::ParentTargets => true,
+        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) => is_target(d),
+        _ => false,
+    }
+}
+
+/// Props that say something about the source of the filter are fine for spells too.
+pub(crate) fn is_plain(p: &Prop) -> bool {
+    !matches!(p, Prop::IsYou | Prop::IsOpponent)
+}

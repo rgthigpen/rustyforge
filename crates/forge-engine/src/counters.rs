@@ -12,8 +12,8 @@ use crate::layers::What;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
-    AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Filter, Gained, KwSet, Losing, Op,
-    Produced, Prop,
+    AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Defined, Filter, Gained, Kinds, KwSet,
+    Losing, Op, Produced, Prop,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -47,9 +47,10 @@ fn effects_of(kind: &CounterKind, colors: Colors) -> Vec<What> {
 /// Mana abilities for every combination of colours.
 static BONDED: LazyLock<Vec<Arc<Activated>>> = LazyLock::new(|| {
     let ability = |kinds| {
-        let mana = Op::Mana(Produced { kinds, amount: Amount::Fixed(1) });
+        let mana =
+            Op::Mana(Produced { kinds: Kinds::One(kinds), amount: Amount::Fixed(1), who: Defined::You, spec: None });
         let text = "Add one mana of any of this card's colors.".to_owned();
-        Arc::new(activated(Cost { tap: true, ..Cost::default() }, simple(mana), text))
+        Arc::new(activated(Cost::tap(), simple(mana), text))
     };
     (0..32).map(ability).collect()
 });

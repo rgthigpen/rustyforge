@@ -14,13 +14,18 @@ use forge_engine::state::{CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
-    [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\n\
+    [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
     Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nImp\nSiren\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 4] =
-    [include_str!("cards.txt"), include_str!("lasting.txt"), include_str!("layers.txt"), include_str!("mechanics.txt")];
+const CARDS: [&str; 5] = [
+    include_str!("cards.txt"),
+    include_str!("costs.txt"),
+    include_str!("lasting.txt"),
+    include_str!("layers.txt"),
+    include_str!("mechanics.txt"),
+];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);

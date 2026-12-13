@@ -111,7 +111,10 @@ impl Game {
         let mut changed = false;
         for mut w in std::mem::take(&mut self.waiting) {
             changed |= w.event.is_entering();
-            for t in self.find_triggers(&w, true) {
+            // those for mana did not wait
+            let mana = matches!(w.event, Happened::TappedForMana { .. });
+            let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
+            for t in immediate {
                 if self.use_trigger(&t) {
                     self.run_now(io, &t.trigger.effect, t.ctx)?;
                     changed = true;
@@ -169,6 +172,12 @@ impl Game {
                 d.starts = Starts::Now;
             }
         }
+    }
+
+    /// What has to happen during this event, such as adding mana while something is paid for.
+    pub(crate) fn triggers_at_once(&self, event: &Happened, cause: &Cause) -> Vec<PendingTrigger> {
+        let w = Waiting { event: event.clone(), cause: Arc::new(cause.clone()), before: Arc::default(), found: None };
+        self.find_triggers(&w, true)
     }
 
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {

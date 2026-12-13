@@ -10,10 +10,10 @@ use crate::filters::Fact;
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    Alternative, Amount, Base, Condition, Count, Defined, Effect, Face, Filter, Fold, Group, Kw, MathOp, Measure,
-    Milestone, PlayerFold, PlayerTrait, Prop, Shared, Trait, Whose, Zone,
+    ANY_COLOR, Alternative, Amount, Base, Condition, Count, Defined, Effect, Face, Filter, Fold, Group, Kw, MathOp,
+    Measure, Milestone, OfCards, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
 };
-use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
 
 impl Game {
@@ -27,13 +27,18 @@ impl Game {
             kind: AbilityKind::None,
             you: source.controller,
             x: source.x_paid,
-            kicked: source.kicked,
+            extras: source.extras,
             source,
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
             parent: Vec::new(),
             vars: Vec::new(),
+            paid: Vec::new(),
+            spent: Arc::default(),
+            choose: Vec::new(),
+            tapped_for_mana: false,
+            attached: Vec::new(),
             gathered: None,
             recalled: Vec::new(),
             recalled_amount: 0,
@@ -78,7 +83,7 @@ impl Game {
         holds != a.negated
     }
 
-    fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
+    pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
@@ -149,8 +154,10 @@ impl Game {
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
+            Prop::Kicked => card.extras.times_kicked() > 0,
+            Prop::Paid(extra) => card.extras.get(*extra) > 0,
+            Prop::NewSinceUpkeep => card.new_since_upkeep,
             Prop::Unblocked => card.unblocked,
-            Prop::Kicked => card.kicked,
             Prop::Historic => {
                 types.is(CoreType::Artifact)
                     || types.supertypes.contains(&Supertype::Legendary)
@@ -164,6 +171,7 @@ impl Game {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Equipment"), |(_, equipped)| equipped)
             }
             Prop::EnteredThisTurn => card.entered_this_turn,
+            Prop::InZone(zone) => card.zone == *zone,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
@@ -216,7 +224,6 @@ impl Game {
                 source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
-            Prop::InZone(z) => card.zone == *z,
             Prop::Named(n) => card.rules.name == *n,
             Prop::Shares(what, None) => shares(*what, card, &ctx.source),
             Prop::Shares(what, Some(d)) => {
@@ -482,9 +489,31 @@ impl Game {
             }
             Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
+            Count::TimesKicked => ctx.extras.times_kicked(),
+            Count::SpentToCast(what) => self.count_mana(what, &source().spent, ctx),
+            Count::SpentOnThis(what) => self.count_mana(what, &ctx.spent, ctx),
+            Count::AtLeast(value, n, yes, no) => {
+                let enough = self.amount(value, ctx, steps) >= *n;
+                self.amount(if enough { yes } else { no }, ctx, steps)
+            }
+            Count::Energy(d) => {
+                let energy = crate::poison::energy();
+                players(d).iter().map(|p| self.count_on(Target::Player(*p), &energy)).sum()
+            }
+            Count::TypesInGraveyard(d) => {
+                let cards: Vec<_> = players(d).iter().flat_map(|p| &self.player(*p).graveyard).collect();
+                let cards: Vec<_> = cards.into_iter().map(|id| self.snap(*id)).collect();
+                self.count_cards(&OfCards::Types, &cards.iter().map(|c| &**c).collect::<Vec<_>>(), ctx)
+            }
+            Count::Extra(extra) => ctx.extras.get(*extra),
+            Count::SourceManaValue => mana_value(&source()),
+            Count::PaidWith(how, what) => {
+                let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
+                self.count_cards(what, &cards, ctx)
+            }
             Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
             Count::LevelsGained => ctx.source.marks.levels_gained,
-            Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
             Count::SourceIs(f, yes, no) => {
                 self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
             }
@@ -632,6 +661,7 @@ impl Game {
             Trait::Power => c.now.power,
             Trait::Toughness => c.now.toughness,
             Trait::ManaValue => mana_value(c),
+            Trait::ManaSpent => len(&c.spent),
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
@@ -666,6 +696,35 @@ impl Game {
                 BASIC_LANDS.iter().filter(there).count() as i32
             }
             Measure::CreatureTypes => len(&unique(cards.iter().flat_map(|c| creature_types(c)).collect())),
+        }
+    }
+
+    fn count_mana(&self, what: &Spent, mana: &[Mana], ctx: &Ctx) -> i32 {
+        let kinds = mana.iter().fold(0u8, |set, m| set | 1 << m.kind);
+        match what {
+            Spent::All => len(mana),
+            Spent::From(f) => len(&mana.iter().filter(|m| self.matches(f, &m.source, ctx)).collect::<Vec<_>>()),
+            Spent::Colors => (kinds & ANY_COLOR).count_ones() as i32,
+            Spent::OfKind(kind) => len(&mana.iter().filter(|m| m.kind == usize::from(*kind)).collect::<Vec<_>>()),
+            Spent::Among(set) => (kinds & set).count_ones() as i32,
+        }
+    }
+
+    /// Java: `AbilityUtils.handlePaid`.
+    fn count_cards(&self, what: &OfCards, cards: &[&Snap], ctx: &Ctx) -> i32 {
+        match what {
+            OfCards::Number => len(cards),
+            OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
+            OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
+            OfCards::TapPower => cards.iter().map(|c| c.now.power.max(0)).sum(),
+            OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
+            OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
+            OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),
+            OfCards::Types => {
+                let has = |t: &&CoreType| cards.iter().any(|c| c.types().is(**t));
+                len(&CoreType::ALL.iter().filter(has).collect::<Vec<_>>())
+            }
+            OfCards::Colors => cards.iter().map(|c| c.rules.colors.count() as i32).sum(),
         }
     }
 
@@ -895,6 +954,9 @@ impl Game {
             Defined::TriggerTarget => cause.map_or_else(Vec::new, |c| {
                 c.target.into_iter().chain(c.more_targets.iter().map(|s| Target::Card(s.obj))).collect()
             }),
+            Defined::PaidWith(how) => {
+                ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
+            }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()

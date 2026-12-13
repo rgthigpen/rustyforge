@@ -15,8 +15,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kw, KwSet, Op, Produced,
-    Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet, Op,
+    Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -275,9 +275,9 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
         ("Forest", Colors::GREEN),
     ]
     .map(|(name, color)| {
-        let op = Op::Mana(Produced { kinds: color.0, amount: Amount::Fixed(1) });
-        let cost = Cost { tap: true, ..Cost::default() };
-        (name, Arc::new(activated(cost, simple(op), String::new())))
+        let made = Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
+        let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+        (name, Arc::new(Activated { is_mana: true, ..ability }))
     })
 });
 
@@ -319,7 +319,7 @@ impl CardRules {
     fn lose_abilities(&mut self, lose: Losing) {
         match lose {
             Losing::Nothing => return,
-            Losing::NonMana => self.activated.retain(|a| matches!(a.effect.op, Op::Mana(_))),
+            Losing::NonMana => self.activated.retain(|a| a.is_mana),
             Losing::All => self.activated.clear(),
         }
         self.kws = KwSet::EMPTY;
@@ -955,7 +955,8 @@ impl Game {
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
             let from = c.side;
-            (c.side, c.settled, c.changed_sides) = (c.controller, false, true);
+            (c.side, c.settled) = (c.controller, false);
+            (c.new_since_upkeep, c.changed_sides) = (true, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has

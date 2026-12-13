@@ -6,8 +6,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Kw, Zone};
-use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
+use crate::rules::{Kw, Static, Zone};
+use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// Who deals damage to whom, and how much.
@@ -93,7 +93,29 @@ impl Game {
                 attacks.push((id, *defender));
             }
         }
+        // chosen before anything is paid for the attack
+        let mut exerting = Vec::new();
+        for (id, _) in &attacks {
+            let statics = self.card(*id).rules.statics.clone();
+            for s in &statics {
+                let Static::ExertToAttack { then, conditions } = &**s else { continue };
+                if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                    exerting.push((*id, then.clone()));
+                }
+            }
+        }
         self.pay_for_attacks(io, p, &mut attacks)?;
+        let mut then = Vec::new();
+        for (id, effect) in exerting.into_iter().filter(|(id, _)| attacks.iter().any(|(a, _)| a == id)) {
+            self.exert(id, p);
+            then.extend(effect.map(|trigger| PendingTrigger {
+                trigger,
+                ctx: self.ctx(id),
+                ability: None,
+                ask_first: false,
+            }));
+        }
+        self.pending.extend(then);
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them
         let mut order: Vec<_> = (0..attacks.len()).collect();

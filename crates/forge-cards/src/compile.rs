@@ -320,6 +320,12 @@ fn links(params: &Params, api: Option<ApiType>, replacement: bool) -> Vec<Link> 
     out
 }
 
+/// Reads one line that Forge makes up for a keyword, in the form it would have in an SVar.
+pub fn line(text: &str) -> SVar {
+    let mut problems = Vec::new();
+    Lines { out: &mut problems }.svar(&Line { number: 0, text: text.to_owned() })
+}
+
 struct Lines<'a> {
     out: &'a mut Vec<Diagnostic>,
 }

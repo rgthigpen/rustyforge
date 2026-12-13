@@ -12,7 +12,7 @@ use forge_cards::keyword::KeywordLine;
 use forge_cards::script::RawCard;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::CardRules;
+use crate::rules::{Activated, CardRules, Tag};
 
 const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";
 const DIES: &str = "Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard";
@@ -213,8 +213,14 @@ impl Lower<'_> {
         for k in &face.keywords {
             l.keyword(k, rules).map_err(blamed)?;
         }
+        let before = rules.activated.len();
         for a in &face.abilities {
             l.ability(a, rules).map_err(blamed)?;
+        }
+        if keyword == Keyword::Crew {
+            for a in &mut rules.activated[before..] {
+                *a = Arc::new(Activated { tag: Tag::Crew, ..Activated::clone(a) });
+            }
         }
         for t in &face.triggers {
             let mut trigger = l.trigger(t).map_err(blamed)?;

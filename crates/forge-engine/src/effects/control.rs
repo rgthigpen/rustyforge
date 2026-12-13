@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
+use crate::cost::{Bill, Of};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Condition, Defined, Effect, Filter, Op, Zone};
@@ -315,7 +316,7 @@ impl Act for Generic {
                 let payable = |u: &crate::rules::Unless| {
                     let mut cost = u.cost.clone();
                     cost.mana = Default::default();
-                    g.can_pay(&cost, ctx.x, p, ctx)
+                    g.can_pay(&cost, &Bill { ctx, payer: p, of: Of::Effect, steps: Some(steps) })
                 };
                 let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
                 let n = n.min(open.len());

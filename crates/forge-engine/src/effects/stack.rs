@@ -144,11 +144,11 @@ impl Game {
             let ctx = Ctx { you, ..item.ctx.clone() };
             return self.stack_copy(io, item, None, ctx, new_targets).map(|()| None);
         };
-        let (printed, kicked) = (Arc::clone(&self.card(original).printed), item.ctx.kicked);
+        let (printed, extras) = (Arc::clone(&self.card(original).printed), item.ctx.extras);
         let copy = self.create(printed, you, Zone::Stack, true);
         let time = self.tick();
         let card = self.card_mut(copy);
-        (card.x_paid, card.kicked, card.timestamp) = (item.ctx.x, kicked, time);
+        (card.x_paid, card.extras, card.timestamp) = (item.ctx.x, extras, time);
         let ctx = Ctx { source: self.snap(copy), you, ..item.ctx.clone() };
         io[usize::from(you.0)].copied(self, copy);
         self.stack_copy(io, item, Some(copy), ctx, new_targets)?;
