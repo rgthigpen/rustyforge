@@ -15,6 +15,9 @@ type Hit = (Arc<Snap>, Target, i32);
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
+/// Java asks until it gets an attack that is allowed.
+const DECLARATIONS: usize = 20;
+
 impl Game {
     pub(crate) fn can_attack(&self, id: CardId) -> bool {
         let c = self.card(id);
@@ -68,23 +71,30 @@ impl Game {
         let options: Vec<_> = all.filter(|(id, d)| allowed(*id, *d)).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
-        let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
-
         let mut attacks: Vec<(CardId, PlayerId)> = Vec::new();
-        for i in picked {
-            if attacks.iter().all(|(id, _)| *id != options[i].0) {
-                attacks.push(options[i]);
+        // if not everything is paid for and the rest cannot attack without it, all is declared again
+        for _ in 0..DECLARATIONS {
+            let picked = self.ask(io, p, Question::Attack, None, choices.clone(), 0, max)?;
+
+            attacks.clear();
+            for i in picked {
+                if attacks.iter().all(|(id, _)| *id != options[i].0) {
+                    attacks.push(options[i]);
+                }
             }
-        }
-        for id in able {
-            let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
-            let defender = options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d);
-            if must && self.attack_cost(id, defender).is_none() && attacks.iter().all(|(a, _)| *a != id) {
-                attacks.push((id, defender));
+            for &id in &able {
+                let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
+                let defender = options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d);
+                if must && self.attack_cost(id, defender).is_none() && attacks.iter().all(|(a, _)| *a != id) {
+                    attacks.push((id, defender));
+                }
             }
+            self.keep_attackers_with_company(&mut attacks);
+            if self.pay_for_attacks(io, p, &mut attacks)? {
+                break;
+            }
+            attacks.clear();
         }
-        self.keep_attackers_with_company(&mut attacks);
-        self.pay_for_attacks(io, p, &mut attacks)?;
         let alone = attacks.len() == 1;
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them

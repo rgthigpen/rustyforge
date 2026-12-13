@@ -250,7 +250,9 @@ impl Game {
     fn watchers(&self, before: &[Arc<Snap>]) -> Vec<Arc<Snap>> {
         let had = |id: CardId| before.iter().any(|s| s.obj.id == id && !s.rules.triggers.is_empty());
         let here = self.battlefield.iter().filter(|id| !self.card(**id).rules.triggers.is_empty() || had(**id));
-        let command = self.cards_in(Zone::Command).into_iter().map(|id| self.snap(id));
+        // the abilities of a commander do not work there
+        let command = self.cards_in(Zone::Command).into_iter().filter(|id| !self.card(*id).commander);
+        let command = command.map(|id| self.snap(id));
         here.map(|id| self.snap(*id)).chain(command).chain(self.departed.iter().cloned()).collect()
     }
 
