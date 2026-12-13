@@ -211,6 +211,8 @@ pub enum Cmp {
     Le,
     Gt,
     Ge,
+    /// Both even or both odd.
+    SameParity,
 }
 
 impl Cmp {
@@ -222,6 +224,7 @@ impl Cmp {
             Self::Le => a <= b,
             Self::Gt => a > b,
             Self::Ge => a >= b,
+            Self::SameParity => a % 2 == b % 2,
         }
     }
 }
@@ -440,6 +443,10 @@ pub enum Prop {
     ActivePlayer,
     /// Has at least one card there.
     HasCardsIn(Zone),
+    /// A card like that.
+    Look(Box<crate::looks::Look>),
+    /// A player like that.
+    Player(Box<crate::players::PlayerIs>),
     /// Has this name. Cards in a deck have one name, so nothing else is needed yet.
     Named(String),
     /// Shares something with the source, or with any of the cards this refers to.
@@ -923,6 +930,8 @@ pub enum Defined {
     SpellTargets,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
+    /// What the spell that the source was was paid with in this way.
+    PaidWhenCast(Paid),
     /// The creatures that convoked the source.
     Convoked,
     /// Cards the source has imprinted.
@@ -956,6 +965,8 @@ pub enum Defined {
     TriggerCard,
     /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
     NewTriggerCard,
+    /// The card that moved, as it was before that.
+    TriggerCardBefore,
     /// The card that gives the ability, or the source itself.
     OriginalHost,
     /// The other object of the event: what was damaged, the blocker, ...
@@ -1068,6 +1079,8 @@ pub enum TargetLimit {
     DifferentControllers,
     /// One for each player. A target whose controller changes is no longer legal.
     EachPlayer,
+    /// Controlled by the player who chooses them, and still so later.
+    Choosers,
     /// The mana values add up to no more than this.
     TotalManaValue(Amount),
     TotalPower(Amount),
@@ -1228,7 +1241,7 @@ pub enum SaBase {
     Spell,
     Activated,
     NotSpell,
-    /// Turning something face up, foretelling and the like, none of which is possible yet.
+    /// Turning something face up, foretelling and the like. Java: `AbilityStatic`.
     Special,
     /// Cumulative upkeep.
     Upkeep,
@@ -1240,6 +1253,9 @@ pub enum SaProp {
     Loyalty,
     /// Its cost has {T}.
     Taps,
+    Boasts,
+    Exhausts,
+    PowersUp,
     Tag(Tag),
     Kicked,
     Paid(Extra),
@@ -1250,8 +1266,22 @@ pub enum SaProp {
     CostHas(ManaSymbol),
     CastFrom(Zone),
     CastFor(Alt),
+    Special(SpecialFor),
     /// Something about its card.
     Card(Prop),
+}
+
+/// What a special action is for, as far as mana can be limited to it. Java: `SpellAbilityProperty`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecialFor {
+    Unlock,
+    Foretell,
+    /// In whatever way.
+    TurnUp,
+    /// For a morph or megamorph cost.
+    MorphUp,
+    /// Manifested, but not cloaked.
+    ManifestUp,
 }
 
 pub const COLORLESS_MANA: u8 = 32;
@@ -1472,6 +1502,8 @@ pub struct Cost {
     pub x_kind: Option<ManaSymbol>,
     /// The mana cost of this card as well, with so much less generic mana.
     pub mana_of: Option<(Defined, i32)>,
+    /// An X in that mana cost is what was paid for it.
+    pub with_x: bool,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1499,6 +1531,10 @@ pub enum What {
     /// The whole hand.
     Hand,
     Random,
+    /// The card that the payer drew last.
+    LastDrawn,
+    /// Every card there.
+    All,
     Cards(Filter),
 }
 
@@ -1570,6 +1606,14 @@ pub enum Pay {
     ChooseColor,
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
+    /// Flip this many coins.
+    Flip,
+    /// Add mana of this kind.
+    AddMana(usize),
+    /// Half of the payer's life, rounded up.
+    HalfLife,
+    /// The payer gets counters.
+    PlayerCounters(CounterKind),
 }
 
 impl Pay {
@@ -1593,8 +1637,10 @@ impl Pay {
             | Self::Reveal(..)
             | Self::Forage
             | Self::Exert(_) => 5,
-            Self::PutCounters(..) => 6,
-            Self::Life | Self::Energy => 7,
+            Self::AddMana(_) => 5,
+            Self::PutCounters(..) | Self::PlayerCounters(_) => 6,
+            Self::Flip => 22,
+            Self::HalfLife | Self::Life | Self::Energy => 7,
             Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
@@ -1696,6 +1742,7 @@ impl Cost {
         self.mandatory |= other.mandatory;
         self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
         self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
+        self.with_x |= other.with_x;
         self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
         self.x_kind = self.x_kind.or(other.x_kind);
         for part in &other.parts {
@@ -1781,8 +1828,10 @@ pub struct Activated {
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.
     pub power_up: bool,
-    /// It can only be activated once, and says so with that word.
+    /// Only once, unless something lets it be activated more often.
     pub exhaust: bool,
+    /// Only once each turn, and only if it has attacked.
+    pub boast: bool,
     pub per_game: Option<u32>,
     /// Who may activate it, if not just its controller.
     pub activator: Option<Filter>,
@@ -2188,6 +2237,10 @@ pub enum Times {
     Relative(Amount),
     /// Worked out for the card that costs more or less.
     Affected(Amount),
+    /// Once for each card type that it shares with these.
+    TypesShared(Defined),
+    /// Once for each of the chosen colors that it has.
+    ChosenColors,
     Opponents,
     /// Once for each target beyond the first.
     Targets,

@@ -8,6 +8,7 @@ use forge_cards::{CoreType, TriggerType};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::Happened;
+use crate::quirks::Quirk;
 use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What, applied_as};
 use crate::rules::{CounterKind, Event, Kw, Zone};
 use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Snap, Target};
@@ -136,7 +137,7 @@ impl Game {
         let mut lethal: Vec<(Obj, i32)> = Vec::new();
         self.last_excess.clear();
         let mut lost = vec![0; self.players.len()];
-        let by = if combat { None } else { self.cause_now() };
+        let why = if combat { None } else { self.cause_now() };
         // counters come after everything else
         let (mut poisoned, mut withered) = (Vec::new(), Vec::new());
         for source in sources {
@@ -145,7 +146,7 @@ impl Game {
                 let snap = match target {
                     Target::Player(p) if !self.player(*p).lost => {
                         // CR 120.3b
-                        let infects = source.now.kws.has(Kw::Infect);
+                        let infects = source.now.kws.has(Kw::Infect) || self.is_odd(Quirk::TakesPoison, None, Some(*p));
                         let toxic = if combat { source.rules.toxic() } else { 0 };
                         poisoned.push((*p, toxic + if infects { *n } else { 0 }, source.controller));
                         if !infects {
@@ -164,7 +165,9 @@ impl Game {
                             lethal.push((*o, self.takes(o.id)));
                         }
                         if snap.types().is(CoreType::Creature) {
-                            let wither = source.now.kws.has(Kw::Wither) || source.now.kws.has(Kw::Infect);
+                            let wither = source.now.kws.has(Kw::Wither)
+                                || source.now.kws.has(Kw::Infect)
+                                || self.is_odd(Quirk::Withers, Some(&source), None);
                             if wither {
                                 withered.push((source.controller, o.id, *n));
                             }
@@ -180,6 +183,8 @@ impl Game {
                 sum += n;
                 self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
                 self.damage_this_turn.push((source.obj, *target, *n));
+                let (by, snap_then) = (Arc::clone(&source), snap.clone());
+                self.note_damage(crate::annals::Dealt { by, to: *target, snap: snap_then, n: *n, combat });
                 if combat {
                     self.combat_damage_this_turn.push((Arc::clone(&source), *target, *n));
                 }
@@ -194,7 +199,7 @@ impl Game {
                     copies: true,
                     ..Cause::default()
                 };
-                let cause = cause.with(Key::Cause, by.clone().map(Thing::Spell));
+                let cause = cause.with(Key::Cause, why.clone().map(Thing::Spell));
                 let event =
                     Happened::Damage { source: Arc::clone(&source), target: *target, snap: snap.clone(), combat };
                 if combat || matches!(target, Target::Card(_)) {

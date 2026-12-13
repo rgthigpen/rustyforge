@@ -232,7 +232,9 @@ impl Lower<'_> {
                     Fact::AttachedBy(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
-                } else if let Some(d) = name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered")) {
+                } else if let Some(d) =
+                    name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered") || *d == "Remembered")
+                {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
                     Fact::EnchantedByAny(self.filter(f)?)
@@ -331,7 +333,10 @@ impl Game {
                     && r.spell.is_none()
             }
             Fact::Defending => {
-                let fights = |a: &Attack| self.defending_player(a.defender) == Some(card.controller);
+                // Java: `Combat.isPlayerAttacked` wants an attacker that is still there
+                let fights = |a: &Attack| {
+                    self.on_battlefield(a.attacker) && self.defending_player(a.defender) == Some(card.controller)
+                };
                 self.combat.as_ref().is_some_and(|c| c.attacks.iter().any(fights))
             }
             Fact::AttackedThisCombat => self.combat.as_ref().is_some_and(|c| c.declared.contains(&card.obj)),
@@ -363,7 +368,11 @@ impl Game {
             }
             Fact::AttackingAlone => {
                 let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-                card.attacking && attacks.filter(|a| self.is_current(a.attacker)).count() == 1
+                let left = attacks.filter(|a| self.is_current(a.attacker)).count();
+                // Java asks how things were before whatever just left did
+                let here = self.is_current(card.obj);
+                let gone = || self.departed.iter().filter(|s| s.attacking && s.obj != card.obj).count();
+                card.attacking && if here { left == 1 } else { left + gone() == 0 }
             }
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
             Fact::Goaded => card.now.goaded_by != 0,

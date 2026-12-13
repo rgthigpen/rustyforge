@@ -609,3 +609,14 @@ fn a_tekuthal_proliferates_twice() {
     p.run(1);
     assert_eq!(counters(&p, ids[1]), 3, "{}", p.log());
 }
+
+#[test]
+fn a_beast_notices_creatures_that_turn_on_their_owner() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.field(ME, &["Grizzly Bears"]);
+    let beast = p.hand(ME, &["The Beast, Deathless Prince"])[0];
+    p.moves(ME, &["cast The Beast, Deathless Prince", "Craw Wurm", "attack Craw Wurm", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.player(ME).hand.len(), counters(&p, beast)), (12, 1, 5), "{}", p.log());
+}

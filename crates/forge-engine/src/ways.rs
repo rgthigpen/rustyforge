@@ -627,9 +627,11 @@ fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let spell = l.script().abilities.iter().find(|a| a.kind == AbilityKind::Spell);
     let spell = spell.ok_or("keyword Overload without a spell")?;
     let Some(valid) = spell.params.get("ValidTgts") else { return Err("keyword Overload without targets".to_owned()) };
-    let zone = match spell.params.get("TgtZone") {
-        None => "",
-        Some(_) => return Err("keyword Overload outside the battlefield".to_owned()),
+    let zone = match (spell.params.get("TgtZone"), spell.params.get("Origin")) {
+        // where the cards are moved from is also where they are targeted
+        (None, Some(origin)) if spell.api == ApiType::ChangeZone && origin != "Battlefield" => origin,
+        (None, _) => "",
+        (Some(_), _) => return Err("keyword Overload outside the battlefield".to_owned()),
     };
     if spell.api == ApiType::Counter || spell.params.contains("TargetType") {
         return Err("keyword Overload of spells".to_owned());
@@ -908,7 +910,11 @@ impl Game {
     fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {
         let rules = &self.card(id).whole;
         match kind {
-            Special::TurnUp => rules.turn_up.as_ref().map(|(cost, _)| cost.clone()),
+            // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
+            Special::TurnUp => {
+                let front = self.as_face(id, Face::Original);
+                front.rules.turn_up.as_ref().map(|(cost, _)| cost.clone())
+            }
             Special::Unmanifest => {
                 let mana = rules.mana_cost.clone().filter(|_| self.card(id).manifested && rules.is(CoreType::Creature));
                 mana.map(|mana| Cost { mana, ..Cost::default() })
@@ -981,7 +987,7 @@ impl Game {
         };
         let payable = |id: CardId, kind| {
             let ctx = Ctx { you: p, ..self.ctx(id) };
-            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: None };
+            let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: None };
             let cost = self.special_cost(id, kind);
             let cost = cost.as_ref().and_then(|c| self.full_cost(id, c));
             cost.is_some_and(|cost| self.can_pay(&cost, &bill))
@@ -1003,8 +1009,8 @@ impl Game {
         let cost = self.special_cost(id, kind);
         let Some(cost) = cost.and_then(|c| self.full_cost(id, &c).map(|c| c.into_owned())) else { return Ok(false) };
         let mut ctx = Ctx { you: p, ..self.ctx(id) };
-        ctx.x = self.choose_x(io, p, &cost, Of::Special, &ctx)?;
-        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special, steps: Some(&[]) };
+        ctx.x = self.choose_x(io, p, &cost, Of::Special(kind), &ctx)?;
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Special(kind), steps: Some(&[]) };
         if self.pay(io, &cost, &bill, None)?.is_none() {
             return Ok(false);
         }

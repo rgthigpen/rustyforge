@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
-    SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Face, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
+    SaBase, SaFilter, SaProp, Special, SpecialFor, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
 use crate::statics::Rule;
@@ -26,7 +26,7 @@ pub(crate) enum Of<'a> {
     Upkeep,
     /// Something that neither uses the stack nor casts anything, such as turning a card face up. Java:
     /// `AbilityStatic`, which is no activated ability.
-    Special,
+    Special(Special),
 }
 
 /// A cost together with who pays it, and for what.
@@ -166,7 +166,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
             return out;
         }
         if bill.is_spell() && self.cast_from(bill) == Zone::Command {
@@ -234,13 +234,15 @@ impl Game {
         owed.spend_as = self.spend_as(cost, bill);
         if let Some((of, less)) = &cost.mana_of {
             let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
-            if let Some(mana) = card.and_then(|o| self.known(o)).and_then(|c| c.rules.mana_cost.clone()) {
-                let more = Owed::new(&mana, 0);
+            let card = card.and_then(|o| self.known(o));
+            let paid = card.as_ref().map_or(0, |c| c.x_paid);
+            if let Some(mana) = card.and_then(|c| c.rules.mana_cost.clone()) {
+                let more = Owed::new(&mana, if cost.with_x { paid } else { 0 });
                 owed.generic += (more.generic - less).max(0);
                 owed.symbols.extend(more.symbols);
             }
         }
-        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special(_)) {
             return owed;
         }
         // Java: the part about power-up in `CostAdjustment.adjust`
@@ -257,6 +259,10 @@ impl Game {
             // before there are targets, hope for the best
             let n = match bill.steps {
                 None if about_targets(n) => 20,
+                Some(steps) if about_targets(n) => {
+                    let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+                    self.amount(n, &Ctx { targets, ..bill.ctx.clone() }, steps).max(0)
+                }
                 steps => self.amount(n, bill.ctx, steps.unwrap_or_default()).max(0),
             };
             match mana {
@@ -346,6 +352,17 @@ impl Game {
                 let ctx = Ctx { you: self.card(id).controller, ..self.ctx(bill.source()) };
                 self.amount(a, &ctx, &[])
             }
+            Times::TypesShared(of) => {
+                let others = self.defined_cards(of, &self.ctx(id), &[]);
+                let others: Vec<_> = others.into_iter().filter_map(|o| self.known(o)).collect();
+                let card = self.card_of(bill);
+                let shared = |t: &&CoreType| others.iter().any(|c| c.types().is(**t));
+                i32::try_from(card.types().core.iter().filter(shared).count()).unwrap_or(0)
+            }
+            Times::ChosenColors => {
+                let chosen = self.chosen_colors(&self.ctx(id)).0;
+                (self.card_of(bill).rules.colors.0 & chosen).count_ones() as i32
+            }
             Times::Opponents => i32::try_from(self.opponents(bill.payer).len()).unwrap_or(0),
             Times::Targets => i32::try_from(steps.iter().map(|s| s.targets.len()).sum::<usize>()).unwrap_or(0) - 1,
             Times::Modes => i32::try_from(chosen_modes(steps).len()).unwrap_or(0) - 1,
@@ -370,8 +387,14 @@ impl Game {
             (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
             _ => return false,
         }
-        let ctx = self.ctx(id);
+        let mut ctx = self.ctx(id);
         let card = self.card_of(bill);
+        if let Of::Ability(a) = bill.of
+            && !p.conditions.is_empty()
+        {
+            let (ability, source) = (std::sync::Arc::new(a.clone()), std::sync::Arc::clone(&card));
+            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer }));
+        }
         let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
@@ -398,7 +421,13 @@ impl Game {
 
     /// The card that a bill is about. One that is being cast can show another face than where it is.
     pub(crate) fn card_of(&self, bill: &Bill<'_>) -> Arc<Snap> {
-        if bill.is_spell() { Arc::clone(&bill.ctx.source) } else { self.snap(bill.source()) }
+        // what has become something else since is as it was
+        let gone = self.card(bill.source()).zone == Zone::Nowhere;
+        if bill.is_spell() || gone || !self.is_current(bill.ctx.source.obj) {
+            Arc::clone(&bill.ctx.source)
+        } else {
+            self.snap(bill.source())
+        }
     }
 
     /// Where a spell is cast from, or where the card with an ability is.
@@ -419,11 +448,14 @@ impl Game {
                 !bill.is_spell() && !resolving
             }
             SaBase::Upkeep => matches!(bill.of, Of::Upkeep),
-            SaBase::Special => false,
+            SaBase::Special => matches!(bill.of, Of::Special(_)),
         };
         let tag = |t: Tag| matches!(bill.of, Of::Ability(a) if a.tag == t);
         let holds = |p: &SaProp| match p {
             SaProp::Taps => matches!(bill.of, Of::Ability(a) if a.cost.has(&crate::rules::Pay::Tap)),
+            SaProp::Boasts => matches!(bill.of, Of::Ability(a) if a.boast),
+            SaProp::Exhausts => matches!(bill.of, Of::Ability(a) if a.exhaust),
+            SaProp::PowersUp => matches!(bill.of, Of::Ability(a) if a.power_up),
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
             SaProp::Loyalty => matches!(bill.of, Of::Ability(a) if a.loyalty),
             SaProp::Tag(t) => tag(*t),
@@ -445,6 +477,20 @@ impl Game {
             }
             SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
             SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
+            SaProp::Special(what) => {
+                let Of::Special(kind) = bill.of else { return false };
+                let card = self.card(bill.source());
+                match what {
+                    SpecialFor::Unlock => matches!(kind, Special::UnlockLeft | Special::UnlockRight),
+                    SpecialFor::Foretell => kind == Special::Foretell,
+                    SpecialFor::TurnUp => matches!(kind, Special::TurnUp | Special::Unmanifest),
+                    SpecialFor::MorphUp => {
+                        let disguise = card.whole.ways.iter().any(|w| w.face == Some(Face::Cloaked));
+                        kind == Special::TurnUp && !disguise
+                    }
+                    SpecialFor::ManifestUp => kind == Special::Unmanifest && card.face != Face::Cloaked,
+                }
+            }
             SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated

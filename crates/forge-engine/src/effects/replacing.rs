@@ -71,7 +71,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 (name, event),
                 ("DamageAmount", T::DamageDone)
                     | ("LifeGained", T::GainLife)
-                    | ("Amount", T::LifeReduced)
+                    | ("Amount", T::LifeReduced | T::CopySpell)
                     | ("Number", T::RollDice | T::Mill | T::DrawCards)
                     | ("Num", T::Scry | T::Proliferate)
                     | ("Result", T::RemoveCounter)

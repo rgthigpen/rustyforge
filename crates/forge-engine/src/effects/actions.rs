@@ -7,6 +7,7 @@ use forge_cards::{ApiType, CoreType, TriggerType};
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
+use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::Doing;
@@ -278,7 +279,15 @@ impl Act for Goad {
                 continue;
             }
             g.say(|g| format!("{} goads {}", g.player(ctx.you).name, g.name(o.id)));
-            let Some(until) = g.until(self.duration, ctx) else { continue };
+            let host = ctx.source.obj;
+            let until = match self.duration {
+                // Java does not ask whether it can begin: Vislor Turlough is another player's by now
+                Duration::WhileControlled => {
+                    Some(vec![Until::Leaves(host), Until::PhasesOut(host), Until::ControlOf(host)])
+                }
+                duration => g.until(duration, ctx),
+            };
+            let Some(until) = until else { continue };
             g.alter(vec![o], vec![What::Goad(ctx.you)], until);
             if self.remember {
                 g.remember(ctx, [Target::Card(o)]);

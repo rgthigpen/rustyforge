@@ -21,6 +21,11 @@ struct ChooseCard {
     defined: Option<Defined>,
     /// Only what the chooser controls, or someone else does.
     controlled_by: Option<Option<Defined>>,
+    /// Only what somebody else than the chooser controls.
+    across: bool,
+    /// Who chooses first, if not the active player.
+    first: Option<Defined>,
+    apart: Option<Apart>,
     /// `None` is a random number of them.
     amount: Option<Amount>,
     at_random: bool,
@@ -33,6 +38,18 @@ struct ChooseCard {
     remember: bool,
     imprint: bool,
     forget: bool,
+}
+
+/// Cards that are chosen one after the other, where each says which others can follow.
+#[derive(Debug)]
+enum Apart {
+    /// No two with the same power, or mana value.
+    Power,
+    ManaValue,
+    /// One for each power that there is.
+    EachPower,
+    /// Creatures of the chooser with no more power than this together.
+    Total(Amount),
 }
 
 /// Java: `ChoosePlayerEffect`.
@@ -70,6 +87,7 @@ struct ChooseColor {
     colors: Vec<&'static str>,
     min: usize,
     max: usize,
+    at_random: bool,
 }
 
 /// Java: `ChooseNumberEffect`.
@@ -159,8 +177,19 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     None => None,
                     Some("Chooser") => Some(None),
                     // two players sit on both sides of each other
-                    Some("Left" | "Right") => return Err("value ChooseCard ControlledByPlayer$ Left".to_owned()),
+                    Some("Left" | "Right") => None,
                     Some(d) => Some(Some(l.defined_with(d, aim.targets)?)),
+                },
+                across: matches!(r.get("ControlledByPlayer"), Some("Left" | "Right")),
+                first: r.get("StartingWith").map(|d| l.defined(d)).transpose()?,
+                apart: if let Some(n) = r.get("WithTotalPower") {
+                    Some(Apart::Total(l.amount(n)?))
+                } else if r.get("WithDifferentPowers").is_some() {
+                    Some(Apart::Power)
+                } else if r.get("WithDifferentManaValues").is_some() || r.get("WithDifferentCMC").is_some() {
+                    Some(Apart::ManaValue)
+                } else {
+                    r.get("EachDifferentPower").map(|_| Apart::EachPower)
                 },
                 amount: match r.get("Amount").unwrap_or("1") {
                     "Random" => None,
@@ -254,7 +283,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             } else {
                 1
             };
-            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max })
+            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max, at_random: r.get("Random").is_some() })
         }
         ApiType::ChooseNumber => {
             r.get("ListTitle");
@@ -365,7 +394,8 @@ impl Act for ChooseSource {
 impl Act for ChooseCard {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
-        let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        let first = self.first.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
+        let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), first);
         let all: Vec<Target> = match &self.defined {
             Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
             None => {
@@ -385,6 +415,13 @@ impl Act for ChooseCard {
             if let Some(by) = &self.controlled_by {
                 let by = by.as_ref().map_or_else(|| vec![p], |d| g.defined_players(d, ctx, steps));
                 open.retain(|t| matches!(t, Target::Card(o) if by.contains(&g.card(o.id).controller)));
+            }
+            if self.across {
+                open.retain(|t| matches!(t, Target::Card(o) if g.card(o.id).controller != p));
+            }
+            if let Some(apart) = &self.apart {
+                chosen.extend(self.one_by_one(g, io, p, ctx, (apart, open), (least, most))?);
+                continue;
             }
             if !self.each.is_empty() {
                 for name in &self.each {
@@ -432,6 +469,71 @@ impl Act for ChooseCard {
             chosen.iter().for_each(|t| g.forget(ctx, *t));
         }
         Ok(())
+    }
+}
+
+impl ChooseCard {
+    fn one_by_one(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        ctx: &Ctx,
+        (apart, mut open): (&Apart, Vec<Target>),
+        (least, most): (i32, i32),
+    ) -> Result<Vec<Target>, Stop> {
+        let source = ctx.source.obj.id;
+        let mut chosen: Vec<Target> = Vec::new();
+        let power = |g: &Game, t: &Target| g.target_card(*t).map_or(0, |id| g.card(id).now.power);
+        let value = |g: &Game, t: &Target| g.target_card(*t).map_or(0, |id| crate::chars::mana_value(&g.snap(id)));
+        match apart {
+            Apart::EachPower => {
+                let mut powers: Vec<_> = open.iter().map(|t| power(g, t)).collect();
+                powers.sort_unstable();
+                powers.dedup();
+                for n in powers {
+                    let such: Vec<_> = open.iter().copied().filter(|t| power(g, t) == n).collect();
+                    chosen.extend(g.choose_objects(io, p, source, &such, (1, 1))?);
+                }
+            }
+            Apart::Power | Apart::ManaValue => {
+                let of = |g: &Game, t: &Target| if matches!(apart, Apart::Power) { power(g, t) } else { value(g, t) };
+                while !open.is_empty() && (chosen.len() as i32) < most {
+                    let min = usize::from((chosen.len() as i32) < least);
+                    let Some(one) = g.choose_objects(io, p, source, &open, (min, 1))?.first().copied() else { break };
+                    chosen.push(one);
+                    let n = of(g, &one);
+                    open.retain(|t| of(g, t) != n);
+                }
+            }
+            Apart::Total(n) => {
+                let total = g.amount(n, ctx, &[]);
+                let own = |g: &Game| -> Vec<Target> {
+                    let own = g.battlefield.iter().filter(|id| {
+                        g.card(**id).controller == p && g.card(**id).rules.is(forge_cards::CoreType::Creature)
+                    });
+                    own.map(|id| Target::Card(g.obj(*id))).collect()
+                };
+                loop {
+                    // what has negative power can still make up for something
+                    let left: Vec<_> = own(g).into_iter().filter(|t| !chosen.contains(t)).collect();
+                    let negative: i32 = left.iter().map(|t| power(g, t)).filter(|n| *n < 0).sum();
+                    let so_far: i32 = chosen.iter().map(|t| power(g, t)).sum();
+                    let open: Vec<_> = left.into_iter().filter(|t| power(g, t) <= total - so_far - negative).collect();
+                    if open.is_empty() {
+                        break;
+                    }
+                    let min = usize::from(so_far > total);
+                    match g.choose_objects(io, p, source, &open, (min, 1))?.first() {
+                        Some(one) => chosen.push(*one),
+                        // Java asks whether that was meant
+                        None if g.ask_yes(io, p, Question::May("choose no more".to_owned()), Some(source))? => break,
+                        None => {}
+                    }
+                }
+            }
+        }
+        Ok(chosen)
     }
 }
 
@@ -491,6 +593,8 @@ impl Act for Cleanup {
             g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
         }
         if self.imprinted {
+            // Java: `CleanUpEffect` clears the card that did this and what has become of it
+            g.card_mut(ctx.source.obj.id).imprinted.clear();
             g.change_memory(ctx, |_, imprinted| imprinted.clear());
         }
         let chosen = g.chosen_mut(ctx);
@@ -566,6 +670,20 @@ impl Act for ChooseColor {
 
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            if self.at_random {
+                let mut open: Vec<usize> = (0..self.colors.len()).collect();
+                let mut mask = 0;
+                for _ in 0..self.min {
+                    let Some(i) = g.random_one("ChooseColorEffect", &open) else { break };
+                    open.retain(|o| *o != i);
+                    mask |= COLORS.iter().position(|c| *c == self.colors[i]).map_or(0, |k| 1 << k);
+                }
+                if mask == 0 {
+                    return Ok(());
+                }
+                g.chosen_mut(ctx).colors = Some(Colors(mask));
+                continue;
+            }
             let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
             // for mana it can be settled already
             let kind = ctx.choose.first().copied();

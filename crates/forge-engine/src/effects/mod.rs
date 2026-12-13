@@ -22,7 +22,7 @@ mod attractions;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
-mod chance;
+pub(crate) mod chance;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;
@@ -52,6 +52,7 @@ pub(crate) mod named;
 mod notes;
 mod odds;
 mod phasing;
+mod plain;
 pub(crate) mod play;
 mod poison;
 mod protect;
@@ -164,6 +165,7 @@ const FAMILIES: &[Family] = &[
     poison::lower,
     named::lower,
     phasing::lower,
+    plain::lower,
     lessen::lower,
     retarget::lower,
     |_, api, r, aim| rooms::lower(api, r, aim),
@@ -219,9 +221,14 @@ impl Game {
             if self.card(id).token {
                 self.end_spell_copy(id);
             } else {
-                // nothing looks at that as cards moving together
+                // Nothing looks at that as cards moving together, unless the spell goes somewhere else: that is a
+                // replacement effect that moves it. Java: `MagicStack.removeCardFromStack`, and
+                // `CardFactoryUtil.setupAdventureAbility` for one of them.
                 let before = std::mem::take(&mut self.table);
                 self.leave_stack(io, id, Zone::Graveyard, fizzled, &how)?;
+                if self.card(id).zone != Zone::Graveyard {
+                    self.moves_event();
+                }
                 self.table = before;
             }
         }
@@ -231,13 +238,20 @@ impl Game {
     /// True if nothing happened because no target is legal any more.
     fn resolve_item(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<bool, Stop> {
         // CR 608.2b: without a single legal target left, nothing happens
-        let chosen: usize = item.steps.iter().map(|s| s.targets.len()).sum();
+        let mut aimed = false;
         for i in 0..item.steps.len() {
             let (before, rest) = item.steps.split_at_mut(i);
             let step = &mut rest[0];
             if let Some(spec) = step.effect.target.clone() {
+                // Java: `isZeroTargets`. A copy can be without targets that it has to have
+                aimed |= !step.targets.is_empty() || self.amount(&spec.min, &item.ctx, before) > 0;
                 let still = |t: &Target| {
-                    self.is_legal(*t, &spec, &item.ctx, before, &step.targets) && self.kept_controller(*t, &spec, step)
+                    // it is still on the stack in Java, and a triggered ability can have become its own target
+                    let itself = item.trigger.is_some()
+                        && matches!(t, Target::Ability(a) if a.item != 0 && a.item == item.ctx.item);
+                    itself
+                        || self.is_legal(*t, &spec, &item.ctx, before, &step.targets)
+                            && self.kept_controller(*t, &spec, step)
                 };
                 let legal: Vec<_> = step.targets.iter().map(still).collect();
                 let mut keep = legal.iter();
@@ -246,7 +260,7 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
-        let lost = chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty());
+        let lost = aimed && item.steps.iter().all(|s| s.targets.is_empty());
         let mutates = |id: CardId| self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Mutate));
         let mutating = item.spell.is_some_and(mutates);
         let alone = item.spell.filter(|id| self.card(*id).face == Face::Bestowed || mutates(*id));
