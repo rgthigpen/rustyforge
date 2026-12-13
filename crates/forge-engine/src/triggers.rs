@@ -122,6 +122,7 @@ impl Game {
     pub(crate) fn unfreeze(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.frozen = false;
         self.reset_triggers();
+        self.show_drawn();
         self.run_waiting(io).map(drop)
     }
 

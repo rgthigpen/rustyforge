@@ -266,7 +266,9 @@ impl Act for Put {
             }
         };
         for o in targets {
-            if !g.is_current(o) || g.card(o.id).owner != you {
+            // "itself" is what it has become, but Java wants the card that it was
+            let gone = o.id == source && !g.is_current(ctx.source.obj);
+            if gone || !g.is_current(o) || g.card(o.id).owner != you {
                 continue;
             }
             let mut tickets = if self.free { i32::MAX } else { g.count_on(Target::Player(you), &ticket()) };

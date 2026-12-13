@@ -559,6 +559,8 @@ pub enum Count {
     Outgrown,
     /// 1 if more mana was spent on the spell that triggered this than the source's power or toughness.
     Outspent,
+    /// 1 if any of these holds.
+    AnyHolds(Vec<Condition>),
     /// How often the source has mutated.
     TimesMutated,
     /// 1 during the controller's turn, otherwise 0.
@@ -1835,6 +1837,8 @@ pub enum Event {
         number: Option<i32>,
         /// Only the first card drawn in the player's draw step, or only others.
         first: Option<bool>,
+        /// It shows the card, which has to wait if the card was drawn to pay for something.
+        reveals: bool,
     },
     Sacrificed {
         card: Option<Filter>,

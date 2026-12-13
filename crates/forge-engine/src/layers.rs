@@ -236,6 +236,8 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     /// Also the type that the source has chosen.
     pub chosen_type: bool,
+    /// Also the creature types of the card that was imprinted last.
+    pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -1077,8 +1079,17 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
-                let change =
+                let mut change =
                     if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
+                // Java: `StaticAbilityContinuous`, which takes the last of them
+                if m.imprinted_types {
+                    let cards = self.defined(&Defined::Imprinted, &self.ctx(l.host), &[]);
+                    if let Some(Target::Card(o)) = cards.last() {
+                        let card = self.snap(o.id);
+                        let add = &mut Arc::make_mut(&mut change).add;
+                        crate::chars::creature_types(&card).into_iter().for_each(|t| add.add(t));
+                    }
+                }
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();

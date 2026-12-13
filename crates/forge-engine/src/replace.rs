@@ -12,7 +12,7 @@ use crate::damage::{Damage, can_take};
 use crate::decide::{Choice, Question};
 use crate::effects::Io;
 use crate::events::{Arrival, By};
-use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
+use crate::lower::{Lower, Lowered, Reader, any_counter_kind, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
@@ -84,6 +84,11 @@ pub enum Occasion {
     },
     CountersPut {
         on_card: Option<Filter>,
+        on_player: Option<Filter>,
+        /// Either of them.
+        on: Option<Filter>,
+        /// The ability that does it.
+        cause: Option<crate::watched::SpellFilter>,
         kind: Option<CounterKind>,
         by: Option<Filter>,
         /// Only if an effect does it, and not a cost or a special action.
@@ -640,7 +645,7 @@ impl Game {
                     && damage.is_none_or(|d| d == *is)
                     && result.is_none_or(|(cmp, n)| cmp.test(self.player(p).life - amount, n))
             }
-            (Occasion::CountersPut { on_card, kind, by, effect }, what) => {
+            (Occasion::CountersPut { on_card, on_player, on, cause, kind, by, effect }, what) => {
                 let (who, list) = match what {
                     What::Counters { effect: false, .. } if *effect => return false,
                     What::Counters { by, list, .. } => (*by, list),
@@ -650,7 +655,22 @@ impl Game {
                     }
                     _ => return false,
                 };
+                let either = |f: &Filter| match (event.affected, &event.card) {
+                    (Target::Player(p), _) => self.player_matches(f, p, ctx),
+                    (_, Some(card)) => self.matches(f, card, ctx),
+                    _ => false,
+                };
+                let by_cause = |f: &crate::watched::SpellFilter| {
+                    let item =
+                        self.resolving_item.as_ref().filter(|_| !matches!(what, What::Counters { effect: false, .. }));
+                    item.is_some_and(|i| {
+                        self.spell_matches(f, &crate::watched::Spell::of(i, Arc::clone(&i.ctx.source)), ctx)
+                    })
+                };
                 card(on_card)
+                    && player(on_player)
+                    && on.as_ref().is_none_or(either)
+                    && cause.as_ref().is_none_or(by_cause)
                     && by.as_ref().is_none_or(|f| self.player_matches(f, who, ctx))
                     && list.iter().any(|(k, n)| *n > 0 && kind.as_ref().is_none_or(|kind| kind == k))
             }
@@ -859,7 +879,10 @@ impl Lower<'_> {
             },
             T::AddCounter => Occasion::CountersPut {
                 on_card: filter("ValidCard")?,
-                kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
+                on_player: filter("ValidPlayer")?,
+                on: filter("ValidObject")?,
+                cause: r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?,
+                kind: r.get("ValidCounterType").map(any_counter_kind).transpose()?,
                 by: filter("ValidSource")?,
                 effect: r.flag("EffectOnly")?,
             },

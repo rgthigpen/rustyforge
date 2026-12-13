@@ -890,6 +890,7 @@ impl<'a> Lower<'a> {
             "RingTemptedYou" => of(PlayerTrait::Tempted),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
             "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
+            "Counters.RAD" => of(PlayerTrait::Counters(crate::poison::rad())),
             "CreaturesInPlay" => {
                 self.filter("Creature.YouCtrl").and_then(|f| of(PlayerTrait::Valid(vec![Zone::Battlefield], f)))
             }
@@ -1647,8 +1648,8 @@ impl<'a> Lower<'a> {
             }
             _ if text.starts_with("ValidAll ") => {
                 let filter = self.filter(&text["ValidAll ".len()..])?;
-                let places = zones("All")?.into_iter().chain([Zone::Command]);
-                Defined::All(places.map(|z| Defined::Valid(z, filter.clone())).collect())
+                let places = zones("All")?;
+                Defined::All(places.into_iter().map(|z| Defined::Valid(z, filter.clone())).collect())
             }
             _ if text.starts_with("Valid") && text.contains(' ') => {
                 let (place, filter) = text.split_once(' ').unwrap_or_default();
@@ -1752,6 +1753,24 @@ impl<'a> Lower<'a> {
             return Err(format!("sub-ability {name} with modes"));
         }
         Ok(effect)
+    }
+
+    /// A sub-ability that can only be chosen if some requirements are met.
+    pub(crate) fn restricted(self, name: &str) -> Lowered<(Arc<Effect>, Vec<Condition>)> {
+        const THESE: [&str; 6] =
+            ["IsPresent", "PresentDefined", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare"];
+        let Some(SVar::Ability(a)) = self.face.svars.get(name) else { return Ok((self.nested(name)?, Vec::new())) };
+        if !THESE.iter().any(|key| a.params.contains(key)) {
+            return Ok((self.nested(name)?, Vec::new()));
+        }
+        let conditions = self.conditions(&Reader::new(a.api.name(), &a.params), "")?;
+        let (mut face, mut rest) = (Face::clone(self.face), a.clone());
+        for key in THESE {
+            rest.params.remove(key);
+        }
+        face.svars.insert(name, SVar::Ability(rest));
+        let effect = self.with_face(&face).nested(name)?;
+        Ok((effect, conditions))
     }
 
     /// What the script says a sub-ability does.
@@ -2300,7 +2319,18 @@ impl<'a> Lower<'a> {
         }
         if let Some(value) = r.get(names[3]) {
             let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
-            out.push(Condition { value: self.amount(value)?, cmp, to });
+            let first = Condition { value: self.amount(value)?, cmp, to };
+            let other = if prefix.is_empty() { None } else { r.get("OrOtherConditionSVarCompare") };
+            out.push(match other {
+                None => first,
+                // another number for the same thing will do as well
+                Some(other) => {
+                    let (cmp, to) = self.compare(other)?;
+                    let value = self.amount(r.get("OrConditionCheckSVar").unwrap_or(value))?;
+                    let either = Count::AnyHolds(vec![first, Condition { value, cmp, to }]);
+                    Condition { value: Amount::Count(Box::new(either)), cmp: Cmp::Eq, to: Amount::Fixed(1) }
+                }
+            });
         }
         for (name, cmp) in [("ManaSpent", Cmp::Eq), ("ManaNotSpent", Cmp::Lt)] {
             if let Some(colors) = r.get(&format!("{prefix}{name}")) {
@@ -2507,10 +2537,20 @@ impl<'a> Lower<'a> {
             }
             T::ChangesZone => {
                 let (from, to) = (zones_of(r, "Origin")?, zones_of(r, "Destination")?);
-                Event::ZoneChange { from, to, card: need("ValidCard")? }
+                let from = but_not(from, zones_of(r, "ExcludedOrigins")?);
+                let to = but_not(to, zones_of(r, "ExcludedDestinations")?);
+                // Java looks for `ValidCard` only, so a script with another word for it means any card
+                let card = match r.get("ValidCards") {
+                    Some(_) => cx.filter("Card")?,
+                    None => need("ValidCard")?,
+                };
+                Event::ZoneChange { from, to, card }
             }
             T::Exiled => {
                 let to = Some(vec![Zone::Exile]);
+                if let Some(f) = r.get("WhileKeyword") {
+                    tests.push(crate::watched::Test::WhilePaying(cx.spell_filter(f)?));
+                }
                 Event::ZoneChange { from: zones_of(r, "Origin")?, to, card: need("ValidCard")? }
             }
             T::Attacks => {
@@ -2545,6 +2585,7 @@ impl<'a> Lower<'a> {
                     Some(n) => Some(n.parse().map_err(|_| r.bad("Number", n))?),
                 },
                 first: r.get("FirstCardInDrawStep").map(|v| v == "True"),
+                reveals: r.get("ForReveal").is_some(),
             },
             T::Sacrificed => {
                 // Java does not look at these
@@ -2573,6 +2614,9 @@ impl<'a> Lower<'a> {
             T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::MilledAll | T::ConjureAll => {
                 // nothing shuffles a library but effects
                 r.get("ShuffleFromEffect");
+                if r.flag("ShuffleBySelfControlled")? {
+                    tests.push(crate::watched::Test::ByThatPlayer);
+                }
                 let deed = match mode {
                     T::Scry => Deed::Scry,
                     T::Surveil => Deed::Surveil,
@@ -2696,6 +2740,11 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
+        if let Some(color) = r.get("Adamant") {
+            conditions.push(cx.adamant(color)?);
+        }
+        // see `effect::make_effect`
+        r.get("BoonAmount");
         // only `Lower::scripted_keyword` writes that
         if r.flag("Increment")? {
             let value = Amount::Count(Box::new(Count::Outspent));
@@ -3049,6 +3098,7 @@ impl<'a> Lower<'a> {
                 let changeling = keyword == Keyword::Changeling;
                 let modifiers = Modifiers {
                     chosen_type: false,
+                    imprinted_types: false,
                     types: changeling.then(|| Arc::new(types)),
                     colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false, chosen: false }),
                     ..Modifiers::default()
@@ -3429,6 +3479,14 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))
 }
 
+/// The same where players can have them as well.
+pub(crate) fn any_counter_kind(name: &str) -> Lowered<CounterKind> {
+    match name {
+        "POISON" | "ENERGY" | "RAD" | "TICKET" | "EXPERIENCE" => Ok(CounterKind::Named(name.into())),
+        _ => counter_kind(name),
+    }
+}
+
 pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
     Ok(match name {
         "P1P1" => CounterKind::P1P1,
@@ -3447,6 +3505,17 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         }
         _ => CounterKind::Named(name.into()),
     })
+}
+
+/// These zones without the others, where `None` is all of them.
+fn but_not(zones: Option<Vec<Zone>>, without: Option<Vec<Zone>>) -> Option<Vec<Zone>> {
+    use Zone as Z;
+    const ALL: [Zone; 9] =
+        [Z::Library, Z::Hand, Z::Battlefield, Z::Graveyard, Z::Exile, Z::Stack, Z::Command, Z::Junkyard, Z::Nowhere];
+    let Some(without) = without else { return zones };
+    let mut left = zones.unwrap_or_else(|| ALL.to_vec());
+    left.retain(|z| !without.contains(z));
+    Some(left)
 }
 
 pub(crate) fn zone(name: &str) -> Lowered<Zone> {
@@ -3526,7 +3595,8 @@ fn needs_decks(f: &Face) -> Vec<Zone> {
 /// `Hand,Graveyard`, or `All` for every zone.
 pub(crate) fn zones(text: &str) -> Lowered<Vec<Zone>> {
     if text == "All" {
-        return Ok(vec![Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Stack, Zone::Library]);
+        use Zone as Z;
+        return Ok(vec![Z::Battlefield, Z::Hand, Z::Graveyard, Z::Exile, Z::Stack, Z::Library, Z::Command]);
     }
     text.split([',', ' ']).filter(|z| !z.is_empty()).map(zone).collect()
 }

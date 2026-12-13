@@ -90,6 +90,7 @@ impl<'a> Lower<'a> {
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
             chosen_type: adds_chosen_type(r, "AddType", " & "),
+            imprinted_types: r.peek("AddType") == Some("ImprintedCreatureType"),
             colors: match (r.get("SetColor"), r.get("AddColor")) {
                 (Some(c), _) => Some(color_change(c, " & ", false)?),
                 (None, Some(c)) => Some(color_change(c, " & ", true)?),
@@ -227,6 +228,8 @@ impl<'a> Lower<'a> {
             match name.trim() {
                 // see `Game::with_chosen_type`
                 "ChosenType" => {}
+                // see `Modifiers::imprinted_types`
+                "ImprintedCreatureType" if add == "AddType" => {}
                 "AllBasicLandType" => {
                     ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
                 }
@@ -251,6 +254,7 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
+        let chosen = chosen || r.peek(add) == Some("ImprintedCreatureType");
         Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 

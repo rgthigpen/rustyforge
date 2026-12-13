@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::ApiType;
 
 use super::{Act, Io};
-use crate::lower::{Lower, Lowered, Reader, counter_kind};
+use crate::lower::{Lower, Lowered, Reader};
 use crate::replace::{Attempt, Occasion, Outcome, What};
 use crate::rules::{Amount, CardRules, CounterKind, Defined, MathOp, Op};
 use crate::state::{Ctx, Game, Step, Target};
@@ -39,6 +39,8 @@ struct Redirect {
 #[derive(Debug)]
 struct Counters {
     kind: Option<CounterKind>,
+    /// Only those that this player puts.
+    by: Option<crate::rules::Filter>,
     amount: Amount,
 }
 
@@ -95,7 +97,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
             // only asked if several players put counters at once
             r.get("ChooseCounter");
             Arc::new(Counters {
-                kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
+                kind: r.get("ValidCounterType").map(crate::lower::any_counter_kind).transpose()?,
+                by: r.get("ValidSource").map(|f| l.filter(f)).transpose()?,
                 amount: l.amount(r.need("Amount")?)?,
             })
         }
@@ -215,6 +218,13 @@ impl Act for Redirect {
 
 impl Act for Counters {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // everything comes from one player here
+        let who = ctx.attempt.as_ref().and_then(|e| match &e.what {
+            What::Counters { by, .. } => Some(*by),
+            What::Move { .. } => e.card.as_ref().map(|c| c.controller),
+            _ => None,
+        });
+        let meant = self.by.as_ref().is_none_or(|f| who.is_some_and(|p| g.player_matches(f, p, ctx)));
         let list = |e: &mut crate::replace::Attempt| match &mut e.what {
             What::Counters { list, .. } => std::mem::take(list),
             What::Move { how, .. } => std::mem::take(&mut how.counters),
@@ -222,7 +232,7 @@ impl Act for Counters {
         };
         let mut counters = ctx.attempt.as_deref_mut().map_or_else(Vec::new, list);
         for (kind, n) in &mut counters {
-            if self.kind.as_ref().is_none_or(|k| k == kind) {
+            if meant && self.kind.as_ref().is_none_or(|k| k == kind) {
                 ctx.attempt.iter_mut().for_each(|e| e.counting = Some(*n));
                 *n = g.amount(&self.amount, ctx, steps).max(0);
             }

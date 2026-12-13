@@ -765,6 +765,8 @@ pub struct MoveNote {
 pub struct UntilLeft {
     pub host: Obj,
     pub cards: Vec<(Obj, Zone)>,
+    /// What waits for a card to come back, for each of them.
+    pub then: Option<(Arc<Effect>, Ctx)>,
 }
 
 #[derive(Clone, Debug)]
@@ -832,6 +834,8 @@ pub struct Game {
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// What is being paid for.
+    pub paying_item: Option<Arc<StackItem>>,
     pub turn: u32,
     pub active: PlayerId,
     pub phase: Phase,
@@ -856,6 +860,8 @@ pub struct Game {
     pub delayed: Vec<Delayed>,
     /// While something resolves or is paid for, triggers have to wait.
     pub frozen: bool,
+    /// What was drawn to pay for something, and the how many-th card of the turn that was.
+    pub drawn_to_pay: Vec<(Obj, i32)>,
     /// Uses this turn of triggers whose source is gone.
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
     /// The cards that are moving at the same time right now.
@@ -889,6 +895,8 @@ pub struct Game {
     pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
+    /// From whom or what counters were removed this turn, with the card as it was right after that.
+    pub counters_removed_this_turn: Vec<(Target, Option<Arc<Snap>>, CounterKind, i32)>,
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
     /// The same for all damage in this turn.
@@ -924,7 +932,7 @@ pub struct Game {
     /// State-based actions are being applied, and nothing looks at how things are until all have been.
     pub settling: bool,
     /// Those of them that are about to.
-    pub returning: Vec<(Obj, Zone)>,
+    pub returning: Vec<(Obj, Zone, Option<(Arc<Effect>, Ctx)>)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -947,6 +955,7 @@ impl Game {
             stack: Vec::new(),
             exits: Vec::new(),
             resolving_item: None,
+            paying_item: None,
             turn: 0,
             active: PlayerId(0),
             phase: Phase::Untap,
@@ -964,6 +973,7 @@ impl Game {
             waiting: Vec::new(),
             delayed: Vec::new(),
             frozen: false,
+            drawn_to_pay: Vec::new(),
             gone_uses: Vec::new(),
             open_batch: None,
             extra_turns: Vec::new(),
@@ -982,6 +992,7 @@ impl Game {
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
+            counters_removed_this_turn: Vec::new(),
             last_excess: Vec::new(),
             excess_this_turn: Vec::new(),
             blocked_this_turn: Vec::new(),

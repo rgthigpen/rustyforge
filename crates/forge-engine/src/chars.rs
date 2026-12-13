@@ -615,6 +615,9 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            Count::AnyHolds(list) => {
+                i32::from(list.iter().any(|c| self.all_hold_in(std::slice::from_ref(c), ctx, steps)))
+            }
             // Java: `Trigger.meetsRequirementsOnTriggeredObjects`, which looks again as the ability resolves
             Count::Outspent => {
                 let cast = |t: &Thing| if let Thing::Spell(s) = t { Some(s.source.spent.len() as i32) } else { None };
@@ -1496,6 +1499,12 @@ pub(crate) fn creature_types(card: &Snap) -> Vec<&str> {
 }
 
 /// Whether they have a creature type in common.
+/// Java: `CardType.sharesLandTypeWith`.
+pub(crate) fn same_land_type(a: &Snap, b: &Snap) -> bool {
+    let (a, b) = (a.types(), b.types());
+    a.is(CoreType::Land) && b.is(CoreType::Land) && a.subtypes.iter().any(|t| b.has_subtype(t))
+}
+
 pub(crate) fn same_creature_type(a: &Snap, b: &Snap) -> bool {
     // of two lists, the one that is not "all of them" is the shorter one
     let (few, many) = if a.types().every_creature.is_some() { (b, a) } else { (a, b) };

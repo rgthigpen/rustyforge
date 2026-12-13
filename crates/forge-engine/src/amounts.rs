@@ -9,7 +9,7 @@ use forge_cards::expr::Expr;
 use forge_cards::mana::Colors;
 
 use crate::chars::{creature_types, mana_value};
-use crate::lower::{Lower, Lowered, counter_kind, zone};
+use crate::lower::{Lower, Lowered, any_counter_kind, counter_kind, zone};
 use crate::rules::{Cmp, CounterKind, Defined, Filter, Prop, Zone};
 use crate::state::{Ctx, Game, PlayerId, Root, Snap, Step, Target};
 
@@ -36,6 +36,8 @@ pub enum Measured {
         by: Filter,
         on: Filter,
     },
+    /// Counters of this kind that such players or cards lost this turn.
+    CountersRemoved(CounterKind, Filter),
     /// Whether you played first.
     First,
     /// Different creatures you attacked with this turn.
@@ -183,7 +185,7 @@ impl Lower<'_> {
                 if let Some(rest) = what.strip_prefix("Valid") {
                     let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
                     let zones = if zones.is_empty() { "Battlefield" } else { zones };
-                    let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
+                    let zones = crate::lower::zones(zones)?;
                     return cards(Group::In(zones, self.filter(filter)?), measure);
                 }
                 if let Some(rest) = what.strip_prefix("CountersAddedThisTurn ") {
@@ -191,6 +193,10 @@ impl Lower<'_> {
                     let [kind, by, on] = parts[..] else { return Err(missing()) };
                     let kind = if kind == "Any" { None } else { Some(counter_kind(kind)?) };
                     return Ok(Some(Measured::CountersAdded { kind, by: self.filter(by)?, on: self.filter(on)? }));
+                }
+                if let Some(rest) = what.strip_prefix("CountersRemovedThisTurn ") {
+                    let (kind, from) = rest.trim().split_once(' ').ok_or_else(missing)?;
+                    return Ok(Some(Measured::CountersRemoved(any_counter_kind(kind)?, self.filter(from)?)));
                 }
                 let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
                 if let Some(filter) = what.strip_prefix("MostProminentCreatureType ") {
@@ -356,6 +362,7 @@ impl Lower<'_> {
                 "POISON" => Ok(CounterKind::Named("POISON".into())),
                 "ENERGY" => Ok(CounterKind::Named("ENERGY".into())),
                 "EXPERIENCE" => Ok(CounterKind::Named("EXPERIENCE".into())),
+                "RAD" => Ok(CounterKind::Named("RAD".into())),
                 kind => Err(format!("counter {kind}")),
             }
             .map(PlayerStat::Counters)
@@ -415,6 +422,15 @@ impl Game {
                 hits.map(|(s, ..)| s).collect::<std::collections::HashSet<_>>().len() as i32
             }
             Measured::StartingLife => self.player(ctx.you).starting_life,
+            Measured::CountersRemoved(kind, from) => {
+                let fits = |t: &Target, card: &Option<Arc<Snap>>| match (t, card) {
+                    (Target::Player(p), _) => self.player_matches(from, *p, ctx),
+                    (_, Some(card)) => self.matches(from, card, ctx),
+                    _ => false,
+                };
+                let lost = self.counters_removed_this_turn.iter().filter(|(t, card, k, _)| k == kind && fits(t, card));
+                lost.map(|(.., n)| n).sum()
+            }
             Measured::CountersAdded { kind, by, on } => {
                 let added = self.counters_this_turn.iter().filter(|(p, card, k, _)| {
                     kind.as_ref().is_none_or(|kind| kind == k)

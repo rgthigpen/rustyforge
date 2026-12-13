@@ -185,6 +185,7 @@ impl Game {
         self.excess_this_turn.clear();
         self.combat_damage_this_turn.clear();
         self.counters_this_turn.clear();
+        self.counters_removed_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();
         self.moves.clear();

@@ -92,6 +92,9 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
     for name in names("Triggers") {
         let Some(SVar::Trigger(t)) = l.face.svars.get(name) else { return Err(format!("trigger {name}")) };
         let trigger = inside.trigger(t)?;
+        // Java counts how often the ability was activated for that, which a triggered ability never is. So with a
+        // number of times a boon is never over.
+        let boon = boon && !t.params.contains("BoonAmount");
         rules.triggers.push(Arc::new(Trigger { zones: here(), once: trigger.once || boon, ..trigger }));
     }
     for name in names("ReplacementEffects") {

@@ -368,7 +368,10 @@ impl Act for Mill {
             }
             g.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
-            milled.extend(g.move_cards_with(io, &top, self.to, &how)?);
+            let now = g.move_cards_with(io, &top, self.to, &how)?;
+            let cards: Vec<_> = now.iter().map(|o| g.snap(o.id)).collect();
+            g.milled_event(p, &cards);
+            milled.extend(now);
         }
         let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
         if let Some(first) = cards.first() {

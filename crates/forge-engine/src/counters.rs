@@ -228,7 +228,11 @@ impl Game {
             }
         });
         for t in &each {
-            let cause = Cause::default().with(Key::Object, self.as_thing(*t));
+            // what was put there just now is in that list already
+            let now = together.iter().filter(|(u, ..)| u == t).count();
+            let ever = |g: &Self, id| g.counters_this_turn.iter().filter(|(_, card, ..)| card.obj.id == id).count();
+            let first = matches!(t, Target::Card(o) if ever(self, o.id) <= now);
+            let cause = Cause::default().with(Key::Object, self.as_thing(*t)).flag(Flag::FirstTime, first);
             self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
             let counters = together.iter().filter(|(u, ..)| u == t).cloned().collect();
@@ -249,7 +253,7 @@ impl Game {
     pub(crate) fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
         match t {
             Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
-            Target::Player(p) => !self.player(p).lost,
+            Target::Player(p) => !self.player(p).lost && !self.cant_give_counter(p, kind),
             Target::Ability(_) => false,
         }
     }
@@ -292,6 +296,7 @@ impl Game {
         }
         let suspended = self.is_suspended(id);
         self.raise_counters(id, kind, -n);
+        self.counters_removed_this_turn.push((t, Some(self.snap(id)), kind.clone(), n));
         let cause = |g: &Self, amount: i32| {
             Cause { amount, counter: Some(kind.clone()), ..Cause::default() }
                 .with(Key::Card, g.as_thing(t))
@@ -313,6 +318,7 @@ impl Game {
     pub(crate) fn remove_player_counters(&mut self, p: PlayerId, kind: &CounterKind, n: i32) -> i32 {
         let n = n.min(self.count_on(Target::Player(p), kind)).max(0);
         change(&mut self.player_mut(p).counters, kind, -n);
+        self.counters_removed_this_turn.push((Target::Player(p), None, kind.clone(), n));
         self.update_radiation(p);
         n
     }
