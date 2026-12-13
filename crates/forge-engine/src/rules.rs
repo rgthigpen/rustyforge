@@ -367,6 +367,7 @@ pub enum Defined {
     /// Controllers of these cards.
     ControllerOf(Box<Defined>),
     OwnerOf(Box<Defined>),
+    Both(Box<Defined>, Box<Defined>),
     /// These players, and the controllers of these cards.
     OrController(Box<Defined>),
 }

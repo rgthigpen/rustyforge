@@ -607,6 +607,11 @@ impl Game {
                 _ => Vec::new(),
             },
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
+            Defined::Both(a, b) => {
+                let mut both = self.defined(a, ctx, steps);
+                both.extend(self.defined(b, ctx, steps));
+                both
+            }
             Defined::OrController(d) => {
                 let whose = |t: Target| match t {
                     Target::Player(_) => Some(t),

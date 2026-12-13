@@ -146,6 +146,17 @@ impl Aim<'_, '_> {
         self.whose()?.map_or_else(|| self.lower.defined(default), Ok)
     }
 
+    /// `Defined$` even if there are targets, as in effects that use `getDefined...OrTargeted`.
+    pub fn defined_first(&self, default: &str) -> Lowered<Defined> {
+        match self.r.get("Defined") {
+            Some(d) if self.targets => {
+                self.mark();
+                self.lower.defined_with(d, true)
+            }
+            _ => self.who(default),
+        }
+    }
+
     /// The targets or `Defined$`, if there are any.
     pub fn whose(&self) -> Lowered<Option<Defined>> {
         self.mark();
@@ -605,6 +616,7 @@ impl<'a> Lower<'a> {
             "Targeted" | "TargetedPlayer" | "TargetedCard" => Defined::AllTargets,
             "TargetedController" => controller(Defined::AllTargets),
             "TargetedOwner" => owner(Defined::AllTargets),
+            "TargetedAndYou" => Defined::Both(Box::new(Defined::AllTargets), Box::new(Defined::You)),
             "TargetedOrController" => Defined::OrController(Box::new(Defined::AllTargets)),
             "ThisTargetedPlayer" | "ThisTargetedCard" if targets => Defined::Targets,
             "ThisTargetedController" if targets => controller(Defined::Targets),
@@ -843,7 +855,7 @@ impl<'a> Lower<'a> {
                 players: r.get("ValidPlayers").map(|p| self.defined(p)).transpose()?,
                 amount: self.amount(r.need("NumDmg")?)?,
             },
-            ApiType::Draw => Op::Draw { who: who("You")?, amount: amount("NumCards", "1")? },
+            ApiType::Draw => Op::Draw { who: aim.defined_first("You")?, amount: amount("NumCards", "1")? },
             ApiType::Discard => {
                 let mode = match r.need("Mode")? {
                     "TgtChoose" => DiscardMode::Choose,
@@ -855,7 +867,9 @@ impl<'a> Lower<'a> {
             }
             ApiType::Mill => Op::Mill { who: who("You")?, amount: amount("NumCards", "1")? },
             ApiType::Scry => Op::Scry { who: who("You")?, amount: amount("ScryNum", "1")? },
-            ApiType::GainLife => Op::GainLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
+            ApiType::GainLife => {
+                Op::GainLife { who: aim.defined_first("You")?, amount: self.amount(r.need("LifeAmount")?)? }
+            }
             ApiType::LoseLife => Op::LoseLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
             ApiType::Pump => {
                 let what = who("Self")?;
@@ -883,7 +897,7 @@ impl<'a> Lower<'a> {
                 kws: keywords(r.get("KW").unwrap_or_default())?,
             },
             ApiType::PutCounter => Op::PutCounters {
-                what: who("Self")?,
+                what: aim.defined_first("Self")?,
                 kind: counter_kind(r.need("CounterType")?)?,
                 amount: amount("CounterNum", "1")?,
             },
