@@ -262,7 +262,9 @@ impl Follower {
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
         let own = |k: &Kw| k.name().starts_with(char::is_uppercase);
-        let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
+        let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
+        // Forge calls it that even if it is only hexproof from something
+        here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
     }
@@ -716,6 +718,7 @@ impl Agent for Seat {
 
     fn stacked(&mut self, g: &Game, p: PlayerId) {
         let mut f = self.0.borrow_mut();
+        f.match_new_tokens(g);
         let Some(top) = g.stack.last() else { return };
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));

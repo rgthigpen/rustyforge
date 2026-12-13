@@ -9,8 +9,8 @@ use forge_cards::types::{Cleared, TypeChange};
 
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, special_flags, zone};
 use crate::rules::{
-    AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, Cost, Count,
-    Duration, Gained, Kw, KwSet, Losing, MaxHand, Modifiers, Named, Static, Zone,
+    AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
+    Cost, Count, Duration, Gained, Kw, KwSet, Losing, MaxHand, Modifiers, Named, Static, Zone,
 };
 
 /// Keywords that an effect gives, as it has them.
@@ -53,6 +53,18 @@ impl<'a> Lower<'a> {
             Ok::<_, Missing>(Some(if each { Amount::Count(Box::new(Count::ForAffected(amount))) } else { amount }))
         };
         let abilities = self.static_abilities(r)?;
+        let copied_from = || r.get("GainsAbilitiesOfZones").map_or(Ok(vec![Zone::Battlefield]), zone_list);
+        let copies = match (r.get("GainsAbilitiesOf"), r.get("GainsTriggerAbsOf")) {
+            (None, None) => None,
+            (Some(f), None) => {
+                if r.get("GainsValidAbilities").is_some_and(|v| v != "Activated") {
+                    return Err("param Continuous GainsValidAbilities".to_owned());
+                }
+                Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: false })
+            }
+            (None, Some(f)) => Some(CopiedAbilities { of: self.filter(f)?, zones: copied_from()?, triggers: true }),
+            (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
+        };
         let modifiers = Modifiers {
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
@@ -62,6 +74,7 @@ impl<'a> Lower<'a> {
                 (None, None) => None,
             },
             abilities,
+            copies,
             set_power: amount("SetPower")?,
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
@@ -263,6 +276,7 @@ impl<'a> Lower<'a> {
         Ok(match r.get(key) {
             None => Duration::EndOfTurn,
             Some("Permanent") => Duration::Permanent,
+            Some("Perpetual") => Duration::Perpetual,
             Some("UntilEndOfCombat") => Duration::EndOfCombat,
             Some("UntilNextEndStep") => Duration::NextEndStep,
             Some("UntilEndOfTurn") => Duration::EndOfTurn,

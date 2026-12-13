@@ -172,9 +172,11 @@ impl Game {
         true
     }
 
-    /// Everything whose abilities might trigger now, what has left included.
-    fn watchers(&self) -> Vec<Arc<Snap>> {
-        let here = self.battlefield.iter().filter(|id| !self.card(**id).rules.triggers.is_empty());
+    /// Everything whose abilities might trigger now, what has left included. Something can have had
+    /// an ability `before` that it has lost because of the event.
+    fn watchers(&self, before: &[Arc<Snap>]) -> Vec<Arc<Snap>> {
+        let had = |id: CardId| before.iter().any(|s| s.obj.id == id && !s.rules.triggers.is_empty());
+        let here = self.battlefield.iter().filter(|id| !self.card(**id).rules.triggers.is_empty() || had(**id));
         here.map(|id| self.snap(*id)).chain(self.departed.iter().cloned()).collect()
     }
 
@@ -185,7 +187,7 @@ impl Game {
 
     /// `before` is the battlefield as abilities that look back in time see it.
     fn happen_after(&mut self, happened: &Happened<'_>, cause: &Cause, before: &[Arc<Snap>]) {
-        for now in &self.watchers() {
+        for now in &self.watchers(before) {
             let left = !self.on_battlefield(now.obj);
             let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
             // what it had before counts for abilities that look back, even if it has lost them since

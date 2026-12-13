@@ -87,6 +87,7 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
+    pub copies: Option<CopiedAbilities>,
     pub set_power: Option<Amount>,
     pub set_toughness: Option<Amount>,
     pub power: Option<Amount>,
@@ -94,6 +95,14 @@ pub struct Modifiers {
     pub hidden: KwSet,
     pub blocks: Option<Blocks>,
     pub max_hand: Option<MaxHand>,
+}
+
+/// Cards whose activated or triggered abilities something has too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopiedAbilities {
+    pub of: Filter,
+    pub zones: Vec<Zone>,
+    pub triggers: bool,
 }
 
 /// How many more attackers than one it can block.
@@ -143,7 +152,7 @@ impl Modifiers {
             Layer::Control => self.control.is_some(),
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
-            Layer::Abilities => self.abilities.is_some(),
+            Layer::Abilities => self.abilities.is_some() || self.copies.is_some(),
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
@@ -206,6 +215,8 @@ pub enum Until {
     ControlOf(Obj),
     Untaps(Obj),
     Unattached(Obj, CardId),
+    /// Nothing, not even a move to another zone.
+    Never,
 }
 
 /// Changes to particular cards from a spell or ability that has resolved.
@@ -216,6 +227,13 @@ pub struct Lasting {
     pub what: Vec<What>,
     /// Whatever happens first ends it. Without any it stays.
     pub until: Vec<Until>,
+}
+
+impl Lasting {
+    /// Whether it still counts for this card, which can have moved since.
+    fn is_about(&self, g: &Game, o: Obj) -> bool {
+        g.is_current(o) || self.until.contains(&Until::Never)
+    }
 }
 
 /// A static ability that applies now.
@@ -488,7 +506,7 @@ impl Game {
         let lasting = std::mem::take(&mut self.lasting);
         for l in &lasting {
             for o in &l.affected {
-                if !self.is_current(*o) {
+                if !l.is_about(self, *o) || self.card(o.id).zone == Zone::Nowhere {
                     continue;
                 }
                 for what in &l.what {
@@ -687,10 +705,20 @@ impl Game {
                 }
             }
             Layer::Abilities => {
-                let Some(change) = &m.abilities else { return };
+                let change = match &m.copies {
+                    Some(copies) => {
+                        let mut change = m.abilities.as_deref().cloned().unwrap_or_default();
+                        self.copy_abilities(copies, &self.ctx(l.host), &mut change.gain);
+                        Arc::new(change)
+                    }
+                    None => match &m.abilities {
+                        Some(change) => Arc::clone(change),
+                        None => return,
+                    },
+                };
                 for &id in affects {
                     let c = self.card_mut(id);
-                    c.put(new(What::Abilities(Arc::clone(change))));
+                    c.put(new(What::Abilities(Arc::clone(&change))));
                     if change.changes_rules() {
                         c.rules = c.changed_rules();
                     }
@@ -731,6 +759,19 @@ impl Game {
         for &id in affects {
             let c = self.card_mut(id);
             c.altered |= c.zone != Zone::Battlefield;
+        }
+    }
+
+    fn copy_abilities(&self, copies: &CopiedAbilities, ctx: &Ctx, gain: &mut Gained) {
+        for id in copies.zones.iter().flat_map(|z| self.cards_in(*z)) {
+            let card = self.look(id);
+            if self.matches(&copies.of, &card, ctx) {
+                if copies.triggers {
+                    gain.triggers.extend(card.rules.triggers.iter().cloned());
+                } else {
+                    gain.activated.extend(card.rules.activated.iter().cloned());
+                }
+            }
         }
     }
 
@@ -867,6 +908,7 @@ impl Game {
         Some(match duration {
             Duration::EndOfTurn => vec![Until::EndOfTurn],
             Duration::Permanent => Vec::new(),
+            Duration::Perpetual => vec![Until::Never],
             Duration::EndOfCombat => vec![Until::EndOfCombat],
             Duration::NextEndStep => vec![Until::EndStep],
             Duration::YourNextTurn => vec![Until::Turn(you)],
@@ -940,7 +982,7 @@ impl Game {
             Until::Unattached(o, to) => self.card(o.id).attached_to != Some(*to),
             _ => false,
         };
-        let goes = |l: &Lasting| l.until.iter().any(stale) || !l.affected.iter().any(|o| self.is_current(*o));
+        let goes = |l: &Lasting| l.until.iter().any(stale) || !l.affected.iter().any(|o| l.is_about(self, *o));
         let (over, kept) = lasting.into_iter().partition(goes);
         self.lasting = kept;
         self.forget_copies(over);

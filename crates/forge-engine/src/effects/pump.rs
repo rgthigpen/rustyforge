@@ -82,6 +82,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         zones: zones.collect::<Lowered<_>>()?,
         remember: r.flag("RememberPumped")?,
     };
+    if pump.duration == Duration::Perpetual
+        && (pump.hidden != KwSet::EMPTY || pump.switches > 0 || pump.blocks.is_some())
+    {
+        return Err(format!("value {api} Duration$ Perpetual without a keyword or number"));
+    }
     Ok(Some(pump.simplest()))
 }
 
@@ -94,7 +99,8 @@ impl Pump {
             && self.switches == 0
             && self.blocks.is_none()
             && self.zones[..] == [Zone::Battlefield]
-            && !self.remember;
+            && !self.remember
+            && self.duration != Duration::Perpetual;
         match self {
             Self { on: On::These(what), power: Size::By(power), toughness: Size::By(toughness), duration, .. }
                 if plain =>

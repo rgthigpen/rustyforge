@@ -1,0 +1,156 @@
+Name:Blood Moon
+ManaCost:2 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Land.nonBasic | AddType$ Mountain | RemoveLandTypes$ True | Description$ Nonbasic lands are Mountains.
+SVar:NonStackingEffect:True
+AI:RemoveDeck:Random
+DeckHints:Keyword$Landwalk:Mountain
+Oracle:Nonbasic lands are Mountains.
+
+Name:Control Magic
+ManaCost:2 U U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:GainControl
+S:Mode$ Continuous | AffectedDefined$ Enchanted | GainControl$ You | Description$ You control enchanted creature.
+Oracle:Enchant creature\nYou control enchanted creature.
+
+Name:Humility
+ManaCost:2 W W
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature | SetPower$ 1 | SetToughness$ 1 | RemoveAllAbilities$ True | Description$ All creatures lose all abilities and have base power and toughness 1/1.
+AI:RemoveDeck:Random
+Oracle:All creatures lose all abilities and have base power and toughness 1/1.
+
+Name:Threaten
+ManaCost:2 R
+Types:Sorcery
+A:SP$ Untap | ValidTgts$ Creature | SubAbility$ DBChange | SpellDescription$ Untap target creature and gain control of it until end of turn. That creature gains haste until end of turn.
+SVar:DBChange:DB$ GainControl | Defined$ Targeted | AddKWs$ Haste | LoseControl$ EOT
+Oracle:Untap target creature and gain control of it until end of turn. That creature gains haste until end of turn. (It can attack and {T} this turn.)
+
+Name:Sower of Temptation
+ManaCost:2 U U
+Types:Creature Faerie Wizard
+PT:2/2
+K:Flying
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME enters, gain control of target creature for as long as CARDNAME remains on the battlefield.
+SVar:TrigChange:DB$ GainControl | ValidTgts$ Creature | LoseControl$ LeavesPlay | SpellDescription$ Gain control of target creature for as long as CARDNAME remains on the battlefield.
+SVar:PlayMain1:TRUE
+Oracle:Flying\nWhen Sower of Temptation enters, gain control of target creature for as long as Sower of Temptation remains on the battlefield.
+
+Name:Inside Out
+ManaCost:1 UR
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | KW$ HIDDEN CARDNAME's power and toughness are switched | SpellDescription$ Switch target creature's power and toughness until end of turn. | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+AI:RemoveDeck:All
+Oracle:Switch target creature's power and toughness until end of turn.\nDraw a card.
+
+Name:Lignify
+ManaCost:1 G
+Types:Kindred Enchantment Treefolk Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | AffectedDefined$ Enchanted | SetPower$ 0 | SetToughness$ 4 | AddType$ Treefolk | RemoveCreatureTypes$ True | RemoveAllAbilities$ True | Description$ Enchanted creature is a Treefolk with base power and toughness 0/4 and loses all abilities.
+SVar:NonStackingAttachEffect:True
+Oracle:Enchant creature\nEnchanted creature is a Treefolk with base power and toughness 0/4 and loses all abilities.
+
+Name:Two-Headed Giant of Foriys
+ManaCost:4 R
+Types:Creature Giant
+PT:4/4
+K:Trample
+S:Mode$ Continuous | AffectedDefined$ Self | CanBlockAmount$ 1 | Description$ CARDNAME can block an additional creature each combat.
+Oracle:Trample\nTwo-Headed Giant of Foriys can block an additional creature each combat.
+
+Name:Bayou
+ManaCost:no cost
+Types:Land Swamp Forest
+Oracle:({T}: Add {B} or {G}.)
+
+Name:Azorius Guildgate
+ManaCost:no cost
+Types:Land Gate
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplacementResult$ Updated | ReplaceWith$ ETBTapped | Description$ CARDNAME enters tapped.
+SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True
+A:AB$ Mana | Cost$ T | Produced$ Combo W U | SpellDescription$ Add {W} or {U}.
+Oracle:Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}.
+
+Name:Silver Knight
+ManaCost:W W
+Types:Creature Human Knight
+PT:2/2
+K:First Strike
+K:Protection from red
+Oracle:First strike, protection from red
+
+Name:Spellbook
+ManaCost:0
+Types:Artifact Book
+S:Mode$ Continuous | Affected$ You | SetMaxHandSize$ Unlimited | Description$ You have no maximum hand size.
+AI:RemoveDeck:Random
+SVar:NonStackingEffect:True
+Oracle:You have no maximum hand size.
+
+Name:Song of the Dryads
+ManaCost:2 G
+Types:Enchantment Aura
+K:Enchant:Permanent:permanent
+SVar:AttachAITgts:Card.cmcGE3
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | AffectedDefined$ Enchanted | SetColor$ Colorless | AddType$ Land & Forest | RemoveCardTypes$ True | RemoveLandTypes$ True | Description$ Enchanted permanent is a colorless Forest land.
+SVar:NonStackingAttachEffect:True
+Oracle:Enchant permanent\nEnchanted permanent is a colorless Forest land.
+
+Name:Bonesplitter
+ManaCost:1
+Types:Artifact Equipment
+K:Equip:1
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 2 | Description$ Equipped creature gets +2/+0.
+Oracle:Equipped creature gets +2/+0.\nEquip {1}
+
+Name:Mutavault
+ManaCost:no cost
+Types:Land
+A:AB$ Mana | Cost$ T | Produced$ C | SpellDescription$ Add {C}.
+A:AB$ Animate | Cost$ 1 | Defined$ Self | Power$ 2 | Toughness$ 2 | Types$ Creature | AddAllCreatureTypes$ True | SpellDescription$ CARDNAME becomes a 2/2 creature with all creature types until end of turn. It's still a land.
+Oracle:{T}: Add {C}.\n{1}: Mutavault becomes a 2/2 creature with all creature types until end of turn. It's still a land.
+
+Name:River Bear
+ManaCost:3 G
+Types:Creature Bear
+PT:3/3
+K:Landwalk:Island
+Oracle:Islandwalk (This creature can't be blocked as long as defending player controls an Island.)
+
+Name:Chaosphere
+ManaCost:2 R
+Types:World Enchantment
+S:Mode$ CantBlockBy | ValidAttacker$ Creature.withoutFlying | ValidBlocker$ Creature.withFlying | Description$ Creatures with flying can block only creatures with flying.
+S:Mode$ Continuous | Affected$ Creature.withoutFlying | AddKeyword$ Reach | Description$ Creatures without flying have reach. (They can block creatures with flying.)
+SVar:NonStackingEffect:True
+SVar:PlayMain1:TRUE
+AI:RemoveDeck:Random
+Oracle:Creatures with flying can block only creatures with flying.\nCreatures without flying have reach. (They can block creatures with flying.)
+
+Name:Watchwing Scarecrow
+ManaCost:4
+Types:Artifact Creature Scarecrow
+PT:2/4
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Flying | IsPresent$ Creature.Blue+YouCtrl | Description$ CARDNAME has flying as long as you control a blue creature.
+S:Mode$ Continuous | AffectedDefined$ Self | AddKeyword$ Vigilance | IsPresent$ Creature.White+YouCtrl | Description$ CARDNAME has vigilance as long as you control a white creature.
+SVar:BuffedBy:Creature.White,Creature.Blue
+Oracle:Watchwing Scarecrow has vigilance as long as you control a white creature.\nWatchwing Scarecrow has flying as long as you control a blue creature.
+
+Name:Mightstone's Animation
+ManaCost:3 U
+Types:Enchantment Aura
+K:Enchant:Artifact
+SVar:AttachAITgts:Card.nonCreature
+SVar:AttachAILogic:Animate
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw a card.
+SVar:TrigDraw:DB$ Draw
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Artifact | SetPower$ 4 | SetToughness$ 4 | AddType$ Creature | Description$ Enchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+DeckNeeds:Type$Artifact
+Oracle:Enchant artifact\nWhen Mightstone's Animation enters, draw a card.\nEnchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.

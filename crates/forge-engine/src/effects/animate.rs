@@ -71,20 +71,30 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     let overwrite = r.flag("OverwriteColors")?;
     let hidden = r.get("HiddenKeywords").map_or(Ok(KwSet::EMPTY), hidden_keywords)?;
+    let duration = l.duration(r)?;
+    let types = l.type_change(r, "Types", "RemoveTypes", ",")?;
+    // Java does not carry these along
+    if duration == Duration::Perpetual
+        && (hidden.union(granted.hidden) != KwSet::EMPTY
+            || change.cant_have != KwSet::EMPTY
+            || types.as_ref().is_some_and(|t| t.every_creature))
+    {
+        return Err(r.bad("Duration", "Perpetual"));
+    }
     let ask = api == ApiType::Animate && r.flag("Optional")?;
     Ok(Some(Op::Act(Arc::new(Animate {
         on,
         zones,
         power: r.get("Power").map(|n| l.amount(n)).transpose()?,
         toughness: r.get("Toughness").map(|n| l.amount(n)).transpose()?,
-        types: l.type_change(r, "Types", "RemoveTypes", ",")?,
+        types,
         colors: match r.get("Colors") {
             None => None,
             Some(c) => Some(ColorChange { colors: colors(c, ",")?, add: !overwrite }),
         },
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
         hidden: hidden.union(granted.hidden),
-        duration: l.duration(r)?,
+        duration,
         ask: ask.then(|| r.get("SpellDescription").unwrap_or("change it").to_owned()),
         remember: r.flag("RememberAnimated")?,
     }))))

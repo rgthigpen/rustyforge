@@ -10,7 +10,9 @@ use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
-pub use crate::layers::{AbilityChange, Blocks, ColorChange, Gained, Losing, MaxHand, Modifiers, Named};
+pub use crate::layers::{
+    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, Losing, MaxHand, Modifiers, Named,
+};
 use crate::protection::Guard;
 
 macro_rules! evergreen {
@@ -332,6 +334,8 @@ pub struct Unless {
 pub enum Duration {
     EndOfTurn,
     Permanent,
+    /// Even after the card has moved to another zone.
+    Perpetual,
     EndOfCombat,
     /// Until the beginning of the next end step, whose ever it is.
     NextEndStep,
