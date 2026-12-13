@@ -88,6 +88,8 @@ evergreen! {
     AttacksWithStronger = "can't attack unless one with greater power does",
     BlocksWithStronger = "can't block unless one with greater power does",
     AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
+    FlameBurst = "counts as Flame Burst",
+    MuscleBurst = "counts as Muscle Burst",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -642,6 +644,8 @@ pub enum PlayerFold {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerTrait {
     Life,
+    /// What `StoreSVar` has kept for the player.
+    Stored,
     CardsIn(Zone),
     /// Cards that match, as seen by the player.
     Valid(Vec<Zone>, Filter),
@@ -897,6 +901,8 @@ pub enum MathOp {
     ThirdUp,
     ThirdDown,
     Absolute,
+    /// That many times with itself.
+    Power(Amount),
     NotNegative,
     Negate,
 }
@@ -2613,6 +2619,8 @@ pub struct CardRules {
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
     pub enters: Vec<Enters>,
+    /// How many loyalty counters it enters with.
+    pub loyalty: Option<Amount>,
     /// The last chapter of a Saga.
     pub chapters: i32,
     /// What it may do from an opening hand, and whether only for a player who does not go first.

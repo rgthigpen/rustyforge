@@ -34,6 +34,9 @@ impl Act for Exploit {
         let gone = g.may_sacrifice(io, ctx.you, &self.creature, 1, ctx)?;
         let host = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for card in gone {
+            if g.is_current(ctx.source.obj) {
+                g.card_mut(ctx.source.obj.id).marks.exploited.push(card.obj.id);
+            }
             g.used_event(Use::Exploit, &host, &card);
         }
         Ok(())

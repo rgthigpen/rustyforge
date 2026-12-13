@@ -478,8 +478,16 @@ impl Act for Generic {
 /// Java: `StoreSVarEffect`.
 #[derive(Debug)]
 struct Store {
+    /// `EachPlayer` is for the one that is remembered.
     name: String,
     value: Amount,
+    /// Add it to what is there.
+    more: bool,
+}
+
+/// The name of what is stored for a player. Java takes what the player is called.
+pub(crate) fn stored_for(p: PlayerId) -> String {
+    format!("player {}", p.0)
 }
 
 /// Java: `VoteEffect`.
@@ -541,7 +549,9 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         ApiType::StoreSVar => {
             aim.mark();
             let (kind, text) = (r.need("Type")?, r.need("Expression")?);
+            let more = kind == "AdditiveForEach";
             let value = match kind {
+                "AdditiveForEach" => l.amount(text)?,
                 "Number" | "Calculate" => l.amount(text)?,
                 "Count" => l.amount(&format!("Count${text}"))?,
                 "CountSVar" => l.count_svar(text)?,
@@ -549,10 +559,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 _ => return Err(r.bad("Type", kind)),
             };
             let name = r.need("SVar")?.to_owned();
-            if name == "EachPlayer" {
-                return Err(r.bad("SVar", &name));
-            }
-            Arc::new(Store { name, value })
+            Arc::new(Store { name, value, more })
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
@@ -642,11 +649,21 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
 
 impl Act for Store {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let n = g.amount(&self.value, ctx, steps);
-        ctx.set(&self.name, n);
+        let mut n = g.amount(&self.value, ctx, steps);
+        let name = if self.name == "EachPlayer" {
+            let players = g.defined_players(&Defined::Remembered, ctx, steps);
+            let Some(p) = players.first() else { return Ok(()) };
+            stored_for(*p)
+        } else {
+            self.name.clone()
+        };
+        if self.more {
+            n += g.chosen(ctx).vars.iter().find(|(k, _)| *k == name).map_or(0, |(_, n)| *n);
+        }
+        ctx.set(&name, n);
         let vars = &mut g.chosen_mut(ctx).vars;
-        vars.retain(|(k, _)| *k != self.name);
-        vars.push((self.name.clone(), n));
+        vars.retain(|(k, _)| *k != name);
+        vars.push((name, n));
         Ok(())
     }
 }

@@ -30,8 +30,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let plain = match api {
         ApiType::Nothing | ApiType::BlankLine => {
             aim.mark();
-            // Java looks nowhere at whom or what it is about
-            r.get("Defined");
             Plain::Nothing
         }
         ApiType::GameDrawn => Plain::Draw,

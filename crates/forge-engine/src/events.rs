@@ -1626,6 +1626,16 @@ impl Game {
 
     /// Destroys permanents at the same time. They can only be regenerated if `regenerate`.
     pub(crate) fn destroy(&mut self, io: Io<'_, '_>, ids: &[CardId], regenerate: bool) -> Result<(), Stop> {
+        self.destroy_each(io, ids, &|_, _| regenerate)
+    }
+
+    /// `regenerate` is asked for each of them when it is its turn.
+    pub(crate) fn destroy_each(
+        &mut self,
+        io: Io<'_, '_>,
+        ids: &[CardId],
+        regenerate: &dyn Fn(&Self, CardId) -> bool,
+    ) -> Result<(), Stop> {
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
         let (opened, n) = (self.open_batch(&ids), ids.len());
         let there: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
@@ -1635,7 +1645,7 @@ impl Game {
                 continue;
             }
             let mut event = Attempt {
-                what: What::Destroy { regenerate },
+                what: What::Destroy { regenerate: regenerate(self, id) },
                 affected: Target::Card(self.obj(id)),
                 card: Some(self.snap(id)),
                 outcome: None,

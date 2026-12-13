@@ -504,6 +504,10 @@ impl Game {
                     MathOp::ThirdUp => n.div_euclid(3) + i32::from(n.rem_euclid(3) != 0),
                     MathOp::ThirdDown => n.div_euclid(3),
                     MathOp::Absolute => n.saturating_abs(),
+                    MathOp::Power(m) => {
+                        let m = u32::try_from(self.amount(m, ctx, steps)).unwrap_or(0);
+                        n.saturating_pow(m)
+                    }
                     MathOp::NotNegative => n.max(0),
                     MathOp::Negate => n.saturating_neg(),
                 }
@@ -733,6 +737,10 @@ impl Game {
             PlayerTrait::AttractionsVisited => player.attractions_visited,
             PlayerTrait::Rolls => player.rolls,
             PlayerTrait::Speed => self.player(p).standing.speed,
+            PlayerTrait::Stored => {
+                let name = crate::effects::stored_for(p);
+                ctx.vars.iter().chain(&self.chosen(ctx).vars).find(|(k, _)| *k == name).map_or(0, |(_, n)| *n)
+            }
             PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerTrait::Descended => {

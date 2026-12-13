@@ -152,6 +152,8 @@ struct Multiply {
 #[derive(Debug)]
 struct Proliferate {
     times: Amount,
+    /// Remember what got counters.
+    remember: bool,
 }
 
 /// Parameters of PutCounter that the plain effect does not know.
@@ -312,7 +314,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let kind = r.get("CounterType").map(counter_kind).transpose()?;
             Arc::new(Multiply { what: aim.who("Self")?, kind, times })
         }
-        ApiType::Proliferate => Arc::new(Proliferate { times: l.amount(r.get("Amount").unwrap_or("1"))? }),
+        ApiType::Proliferate => Arc::new(Proliferate {
+            times: l.amount(r.get("Amount").unwrap_or("1"))?,
+            remember: r.get("RememberPut").is_some(),
+        }),
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
@@ -870,7 +875,13 @@ impl Act for Proliferate {
             let open: Vec<_> = players.chain(cards).filter(|t| !g.counters_on(*t).is_empty()).collect();
             let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (0, open.len()))?;
             let puts = chosen.iter().flat_map(|t| g.counters_on(*t).iter().map(|(k, _)| (*t, k.clone(), 1)));
+            let total = |g: &Game, t: Target| g.counters_on(t).iter().map(|(_, n)| n).sum::<i32>();
+            let before: Vec<_> = chosen.iter().map(|t| (*t, total(g, *t))).collect();
             g.put_counters(io, puts.collect(), ctx.you)?;
+            if self.remember {
+                let more: Vec<_> = before.into_iter().filter(|(t, n)| total(g, *t) > *n).map(|(t, _)| t).collect();
+                g.remember(ctx, more);
+            }
             g.player_event(TriggerType::Proliferate, ctx.you, 0, None);
         }
         Ok(())

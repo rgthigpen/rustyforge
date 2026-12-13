@@ -53,6 +53,10 @@ struct All {
     /// Forget everything else first.
     forget: bool,
     imprint: bool,
+    /// What can't be regenerated, if that is not the same for all of them.
+    finally: Option<Filter>,
+    /// Remember everything that this is about, whatever happens to it.
+    note: bool,
 }
 
 #[derive(Debug)]
@@ -118,9 +122,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 remember,
                 forget: remember,
                 imprint: r.get("ImprintSacrificed").is_some(),
+                finally: None,
+                note: false,
             })
         }
-        ApiType::Destroy | ApiType::DestroyAll if any(&["RememberDestroyed", "RememberLKI", "Optional"]) => {
+        ApiType::Destroy | ApiType::DestroyAll
+            if any(&["RememberDestroyed", "RememberLKI", "Optional"])
+                || api == ApiType::DestroyAll && any(&["NoRegenValid", "RememberAllObjects"]) =>
+        {
             let fate = Fate::Destroyed { regenerate: r.get("NoRegen").is_none() };
             let (one, lki) = (r.get("RememberDestroyed").is_some(), r.get("RememberLKI").is_some());
             let (what, optional) = if api == ApiType::Destroy {
@@ -130,7 +139,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 let filter = l.filter_by_type(r.need("ValidCards")?)?;
                 (What::Matching(aim.whose()?, filter), r.get("Optional").is_some())
             };
-            Arc::new(All { what, fate, optional, of: None, remember: one || lki, forget: one, imprint: false })
+            let all = api == ApiType::DestroyAll;
+            Arc::new(All {
+                what,
+                fate,
+                optional,
+                of: None,
+                remember: one || lki,
+                forget: one,
+                imprint: false,
+                finally: r.get("NoRegenValid").filter(|_| all).map(|f| l.filter(f)).transpose()?,
+                note: all && r.get("RememberAllObjects").is_some(),
+            })
         }
         _ => return Ok(None),
     };
@@ -270,6 +290,10 @@ impl Act for All {
         if self.forget {
             g.forget_all(ctx);
         }
+        if self.note {
+            let all: Vec<_> = cards.iter().map(|id| Target::Card(g.obj(*id))).collect();
+            g.remember(ctx, all);
+        }
         if let Some(of) = &self.of {
             let of = g.defined_players(of, ctx, steps);
             cards.retain(|id| of.contains(&g.card(*id).controller));
@@ -281,7 +305,15 @@ impl Act for All {
             return Ok(());
         }
         let cards = g.in_graveyard_order(io, &cards);
-        let gone = g.get_rid_of(io, &cards, self.fate)?;
+        let gone = match &self.finally {
+            None => g.get_rid_of(io, &cards, self.fate)?,
+            Some(f) => {
+                let before: Vec<_> = cards.iter().map(|id| g.obj(*id)).collect();
+                let own = ctx.clone();
+                g.destroy_each(io, &cards, &|g, id| !g.matches(f, &g.snap(id), &own))?;
+                before.into_iter().filter(|o| !g.is_current(*o)).collect()
+            }
+        };
         if self.imprint {
             g.imprint(ctx, gone.clone());
         }

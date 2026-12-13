@@ -23,7 +23,9 @@ use crate::turn::Stop;
 /// What filters ask for with `withFlashback` and the like.
 pub(crate) const KEYWORDS: &[&str] = &[
     "Awaken",
+    "Blitz",
     "Cascade",
+    "Cumulative",
     "Disturb",
     "Embalm",
     "Flanking",
@@ -33,6 +35,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Megamorph",
     "Morph",
     "Mutate",
+    "Rampage",
     "Suspend",
     "Unearth",
     "Warp",

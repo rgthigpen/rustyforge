@@ -68,6 +68,21 @@ const MORE: &[&str] = &[
     "ExcessDamage",
 ];
 
+/// `ExcessSVar$`
+pub(super) fn excess(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Option<(String, Option<Filter>)>> {
+    let Some(name) = r.get("ExcessSVar") else { return Ok(None) };
+    let only = r.get("ExcessSVarCondition").map(|f| l.filter(f)).transpose()?;
+    Ok(Some((name.to_owned(), only)))
+}
+
+impl Game {
+    /// How much more damage than needed was dealt just now. Java: `CardDamageTable.triggerExcessDamage`.
+    pub(super) fn excess_of(&self, only: Option<&Filter>, ctx: &Ctx) -> i32 {
+        let fits = |o: crate::state::Obj| only.is_none_or(|f| self.known(o).is_some_and(|s| self.matches(f, &s, ctx)));
+        self.last_excess.iter().filter(|(o, n)| *n > 0 && fits(*o)).map(|(_, n)| n).sum()
+    }
+}
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
     let op: Arc<dyn Act> = match api {
@@ -91,10 +106,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 return Err("param DealDamage RememberDamaged with DamageMap".to_owned());
             }
             let condition = |key: &str| r.get(key).map(|f| l.filter(f)).transpose();
-            let excess = match r.get("ExcessSVar") {
-                Some(name) => Some((name.to_owned(), condition("ExcessSVarCondition")?)),
-                None => None,
-            };
+            let excess = excess(l, r)?;
             let redirect = match with("ExcessDamage")? {
                 Some(d) => Some((d, condition("ExcessDamageCondition")?)),
                 None => None,
@@ -228,9 +240,7 @@ impl Act for Deal {
         }
         let dealt = g.deal(io, ctx, hits)?;
         if let Some((name, only)) = &self.excess {
-            let fits =
-                |o: crate::state::Obj| only.as_ref().is_none_or(|f| g.known(o).is_some_and(|s| g.matches(f, &s, ctx)));
-            let total = g.last_excess.iter().filter(|(o, n)| *n > 0 && fits(*o)).map(|(_, n)| n).sum();
+            let total = g.excess_of(only.as_ref(), ctx);
             ctx.set(name, total);
         }
         if self.remember {
@@ -280,6 +290,8 @@ struct Tap {
     /// The controller decides between tapping and untapping each.
     either: bool,
     remember: bool,
+    /// Who taps them, and who decides between the two. Java still asks the controller which ones to tap.
+    tapper: Option<Defined>,
 }
 
 #[derive(Debug)]
@@ -328,7 +340,7 @@ pub(super) fn lower_tap(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_
             exactly,
         }))));
     }
-    let more = ["CardChoices", "RememberTapped"].iter().any(|key| r.peek(key).is_some());
+    let more = ["CardChoices", "RememberTapped", "Tapper"].iter().any(|key| r.peek(key).is_some());
     if api != ApiType::TapOrUntap && !(api == ApiType::Tap && more) {
         return Ok(None);
     }
@@ -344,6 +356,7 @@ pub(super) fn lower_tap(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_
         what,
         either: api == ApiType::TapOrUntap,
         remember: r.get("RememberTapped").is_some(),
+        tapper: r.get("Tapper").map(|d| l.defined_with(d, aim.targets)).transpose()?,
     }))))
 }
 
@@ -361,6 +374,10 @@ impl Act for Tap {
                 chosen.into_iter().filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }).collect()
             }
         };
+        let tapper = match &self.tapper {
+            None => ctx.you,
+            Some(d) => g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you),
+        };
         let mut tapped = Vec::new();
         for o in what {
             if !g.on_battlefield(o) {
@@ -368,7 +385,7 @@ impl Act for Tap {
             }
             let tap = !self.either || {
                 let choices = vec![Choice::Text("tap".to_owned()), Choice::Text("untap".to_owned())];
-                g.ask(io, ctx.you, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0]
+                g.ask(io, tapper, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0]
             };
             if !tap {
                 g.untap(o.id, None);
@@ -376,7 +393,7 @@ impl Act for Tap {
                 if self.remember && !g.card(o.id).tapped {
                     g.remember(ctx, [Target::Card(o)]);
                 }
-                if g.tap_by(o.id, Some(ctx.you)) {
+                if g.tap_by(o.id, Some(tapper)) {
                     tapped.push(o.id);
                 }
             }

@@ -25,6 +25,10 @@ struct Pump {
     gain: Arc<AbilityChange>,
     /// One of these instead, which the controller chooses.
     choice: Vec<(String, Arc<AbilityChange>)>,
+    /// This many of these instead, at random.
+    random: Option<(Amount, Vec<Arc<AbilityChange>>)>,
+    /// Landwalk for the land types of these cards, with what that is for each type.
+    walks: Option<(Defined, Vec<(String, Gained)>)>,
     /// These too, if certain cards have them now.
     shared: Option<SharedKeywords>,
     /// Also whatever else can be a target and shares a colour with one.
@@ -78,6 +82,13 @@ enum Size {
 /// Java: `PumpEffect` and `PumpAllEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let on = match api {
+        // Java: `SpellAbilityEffect.getCards`
+        ApiType::Pump if r.peek("ThisDefinedAndTgts").is_some() => {
+            aim.mark();
+            r.get("Defined");
+            let these = l.defined_with(r.need("ThisDefinedAndTgts")?, aim.targets)?;
+            On::These(Defined::All(if aim.targets { vec![these, Defined::Targets] } else { vec![these] }))
+        }
         ApiType::Pump => On::These(aim.who("Self")?),
         ApiType::PumpAll => On::All(aim.whose()?, l.filter_by_type(r.need("ValidCards")?)?),
         _ => return Ok(None),
@@ -88,7 +99,31 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         n => l.change(n.unwrap_or("0")).map(Size::By),
     };
     let shared = l.shared_keywords(r, "KW")?;
-    let granted = l.granted(r.get("KW").filter(|_| shared.is_none()).unwrap_or_default())?;
+    let change = |gain| Arc::new(AbilityChange { gain, ..AbilityChange::default() });
+    let mut random = None;
+    if r.get("RandomKeyword").is_some() {
+        if shared.is_some() || r.peek("NoRepetition").is_some() {
+            return Err(format!("param {api} RandomKeyword with others"));
+        }
+        let each = r.need("KW")?.split(" & ").map(|name| {
+            let one = l.granted(name)?;
+            if one.hidden != KwSet::EMPTY || one.switches > 0 {
+                return Err(format!("param {api} RandomKeyword {name}"));
+            }
+            Ok(change(one.gain))
+        });
+        random = Some((l.amount(r.get("RandomKWNum").unwrap_or("1"))?, each.collect::<Lowered<_>>()?));
+    }
+    let walks = match r.get("DefinedLandwalk") {
+        None => None,
+        Some(d) => {
+            let types = l.types_to_choose("Land").unwrap_or_default().into_iter();
+            let each = types.map(|t| l.granted(&format!("Landwalk:{t}")).map(|g| (t, g.gain)));
+            Some((l.defined_with(d, aim.targets)?, each.collect::<Lowered<_>>()?))
+        }
+    };
+    let all = r.get("KW").filter(|_| shared.is_none() && random.is_none());
+    let granted = l.granted(all.unwrap_or_default())?;
     let mut choice = Vec::new();
     if r.get("KW").is_none() && api == ApiType::Pump {
         for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
@@ -103,6 +138,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         toughness: size("NumDef")?,
         gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
         choice,
+        random,
+        walks,
         shared,
         radiance: r.flag("Radiance")?,
         hidden: granted.hidden,
@@ -148,6 +185,8 @@ impl Pump {
         let plain = AbilityChange::keywords(kws) == *self.gain
             && self.choice.is_empty()
             && self.shared.is_none()
+            && self.random.is_none()
+            && self.walks.is_none()
             && !self.radiance
             && self.hidden == KwSet::EMPTY
             && self.switches == 0
@@ -207,7 +246,25 @@ impl Act for Pump {
             change.gain.add(g.shared_keywords(shared, ctx));
             Arc::new(change)
         });
-        let mut gain = with_shared.as_ref().unwrap_or(&self.gain);
+        let mut more = None;
+        if let Some((d, types)) = &self.walks {
+            let lands: Vec<_> = g.as_they_were(d, ctx, steps);
+            let change = more.get_or_insert_with(|| AbilityChange::clone(with_shared.as_ref().unwrap_or(&self.gain)));
+            for (_, gain) in types.iter().filter(|(t, _)| lands.iter().any(|s| s.types().has_subtype(t))) {
+                change.gain.add(gain.clone());
+            }
+        }
+        if let Some((n, all)) = &self.random {
+            let change = more.get_or_insert_with(|| AbilityChange::clone(&self.gain));
+            let mut left: Vec<_> = all.iter().collect();
+            for _ in 0..g.amount(n, ctx, steps).min(all.len() as i32) {
+                // Java: `Aggregates.random` of what is left
+                let at = if left.len() > 1 { g.roll("PumpEffect", left.len()) } else { 0 };
+                change.gain.add(left.remove(at).gain.clone());
+            }
+        }
+        let more = more.map(Arc::new);
+        let mut gain = more.as_ref().or(with_shared.as_ref()).unwrap_or(&self.gain);
         if !self.choice.is_empty() && !affected.is_empty() {
             let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
             let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;

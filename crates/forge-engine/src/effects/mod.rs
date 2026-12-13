@@ -10,7 +10,9 @@ use crate::events::{Arrival, By, Joins};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Tag, Trigger, Zone};
+use crate::rules::{
+    AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Produced, Tag, Trigger, Zone,
+};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Root, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -70,10 +72,25 @@ mod turns;
 pub(crate) mod upkeep;
 
 pub(crate) use contraptions::Sprocket;
+pub(crate) use control::stored_for;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
 pub(crate) use named::Unattach;
+
+/// `DB$ Mana` that its controller can do without. Java: `ManaEffect`.
+#[derive(Debug)]
+pub(crate) struct MayMakeMana(pub Produced);
+
+impl Act for MayMakeMana {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if g.ask_yes(io, ctx.you, Question::May("add that mana".to_owned()), Some(ctx.source.obj.id))? {
+            g.make(io, &self.0, ctx, steps)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) use replacing::shield_of;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -697,15 +714,18 @@ impl Game {
                     self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
-            Op::Mana(made) => {
-                let mut kinds = 0;
-                for p in self.defined_players(&made.who, ctx, steps) {
-                    kinds |= self.add_mana(io, made, p, ctx, steps)?;
-                }
-                if ctx.tapped_for_mana && kinds != 0 {
-                    self.tapped_for_mana(io, ctx, kinds)?;
-                }
-            }
+            Op::Mana(made) => self.make(io, made, ctx, steps)?,
+        }
+        Ok(())
+    }
+
+    fn make(&mut self, io: Io<'_, '_>, made: &Produced, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut kinds = 0;
+        for p in self.defined_players(&made.who, ctx, steps) {
+            kinds |= self.add_mana(io, made, p, ctx, steps)?;
+        }
+        if ctx.tapped_for_mana && kinds != 0 {
+            self.tapped_for_mana(io, ctx, kinds)?;
         }
         Ok(())
     }

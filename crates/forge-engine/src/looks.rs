@@ -19,6 +19,8 @@ pub enum Size {
     Colors,
     Types,
     CreatureTypes,
+    /// What it enters with.
+    Loyalty,
 }
 
 /// Cards to compare the mana value of a card with.
@@ -136,6 +138,17 @@ pub enum Look {
     FitsOn(Defined),
     /// The source can be attached to it.
     TakesSource,
+    /// It has devoured something.
+    Devoured,
+    /// The source has exploited it.
+    Exploited,
+    CanBeSacrificed,
+    /// It can make some kind of mana that the source can make.
+    MakesSameMana,
+    /// Has a creature type of one of your commanders that everybody can see.
+    LikeCommander,
+    /// Nothing is like that.
+    Never,
     /// Phased out, and otherwise like that.
     PhasedOut(Option<(bool, Box<Prop>)>),
 }
@@ -190,6 +203,7 @@ impl Lower<'_> {
             ("numColors", Size::Colors),
             ("numTypes", Size::Types),
             ("numCreatureTypes", Size::CreatureTypes),
+            ("baseLoyalty", Size::Loyalty),
         ] {
             if let Some(rest) = name.strip_prefix(prefix) {
                 let (cmp, n) = self.compare(rest)?;
@@ -307,6 +321,16 @@ impl Lower<'_> {
             "CanEnchantEquippedBy" => Look::FitsOn(Defined::AttachedTo),
             "CanEnchantRemembered" => Look::FitsOn(Defined::Remembered),
             "CanBeEnchantedBy" => Look::TakesSource,
+            "HasDevoured" => Look::Devoured,
+            "exploited" => Look::Exploited,
+            "CanBeSacrificedBy" => Look::CanBeSacrificed,
+            "canProduceSameManaTypeWith" => Look::MakesSameMana,
+            "sharesCreatureTypeWith Commander" => Look::LikeCommander,
+            // what a player noted during a draft, and nobody has drafted here. Java: `Player.getDraftNotes`
+            "NotedNameNobleBanneret" | "NotedNameSmugglerCaptain" | "NotedTypes" | "NotedColor" => Look::Never,
+            // Java: `CardProperty` only looks for that if it is not asked by a spell or ability, and then finds
+            // that there is none. So Jester's Scepter never counters anything
+            "sharesNameWith MovedToGrave" => Look::Never,
             _ => {
                 if let Some(n) = name.strip_prefix("TopGraveyard").and_then(|n| n.parse().ok()) {
                     Look::TopOfYard(n)
@@ -357,6 +381,11 @@ impl Game {
                     Size::Colors => card.rules.colors.count() as i32,
                     Size::Types => types.core.len() as i32,
                     Size::CreatureTypes => creature_types(card).len() as i32,
+                    // Java works it out for the card, however it was cast
+                    Size::Loyalty => {
+                        let n = card.rules.loyalty.as_ref();
+                        n.map_or(0, |n| self.amount(n, &self.ctx_of(Arc::new(card.clone())), &[]))
+                    }
                 };
                 cmp.test(size, self.amount(n, ctx, &[]))
             }
@@ -371,6 +400,20 @@ impl Game {
                 let first = self.defined_cards(&Defined::Remembered, ctx, &[]).into_iter().next();
                 let attacker = first.and_then(|o| self.known(o));
                 attacker.and_then(|a| self.defender_of(&a)) == Some(card.controller)
+            }
+            Look::Never => false,
+            Look::Devoured => !self.card(card.obj.id).marks.devoured.is_empty(),
+            Look::Exploited => self.card(ctx.source.obj.id).marks.exploited.contains(&card.obj.id),
+            Look::CanBeSacrificed => {
+                card.zone == Zone::Battlefield && self.is_current(card.obj) && !self.cant_sacrifice(card.obj.id)
+            }
+            Look::MakesSameMana => self.mana_made_by(card.obj.id) & self.mana_made_by(ctx.source.obj.id) != 0,
+            Look::LikeCommander => {
+                let own = self.commanders_of(ctx.you);
+                own.iter().any(|id| {
+                    let seen = !matches!(self.card(*id).zone, Zone::Hand | Zone::Library | Zone::PhasedOut);
+                    seen && shares(Shared::CreatureType, card, &self.snap(*id))
+                })
             }
             Look::ChosenColorSource => card.rules.colors.0 & self.chosen_colors(ctx).0 != 0,
             Look::AllColors => card.rules.colors.count() == 5,

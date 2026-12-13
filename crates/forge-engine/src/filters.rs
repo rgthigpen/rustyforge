@@ -51,6 +51,8 @@ pub enum Fact {
     Stickered(Option<StickerKind>),
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
+    /// The same by something like this.
+    DamagedBySuch(Filter),
     AttackedThisTurn,
     /// In the last turn of its controller.
     AttackedLastTurn,
@@ -223,11 +225,15 @@ impl Lower<'_> {
                     Fact::Attacking(of(d)?)
                 } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
                     Fact::AttachedBy(of(d)?)
+                } else if let Some(f) = name.strip_prefix("DamagedBy").filter(|d| !d.is_empty() && !d.starts_with(' '))
+                {
+                    Fact::DamagedBySuch(self.filter(&f.replace(';', ","))?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
-                } else if let Some(d) =
-                    name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered") || *d == "Remembered")
-                {
+                } else if let Some(d) = name.strip_prefix("blocking").filter(|d| {
+                    let others = ["Remembered", "Self", "Equipped", "Enchanted"];
+                    d.starts_with("Triggered") || others.contains(d)
+                }) {
                     Fact::Blocking(of(d)?)
                 } else if let Some(f) = name.strip_prefix("EnchantedBy ").filter(|f| f.starts_with("Aura")) {
                     Fact::EnchantedByAny(self.filter(f)?)
@@ -389,6 +395,9 @@ impl Game {
                 let same = |by: &Obj| by == o || by.id == o.id && self.card(o.id).token;
                 card.damaged_by.iter().any(same)
             }),
+            Fact::DamagedBySuch(f) => {
+                self.annals.damage.iter().any(|d| d.to == Target::Card(card.obj) && self.matches(f, &d.by, ctx))
+            }
             Fact::AttackedLastTurn => {
                 self.card(card.obj.id).attacked_last_turn_of.contains(&card.controller) && self.is_current(card.obj)
             }

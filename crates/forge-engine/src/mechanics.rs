@@ -48,6 +48,8 @@ pub struct Marks {
     pub enchants: Option<PlayerId>,
     /// What was sacrificed for it as it entered.
     pub devoured: Vec<Obj>,
+    /// What it has exploited.
+    pub exploited: Vec<CardId>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }

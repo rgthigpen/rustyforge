@@ -106,6 +106,15 @@ const UNREAD: &[(&str, &str)] = &[
     ("CantSacrifice", "ActiveZones"),
     ("CastWithFlash", "AffectedZone"),
     ("ChangeZone", "Amount"),
+    // only writes into the log of the game
+    ("Cleanup", "Log"),
+    ("Nothing", "Defined"),
+    // what the question says
+    ("Sacrifice", "OrString"),
+    // shows them to everybody once more
+    ("Sacrifice", "ShowSacrificedCards"),
+    ("TargetOnly", "Choices"),
+    ("TargetOnly", "Mandatory"),
     ("ChangeZone", "AnyNumber"),
     ("ChangeZone", "ChoiceZone"),
     ("ChangeZone", "NumCards"),
@@ -240,9 +249,10 @@ impl Aim<'_, '_> {
     pub fn whose(&self) -> Lowered<Option<Defined>> {
         self.mark();
         match (self.targets, self.r.get("Defined")) {
-            (true, None | Some("Targeted" | "TargetedPlayer" | "TargetedCard")) => {
-                self.radiant(Ok(Defined::Targets)).map(Some)
-            }
+            (
+                true,
+                None | Some("Targeted" | "TargetedPlayer" | "TargetedCard" | "ThisTargetedCard" | "ThisTargetedPlayer"),
+            ) => self.radiant(Ok(Defined::Targets)).map(Some),
             // some effects ask for `Defined$` first; the others would ignore it
             (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife" | "Goad") => {
                 self.lower.defined_with(d, true).map(Some)
@@ -397,6 +407,7 @@ impl<'a> Lower<'a> {
             statics: Vec::new(),
             replacements: Vec::new(),
             enters: Vec::new(),
+            loyalty: None,
             chapters: 0,
             opening: Vec::new(),
             enchant: None,
@@ -489,6 +500,7 @@ impl<'a> Lower<'a> {
             note(self.paradigm().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
         }
         if let Some(loyalty) = &f.loyalty {
+            rules.loyalty = self.amount(loyalty).ok();
             let own = self.amount(loyalty).and_then(|n| self.enters_with_own(CounterKind::Loyalty, n));
             note(own.map(|r| rules.replacements.push(Arc::new(r))));
         }
@@ -611,12 +623,21 @@ impl<'a> Lower<'a> {
             ["ResultSVar", "ChosenSVar", "OtherSVar", "ExcessSVar"].iter().any(|k| a.params.get(k) == Some(name))
         };
         let of_svar = |v: &SVar| matches!(v, SVar::Ability(a) if by_dice(a));
+        let stores = |v: &SVar| {
+            let here = |a: &Ability| a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name);
+            matches!(v, SVar::Ability(a) if here(a))
+        };
         let value = if self.face.abilities.iter().any(by_dice) || self.face.svars.iter().any(|(_, v)| of_svar(v)) {
             Amount::Fixed(0)
+        } else if self.face.svars.iter().any(|(_, v)| stores(v)) {
+            // what another effect of this kind has stored is a plain number that it knows
+            self.amount(name)?
         } else {
             match self.face.svars.get(name) {
                 Some(SVar::Number(_)) => self.amount(name)?,
                 Some(SVar::Expr(e)) if ["Count", "Number"].contains(&e.source.as_str()) => self.amount(name)?,
+                // not a count: it looks for cards in the zones that it names, and it names none
+                Some(SVar::Expr(e)) if e.source == "TriggeredCard" => Amount::Fixed(0),
                 _ => return Err(format!("value StoreSVar Expression$ {text}")),
             }
         };
@@ -669,7 +690,7 @@ impl<'a> Lower<'a> {
         let count = |c| Ok(Amount::Count(Box::new(c)));
         let simple = || match e.source.as_str() {
             "SVar" => self.amount(&e.body),
-            "Number" => self.amount(&e.body),
+            "Number" => self.amount(e.body.trim()),
             "Count" => {
                 if let Some((zone, rest)) = count_zone(&e.body) {
                     match rest.split_once('$') {
@@ -968,6 +989,7 @@ impl<'a> Lower<'a> {
             "AttractionsVisitedThisTurn" => of(PlayerTrait::AttractionsVisited),
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "RingTemptedYou" => of(PlayerTrait::Tempted),
+            "SVarAmount" => of(PlayerTrait::Stored),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
             "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
             "CreaturesInPlay" => {
@@ -1149,6 +1171,7 @@ impl<'a> Lower<'a> {
             "ThirdDown" => MathOp::ThirdDown,
             "Mod" => MathOp::Remainder(arg()?),
             "Abs" => MathOp::Absolute,
+            "Pow" => MathOp::Power(arg()?),
             _ => return Err(format!("math {name}")),
         })
     }
@@ -1291,7 +1314,7 @@ impl<'a> Lower<'a> {
             "EffectSource" if self.in_effect => return yes(Prop::EffectSource),
             "ChosenCard" => return yes(Prop::ChosenCard(false)),
             "ChosenCardStrict" => return yes(Prop::ChosenCard(true)),
-            "Colorless" => return yes(Prop::Colorless),
+            "Colorless" | "ColorlessSource" => return yes(Prop::Colorless),
             "nonColorless" => return no(Prop::Colorless),
             "MultiColor" => return yes(Prop::Multicolor),
             "MonoColor" => return yes(Prop::Monocolor),
@@ -1521,7 +1544,8 @@ impl<'a> Lower<'a> {
             return yes(Prop::ProtectedBy(Some(Box::new(self.defined(who)?))));
         }
         // "withFlash" would find flashback in Java
-        if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {
+        let hidden = |k: &str| special_flags(k).and_then(|set| set.iter().next());
+        if let Some(k) = name.strip_prefix("hasKeyword").and_then(|k| evergreen(k).or_else(|| hidden(k))) {
             return yes(Prop::Kw(k));
         }
         if let Some(k) = name.strip_prefix("with").and_then(evergreen) {
@@ -2217,11 +2241,16 @@ impl<'a> Lower<'a> {
             }
             ApiType::Tap => Op::Tap { what: who("Self")? },
             ApiType::Untap if r.params.get("UntapUpTo").is_none() => Op::Untap { what: who("Self")? },
-            ApiType::TapAll | ApiType::UntapAll if r.peek("RememberTapped").is_none() => Op::TapAll {
-                whose: whose()?,
-                filter: self.filter_by_type(r.need("ValidCards")?)?,
-                untap: api == ApiType::UntapAll,
-            },
+            ApiType::TapAll | ApiType::UntapAll
+                if !["RememberTapped", "RememberUntapped"].iter().any(|key| r.peek(key).is_some())
+                    && !(api == ApiType::UntapAll && targets && r.peek("Defined").is_some()) =>
+            {
+                Op::TapAll {
+                    whose: whose()?,
+                    filter: self.filter_by_type(r.need("ValidCards")?)?,
+                    untap: api == ApiType::UntapAll,
+                }
+            }
             ApiType::Counter
                 if [
                     "Defined",
@@ -2283,7 +2312,9 @@ impl<'a> Lower<'a> {
             }
             ApiType::Mana | ApiType::ManaReflected => {
                 aim.mark();
-                Op::Mana(self.produced(r, targets)?)
+                let optional = api == ApiType::Mana && r.get("Optional").is_some();
+                let made = self.produced(r, targets)?;
+                if optional { Op::Act(Arc::new(crate::effects::MayMakeMana(made))) } else { Op::Mana(made) }
             }
             _ => crate::effects::lower(self, api, r, &aim)?,
         };
@@ -3645,6 +3676,8 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME can't attack unless a creature with greater power also attacks." => &[Kw::AttacksWithStronger],
         "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
         "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],
+        "CARDNAME count as Flame Burst." => &[Kw::FlameBurst],
+        "CARDNAME count as Muscle Burst." => &[Kw::MuscleBurst],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))

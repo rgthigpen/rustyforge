@@ -79,6 +79,13 @@ struct Airbend {
 
 /// Java: `TapAllEffect` with `RememberTapped$`.
 #[derive(Debug)]
+struct UntapAndRemember {
+    whose: Option<Defined>,
+    filter: Filter,
+    remember: bool,
+}
+
+#[derive(Debug)]
 struct TapAndRemember {
     whose: Option<Defined>,
     filter: Filter,
@@ -146,6 +153,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                      SVar:KwPlay:Mode$ Continuous | MayPlay$ True | MayPlayAltManaCost$ 2 \
                      | Affected$ Card.IsRemembered+nonLand | AffectedZone$ Exile | Description$ You may cast the card.",
                 )?,
+            })
+        }
+        ApiType::UntapAll if r.peek("RememberUntapped").is_some() || aim.targets && r.peek("Defined").is_some() => {
+            aim.mark();
+            Arc::new(UntapAndRemember {
+                // Java asks for `Defined$` first here
+                whose: r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                filter: l.filter_by_type(r.get("ValidCards").unwrap_or_default())?,
+                remember: r.get("RememberUntapped").is_some(),
             })
         }
         ApiType::TapAll if r.flag("RememberTapped")? => {
@@ -390,6 +406,19 @@ impl Airbend {
             g.change_memory(ctx, |remembered, _| remembered.clone_from(&exiled));
             g.run_nested(io, &self.allow, ctx, steps)?;
             g.change_memory(ctx, |remembered, _| remembered.clone_from(&before));
+        }
+        Ok(())
+    }
+}
+
+impl Act for UntapAndRemember {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for id in g.find_of(Zone::Battlefield, &self.whose, &self.filter, ctx, steps) {
+            let tapped = g.card(id).tapped;
+            g.untap(id, None);
+            if self.remember && tapped && !g.card(id).tapped {
+                g.remember(ctx, [Target::Card(g.obj(id))]);
+            }
         }
         Ok(())
     }

@@ -449,7 +449,8 @@ impl Gained {
 
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
-    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
+    // a player can have flying in Java, and nothing ever asks for it
+    let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud).with(Kw::Flying);
     let safe =
         AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
     a.gain.kws.without(known) == KwSet::EMPTY
