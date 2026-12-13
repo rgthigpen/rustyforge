@@ -324,7 +324,7 @@ impl Act for Dig {
             };
             for o in g.arrive(io, &taken, self.to.0, how)? {
                 if self.attacking {
-                    g.joins_attack(o);
+                    g.joins_attack(io, ctx, o)?;
                 }
                 if self.imprint_moved {
                     g.imprint(ctx, [o]);
@@ -493,7 +493,7 @@ impl DigUntil {
                 };
                 for o in g.arrive(io, &[id], to, how)? {
                     if self.attacking && to == Zone::Battlefield {
-                        g.joins_attack(o);
+                        g.joins_attack(io, ctx, o)?;
                     }
                 }
             }

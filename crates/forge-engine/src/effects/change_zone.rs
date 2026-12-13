@@ -270,7 +270,7 @@ impl Landing {
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
         if self.attacking && to == Zone::Battlefield {
             for (_, _, o) in &moved {
-                g.joins_attack(*o);
+                g.joins_attack(io, ctx, *o)?;
             }
         }
         Ok(moved)
@@ -886,14 +886,18 @@ impl Act for MoveAll {
 }
 
 impl Game {
-    /// A creature that enters attacking joins an attack that is already going on.
-    pub(super) fn joins_attack(&mut self, o: Obj) {
-        let Some(defender) = self.opponents(self.active).first().copied() else { return };
+    /// A creature that enters attacking joins an attack that is already going on. You choose whom
+    /// it attacks.
+    pub(super) fn joins_attack(&mut self, io: Io<'_, '_>, ctx: &Ctx, o: Obj) -> Result<(), Stop> {
         let card = self.card(o.id);
         let can = self.on_battlefield(o) && card.controller == self.active && card.rules.is(CoreType::Creature);
-        if let Some(combat) = self.combat.as_mut().filter(|_| can) {
-            combat.attacks.push(Attack { attacker: o, defender, blocked: false, blockers: Vec::new() });
+        if can && self.combat.is_some() {
+            let defender = self.one_player(io, ctx, self.opponents(self.active))?;
+            if let (Some(combat), Some(defender)) = (&mut self.combat, defender) {
+                combat.attacks.push(Attack { attacker: o, defender, blocked: false, blockers: Vec::new() });
+            }
         }
+        Ok(())
     }
 
     fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
