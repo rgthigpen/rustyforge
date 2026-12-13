@@ -10,7 +10,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, CardRules, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Defined, Face, Filter, Op, Zone};
 use crate::state::{CardId, Cast, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 use crate::watched::{Spell, SpellFilter, Thing};
@@ -207,7 +207,11 @@ impl Game {
             let ctx = Ctx { you, ..item.ctx.clone() };
             return self.stack_copy(io, item, None, ctx, new_targets).map(|()| None);
         };
-        let (printed, extras) = (change(Arc::clone(&self.card(original).printed)), item.ctx.extras);
+        let (mut printed, extras) = (change(Arc::clone(&self.card(original).printed)), item.ctx.extras);
+        if printed.face.is_down() {
+            // Java: `CardFactory.getCloneStates` clones the facedown state into original
+            Arc::make_mut(&mut printed).face = Face::Original;
+        }
         let copy = self.create(printed, you, Zone::Stack, true);
         let time = self.tick();
         let card = self.card_mut(copy);

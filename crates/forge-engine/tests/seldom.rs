@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::Zone;
+use forge_engine::rules::{Face, Zone};
 
 fn with_lands() -> Position {
     let mut p = Position::new();
@@ -4518,4 +4518,44 @@ fn an_unlucky_witness_lets_one_card_be_played() {
     p.run(1);
     assert_eq!(p.game.player(ME).exile.len(), 1, "{}", p.log());
     assert!(p.game.player(ME).command.is_empty(), "{}", p.log());
+}
+
+/// `CardProperty`: an ability that was lent asks what its first card exiled, not the one that has it now.
+#[test]
+fn a_myr_welder_with_a_soul_foundry_copies_nothing() {
+    let mut p = with_lands();
+    p.field(ME, &["Soul Foundry", "Myr Welder"]);
+    p.hand(ME, &["Shatter"]);
+    p.moves(ME, &["cast Shatter", "Soul Foundry", "use Myr Welder", "Soul Foundry"]);
+    p.run(2);
+    p.moves(ME, &["use Myr Welder"]);
+    p.run(1);
+    assert!(p.log().matches("me activates Myr Welder").count() == 2, "{}", p.log());
+    assert!(!p.log().contains("me creates"), "{}", p.log());
+}
+
+/// `CardFactory.getCloneStates`: what is copied of something face down is all that the copy is.
+#[test]
+fn a_copy_of_a_spell_that_is_face_down_is_not_face_down() {
+    let mut p = with_lands();
+    p.hand(ME, &["Battering Craghorn", "Double Major"]);
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "respond", "cast Double Major"]);
+    p.run(1);
+    let here: Vec<_> = p.game.battlefield.iter().map(|id| p.game.card(*id)).collect();
+    let mut faces: Vec<_> = here.iter().filter(|c| c.rules.name.is_empty()).map(|c| (c.token, c.rules.face)).collect();
+    faces.sort_by_key(|f| f.0);
+    assert_eq!(faces, [(false, Face::FaceDown), (true, Face::Original)], "{}", p.log());
+}
+
+/// `ChangeZoneEffect`: a card that is being made can be put somewhere else, although it is in no zone yet.
+#[test]
+fn a_yawgmoths_testament_finds_what_is_conjured() {
+    let mut p = with_lands();
+    p.hand(ME, &["Yawgmoth's Testament", "Shellfish Scholar"]);
+    p.moves(ME, &["cast Yawgmoth's Testament", "cast Shellfish Scholar"]);
+    let before = p.game.player(ME).library.len();
+    p.run(1);
+    let library = &p.game.player(ME).library;
+    assert_eq!(library.len(), before + 2, "{}", p.log());
+    assert_eq!(p.game.name(library[before + 1]), "Think Twice", "{}", p.log());
 }
