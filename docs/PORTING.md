@@ -99,7 +99,8 @@ target/release/forge playable --names > target/known.txt     # before you start
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
    Forge's AI never plays some cards and never uses others in some way. `DECIDES=random` in front of
    `tools/lockstep.sh` has Java play anything its rules allow instead, and `DECIDES=mixed` gives each
-   side one kind of player. Nothing such a player does is an excuse for a difference.
+   side one kind of player. Nothing such a player does is an excuse for a difference. `OFFERS=true`
+   compares what could have been done as well, see below.
    For what still never comes up, write a test in `crates/forge-engine/tests`, with the outcome taken
    from the Java code.
 6. `forge exercised RECORDINGS...` counts the playable cards that were used in a matching game: by a
@@ -116,6 +117,15 @@ A card can also count as playable and never be offered, as Animate Dead was: its
 wrong zone. `forge offered` puts every playable card, or those in a file of names, among permanents and cards of
 all kinds and lists the cards and activated abilities that nobody is ever allowed to use. What is left on that
 list should need something that is not there, such as seven Officers.
+
+Equal states and equal choices do not show what could have been chosen. With `OFFERS=true` in front of
+`tools/lockstep.sh` the recorder also writes down everything that a person could play, activate, attack with or
+block with in Java, and `forge lockstep` compares that both ways. "only Java can" is something that nobody can
+do here, "only here one can" something illegal that is allowed here. Both are bugs until the Java source shows
+otherwise, although they do not count as a difference of the game. `HAND=25` gives players more cards at once,
+so that each state compares more of them. Left out are mana abilities, requirements and limits that attackers
+or blockers have to meet together, and whether a person could pay where Forge's AI finds no mana: such a line
+says `mana`, and only whether the rest is allowed is compared.
 
 ## Done
 

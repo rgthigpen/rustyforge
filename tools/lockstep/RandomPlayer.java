@@ -244,7 +244,7 @@ class RandomPlayer extends PlayerControllerAi {
         for (Card c : cards) {
             for (SpellAbility sa : c.getAllPossibleAbilities(player, true)) {
                 sa.setActivatingPlayer(player);
-                if (sa.isManaAbility() || look(sa, out, order)) {
+                if (sa.isManaAbility() || variants(sa, out, order)) {
                     continue;
                 }
                 // some can only be cast with something that is paid in addition, such as retrace
@@ -259,6 +259,34 @@ class RandomPlayer extends PlayerControllerAi {
         Map<SpellAbility, Boolean> sorted = new LinkedHashMap<>();
         order.forEach(sa -> sorted.put(sa, out.get(sa)));
         return sorted;
+    }
+
+    /** The same for a spell or ability that costs one of several things. */
+    private boolean variants(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
+        List<SpellAbility> all = sa.isLandAbility() ? List.of(sa) : GameActionUtil.getAdditionalCostSpell(sa);
+        if (all.size() == 1 && all.get(0) == sa) {
+            return look(sa, out, order);
+        }
+        boolean any = false;
+        boolean paid = false;
+        for (SpellAbility one : all) {
+            one.setActivatingPlayer(player);
+            if (!sa.isSpell()) {
+                any |= look(one, out, order);
+                continue;
+            }
+            // which of them it is gets asked once the spell was chosen
+            Map<SpellAbility, Boolean> found = new java.util.IdentityHashMap<>();
+            if (look(one, found, new ArrayList<>())) {
+                any = true;
+                paid |= found.get(one);
+            }
+        }
+        if (any && sa.isSpell()) {
+            out.put(sa, paid);
+            order.add(sa);
+        }
+        return any;
     }
 
     /** Adds it if it can be played. False if not, and something paid in addition may change that. */
@@ -312,10 +340,10 @@ class RandomPlayer extends PlayerControllerAi {
             sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
             String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
-            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min ? payable(sa) : null;
+            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min ? affordable(sa) : null;
         }
         if (aimable(sa)) {
-            return payable(sa);
+            return affordable(sa);
         }
         Cost cost = sa.getPayCosts();
         if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
@@ -327,18 +355,13 @@ class RandomPlayer extends PlayerControllerAi {
                 sa.setXManaCostPaid(x);
                 if (aimable(sa)) {
                     sa.setXManaCostPaid(before);
-                    return payable(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
+                    return affordable(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
                 }
             }
             return null;
         } finally {
             sa.setXManaCostPaid(before);
         }
-    }
-
-    private boolean payable(SpellAbility sa) {
-        // one of several costs is only added once the spell is on the stack
-        return affordable(sa) && sa.getHostCard().getKeywords().stream().noneMatch(k -> k.getOriginal().startsWith("AlternateAdditionalCost"));
     }
 
     /** Whether a person could choose targets for all of it, one after the other. */

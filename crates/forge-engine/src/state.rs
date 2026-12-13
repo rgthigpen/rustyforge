@@ -451,6 +451,8 @@ pub struct Player {
     pub crimes: i32,
     /// Keywords that the player has.
     pub kws: KwSet,
+    /// How many cards they start with, which is also how many they can keep unless something changes that.
+    pub hand_size: i32,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
     /// Lands the player can play each turn. `None` if any number.
@@ -875,8 +877,10 @@ impl Game {
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            let max_hand = Some(crate::layers::HAND_SIZE);
-            let player = Player { name, life: 20, starting_life: 20, library, max_hand, ..Player::default() };
+            let hand_size = crate::layers::HAND_SIZE;
+            let max_hand = Some(hand_size);
+            let player =
+                Player { name, life: 20, starting_life: 20, library, hand_size, max_hand, ..Player::default() };
             game.players.push(Player { land_plays: Some(1), ..player });
         }
         game

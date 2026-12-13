@@ -191,6 +191,8 @@ impl Follower {
             end += 1;
         }
         self.until = start;
+        self.match_made(g);
+        self.match_remaining_tokens(g);
         self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         self.match_effects(g, start, end);
@@ -2339,6 +2341,23 @@ impl Follower {
         }
     }
 
+    /// New tokens by the time of the next state. Some are gone before anybody could look, such as a 0/0, and if
+    /// that is why there are fewer here, the others are matched without them.
+    fn match_remaining_tokens(&mut self, g: &Game) {
+        let taken: BTreeSet<_> = self.ids.values().copied().collect();
+        let new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
+        let new: Vec<_> = new.collect();
+        let window = &self.records[self.at..self.until];
+        let enters = |r: &&Record| r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield";
+        let java = window.iter().filter(enters).map(|r| r.id(1)).filter(|id| !self.ids.contains_key(id));
+        let stays =
+            |id: &JavaId| !window.iter().any(|r| r.kind() == "move" && r.id(1) == *id && r.get(2) == "Battlefield");
+        let java: Vec<JavaId> = java.filter(stays).collect();
+        if java.len() == new.len() {
+            self.ids.extend(java.into_iter().zip(new));
+        }
+    }
+
     /// Tokens made since the last state, in the order both sides made them.
     fn match_new_tokens(&mut self, g: &Game) {
         self.match_made(g);
@@ -2979,6 +2998,32 @@ fn skip_inner_picks(records: &mut [Record]) {
     }
 }
 
+/// `AttachEffect` lets the player "choose" what an Aura spell enchants among its one target. If the Aura asks for
+/// something else too before it enters, such as Metamorphic Alteration, that answer is not the one to the question.
+fn skip_aura_targets(records: &mut [Record]) {
+    let mut targets: HashMap<String, String> = HashMap::new();
+    for i in 0..records.len() {
+        let r = &records[i];
+        if r.kind() == "stack" && r.get(1) == "spell" {
+            targets.insert(r.get(2).to_owned(), r.get(6).to_owned());
+        }
+        let Some(p) = records.get(i + 1) else { break };
+        let own = r.kind() == "choose" && r.get(3) == "entity" && targets.get(r.get(2)).is_some_and(|t| t == r.get(4));
+        let twin = p.kind() == "picks" && p.get(3) == "one" && (1..=2).chain(4..=4).all(|f| p.get(f) == r.get(f));
+        if !own || !twin {
+            continue;
+        }
+        let id = r.get(2);
+        let mut rest = records[i + 2..].iter().take_while(|r| r.kind() != "state");
+        let before = rest.by_ref().take_while(|r| !(r.kind() == "move" && r.get(1) == id && r.get(2) == "Stack"));
+        let asks = before.filter(|r| r.kind() == "choose" && r.get(2) == id).count() > 0;
+        if asks {
+            records[i].used = true;
+            records[i + 1].used = true;
+        }
+    }
+}
+
 /// Whether it has an ability that destroys a creature because it was dealt damage.
 fn destroys_the_damaged(g: &Game, id: CardId) -> bool {
     let rules = &g.card(id).rules;
@@ -3017,6 +3062,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         records.drain(state..end);
     }
     skip_inner_picks(&mut records);
+    skip_aura_targets(&mut records);
     // what was going on when Java was stopped is left out
     if records.last().is_some_and(|r| r.kind() == "end" && r.get(1).starts_with("failed"))
         && let Some(state) = records.iter().rposition(|r| r.kind() == "state")
@@ -3037,6 +3083,11 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             Ok::<_, String>(rules)
         }
     };
+    if let Some(hand) = records.iter().take(500).find(|r| r.kind() == "hand").and_then(|r| r.get(1).parse().ok()) {
+        for p in game.player_ids() {
+            (game.player_mut(p).hand_size, game.player_mut(p).max_hand) = (hand, Some(hand));
+        }
+    }
     for r in records.iter().filter(|r| r.kind() == "card") {
         let rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;

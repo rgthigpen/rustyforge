@@ -102,6 +102,8 @@ public final class Record {
     private static final int MAX_TURNS = 40;
     /** Whether to write down what could be done each time. It makes recordings several times as large. */
     private static final boolean OFFERS = Boolean.getBoolean("offers");
+    /** How many cards players start with and can keep, if not 7. With more of them more is compared. */
+    private static final int HAND = Integer.getInteger("hand", 0);
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
@@ -202,7 +204,11 @@ public final class Record {
             // in mixed games they take turns at being the random one
             boolean random = decides.equals("random") || decides.equals("mixed") && (seed + i) % 2 == 0;
             Random dice = random ? new Random(seed * 31 + i) : null;
-            players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder, dice)));
+            RegisteredPlayer player = new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder, dice));
+            if (HAND > 0) {
+                player.setStartingHand(HAND);
+            }
+            players.add(player);
         }
         Match match = new Match(rules, players, "Lockstep");
         Game game = match.createGame();
@@ -342,6 +348,9 @@ public final class Record {
                     }
                 }
                 line("writes", "effects");
+                if (HAND > 0) {
+                    line("hand", HAND);
+                }
                 for (Player p : game.getPlayers()) {
                     if (p.getController() instanceof RandomPlayer r && r.isRandom()) {
                         line("random", who(p));

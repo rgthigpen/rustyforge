@@ -119,7 +119,15 @@ impl Game {
         let mut out = Vec::new();
         if let Some(permanent) = c.prepared_by {
             if c.zone == Zone::Exile && self.card(permanent).controller == p {
-                out.push(Way { face: Face::PreparedSpell, alt: None, permit: Some(Permit::Prepared) });
+                let permit = Some(Permit::Prepared);
+                if c.whole.face(Face::PreparedSpell).is_some() {
+                    out.push(Way { face: Face::PreparedSpell, alt: None, permit });
+                } else {
+                    // see `Game::prepare`: Java only makes the usual spell for the front (`CardState`)
+                    let rules = self.as_face(id, Face::Original).rules.clone();
+                    let spells = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell());
+                    out.extend(spells.map(|(i, _)| Way { face: Face::Original, alt: Some(i), permit }));
+                }
             }
             return out;
         }
@@ -843,7 +851,36 @@ impl Game {
                 min == 0 || depends_on_targets(t) || self.enough_targets(t, ctx, min)
             });
             modes && targets
-        })
+        }) && self.enough_for_each(effect, ctx)
+    }
+
+    /// Whether the parts that each need another target than those before them can all have one.
+    fn enough_for_each(&self, effect: &Effect, ctx: &Ctx) -> bool {
+        fn fill(parts: &[(bool, usize, Vec<Target>)], from: usize, missing: usize, taken: &mut Vec<Target>) -> bool {
+            let [(unique, _, legal), rest @ ..] = parts else { return true };
+            if missing == 0 {
+                return rest.first().is_none_or(|(_, min, _)| fill(rest, 0, *min, taken));
+            }
+            (from..legal.len()).any(|i| {
+                if *unique && taken.contains(&legal[i]) {
+                    return false;
+                }
+                taken.push(legal[i]);
+                let done = fill(parts, i + 1, missing - 1, taken);
+                taken.pop();
+                done
+            })
+        }
+        if !effect.chain().any(|e| e.target.as_ref().is_some_and(|t| t.unique)) {
+            return true;
+        }
+        let specs = effect.chain().filter_map(|e| e.target.as_ref()).filter(|t| !depends_on_targets(t));
+        let part = |t: &TargetSpec| {
+            let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
+            (t.unique, min, self.legal_targets(t, ctx, &[]))
+        };
+        let parts: Vec<_> = specs.map(part).collect();
+        parts.first().is_none_or(|(_, min, _)| fill(&parts, 0, *min, &mut Vec::new()))
     }
 
     /// Modes that can be chosen now.
@@ -984,7 +1021,8 @@ impl Game {
                     return false;
                 }
                 let card = self.snap(o.id);
-                if card.zone == Zone::Stack && o == ctx.source.obj {
+                // nothing on the stack is its own target, and neither is a card for the spell that it is cast as
+                if o == ctx.source.obj && (card.zone == Zone::Stack || ctx.kind == AbilityKind::Spell) {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
