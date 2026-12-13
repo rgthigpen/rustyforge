@@ -230,7 +230,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             };
             let all = several.is_some();
             let from = if let Some(f) = several {
-                Defined::Cards(Zone::Battlefield, f)
+                Defined::Valid(Zone::Battlefield, f)
             } else if two_targets {
                 aim.mark();
                 Defined::First(Box::new(Defined::Targets))

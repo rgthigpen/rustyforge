@@ -155,6 +155,7 @@ impl Game {
                 let effect = Arc::clone(&steps[i].effect);
                 // with nothing else to aim at, it keeps its targets
                 if let Some((targets, shares)) = self.choose_targets(io, you, &effect, &spec, &ctx, &steps[..i])? {
+                    steps[i].controllers = self.controllers(&targets);
                     (steps[i].targets, steps[i].shares) = (targets, shares);
                 }
             }
@@ -175,7 +176,7 @@ impl Game {
             card.zone = Zone::Nowhere;
             card.stay += 1;
         } else {
-            self.move_cards_with(&[id], to, Arrival { bottom, ..Arrival::default() });
+            self.move_cards_with(&[id], to, Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() });
         }
     }
 }

@@ -5,6 +5,7 @@ mod common;
 
 use common::{ME, Position, YOU, rules};
 use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::state::CardId;
 use forge_engine::{Outcome, PlayerId};
 
 const LANDS: &[&str] = &["Mountain", "Mountain", "Forest", "Forest", "Plains", "Island", "Swamp", "Swamp"];
@@ -597,6 +598,146 @@ fn losing_together_is_a_draw() {
     let mut p = with_lands();
     (p.game.players[0].life, p.game.players[1].life) = (0, 0);
     assert_eq!(p.run(1), Outcome::Finished(None));
+}
+
+// --- zones ---
+
+/// Puts cards on top of my library, the first on top.
+fn on_top(p: &mut Position, names: &[&str]) -> Vec<CardId> {
+    let ids = p.put(ME, Zone::Library, names);
+    let library = &mut p.game.player_mut(ME).library;
+    library.rotate_right(ids.len());
+    ids
+}
+
+#[test]
+fn what_was_exiled_comes_back_when_its_captor_leaves() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let priest = p.hand(ME, &["Banisher Priest", "Shock"])[0];
+    p.moves(ME, &["cast Banisher Priest", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Exile, "{}", p.log());
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["cast Shock", "Banisher Priest"]);
+    p.run(1);
+    assert_eq!((p.zone(priest), p.zone(bear)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.game.card(bear).controller, YOU);
+}
+
+#[test]
+fn nothing_is_exiled_if_the_captor_is_already_gone() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Banisher Priest"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Banisher Priest", "Grizzly Bears"]);
+    // with the ability on the stack
+    p.moves(YOU, &["respond", "respond", "cast Shock", "Banisher Priest"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Banisher Priest").count(), 0, "{}", p.log());
+}
+
+#[test]
+fn surveil_then_draw_what_is_left() {
+    let mut p = with_lands();
+    let top = on_top(&mut p, &["Grizzly Bears", "Shock"]);
+    p.hand(ME, &["Consider"]);
+    p.moves(ME, &["cast Consider", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(top[0]), p.zone(top[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn impulse_puts_the_rest_on_the_bottom_in_the_chosen_order() {
+    let mut p = with_lands();
+    let top = on_top(&mut p, &["Grizzly Bears", "Shock", "Murder", "Rancor"]);
+    p.hand(ME, &["Impulse"]);
+    p.moves(ME, &["cast Impulse", "Murder", "Rancor", "Grizzly Bears", "Shock"]);
+    p.run(1);
+    assert_eq!(p.zone(top[2]), Zone::Hand);
+    let library = &p.game.player(ME).library;
+    assert_eq!(library[library.len() - 3..], [top[3], top[0], top[1]], "{}", p.log());
+}
+
+#[test]
+fn protean_hulk_finds_no_more_than_six_mana_worth() {
+    let mut p = with_lands();
+    let hulk = p.field(YOU, &["Protean Hulk"])[0];
+    // it is their library that is searched
+    let found = p.put(YOU, Zone::Library, &["Craw Wurm", "Grizzly Bears", "Serra Angel"]);
+    p.hand(ME, &["Murder"]);
+    p.field(ME, &["Swamp"]);
+    // once the Angel has used up five, nothing that costs two can be chosen any more
+    p.moves(ME, &["cast Murder", "Protean Hulk"]);
+    p.moves(YOU, &["Serra Angel"]);
+    p.run(1);
+    assert_eq!(p.zone(hulk), Zone::Graveyard);
+    let zones: Vec<_> = found.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!(zones, [Zone::Library, Zone::Library, Zone::Battlefield], "{}", p.log());
+}
+
+#[test]
+fn you_choose_what_is_discarded() {
+    let mut p = with_lands();
+    let hand = p.hand(YOU, &["Grizzly Bears", "Shock", "Murder"]);
+    p.hand(ME, &["Duress"]);
+    p.moves(ME, &["cast Duress", "Murder"]);
+    p.run(1);
+    let zones: Vec<_> = hand.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!(zones, [Zone::Hand, Zone::Hand, Zone::Graveyard], "{}", p.log());
+}
+
+#[test]
+fn windfall_counts_what_each_player_discarded() {
+    let mut p = with_lands();
+    p.hand(YOU, &["Grizzly Bears", "Shock", "Murder"]);
+    p.hand(ME, &["Windfall"]);
+    p.moves(ME, &["cast Windfall"]);
+    p.run(1);
+    // the land for the turn was all I discarded
+    assert_eq!((p.game.player(ME).hand.len(), p.game.player(YOU).hand.len()), (3, 3), "{}", p.log());
+}
+
+#[test]
+fn exploring_finds_a_land_or_grows() {
+    let mut p = with_lands();
+    let top = on_top(&mut p, &["Forest", "Shock"]);
+    let scouts = p.hand(ME, &["Merfolk Branchwalker", "Merfolk Branchwalker"]);
+    p.moves(ME, &["cast Merfolk Branchwalker", "cast Merfolk Branchwalker", "yes"]);
+    p.run(1);
+    assert_eq!((p.zone(top[0]), p.zone(top[1])), (Zone::Hand, Zone::Graveyard), "{}", p.log());
+    let mut sizes: Vec<_> = scouts.iter().map(|id| p.game.card(*id).now.power).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [2, 3]);
+}
+
+#[test]
+fn serra_avatar_is_shuffled_away_from_wherever_it_dies() {
+    let mut p = with_lands();
+    let avatar = p.hand(YOU, &["Serra Avatar"])[0];
+    p.hand(ME, &["Windfall"]);
+    p.moves(ME, &["cast Windfall"]);
+    p.run(1);
+    assert!(matches!(p.zone(avatar), Zone::Library | Zone::Hand), "{}", p.log());
+    assert!(p.log().contains("Serra Avatar triggers"), "{}", p.log());
+}
+
+#[test]
+fn a_condition_can_be_about_what_the_effect_targets() {
+    for (mine, dies) in [("Isamaru, Hound of Konda", true), ("Grizzly Bears", false)] {
+        let mut p = with_lands();
+        p.field(ME, &[mine]);
+        // one toughness more than either deals without a counter
+        let beast = p.field(YOU, &["Beast Token"])[0];
+        p.hand(ME, &["Ancient Animus"]);
+        p.moves(ME, &["cast Ancient Animus", mine, "Beast Token"]);
+        p.run(1);
+        assert_eq!(p.zone(beast) != Zone::Battlefield, dies, "{}", p.log());
+    }
 }
 
 #[test]

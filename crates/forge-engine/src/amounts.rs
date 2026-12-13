@@ -17,10 +17,6 @@ use crate::state::{Ctx, Game, PlayerId, Snap, Step, Target};
 pub enum Measured {
     Cards(Group, Measure),
     Players(Defined, Over, PlayerStat),
-    /// Basic land types among lands you control.
-    Domain,
-    /// Mana symbols of these colours among permanents you control.
-    Devotion(Colors),
     /// Mana symbols of these colours in costs.
     Chroma(Group, Colors),
     /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
@@ -153,13 +149,6 @@ impl Lower<'_> {
                     return Ok(Some(Measured::CountersAdded { kind, by: self.filter(by)?, on: self.filter(on)? }));
                 }
                 let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
-                if let Some(colors) = what.strip_prefix("DevotionDual.").or_else(|| what.strip_prefix("Devotion.")) {
-                    let mut all = 0;
-                    for name in colors.split('.') {
-                        all |= Colors::from_name(name).ok_or_else(missing)?.0;
-                    }
-                    return Ok(Some(Measured::Devotion(Colors(all))));
-                }
                 if let Some((word, color)) = what.split_once('.').filter(|(w, _)| w.starts_with("Chroma")) {
                     let color = Colors::from_name(color).ok_or_else(missing)?;
                     let cards = match word {
@@ -174,7 +163,6 @@ impl Lower<'_> {
                     return self.player_stat(Defined::You, &format!("Counters.{kind}")).ok_or_else(missing)?.map(Some);
                 }
                 match what {
-                    "Domain" => Ok(Some(Measured::Domain)),
                     "Party" => Ok(Some(Measured::Party)),
                     "YourStartingLife" => Ok(Some(Measured::StartingLife)),
                     "YourTurns" => Ok(Some(Measured::Turns)),
@@ -184,13 +172,13 @@ impl Lower<'_> {
                     "LifeOppsLostThisTurn" => {
                         Ok(Some(Measured::Players(Defined::Opponents, Over::Sum, PlayerStat::LifeLost)))
                     }
-                    "YouDrewThisTurn" => you(PlayerStat::Drawn),
                     _ => Ok(None),
                 }
             }
-            "Targeted" => cards(of("Targeted")?, body),
+            "Targeted" => cards(Group::Of(Defined::TargetedCards), body),
             "ParentTargeted" => cards(of("ParentTarget")?, body),
-            "Remembered" | "RememberedLKI" => cards(of("Remembered")?, body),
+            "Remembered" => cards(Group::Of(Defined::Remembered), body),
+            "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),
             "ChosenCard" => cards(Group::Chosen, body),
             "Enchanted" | "Equipped" => cards(of("Enchanted")?, body),
             name if name.starts_with("PlayerCount") => {
@@ -281,7 +269,7 @@ impl Lower<'_> {
     fn player_stat(self, who: Defined, text: &str) -> Option<Lowered<Measured>> {
         let text = text.trim();
         if let Some(name) = text.strip_prefix("HasProperty") {
-            let prop = crate::lower::player_prop(name);
+            let prop = self.player_prop(name);
             return Some(prop.map(|p| Measured::Players(who, Over::Sum, PlayerStat::Is(p))));
         }
         let (over, text) = if let Some(s) = text.strip_prefix("Highest") {
@@ -339,21 +327,11 @@ impl Lower<'_> {
 }
 
 impl Game {
-    pub(crate) fn measure(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
+    pub(crate) fn measured_value(&self, m: &Measured, ctx: &Ctx, steps: &[Step]) -> i32 {
         match m {
-            Measured::Domain => {
-                let lands = || self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
-                let has = |name: &&&str| lands().any(|c| c.rules.is(CoreType::Land) && c.rules.types.has_subtype(name));
-                ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().filter(has).count() as i32
-            }
-            Measured::Devotion(colors) => {
-                let own = self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
-                let symbols = own.filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
-                symbols.filter(|s| s.kinds() & colors.0 != 0).count() as i32
-            }
             Measured::Party => self.party(ctx.you),
             Measured::Chroma(group, color) => {
-                let cards = self.group(group, ctx, steps);
+                let cards = self.group_of(group, ctx, steps);
                 let symbols = cards.iter().filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & color.0 != 0).count() as i32
             }
@@ -377,7 +355,7 @@ impl Game {
                 }
                 seen.len() as i32
             }
-            Measured::Cards(group, measure) => self.measure_cards(&self.group(group, ctx, steps), measure, ctx),
+            Measured::Cards(group, measure) => self.measure_cards(&self.group_of(group, ctx, steps), measure, ctx),
             Measured::Players(who, over, stat) => {
                 let each = self.defined_players(who, ctx, steps).into_iter().map(|p| self.player_value(p, stat, ctx));
                 match over {
@@ -438,7 +416,7 @@ impl Game {
         (chosen.iter().filter(|c| **c).count() + wild).min(4) as i32
     }
 
-    fn group(&self, group: &Group, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
+    fn group_of(&self, group: &Group, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         match group {
             Group::In(zones, f) => {
                 let all = zones.iter().flat_map(|z| self.find(*z, f, ctx));
@@ -447,12 +425,13 @@ impl Game {
             Group::Of(d) => self.as_they_were(d, ctx, steps),
             Group::Chosen => self.chosen(ctx).cards.iter().map(|id| self.snap(*id)).collect(),
             Group::Entered { to, from, filter } => {
-                let moves =
-                    self.moved_this_turn.iter().filter(|(f, t, _)| t == to && from.is_none_or(|from| from == *f));
-                moves.map(|(.., s)| s).filter(|s| self.matches(filter, s, ctx)).cloned().collect()
+                let moves = self.moves.iter().filter(|m| m.to == *to && from.is_none_or(|from| from == m.from));
+                // what is on the battlefield as it entered, everything else as it was before
+                let cards = moves.map(|m| if m.to == Zone::Battlefield { &m.after } else { &m.before });
+                cards.filter(|s| self.matches(filter, s, ctx)).cloned().collect()
             }
             Group::Left(zone, f) => {
-                let left = self.left_this_turn.iter().filter(|s| s.zone == *zone);
+                let left = self.moves.iter().filter(|m| m.from == *zone).map(|m| &m.before);
                 left.filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
             Group::Cast(f) => self.cast_this_turn.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect(),
@@ -518,7 +497,7 @@ impl Game {
             PlayerStat::LifeGained => me.life_gained_this_turn,
             PlayerStat::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerStat::LandsPlayed => size(me.lands_played as usize),
-            PlayerStat::Drawn => me.drawn_this_turn,
+            PlayerStat::Drawn => me.drawn,
             PlayerStat::Discarded => size(me.discarded_this_turn.len()),
             PlayerStat::Sacrificed(f) => {
                 let ctx = as_them();

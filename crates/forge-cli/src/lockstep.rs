@@ -42,9 +42,6 @@ impl Record {
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
-/// Where a recording ends because Java took too long.
-const CUT_SHORT: &str = "Java was cut short";
-
 /// Lines that make up one state.
 const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
 
@@ -135,6 +132,7 @@ impl Follower {
         while self.records.get(end).is_some_and(|r| STATE[1..].contains(&r.kind())) {
             end += 1;
         }
+        self.match_made(g);
         self.match_tokens(g, start, end);
         let mut differences = Vec::new();
         for r in &self.records[start..end] {
@@ -356,13 +354,16 @@ impl Follower {
                 }
                 Some(picked)
             }
-            Question::Target { part, .. } => {
+            Question::Target { part, chosen, .. } => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
                 let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
                 let again = again.filter(|r| r.get(1) == "ability").any(|r| r.get(6) == targets);
-                let wanted = targets.split(',').filter(|t| !t.is_empty() && *t != "-").map(|t| {
+                // some are chosen one at a time
+                let left = if d.max == 1 || *chosen > 0 { (*chosen, 1) } else { (0, usize::MAX) };
+                let named = targets.split(',').filter(|t| !t.is_empty() && *t != "-");
+                let wanted = named.skip(left.0).take(left.1).map(|t| {
                     let t = self.target(t)?;
                     d.choices.iter().position(|c| match (c, t) {
                         (Choice::Card(id), Target::Card(o)) => *id == o.id,
@@ -454,9 +455,25 @@ impl Follower {
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
                 yes_no(r.get(3) == "yes")
             }
-            Question::Discard | Question::Sacrifice | Question::Find(_) | Question::KeepLegend => self.moved(g, d),
-            Question::ScryBottom | Question::ScryTop => {
-                let bottom = d.question == Question::ScryBottom;
+            Question::Discard | Question::Find(_) => match self.picked(d) {
+                Some(answer) => answer,
+                None => self.moved(g, d),
+            },
+            Question::Reveal | Question::Who => self.picked(d)?,
+            Question::Sacrifice | Question::KeepLegend => self.moved(g, d),
+            Question::DiscardInstead => {
+                let i = self.find("picks", |r| r.get(3) == "unless" && player(r.get(1)) == Some(d.player))?;
+                yes_no(list(self.records[i].get(4)).count() == 1)
+            }
+            Question::CardName => {
+                let name = self.next("cardname", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned();
+                Some(vec![d.choices.iter().position(|c| *c == Choice::Text(name.clone()))?])
+            }
+            Question::DrawUpTo => {
+                number(self.next("number", |r| player(r.get(1)) == Some(d.player))?.get(3).parse().ok()?)
+            }
+            Question::ScryBottom | Question::ScryTop | Question::Surveil => {
+                let bottom = d.question != Question::ScryTop;
                 let i = self.find("scry", |r| player(r.get(1)) == Some(d.player))?;
                 let cards: Vec<_> = list(self.records[i].get(if bottom { 3 } else { 2 })).collect();
                 // the order on top is only asked for if more than one card stays there
@@ -467,11 +484,12 @@ impl Follower {
                     .map(|id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.is(*id, *x))));
                 picked.collect()
             }
+            Question::AttachTo if let Some(answer) = self.picked_host(d) => Some(answer),
             Question::AttachTo => {
                 // newer recordings say what was chosen
                 let said = self.find("choose", |r| self.chose(r, Wanted::Objects, d));
                 if let Some(answer) = said.and_then(|i| self.chosen(&self.records[i], Wanted::Objects, d)) {
-                    said.into_iter().for_each(|i| self.records[i].used = true);
+                    said.into_iter().for_each(|i| self.done(i));
                     return Some(answer);
                 }
                 let aura = self.java(d.source?)?;
@@ -479,6 +497,7 @@ impl Follower {
                 let host = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == aura)?.id(10);
                 Some(vec![d.choices.iter().position(|c| matches!(c, Choice::Card(id) if self.is(host, *id)))?])
             }
+            Question::Arrange if let Some(order) = self.ordered(d) => Some(order),
             Question::Arrange if self.moved_order(d).is_some() => self.moved_order(d),
             Question::Arrange => {
                 let cards: Vec<_> =
@@ -501,7 +520,9 @@ impl Follower {
             Question::Choose(wanted) => {
                 let i = self.find("choose", |r| self.chose(r, *wanted, d))?;
                 let answer = self.chosen(&self.records[i], *wanted, d);
-                self.records[i].used = answer.is_some();
+                if answer.is_some() {
+                    self.done(i);
+                }
                 answer
             }
             Question::Mulligan | Question::Bottom => None,
@@ -581,14 +602,8 @@ impl Follower {
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
         let answer = picked.or_else(any).map(|i| vec![i]);
-        let blocks = g.snap(card).blocking && g.card(card).controller == d.player;
-        if answer.is_none() && r.get(2) == "use" && g.phase == Phase::DeclareBlockers && blocks {
-            let knows = g.card(card).rules.activated.iter().any(|a| same_text(g, card, &a.text, r.get(4)));
-            if knows {
-                // `AiController.choosePostBlockValueAbility` gives a blocker that will die a last use of its
-                // abilities, and only asks whether they are worth it, not `canPlay` or whether it can pay
-                self.fail(format!("{AI_ODDITY}it used an ability of a blocker that could not be used"));
-            }
+        if answer.is_none() {
+            self.check_doomed_blocker(g, i);
         }
         let r = &self.records[i];
         if answer.is_none() && r.get(6).contains("Sac<") {
@@ -600,6 +615,114 @@ impl Follower {
             }
         }
         answer
+    }
+
+    /// What Forge's AI picked when asked for the same thing, if the recording has that. It picks one
+    /// at a time until it has enough or wants no more, or a whole list at once.
+    fn picked(&mut self, d: &Decision) -> Option<Option<Vec<usize>>> {
+        let source = d.source.and_then(|id| self.java(id));
+        let mut out = Vec::new();
+        let mut found = false;
+        while out.len() < d.max {
+            let same = |r: &Record| player(r.get(1)) == Some(d.player) && (r.get(2) == "-" || Some(r.id(2)) == source);
+            let Some(i) = self.find("picks", same) else { break };
+            self.done(i);
+            let r = &self.records[i];
+            found = true;
+            let (how, ids) = (r.get(3).to_owned(), r.get(4).to_owned());
+            if how == "refused" && d.min > 0 {
+                self.fail(format!("{AI_ODDITY}it chose nothing although it was told that it had to"));
+            }
+            for id in ids.split(',').filter(|id| !id.is_empty()) {
+                let Some(target) = self.target(id) else { return Some(None) };
+                let Some(i) = d.choices.iter().position(|c| is_choice(c, target)) else { return Some(None) };
+                out.push(i);
+            }
+            if how != "one" || ids.is_empty() {
+                break;
+            }
+        }
+        found.then_some(Some(out))
+    }
+
+    /// What an Aura or Equipment was attached to.
+    fn picked_host(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let fits = |f: &Self, r: &Record| {
+            let target = f.target(r.get(4))?;
+            d.choices.iter().position(|c| is_choice(c, target))
+        };
+        let i = (self.at..self.until).find(|i| {
+            let r = &self.records[*i];
+            !r.used && r.kind() == "picks" && player(r.get(1)) == Some(d.player) && fits(self, r).is_some()
+        })?;
+        self.done(i);
+        fits(self, &self.records[i]).map(|i| vec![i])
+    }
+
+    /// A line has been answered to. The same choice can be in two lines next to each other: "choose"
+    /// says what any effect chose, "picks" which cards or players were picked out and how.
+    fn done(&mut self, i: usize) {
+        self.records[i].used = true;
+        let other = match self.records[i].kind() {
+            "choose" => i + 1,
+            "picks" if i > 0 => i - 1,
+            _ => return,
+        };
+        let twins = |a: &Record, b: &Record| {
+            a.kind() == "choose"
+                && b.kind() == "picks"
+                && a.get(3) == "entity"
+                && a.get(1) == b.get(1)
+                && a.get(4) == b.get(4)
+        };
+        if other < self.records.len() && twins(&self.records[i.min(other)], &self.records[i.max(other)]) {
+            self.records[other].used = true;
+        }
+    }
+
+    /// The order this player put exactly these cards in.
+    fn ordered(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let order = |f: &Self, r: &Record| -> Option<Vec<usize>> {
+            let at = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if f.is(id, *x)));
+            let order: Vec<_> = list(r.get(3)).map(at).collect::<Option<_>>()?;
+            (order.len() == d.choices.len()).then_some(order)
+        };
+        let i = (self.at..self.until).find(|i| {
+            let r = &self.records[*i];
+            !r.used && r.kind() == "order" && player(r.get(1)) == Some(d.player) && order(self, r).is_some()
+        })?;
+        self.records[i].used = true;
+        order(self, &self.records[i])
+    }
+
+    /// The order in which all of these cards moved, the last time if they did so more than once.
+    fn order_moved(&self, cards: &[CardId]) -> Option<Vec<CardId>> {
+        let mut order: Vec<CardId> = Vec::new();
+        for r in self.records[self.at..self.until].iter().rev().filter(|r| r.kind() == "move") {
+            let id = self.ids.get(&r.id(1)).copied();
+            order.extend(id.filter(|id| cards.contains(id) && !order.contains(id)));
+        }
+        order.reverse();
+        (order.len() == cards.len()).then_some(order)
+    }
+
+    /// `AiController.choosePostBlockValueAbility` uses abilities of a blocker that is about to die
+    /// without asking whether they can be used at all, as it does everywhere else.
+    fn check_doomed_blocker(&mut self, g: &Game, act: usize) {
+        let r = &self.records[act];
+        let Some(card) = self.ids.get(&r.id(3)).copied().filter(|_| r.get(2) == "use") else { return };
+        let blocks = g.combat.iter().flat_map(|c| &c.attacks).any(|a| a.blockers.iter().any(|b| b.id == card));
+        let limited = |a: &std::sync::Arc<forge_engine::rules::Activated>| {
+            // `AiController.chooseCardsToDiscard` gives what there is, and `AiCostDecision` is content
+            let hand = g.player(g.card(card).controller).hand.len();
+            let short = a.cost.discard.as_ref().is_some_and(|(n, _)| hand < *n);
+            same_text(g, card, &a.text, r.get(4)) && (!a.conditions.is_empty() || short)
+        };
+        if g.phase == Phase::DeclareBlockers && blocks && g.card(card).rules.activated.iter().any(limited) {
+            self.fail(format!(
+                "{AI_ODDITY}it used an ability of a blocker that its conditions or its cost do not allow"
+            ));
+        }
     }
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
@@ -639,8 +762,25 @@ impl Follower {
         (order.len() == d.choices.len()).then_some(order)
     }
 
+    /// Cards that were in no deck, in the order both sides made them.
+    fn match_made(&mut self, g: &Game) {
+        let taken: BTreeSet<_> = self.ids.values().copied().collect();
+        let all = (0..g.cards.len()).map(|i| CardId(i as u32));
+        let mut new: Vec<_> = all.filter(|id| !g.card(*id).token && !taken.contains(id)).collect();
+        for r in &self.records[self.at..self.until] {
+            if new.is_empty() {
+                return;
+            }
+            if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
+                let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
+                self.ids.insert(r.id(1), new.remove(i));
+            }
+        }
+    }
+
     /// Tokens made since the last state, in the order both sides made them.
     fn match_new_tokens(&mut self, g: &Game) {
+        self.match_made(g);
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
         let mut new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
         for i in self.at..self.until {
@@ -696,6 +836,14 @@ impl Follower {
     }
 }
 
+fn is_choice(c: &Choice, t: Target) -> bool {
+    match (c, t) {
+        (Choice::Card(id), Target::Card(o)) => *id == o.id,
+        (Choice::Player(p), Target::Player(q)) => *p == q,
+        _ => false,
+    }
+}
+
 /// Whether an ability of this card targets something "with power X".
 fn needs_power_x(g: &Game, card: CardId) -> bool {
     g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref()).any(|t| {
@@ -730,10 +878,6 @@ impl Agent for Seat {
         if f.problem.is_none() {
             match f.answer(g, d) {
                 Some(answer) if d.allows(&answer) => return answer,
-                // Java was stopped before it got to answer
-                _ if f.until == f.records.len() && f.records.last().is_some_and(|r| r.get(1).starts_with("failed")) => {
-                    f.fail(CUT_SHORT.to_owned());
-                }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));
                     let choices: Vec<_> = d.choices.iter().take(30).map(|c| describe(g, c)).collect();
@@ -758,6 +902,9 @@ impl Agent for Seat {
             match f.next("pass", |_| true) {
                 Some(_) => {}
                 None => {
+                    if let Some(act) = f.find("act", |_| true) {
+                        f.check_doomed_blocker(g, act);
+                    }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
                     f.fail(format!("only passing is possible here, but Java did {act:?}"));
                 }
@@ -772,13 +919,25 @@ impl Agent for Seat {
 
     /// Java may well have asked, so that choice is done with.
     fn settled(&mut self, g: &Game, d: &Decision, answer: &[usize]) {
-        let Question::Choose(wanted) = d.question else { return };
         let mut f = self.0.borrow_mut();
+        let wanted = match d.question {
+            Question::Choose(wanted) => wanted,
+            _ if d.choices.is_empty() || d.max == 0 => return,
+            Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
+                f.picked(d);
+                return;
+            }
+            Question::AttachTo => {
+                f.picked_host(d);
+                return;
+            }
+            _ => return,
+        };
         f.match_new_tokens(g);
         if let Some(i) = f.find("choose", |r| f.chose(r, wanted, d))
             && f.chosen(&f.records[i], wanted, d).as_deref() == Some(answer)
         {
-            f.records[i].used = true;
+            f.done(i);
         }
     }
 
@@ -855,7 +1014,7 @@ impl Agent for Seat {
         }
     }
 
-    fn mana_sources(&mut self, _: &Game, _: PlayerId) -> Option<Vec<ManaSource>> {
+    fn mana_sources(&mut self, _: &Game, p: PlayerId) -> Option<Vec<ManaSource>> {
         let mut f = self.0.borrow_mut();
         let end = f.find("stack", |_| true).unwrap_or(f.until);
         let mut out: Vec<ManaSource> = Vec::new();
@@ -866,6 +1025,8 @@ impl Agent for Seat {
             }
             match f.records[i].kind() {
                 "tap" => tapped = Some(i),
+                // several players can pay for the same effect
+                "mana" if player(f.records[i].get(1)) != Some(p) => tapped = None,
                 // a tap that makes no mana pays for something else
                 "mana" => {
                     let Some(tap) = tapped.take() else { continue };
@@ -892,13 +1053,46 @@ impl Agent for Seat {
                 Decision { player: PlayerId(0), question: Question::Discard, source: None, choices, min: n, max: n };
             return f.moved(g, &d).map(|picked| picked.into_iter().map(|i| from[i]).collect());
         }
-        f.arranged(from)
+        f.order_moved(from).or_else(|| f.arranged(from))
     }
 
-    fn shuffled(&mut self, _: &Game, p: PlayerId) -> Option<Vec<CardId>> {
+    fn revealed(&mut self, _: &Game, _: PlayerId, from: &[CardId], n: usize) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
+        let shown = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
+            let ids: Vec<_> = list(r.get(2)).map(|id| f.ids.get(&id).copied()).collect::<Option<_>>()?;
+            (ids.len() == n && ids.iter().all(|id| from.contains(id))).then_some(ids)
+        };
+        let i = (f.at..f.until).find(|i| {
+            let r = &f.records[*i];
+            !r.used && r.kind() == "reveal" && shown(&f, r).is_some()
+        })?;
+        // every player is shown them
+        let cards = f.records[i].get(2).to_owned();
+        while f.next("reveal", |r| r.get(2) == cards).is_some() {}
+        shown(&f, &f.records[i])
+    }
+
+    fn random_name(&mut self, _: &Game, _: PlayerId, names: &[&str]) -> Option<usize> {
+        let f = self.0.borrow();
+        let made = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "-");
+        let new = made.filter(|r| r.get(3) == "None" && !f.ids.contains_key(&r.id(1)));
+        new.filter_map(|r| names.iter().position(|n| *n == r.get(4))).next()
+    }
+
+    fn move_order(&mut self, _: &Game, cards: &[CardId]) -> Option<Vec<CardId>> {
+        self.0.borrow().order_moved(cards)
+    }
+
+    fn shuffled(&mut self, g: &Game, p: PlayerId) -> Option<Vec<CardId>> {
+        let mut f = self.0.borrow_mut();
+        f.match_made(g);
         let order = f.next("shuffle", |r| player(r.get(1)) == Some(p))?.get(2).to_owned();
-        list(&order).map(|id| f.ids.get(&id).copied()).collect()
+        let mut order: Vec<_> = list(&order).map(|id| f.ids.get(&id).copied()).collect::<Option<_>>()?;
+        // a token that was put there is about to be gone, and not in the recording any more
+        let tokens = g.player(p).library.iter().filter(|id| g.card(**id).token && !order.contains(id));
+        let tokens: Vec<_> = tokens.copied().collect();
+        order.extend(tokens);
+        Some(order)
     }
 }
 
@@ -963,7 +1157,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| !(left == 0 && p.starts_with("Java's game was already over")) && p != CUT_SHORT);
+    let problem = problem.filter(|p| !(left == 0 && (cut_short || p.starts_with("Java's game was already over"))));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

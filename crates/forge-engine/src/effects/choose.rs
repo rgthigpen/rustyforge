@@ -289,8 +289,8 @@ impl Act for ChooseCard {
             g.remember(ctx, chosen.iter().copied());
         }
         if self.imprint {
-            let imprinted = &mut g.chosen_mut(ctx).imprinted;
-            imprinted.extend(cards(&chosen));
+            let cards = chosen.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+            g.imprint(ctx, cards.collect::<Vec<_>>());
         }
         if self.forget {
             chosen.iter().for_each(|t| g.forget(ctx, *t));
@@ -338,12 +338,12 @@ impl Act for Cleanup {
         if let Some(d) = &self.these {
             g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
         }
+        if self.imprinted {
+            g.change_memory(ctx, |_, imprinted| imprinted.clear());
+        }
         let chosen = g.chosen_mut(ctx);
         if self.cards {
             chosen.cards.clear();
-        }
-        if self.imprinted {
-            chosen.imprinted.clear();
         }
         if self.player {
             chosen.player = None;

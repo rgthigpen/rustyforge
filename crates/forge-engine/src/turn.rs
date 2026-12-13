@@ -78,7 +78,7 @@ impl Game {
             let n = mulligans.min(choices.len());
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
-                let how = crate::events::Arrival { bottom: true, ..Default::default() };
+                let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(&[id], Zone::Library, how);
             }
         }
@@ -93,7 +93,8 @@ impl Game {
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             p.lands_played = 0;
-            (p.drawn_this_turn, p.drawn_this_step, p.crimes) = (0, 0, 0);
+            (p.drawn, p.drawn_in_step, p.crimes) = (0, 0, 0);
+            (p.discarded, p.surveilled) = (0, 0);
             (p.life_gained_this_turn, p.life_lost_this_turn) = (0, 0);
             p.damaged_this_turn = false;
             p.discarded_this_turn.clear();
@@ -101,14 +102,13 @@ impl Game {
         }
         self.cast_this_turn.clear();
         self.attacked_this_turn.clear();
-        self.moved_this_turn.clear();
-        self.left_this_turn.clear();
         self.combats = 0;
         self.blocked_this_turn.clear();
         self.damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();
+        self.moves.clear();
         self.resolved = 0;
         for card in &mut self.cards {
             card.goaded.retain(|(by, ends)| !(*ends && *by == p));
@@ -310,6 +310,7 @@ impl Game {
     fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         loop {
+            self.return_cards(io)?;
             self.departed.clear();
             self.refresh();
             if cfg!(debug_assertions) {
@@ -381,6 +382,16 @@ impl Game {
                 changed = true;
             }
         }
+        // of several Roles one player controls on a permanent, only the newest stays
+        let role = |id: &CardId| self.card(*id).rules.types.has_subtype("Role");
+        let roles: Vec<_> = self.battlefield.iter().copied().filter(role).collect();
+        let newer = |a: &CardId, b: &CardId| {
+            let (a, b) = (self.card(*a), self.card(*b));
+            a.attached_to == b.attached_to && a.controller == b.controller && a.timestamp > b.timestamp
+        };
+        fallen.extend(
+            roles.iter().filter(|r| !fallen.contains(r) && roles.iter().any(|o| newer(o, r))).collect::<Vec<_>>(),
+        );
         for id in &destroyed {
             self.say(|g| format!("{} dies", g.name(*id)));
         }

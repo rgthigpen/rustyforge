@@ -79,8 +79,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 (Some(f), _) => {
                     let zones = r.get("Zone").unwrap_or("Battlefield").split(',').map(crate::lower::zone);
                     let filter = l.filter(f)?;
-                    let from = zones.map(|z| Ok(Defined::Cards(z?, filter.clone())));
-                    Some(Defined::Several(from.collect::<Lowered<_>>()?))
+                    let from = zones.map(|z| Ok(Defined::Valid(z?, filter.clone())));
+                    Some(Defined::All(from.collect::<Lowered<_>>()?))
                 }
                 (None, Some(d)) => Some(l.defined_with(d, aim.targets)?),
                 (None, None) => None,
@@ -115,7 +115,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     let filter = l.filter(f)?;
                     let of = match r.get("RepeatDefined") {
                         Some(d) => l.defined_with(d, aim.targets)?,
-                        None => Defined::Cards(Zone::Battlefield, filter.clone()),
+                        None => Defined::Valid(Zone::Battlefield, filter.clone()),
                     };
                     let (cmp, n) = l.compare(r.get("RepeatCompare").unwrap_or("GE1"))?;
                     Some((of, filter, cmp, n))
@@ -232,9 +232,10 @@ impl Act for RepeatEach {
             for t in cards.chain(targets) {
                 match t {
                     Target::Card(o) if self.imprint => {
-                        g.chosen_mut(ctx).imprinted.push(o.id);
+                        g.imprint(ctx, [o]);
                         g.run_nested(io, &self.effect, ctx, steps)?;
-                        g.chosen_mut(ctx).imprinted.retain(|id| *id != o.id);
+                        let this = |t: &Target| matches!(t, Target::Card(i) if i.id == o.id);
+                        g.change_memory(ctx, |_, imprinted| imprinted.retain(|t| !this(t)));
                     }
                     t => {
                         g.remember(ctx, [t]);
@@ -304,12 +305,13 @@ impl Act for Generic {
         let source = Some(ctx.source.obj.id);
         g.together(self.together, |g| {
             for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
-                // what nobody could pay for cannot be chosen
-                let open: Vec<_> = self
-                    .choices
-                    .iter()
-                    .filter(|(e, _)| e.unless.as_ref().is_none_or(|u| g.can_pay(&u.cost, ctx.x, p, ctx)))
-                    .collect();
+                // What cannot be paid for cannot be chosen, but Java does not look at mana here.
+                let payable = |u: &crate::rules::Unless| {
+                    let mut cost = u.cost.clone();
+                    cost.mana = Default::default();
+                    g.can_pay(&cost, ctx.x, p, ctx)
+                };
+                let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
                 let n = n.min(open.len());
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let picked = g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?;
@@ -436,7 +438,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
                 Options::Effects(effects.collect::<Lowered<_>>()?)
             } else if let Some(f) = r.get("VoteCard") {
                 let from = crate::lower::zone(r.get("Zone").unwrap_or("Battlefield"))?;
-                Options::Objects(Defined::Cards(from, l.filter(f)?))
+                Options::Objects(Defined::Valid(from, l.filter(f)?))
             } else {
                 match r.need("VotePlayer")? {
                     "Other" => return Err(r.bad("VotePlayer", "Other")),

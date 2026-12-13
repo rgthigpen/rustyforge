@@ -238,18 +238,63 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
-    Imprinted,
     /// Chosen by the source, or of the chosen type.
     Chosen,
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
-    ControlledBy(Box<Defined>),
-    OwnedBy(Box<Defined>),
-    In(Zone),
     Fact(Fact),
-    /// The player whose turn it is.
-    Active,
+    ControlledBy(Whose),
+    OwnedBy(Whose),
+    /// Attached to something that matches, or that this refers to.
+    AttachedTo(Box<Whose>),
+    /// Is one of the cards this refers to.
+    In(Defined),
+    /// Matches a filter about the first of these cards, in place of the source.
+    About(Defined, Filter),
+    /// A player who had a permanent card put into their graveyard this turn.
+    Descended,
+    ExiledWithSource,
+    /// This player, as someone else refers to them.
+    Is(Box<Defined>),
+    ActivePlayer,
+    /// Has at least one card there.
+    HasCardsIn(Zone),
+    InZone(Zone),
+    /// Has this name. Cards in a deck have one name, so nothing else is needed yet.
+    Named(String),
+    /// Shares something with the source, or with any of the cards this refers to.
+    Shares(Shared, Option<Defined>),
+    /// Shares something with a matching card in one of these zones.
+    SharesWithAny(Shared, Zone, Filter),
+    /// The top card of its owner's library.
+    TopLibrary,
+    TopGraveyard,
+    /// Put into its zone this turn from that one.
+    EnteredFrom(Zone),
+    Milled,
+    Discarded,
+    Surveilled,
+    HasBasicLandType,
+    HasXCost,
+    PermanentCard,
+}
+
+/// Players or cards, by a filter or by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Whose {
+    Matching(Filter),
+    Defined(Defined),
+}
+
+/// What two cards can have in common.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shared {
+    Name,
+    Color,
+    CreatureType,
+    CardType,
+    ManaValue,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,9 +318,6 @@ pub enum Count {
     SourceToughness,
     SourceCounters(CounterKind),
     AllSourceCounters,
-    TargetPower,
-    TargetToughness,
-    TargetManaValue,
     TriggerCardPower,
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
@@ -315,6 +357,117 @@ pub enum Count {
     Kicked(Amount, Amount),
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
+    /// Something about several cards or players.
+    Of(Group, Measure),
+    /// How many of the cards in a zone share their most frequent name.
+    MostCardName(Vec<Zone>, Filter),
+    /// A number these players have, put together.
+    OfPlayers(PlayerFold, Defined, PlayerTrait),
+    /// What a player has done or reached: cards of that kind in a zone, at least so many.
+    Reached(Milestone),
+    Players(Defined),
+    /// 1 during one of these phases, otherwise 0.
+    During(Vec<Phase>),
+}
+
+/// How the numbers of several players make one. Without any player it is always 0.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerFold {
+    Sum,
+    Highest,
+    Lowest,
+    /// How many players have a number like that.
+    Like(Cmp, Amount),
+}
+
+/// A number every player has.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerTrait {
+    Life,
+    CardsIn(Zone),
+    /// Cards that match, as seen by the player.
+    Valid(Vec<Zone>, Filter),
+    Entered {
+        to: Zone,
+        from: Option<Zone>,
+        card: Filter,
+    },
+    Drawn,
+    Discarded,
+    LandsPlayed,
+    TopManaValue,
+    Descended,
+}
+
+/// Something a player has or has not, that cards ask about by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Milestone {
+    Threshold,
+    Metalcraft,
+    Delirium,
+    Hellbent,
+    /// A land entered under your control this turn.
+    Landfall,
+    /// A permanent you controlled left the battlefield this turn.
+    Revolt,
+}
+
+/// Cards or players to be counted or measured.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Group {
+    Defined(Defined),
+    /// The card in the event that triggered, as it was then or still is.
+    TriggerCard,
+    Cards(Vec<Zone>, Filter),
+    /// Cards put into a zone this turn, as they were then.
+    Entered {
+        to: Zone,
+        from: Option<Zone>,
+        card: Filter,
+    },
+    /// Cards that left a zone this turn, as they were before.
+    Left(Zone, Filter),
+    /// Those that match.
+    Where(Box<Group>, Filter),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Measure {
+    Count,
+    /// The same without players, who are no cards.
+    Cards,
+    Each(Fold, Trait),
+    /// How many different ones they have together.
+    Colors,
+    Names,
+    CardTypes {
+        permanent: bool,
+    },
+    CreatureTypes,
+    BasicLandTypes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    Sum,
+    Greatest,
+    Least,
+    Different,
+}
+
+/// A number every card has.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Trait {
+    Power,
+    Toughness,
+    ManaValue,
+    Colors,
+    Counters(CounterKind),
+    AllCounters,
+    /// The X paid for it.
+    X,
+    /// Symbols of any of these colors in its mana cost.
+    Symbols(Colors),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -350,9 +503,36 @@ pub enum Defined {
     Targets,
     /// Everything the whole spell or ability targets.
     AllTargets,
+    /// The nearest targets that are players, or those that are cards.
+    TargetedPlayers,
+    TargetedCards,
     /// Targets of the nearest effect before this one that has any.
     ParentTargets,
     Remembered,
+    /// Remembered cards as they were, not wherever they are now.
+    RememberedLki,
+    /// Cards the source has imprinted.
+    Imprinted,
+    /// Cards exiled with the source.
+    ExiledWith,
+    /// Cards from the top of your library, or the bottom one.
+    TopOfLibrary(Box<Amount>),
+    /// The top third of your library, rounded up or down.
+    TopThird {
+        down: bool,
+    },
+    BottomOfLibrary,
+    TopOfGraveyard,
+    /// Matching cards in a zone.
+    Valid(Zone, Filter),
+    /// Those of them that match.
+    Where(Box<Defined>, Filter),
+    /// All of these.
+    All(Vec<Defined>),
+    /// What something is attached to.
+    HostOf(Box<Defined>),
+    /// What is attached to something.
+    AttachmentsOf(Box<Defined>),
     /// What the source is attached to.
     AttachedTo,
     TriggerCard,
@@ -364,12 +544,7 @@ pub enum Defined {
     Event(Key),
     ActivePlayer,
     ChosenCards,
-    Imprinted,
     ChosenPlayer,
-    /// Those that match a filter.
-    Only(Box<Defined>, Filter),
-    Cards(Zone, Filter),
-    Several(Vec<Defined>),
     /// All players without some of them.
     Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
@@ -391,36 +566,40 @@ pub struct Condition {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetSpec {
     pub filter: Filter,
-    pub zone: Zone,
+    pub zones: Vec<Zone>,
     pub min: Amount,
     pub max: Amount,
     /// Not something an earlier part of the same spell targets.
     pub unique: bool,
     /// How much the targets share between them, each getting at least one.
     pub divide: Option<Amount>,
-    /// Cards only count if one of these controls them.
-    pub whose: Option<Defined>,
     /// Who chooses them, if that is not whoever the spell or ability belongs to.
     pub chooser: Option<Defined>,
     /// A spell only counts if it targets something like this.
     pub targeting: Option<Filter>,
-    /// What the targets have to have in common, or must not.
-    pub together: Vec<Together>,
+    pub limits: Vec<TargetLimit>,
 }
 
-/// Java: `TargetsWithSameController$` and its relatives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Together {
+/// A rule about which targets go together.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TargetLimit {
+    /// Controlled, or owned outside the battlefield, by one of these players.
+    ControllerIn(Defined),
     SameController,
     DifferentControllers,
-    /// One for each player. Once chosen, they only have to stay with who had them.
-    ForEachPlayer,
+    /// One for each player. A target whose controller changes is no longer legal.
+    EachPlayer,
+    /// The mana values add up to no more than this.
+    TotalManaValue(Amount),
+    TotalPower(Amount),
+    DifferentManaValue,
     DifferentNames,
-    DifferentManaValues,
-    SameToughness,
-    ShareCardType,
-    ShareCreatureType,
+    SameCreatureType,
     NoSharedCreatureType,
+    SameCardType,
+    SameToughness,
+    /// Also matches this.
+    Kind(Filter),
 }
 
 /// One step of a spell or ability, with whatever follows it.
@@ -430,8 +609,9 @@ pub struct Effect {
     pub target: Option<TargetSpec>,
     pub conditions: Vec<Condition>,
     pub unless: Option<Unless>,
-    /// Later effects can refer to what this one targeted.
+    /// Later effects can refer to what this one targeted, and maybe to nothing else.
     pub remember_targets: bool,
+    pub forget_others: bool,
     pub next: Option<Arc<Effect>>,
 }
 
@@ -447,13 +627,6 @@ pub struct Unless {
 pub enum Duration {
     EndOfTurn,
     Permanent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DiscardMode {
-    Choose,
-    Random,
-    WholeHand,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,19 +662,6 @@ pub enum Op {
         amount: Amount,
     },
     Draw {
-        who: Defined,
-        amount: Amount,
-    },
-    Discard {
-        who: Defined,
-        amount: Amount,
-        mode: DiscardMode,
-    },
-    Mill {
-        who: Defined,
-        amount: Amount,
-    },
-    Scry {
         who: Defined,
         amount: Amount,
     },
@@ -562,40 +722,6 @@ pub enum Op {
         filter: Filter,
         untap: bool,
     },
-    Move {
-        what: Defined,
-        from: Vec<Zone>,
-        to: Zone,
-        bottom: bool,
-        tapped: bool,
-        yours: Option<Defined>,
-        remember: bool,
-    },
-    /// Look through one of your own zones and move some matching cards.
-    Search {
-        from: Zone,
-        filter: Filter,
-        amount: Amount,
-        to: Zone,
-        tapped: bool,
-        mandatory: bool,
-    },
-    MoveAll {
-        whose: Option<Defined>,
-        filter: Filter,
-        from: Zone,
-        to: Zone,
-    },
-    Dig {
-        who: Defined,
-        look: Amount,
-        take: Option<Amount>,
-        filter: Option<Filter>,
-        optional: bool,
-        rest_bottom: bool,
-        rest_random: bool,
-        rest_grave: bool,
-    },
     CounterSpell,
     Charm {
         modes: Vec<(Arc<Effect>, String)>,
@@ -647,8 +773,8 @@ pub struct Activated {
     pub loyalty: bool,
     /// It works once for as long as the card stays.
     pub once: bool,
-    /// Only then, if it says when.
-    pub phases: Option<Vec<Phase>>,
+    /// It costs that much less in the turn the card entered.
+    pub power_up: bool,
     /// Not once a later combat phase of the turn has begun.
     pub first_combat: bool,
     pub conditions: Vec<Condition>,
@@ -694,6 +820,10 @@ pub enum Event {
     Drawn {
         card: Option<Filter>,
         player: Option<Filter>,
+        /// Only the card that is this many-th the player draws in a turn.
+        number: Option<i32>,
+        /// Only the first card drawn in the player's draw step, or only others.
+        first: Option<bool>,
     },
     Sacrificed {
         card: Option<Filter>,
@@ -715,6 +845,28 @@ pub enum Event {
     },
     /// Described by [`Trigger::tests`] alone.
     Watched(TriggerType),
+    /// A player has finished doing something with cards.
+    Did {
+        deed: Deed,
+        player: Option<Filter>,
+        /// At least one of the cards is like this.
+        card: Option<Filter>,
+        first: bool,
+    },
+    Explored {
+        explorer: Option<Filter>,
+        found: Option<Filter>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Scry,
+    Surveil,
+    Shuffle,
+    Seek,
+    /// Milled everything that had to be.
+    MillAll,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -883,8 +1035,6 @@ impl Effect {
         };
         match &self.op {
             Op::Damage { .. }
-            | Op::Discard { .. }
-            | Op::Mill { .. }
             | Op::LoseLife { .. }
             | Op::Destroy { .. }
             | Op::Sacrifice { .. }
@@ -895,7 +1045,6 @@ impl Effect {
             }
             Op::Act(act) => act.is_harmful(),
             Op::PutCounters { kind, .. } => *kind == CounterKind::M1M1,
-            Op::Move { from, yours, .. } => from.contains(&Zone::Battlefield) && yours.is_none(),
             _ => false,
         }
     }

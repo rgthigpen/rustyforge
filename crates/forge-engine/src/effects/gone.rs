@@ -53,7 +53,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             r.get("SacMessage");
             let filter = match r.get("SacValid") {
                 None | Some("Self") => None,
-                Some(f) => Some(l.filter(f)?),
+                Some(f) => Some(l.filter_by_type(f)?),
             };
             let own = aim.targets || r.peek("Defined").is_some_and(|d| d != "Self" && d != "You");
             if filter.is_none() && own {
@@ -79,7 +79,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             aim.mark();
             let what = match (r.get("Defined"), r.get("ValidCards")) {
                 (Some(d), None) => What::These(l.defined_with(d, aim.targets)?),
-                (None, f) => What::Matching(None, l.filter(f.unwrap_or("Card"))?),
+                (None, f) => What::Matching(None, l.filter_by_type(f.unwrap_or("Card"))?),
                 (Some(_), Some(_)) => return Err("param SacrificeAll ValidCards with Defined".to_owned()),
             };
             let remember = r.get("RememberSacrificed").is_some();
@@ -100,7 +100,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 (What::These(aim.who("Self")?), false)
             } else {
                 r.get("ValidDescription");
-                let filter = l.filter(r.need("ValidCards")?)?;
+                let filter = l.filter_by_type(r.need("ValidCards")?)?;
                 (What::Matching(aim.whose()?, filter), r.get("Optional").is_some())
             };
             Arc::new(All { what, destroy: true, optional, of: None, remember: one || lki, forget: one, imprint: false })
@@ -194,7 +194,7 @@ impl Act for All {
         let cards = g.in_graveyard_order(io, &cards);
         let gone = g.get_rid_of(&cards, self.destroy);
         if self.imprint {
-            g.chosen_mut(ctx).imprinted.extend(gone.iter().map(|o| o.id));
+            g.imprint(ctx, gone.clone());
         }
         if self.remember {
             g.remember(ctx, gone.into_iter().map(Target::Card));

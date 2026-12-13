@@ -198,7 +198,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed => &[],
-        T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma | T::Shuffled => &[Key::Player],
+        T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
         _ => return None,
     })
 }
@@ -278,7 +278,7 @@ impl Lower<'_> {
                 }
             }
             T::ChangesZoneAll => {
-                tests.push(Test::Moved(zones(r, "Origin")?, zones(r, "Destination")?));
+                tests.push(Test::Moved(zones_of(r, "Origin")?, zones_of(r, "Destination")?));
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
@@ -341,13 +341,7 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost
-            | T::RolledDieOnce
-            | T::Proliferate
-            | T::Investigated
-            | T::CommitCrime
-            | T::FacesDilemma
-            | T::Shuffled => {
+            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             T::Clashed => {
@@ -418,14 +412,6 @@ impl Lower<'_> {
                 if let Some(f) = r.get("ValidBlocker") {
                     let (cmp, n) = self.compare(r.get("ValidBlockerAmount").unwrap_or("GE1"))?;
                     tests.push(Test::AtLeast { key: Key::Blockers, filter: self.filter(f)?, cmp, n });
-                }
-            }
-            T::Drawn => {
-                if let Some(n) = r.get("Number") {
-                    tests.push(Test::Amount(Cmp::Eq, n.parse().map_err(|_| r.bad("Number", n))?));
-                }
-                if let Some(text) = r.get("FirstCardInDrawStep") {
-                    tests.push(Test::Flag(Flag::FirstTime, text == "True"));
                 }
             }
             T::LifeGained | T::Taps => {
@@ -545,7 +531,8 @@ impl Trigger {
             | Event::Sacrificed { card, .. }
             | Event::Discarded { card, .. } => maybe(card),
             Event::Damage { source, target, .. } => maybe(source) || maybe(target),
-            Event::LifeGained { .. } | Event::Phase { .. } | Event::State => false,
+            Event::Explored { explorer, .. } => maybe(explorer),
+            Event::LifeGained { .. } | Event::Phase { .. } | Event::State | Event::Did { .. } => false,
             Event::Moves { .. } | Event::Watched(_) => by_test(),
         }
     }
@@ -780,7 +767,7 @@ fn moved(cause: &mut Cause, from: &Option<Vec<Zone>>, to: &Option<Vec<Zone>>) ->
     any
 }
 
-pub(crate) fn zones(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> {
+pub(crate) fn zones_of(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> {
     match r.get(key) {
         None | Some("Any") => Ok(None),
         // nothing goes to or comes from these two in the games this plays

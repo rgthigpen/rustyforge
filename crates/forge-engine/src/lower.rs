@@ -18,20 +18,24 @@ use forge_cards::script::Layout;
 use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
-use crate::amounts::{Group, Measure, Measured, Stat};
+use crate::amounts::{self, Measured, Stat};
 use crate::filters::Fact;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Fresh, Kw, KwSet, MathOp, Modifiers,
-    Op, Phase, Produced, Prop, Static, TargetSpec, Together, Trigger, Unless, Zone,
+    CounterKind, Deed, Defined, Duration, Effect, Enters, Event, Filter, Fold, Fresh, Group, Kw, KwSet, MathOp,
+    Measure, Milestone, Modifiers, Op, Phase, PlayerFold, PlayerTrait, Produced, Prop, Shared, Static, TargetLimit,
+    TargetSpec, Trait, Trigger, Unless, Whose, Zone,
 };
-use crate::triggers::{Key, Test, zones};
+use crate::triggers::{Key, Test, zones_of};
 
 /// Why a card cannot be used yet, as `kind detail`.
 pub type Missing = String;
 pub(crate) type Lowered<T> = Result<T, Missing>;
 
-/// Finds the rules of a token script by name.
+/// Says that [`Tokens`] is asked for a card and not a token.
+pub const CARD: &str = "card:";
+
+/// Finds the rules of a token script by name, or those of a card after [`CARD`].
 pub type Tokens<'a> = &'a dyn Fn(&str) -> Lowered<Arc<CardRules>>;
 
 pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardRules, Vec<Missing>> {
@@ -153,7 +157,28 @@ impl Aim<'_, '_> {
                 self.lower.defined_with(d, true).map(Some)
             }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
-            (false, d) => d.map(|d| self.lower.defined(d)).transpose(),
+            (false, d) => d.map(|d| self.lower.defined_list(d)).transpose(),
+        }
+    }
+
+    /// For effects that Forge lets the targets decide even if there is a `Defined$`.
+    pub fn targets_first(&self, default: &str) -> Lowered<Defined> {
+        if self.targets {
+            self.r.get("Defined");
+            self.mark();
+            return Ok(Defined::Targets);
+        }
+        self.who(default)
+    }
+
+    /// For effects that Forge lets `Defined$` decide even if there are targets.
+    pub fn defined_first(&self, default: &str) -> Lowered<Defined> {
+        match self.r.get("Defined") {
+            Some(d) => {
+                self.mark();
+                self.lower.defined_list(d)
+            }
+            None => self.who(default),
         }
     }
 
@@ -284,6 +309,15 @@ impl<'a> Lower<'a> {
         }
     }
 
+    pub(crate) fn is_called(self, name: &str) -> bool {
+        self.face.name == name
+    }
+
+    /// The rules of any card, by name.
+    pub(crate) fn card(self, name: &str) -> Lowered<Arc<CardRules>> {
+        (self.tokens)(&format!("{CARD}{name}"))
+    }
+
     // --- amounts and filters ---
 
     /// A change to power or toughness. Whatever is calculated counts as at least zero, and only
@@ -390,8 +424,10 @@ impl<'a> Lower<'a> {
                         Some((f, "GreatestPower" | "GreatestCardPower")) if zone == Zone::Battlefield => {
                             count(Count::GreatestPower(self.filter(f)?))
                         }
-                        Some(_) => Err(missing()),
+                        Some(_) => self.zone_count(&e.body).unwrap_or_else(|| Err(missing())),
                     }
+                } else if let Some(amount) = self.zone_count(&e.body) {
+                    amount
                 } else if let Some(("Kicked", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Kicked(self.amount(yes)?, self.amount(no)?))
@@ -402,13 +438,7 @@ impl<'a> Lower<'a> {
                     && let Some(c) = self.word_condition(word)?
                 {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    count(Count::Compare {
-                        a: c.value,
-                        cmp: c.cmp,
-                        b: c.to,
-                        yes: self.amount(yes)?,
-                        no: self.amount(no)?,
-                    })
+                    count(choose(c, self.amount(yes)?, self.amount(no)?))
                 } else if let Some(rest) = e.body.strip_prefix("Compare ") {
                     let mut parts = rest.splitn(3, '.');
                     let (Some(test), Some(yes), Some(no)) = (parts.next(), parts.next(), parts.next()) else {
@@ -423,6 +453,10 @@ impl<'a> Lower<'a> {
                     count(Count::SourceCounters(counter_kind(kind)?))
                 } else {
                     match e.body.as_str() {
+                        // the X of the spell that was cast, not of the card that noticed
+                        "xPaid" if self.trigger == Some(TriggerType::SpellCast) => {
+                            count(Count::Of(Group::TriggerCard, Measure::Each(Fold::Sum, Trait::X)))
+                        }
                         "xPaid" => count(Count::XPaid),
                         "ChosenNumber" => count(Count::ChosenNumber),
                         "ResolvedThisTurn" => count(Count::Resolved),
@@ -433,8 +467,8 @@ impl<'a> Lower<'a> {
                         "CardPower" => count(Count::SourcePower),
                         "TotalDamageDoneByThisTurn" => count(Count::DamageDealt),
                         "CardNumColors" => {
-                            let source = Group::Of(Defined::Source);
-                            count(Count::Measured(Measured::Cards(source, Measure::Sum(Stat::Colors))))
+                            let source = amounts::Group::Of(Defined::Source);
+                            count(Count::Measured(Measured::Cards(source, amounts::Measure::Sum(Stat::Colors))))
                         }
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
@@ -444,12 +478,6 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
-            "Targeted" => match e.body.as_str() {
-                "CardPower" => count(Count::TargetPower),
-                "CardToughness" => count(Count::TargetToughness),
-                "CardManaCost" => count(Count::TargetManaValue),
-                _ => Err(missing()),
-            },
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
             }
@@ -461,20 +489,226 @@ impl<'a> Lower<'a> {
                 }
             }
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
+            "TriggerCount"
+                if matches!(
+                    (self.trigger, e.body.as_str()),
+                    (Some(TriggerType::MilledAll), "Amount") | (Some(TriggerType::Scry), "ScryNum")
+                ) =>
+            {
+                count(Count::TriggerAmount)
+            }
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
             _ => Err(missing()),
         };
+        let cards = || match e.source.as_str() {
+            "Targeted" => self.group_count(Group::Defined(Defined::TargetedCards), &e.body).ok_or_else(missing)?,
+            "Remembered" | "RememberedLKI" | "Imprinted" | "ExiledWith" | "ParentTargeted" | "TriggeredCard" => {
+                let name = if e.source == "ParentTargeted" { "ParentTarget" } else { &e.source };
+                let group = match self.defined(name)? {
+                    Defined::Now(d) if *d == Defined::TriggerCard => Group::TriggerCard,
+                    d => Group::Defined(d),
+                };
+                self.group_count(group, &e.body).ok_or_else(missing)?
+            }
+            source => match self.counted_players(source) {
+                Some((who, several)) => self.player_count(who?, several, &e.body).ok_or_else(missing)?,
+                None => Err(missing()),
+            },
+        };
         let value = match simple() {
             Ok(value) => value,
-            Err(error) => match self.measured(e)? {
-                Some(m) => Amount::Count(Box::new(Count::Measured(m))),
-                None => return Err(error),
+            // two ways to measure cards and players; each knows some that the other does not
+            Err(error) => match self.measured(e) {
+                Ok(Some(m)) => Amount::Count(Box::new(Count::Measured(m))),
+                Ok(None) => cards().map_err(|_| error)?,
+                Err(error) => cards().map_err(|_| error)?,
             },
         };
         match e.operators.first() {
             None => Ok(value),
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
         }
+    }
+
+    /// Java: `AbilityUtils.handlePaid`.
+    fn group_count(self, mut group: Group, mut body: &str) -> Option<Lowered<Amount>> {
+        while let Some(valid) = body.strip_prefix("Valid ") {
+            let (filter, rest) = valid.split_once('$').unwrap_or((valid, "Amount"));
+            let filter = match self.filter(filter) {
+                Ok(f) => f,
+                Err(missing) => return Some(Err(missing)),
+            };
+            (group, body) = (Group::Where(Box::new(group), filter), rest);
+        }
+        Some(measure(body)?.map(|m| Amount::Count(Box::new(Count::Of(group, m)))))
+    }
+
+    /// The players in front of the `$`, and whether the rest can be about several of them.
+    fn counted_players(self, source: &str) -> Option<(Lowered<Defined>, bool)> {
+        let several = match source {
+            "PlayerCountPlayers" | "PlayerCount" => Ok(Defined::Players),
+            "PlayerCountOpponents" | "PlayerCountOther" | "PlayerCountRegisteredOpponents" => Ok(Defined::Opponents),
+            "PlayerCountPropertyYou" => Ok(Defined::You),
+            "PlayerCountRemembered" => Ok(Defined::Remembered),
+            "TargetedPlayer" => Ok(Defined::TargetedPlayers),
+            "TargetedController" | "TriggeredCardController" => self.defined(source),
+            "TriggeredPlayer" | "TriggeredTarget" | "TriggeredActivator" | "TriggeredDefendingPlayer" => {
+                return Some((self.defined(source), false));
+            }
+            _ => return Some((self.defined(source.strip_prefix("PlayerCountDefined")?), true)),
+        };
+        Some((several, true))
+    }
+
+    /// Java: `AbilityUtils.playerXCount` and `playerXProperty`.
+    fn player_count(self, who: Defined, several: bool, body: &str) -> Option<Lowered<Amount>> {
+        let count = |c| Ok(Amount::Count(Box::new(c)));
+        if several && body == "Amount" {
+            return Some(count(Count::Players(who)));
+        }
+        let mut fold = PlayerFold::Sum;
+        let mut rest = body;
+        for (name, f) in [("Highest", PlayerFold::Highest), ("Lowest", PlayerFold::Lowest)] {
+            if let Some(after) = body.strip_prefix(name) {
+                (fold, rest) = (f, after);
+            }
+        }
+        if let Some(condition) = body.strip_prefix("Condition") {
+            let (compare, what) = condition.split_once(' ')?;
+            let compare = match self.compare(if compare.is_empty() { "GE1" } else { compare }) {
+                Ok((cmp, to)) => PlayerFold::Like(cmp, to),
+                Err(missing) => return Some(Err(missing)),
+            };
+            (fold, rest) = (compare, what);
+        }
+        if fold != PlayerFold::Sum && !several {
+            return None;
+        }
+        let of = |t| count(Count::OfPlayers(fold, who, t));
+        Some(match rest {
+            "LifeTotal" => of(PlayerTrait::Life),
+            "CardsInHand" => of(PlayerTrait::CardsIn(Zone::Hand)),
+            "CardsInLibrary" => of(PlayerTrait::CardsIn(Zone::Library)),
+            "CardsInGraveyard" => of(PlayerTrait::CardsIn(Zone::Graveyard)),
+            "CardsInPlay" => of(PlayerTrait::CardsIn(Zone::Battlefield)),
+            "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
+            "LandsPlayed" => of(PlayerTrait::LandsPlayed),
+            "CardsDrawn" => of(PlayerTrait::Drawn),
+            "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
+            "CreaturesInPlay" => {
+                self.filter("Creature.YouCtrl").and_then(|f| of(PlayerTrait::Valid(vec![Zone::Battlefield], f)))
+            }
+            "LandsInGraveyard" => {
+                self.filter("Land.YouOwn").and_then(|f| of(PlayerTrait::Valid(vec![Zone::Graveyard], f)))
+            }
+            _ if rest.starts_with("ThisTurnEntered_") => {
+                let parts: Vec<_> = rest.splitn(5, '_').collect();
+                (|| match parts[..] {
+                    [_, to, "from", from, card] => {
+                        of(PlayerTrait::Entered { to: zone(to)?, from: Some(zone(from)?), card: self.filter(card)? })
+                    }
+                    [_, to, card] => of(PlayerTrait::Entered { to: zone(to)?, from: None, card: self.filter(card)? }),
+                    _ => Err("count ThisTurnEntered".to_owned()),
+                })()
+            }
+            _ => {
+                let (place, filter) = rest.strip_prefix("Valid")?.split_once(' ')?;
+                (|| {
+                    let zones = if place.is_empty() { vec![Zone::Battlefield] } else { zones(place)? };
+                    of(PlayerTrait::Valid(zones, self.filter(filter)?))
+                })()
+            }
+        })
+    }
+
+    /// `Count$...` about zones and what moved between them, without the operators.
+    fn zone_count(self, body: &str) -> Option<Lowered<Amount>> {
+        let count = |c| Ok(Amount::Count(Box::new(c)));
+        let own = |zone: Zone| {
+            let yours = Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::YouOwn)] };
+            count(Count::Of(Group::Cards(vec![zone], Filter(vec![yours])), Measure::Count))
+        };
+        let either = |m: Milestone, rest: &str| {
+            let (yes, no) = rest.split_once('.').ok_or_else(|| format!("count Count${body}"))?;
+            count(choose(reached(m), self.amount(yes)?, self.amount(no)?))
+        };
+        let (name, rest) = body.split_once('.').unwrap_or((body, ""));
+        Some(match name {
+            "Threshold" => either(Milestone::Threshold, rest),
+            "Metalcraft" => either(Milestone::Metalcraft, rest),
+            "Delirium" => either(Milestone::Delirium, rest),
+            "Hellbent" => either(Milestone::Hellbent, rest),
+            "Landfall" => either(Milestone::Landfall, rest),
+            "Revolt" => either(Milestone::Revolt, rest),
+            "YouDescendedThisTurn" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
+            }
+            "Domain" if rest.is_empty() => self
+                .filter("Land.YouCtrl")
+                .and_then(|f| count(Count::Of(Group::Cards(vec![Zone::Battlefield], f), Measure::BasicLandTypes))),
+            "Devotion" | "DevotionDual" => (|| {
+                let mut colors = rest.split('.').map(|c| Colors::from_name(c).filter(|c| c.count() == 1));
+                let colors = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
+                let symbols = Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?);
+                let cards = Group::Cards(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?);
+                count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))
+            })(),
+            _ if body.starts_with("LeftGraveyardThisTurn ") => self
+                .filter(&body["LeftGraveyardThisTurn ".len()..])
+                .and_then(|f| count(Count::Of(Group::Left(Zone::Graveyard, f), Measure::Count))),
+            _ if body.starts_with("LeftBattlefieldThisTurn ") => self
+                .filter(&body["LeftBattlefieldThisTurn ".len()..])
+                .and_then(|f| count(Count::Of(Group::Left(Zone::Battlefield, f), Measure::Count))),
+            "YouDrewThisTurn" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Drawn))
+            }
+            "TopOfLibraryCMC" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::TopManaValue))
+            }
+            "ImprintedSize" if rest.is_empty() => count(Count::Of(Group::Defined(Defined::Imprinted), Measure::Count)),
+            "InYourLibrary" if rest.is_empty() => own(Zone::Library),
+            "InYourYard" if rest.is_empty() => own(Zone::Graveyard),
+            _ if name.starts_with("Compare ") => {
+                let parts: Vec<_> = name.split(' ').collect();
+                let ([_, value, compare], Some((yes, no))) = (&parts[..], rest.split_once('.')) else {
+                    return Some(Err(format!("count Count${body}")));
+                };
+                (|| {
+                    let (cmp, to) = self.compare(compare)?;
+                    let condition = Condition { value: self.amount(value)?, cmp, to };
+                    count(choose(condition, self.amount(yes)?, self.amount(no)?))
+                })()
+            }
+            _ if body.starts_with("ThisTurnEntered_") => (|| {
+                let (body, what) = body.split_once('$').unwrap_or((body, "Amount"));
+                let parts: Vec<_> = body.splitn(5, '_').collect();
+                let (to, from, card) = match parts[..] {
+                    [_, to, "from", from, card] => (to, Some(zone(from)?), card.to_owned()),
+                    [_, to, ref card @ ..] => (to, None, card.join("_")),
+                    _ => return Err("count Count$ThisTurnEntered".to_owned()),
+                };
+                let group = Group::Entered { to: zone(to)?, from, card: self.filter(&card)? };
+                count(Count::Of(group, measure(what).ok_or("count Count$ThisTurnEntered")??))
+            })(),
+            _ if body.starts_with("MostCardName") => (|| {
+                let (zones_, filter) = body.split_once(' ').ok_or("count Count$MostCardName")?;
+                let zones = match zones_.strip_prefix("MostCardName") {
+                    Some("") | None => vec![Zone::Battlefield],
+                    Some(list) => zones(list)?,
+                };
+                count(Count::MostCardName(zones, self.filter(filter)?))
+            })(),
+            _ => {
+                let rest = body.strip_prefix("Valid")?;
+                let (place, filter) = rest.split_once(' ')?;
+                (|| {
+                    let zones = if place.is_empty() { vec![Zone::Battlefield] } else { zones(place)? };
+                    let (filter, what) = filter.split_once('$').unwrap_or((filter, "Amount"));
+                    let measure = measure(what).ok_or_else(|| "count Count$Valid".to_owned())??;
+                    count(Count::Of(Group::Cards(zones, self.filter(filter)?), measure))
+                })()
+            }
+        })
     }
 
     pub(crate) fn math(self, op: &str) -> Lowered<MathOp> {
@@ -531,57 +765,35 @@ impl<'a> Lower<'a> {
         if parsed.0.is_empty() {
             return Err("filter (empty)".to_owned());
         }
-        // Java then asks everything of the target, or of what is remembered, instead of the source
-        let first = parsed.0[0].base.as_str();
-        let other = match first {
-            "Targeted" | "TargetedCard" => Some(Defined::First(Box::new(Defined::AllTargets))),
-            "Remembered" => Some(Defined::First(Box::new(Defined::Remembered))),
-            _ => None,
-        };
-        if let Some(other) = other {
-            return self.filter_about(&parsed, &other).map(Filter);
-        }
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
     }
 
-    /// Java: `AbilityUtils.filterListByType`.
-    fn filter_about(self, parsed: &ScriptFilter, other: &Defined) -> Lowered<Vec<Alternative>> {
-        let one = |a: &ScriptAlternative| {
-            let mut plain = a.clone();
-            plain.props.clear();
-            if ["Targeted", "TargetedCard", "Remembered"].contains(&a.base.as_str()) {
-                if a.props.is_empty() {
-                    return Err(format!("filter base {}", a.base));
-                }
-                plain.base = "Card".to_owned();
+    /// A filter that can be about another card than the source of the effect, if it begins with that.
+    /// Java: `AbilityUtils.filterListByType`, which replaces the word wherever it is.
+    pub(crate) fn filter_by_type(self, text: &str) -> Lowered<Filter> {
+        let begins = |name: &str| text.strip_prefix(name).is_some_and(|r| r.is_empty() || r.starts_with(['.', ',']));
+        let found = [
+            ("Remembered", Defined::RememberedLki),
+            ("TargetedCard", Defined::TargetedCards),
+            ("Targeted", Defined::TargetedCards),
+            ("TriggeredCard", Defined::TriggerCard),
+            ("Triggered", Defined::TriggerCard),
+        ];
+        let Some((name, about)) = found.into_iter().find(|(name, _)| begins(name)) else { return self.filter(text) };
+        if about == Defined::TriggerCard {
+            self.defined("TriggeredCard")?;
+            if text.contains("Attached") {
+                return Err("filter about what was attached to it".to_owned());
             }
-            let mut props = Vec::new();
-            for p in &a.props {
-                let name = p.name.as_str();
-                let fact = match name {
-                    "Self" => Some((false, Fact::OneOf(other.clone()))),
-                    "Other" => Some((true, Fact::OneOf(other.clone()))),
-                    "sameName" => Some((false, Fact::SameNameAs(other.clone()))),
-                    "Attached" | "AttachedTo Card.Self" => Some((false, Fact::AttachedTo(other.clone()))),
-                    _ => None,
-                };
-                let apart = ["YouCtrl", "YouOwn", "OppCtrl", "OppOwn", "token", "AttachedTo Targeted"].contains(&name)
-                    || name.starts_with("NotDefined")
-                    || name.starts_with("sharesNameWith Targeted")
-                    || name.starts_with("ControlledBy Targeted")
-                    || self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_some();
-                let (negated, prop) = match fact {
-                    Some((negated, fact)) => (negated, Prop::Fact(fact)),
-                    None if apart => self.prop(name)?,
-                    None => return Err(format!("filter {}.{name}", a.base)),
-                };
-                props.push((negated != p.negated, prop));
-            }
-            let mut out = self.alternative(&plain)?;
-            out.props.extend(props);
-            Ok(out)
-        };
-        parsed.0.iter().map(one).collect()
+        }
+        // filters do not know which effect asks, so there can be only one with targets
+        let svars = self.face.svars.iter().filter_map(|(_, s)| if let SVar::Ability(a) = s { Some(a) } else { None });
+        let targeting = svars.chain(&self.face.abilities).filter(|a| a.params.contains("ValidTgts")).count();
+        if about == Defined::TargetedCards && targeting > 1 {
+            return Err(format!("filter {name} with several targets"));
+        }
+        let inner = self.filter(&text.replace(name, "Card"))?;
+        Ok(Filter(vec![Alternative { props: vec![(false, Prop::About(about, inner))], ..alternative(Base::Card) }]))
     }
 
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
@@ -613,10 +825,28 @@ impl<'a> Lower<'a> {
             return Err(format!("filter Any.{}", p.name));
         }
         let props = a.props.iter().map(|p| {
-            let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
+            let (negated, prop) = if player { (false, self.player_prop(&p.name)?) } else { self.prop(&p.name)? };
             Ok((negated != p.negated, prop))
         });
         Ok(Alternative { negated: a.negated, base, props: props.collect::<Lowered<_>>()? })
+    }
+
+    pub(crate) fn player_prop(self, name: &str) -> Lowered<Prop> {
+        match name {
+            "You" => Ok(Prop::IsYou),
+            "Opponent" | "Other" => Ok(Prop::IsOpponent),
+            "IsRemembered" => Ok(Prop::Remembered),
+            "Active" => Ok(Prop::ActivePlayer),
+            "Chosen" => Ok(Prop::Chosen),
+            "LostLifeThisTurn" => Ok(Prop::Fact(Fact::LostLife)),
+            "committedCrimeThisTurn" => Ok(Prop::Fact(Fact::Criminal)),
+            "descended" => Ok(Prop::Descended),
+            "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
+            _ => match name.strip_prefix("HasCardsIn") {
+                Some(z) => Ok(Prop::HasCardsIn(zone(z)?)),
+                None => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
+            },
+        }
     }
 
     pub(crate) fn prop(self, name: &str) -> Lowered<(bool, Prop)> {
@@ -650,34 +880,80 @@ impl<'a> Lower<'a> {
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
             "HasCounters" => return yes(Prop::HasCounters),
-            "IsImprinted" => return yes(Prop::Imprinted),
             "ChosenCard" => return yes(Prop::Chosen),
             "nonChosenCard" => return no(Prop::Chosen),
             "ChosenType" => return yes(Prop::ChosenType),
             "IsNotChosenType" => return no(Prop::ChosenType),
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
-            "ChosenCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ChosenPlayer))),
-            "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Box::new(Defined::AllTargets))),
-            "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::AllTargets))),
-            "ActivePlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ActivePlayer))),
+            "ChosenCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::ChosenPlayer))),
             "EnchantedPlayerCtrl" => return Err("filter EnchantedPlayerCtrl".to_owned()),
-            "inZoneBattlefield" => return yes(Prop::In(Zone::Battlefield)),
-            "inZoneGraveyard" => return yes(Prop::In(Zone::Graveyard)),
-            "inZoneStack" => return yes(Prop::In(Zone::Stack)),
-            "RememberedPlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::Remembered))),
-            "RememberedPlayerOwn" => return yes(Prop::OwnedBy(Box::new(Defined::Remembered))),
+            "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
+            "ExiledWithSource" => return yes(Prop::ExiledWithSource),
+            "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
+            "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),
+            "RememberedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::Remembered))),
+            "RememberedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::Remembered))),
             "EnchantedControllerCtrl" => {
-                let host = Box::new(Defined::AttachedTo);
-                return yes(Prop::ControlledBy(Box::new(Defined::ControllerOf(host))));
+                let controller = Defined::ControllerOf(Box::new(Defined::AttachedTo));
+                return yes(Prop::ControlledBy(Whose::Defined(controller)));
             }
+            "ActivePlayerCtrl" => return yes(Prop::ControlledBy(self.whose("Player.Active")?)),
+            "Attached" => return yes(Prop::AttachedTo(Box::new(Whose::Defined(Defined::Source)))),
+            "TopLibrary" => return yes(Prop::TopLibrary),
+            "TopGraveyard" => return yes(Prop::TopGraveyard),
+            "milledThisTurn" => return yes(Prop::Milled),
+            "DiscardedThisTurn" => return yes(Prop::Discarded),
+            "surveilledThisTurn" => return yes(Prop::Surveilled),
+            "hasABasicLandType" => return yes(Prop::HasBasicLandType),
+            "hasXCost" => return yes(Prop::HasXCost),
+            "targetedBy" => return yes(Prop::In(Defined::AllTargets)),
+            "NotDefinedTargeted" => return no(Prop::In(Defined::AllTargets)),
+            "Permanent" => return yes(Prop::PermanentCard),
+            "sameName" => return yes(Prop::Shares(Shared::Name, None)),
             _ => {}
         }
+        for (prefix, negated, what) in [
+            ("sharesNameWith", false, Shared::Name),
+            ("doesNotShareNameWith", true, Shared::Name),
+            ("SharesColorWith", false, Shared::Color),
+            ("sharesCreatureTypeWith", false, Shared::CreatureType),
+            ("sharesCardTypeWith", false, Shared::CardType),
+            ("SharesCMCWith", false, Shared::ManaValue),
+        ] {
+            let Some(rest) = name.strip_prefix(prefix) else { continue };
+            let card = || Filter(vec![alternative(Base::Card)]);
+            let prop = match rest.strip_prefix(' ') {
+                None if rest.is_empty() => Prop::Shares(what, None),
+                None => break,
+                Some("YourGraveyard") => Prop::SharesWithAny(what, Zone::Graveyard, self.filter("Card.YouOwn")?),
+                Some("Graveyard") => Prop::SharesWithAny(what, Zone::Graveyard, card()),
+                Some("Battlefield") => Prop::SharesWithAny(what, Zone::Battlefield, card()),
+                Some(text) => Prop::Shares(what, Some(self.defined_in_filter(text)?)),
+            };
+            return Ok((negated, prop));
+        }
         if let Some(who) = name.strip_prefix("ControlledBy ") {
-            return yes(Prop::ControlledBy(Box::new(self.defined(who)?)));
+            return yes(Prop::ControlledBy(self.whose(who)?));
         }
         if let Some(who) = name.strip_prefix("OwnedBy ") {
-            return yes(Prop::OwnedBy(Box::new(self.defined(who)?)));
+            return yes(Prop::OwnedBy(self.whose(who)?));
+        }
+        if let Some(what) = name.strip_prefix("AttachedTo ") {
+            let whose = match self.filter(what) {
+                Ok(f) => Whose::Matching(f),
+                Err(_) => Whose::Defined(self.defined_in_filter(what)?),
+            };
+            return yes(Prop::AttachedTo(Box::new(whose)));
+        }
+        if let Some(z) = name.strip_prefix("inZone") {
+            return yes(Prop::InZone(zone(z)?));
+        }
+        if let Some(z) = name.strip_prefix("ThisTurnEnteredFrom_") {
+            return yes(Prop::EnteredFrom(zone(z)?));
+        }
+        if let Some(n) = name.strip_prefix("named") {
+            return yes(Prop::Named(n.replace(';', ",").replace('_', " ")));
         }
         for (prefix, make) in [
             ("power", Prop::Power as fn(Cmp, Amount) -> Prop),
@@ -701,9 +977,6 @@ impl<'a> Lower<'a> {
         if let Some(k) = name.strip_prefix("with").and_then(evergreen) {
             return yes(Prop::Kw(k));
         }
-        if name == "Permanent" {
-            return yes(Prop::Fact(Fact::Permanent));
-        }
         if let Some(p) = self.type_or_color(name) {
             return yes(p);
         }
@@ -711,7 +984,7 @@ impl<'a> Lower<'a> {
             return no(p);
         }
         if let Some(d) = name.strip_prefix("NotDefined") {
-            return no(Prop::Fact(Fact::OneOf(self.defined(d)?)));
+            return no(Prop::In(self.defined(d)?));
         }
         if let Some(fact) = self.fact(name)? {
             return yes(Prop::Fact(fact));
@@ -736,6 +1009,30 @@ impl<'a> Lower<'a> {
         self.defined_with(text, false)
     }
 
+    /// `Defined$ You & Targeted`, for the parameters where Forge allows that.
+    pub(crate) fn defined_list(self, text: &str) -> Lowered<Defined> {
+        if !text.contains(" & ") {
+            return self.defined(text);
+        }
+        text.split(" & ").map(|d| self.defined(d)).collect::<Lowered<_>>().map(Defined::All)
+    }
+
+    /// Something a filter refers to. It is asked without knowing which effect asks, so it cannot
+    /// depend on that.
+    fn defined_in_filter(self, text: &str) -> Lowered<Defined> {
+        let d = self.defined(text)?;
+        if depends_on_step(&d) { Err(format!("filter about {text}")) } else { Ok(d) }
+    }
+
+    /// Players or cards that either match a filter or are referred to by name.
+    fn whose(self, text: &str) -> Lowered<Whose> {
+        let base = text.split(['.', ',']).next().unwrap_or_default();
+        if ["Player", "You", "Opponent"].contains(&base) {
+            return self.filter(text).map(Whose::Matching);
+        }
+        self.defined_in_filter(text).map(Whose::Defined)
+    }
+
     /// `targets` says whether the effect has targets of its own.
     pub(crate) fn defined_with(self, text: &str, targets: bool) -> Lowered<Defined> {
         let controller = |d| Defined::ControllerOf(Box::new(d));
@@ -756,46 +1053,60 @@ impl<'a> Lower<'a> {
             "ThisTargetedOwner" if targets => owner(Defined::Targets),
             "ParentTarget" => Defined::ParentTargets,
             "ParentTargetedController" => controller(Defined::ParentTargets),
-            "Remembered" | "RememberedLKI" | "Player.IsRemembered" => Defined::Remembered,
+            "Remembered" | "RememberedCard" | "Player.IsRemembered" => Defined::Remembered,
+            "RememberedLKI" => Defined::RememberedLki,
+            "Imprinted" => Defined::Imprinted,
+            "ImprintedController" => controller(Defined::Imprinted),
+            "ImprintedOwner" => owner(Defined::Imprinted),
+            "ExiledWith" => Defined::ExiledWith,
+            "TopOfLibrary" => Defined::TopOfLibrary(Box::new(Amount::Fixed(1))),
+            "BottomOfLibrary" => Defined::BottomOfLibrary,
+            "TopThirdOfLibrary" => Defined::TopThird { down: false },
+            "TopThirdRoundedDownOfLibrary" => Defined::TopThird { down: true },
+            "TopOfGraveyard" => Defined::TopOfGraveyard,
+            "ParentTargetedOwner" => owner(Defined::ParentTargets),
+            "TargetedOrController" => Defined::All(vec![Defined::AllTargets, controller(Defined::AllTargets)]),
+            "TargetedAndYou" => Defined::All(vec![Defined::You, Defined::AllTargets]),
             "RememberedController" => controller(Defined::Remembered),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            "DirectRemembered" => Defined::RememberedLki,
             "ChosenCard" => now(Defined::ChosenCards),
-            "Imprinted" | "ImprintedLKI" => now(Defined::Imprinted),
-            "ImprintedController" => controller(Defined::Imprinted),
-            "ImprintedOwner" => owner(Defined::Imprinted),
-            "TargetedAndYou" => Defined::Several(vec![Defined::AllTargets, Defined::You]),
-            "TargetedOrController" => Defined::Several(vec![Defined::AllTargets, controller(Defined::AllTargets)]),
-            "DirectRemembered" | "RememberedCard" => Defined::Remembered,
             "ChosenCardController" => controller(Defined::ChosenCards),
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
             _ if text.contains(" & ") => {
                 let parts = text.split(" & ").map(|one| self.defined_with(one, targets));
-                Defined::Several(parts.collect::<Lowered<_>>()?)
+                Defined::All(parts.collect::<Lowered<_>>()?)
             }
-            _ if text.starts_with("Valid") => {
-                let (zone_name, filter) = text[5..].split_once(' ').ok_or_else(|| format!("defined {text}"))?;
-                let from = if zone_name.is_empty() { Zone::Battlefield } else { zone(zone_name)? };
-                Defined::Cards(from, self.filter(filter)?)
+            _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
+                let n = text.split('_').nth(1).unwrap_or_default();
+                Defined::TopOfLibrary(Box::new(self.amount(n)?))
             }
-            _ if text.contains('.') && !text.starts_with("Player") => {
-                let (who, filter) = text.split_once('.').unwrap_or((text, ""));
-                let cards = filter.split(',').map(|f| format!("Card.{f}")).collect::<Vec<_>>().join(",");
-                let players = filter.split(',').map(|f| format!("Player.{f}")).collect::<Vec<_>>().join(",");
-                // the same words mean one thing for cards and another for players; not all mean both
-                let filter = match (self.filter(&cards), self.filter(&players)) {
-                    (Ok(mut a), Ok(b)) => {
-                        a.0.extend(b.0);
-                        a
-                    }
-                    (Ok(f), Err(_)) | (Err(_), Ok(f)) => f,
-                    (Err(e), Err(_)) => return Err(e),
+            _ if text.starts_with("Valid") && text.contains(' ') => {
+                let (place, filter) = text.split_once(' ').unwrap_or_default();
+                let place = match &place["Valid".len()..] {
+                    "" => Zone::Battlefield,
+                    name => zone(name)?,
                 };
-                Defined::Only(Box::new(self.defined_with(who, targets)?), filter)
+                Defined::Valid(place, self.filter(filter)?)
+            }
+            _ if text.starts_with("AttachedTo ") => {
+                Defined::AttachmentsOf(Box::new(self.defined(&text["AttachedTo ".len()..])?))
+            }
+            _ if text.starts_with("AttachedBy ") => {
+                Defined::HostOf(Box::new(self.defined(&text["AttachedBy ".len()..])?))
+            }
+            _ if text.contains('.') && !text.contains(' ') => {
+                let (name, rest) = text.split_once('.').unwrap_or_default();
+                let players = ["Player", "Opponent", "You"].contains(&name);
+                let of = self.defined_with(name, targets)?;
+                let base = if players { "Player" } else { "Card" };
+                let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
+                Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
@@ -946,60 +1257,9 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
-        let divide = match r.peek("DividedAsYouChoose") {
-            Some(n) if a.api != ApiType::DealDamage => Some(self.amount(n)?),
-            _ => None,
-        };
-        let target = match r.get("ValidTgts") {
-            None if a.api == ApiType::PutCounter && r.peek("Support").is_some() => {
-                let others = self.face.types.core.iter().any(|t| !matches!(t, CoreType::Instant | CoreType::Sorcery));
-                Some(TargetSpec {
-                    filter: self.filter(if others { "Creature.Other" } else { "Creature" })?,
-                    zone: Zone::Battlefield,
-                    min: Amount::Fixed(0),
-                    max: self.amount(r.need("Support")?)?,
-                    unique: false,
-                    divide: None,
-                    whose: None,
-                    chooser: None,
-                    targeting: None,
-                    together: Vec::new(),
-                })
-            }
-            None => None,
-            Some(filter) => Some(TargetSpec {
-                filter: self.filter(filter)?,
-                zone: match (a.api, r.get("TgtZone")) {
-                    (ApiType::Counter | ApiType::CopySpellAbility, _) => Zone::Stack,
-                    (_, Some(z)) => zone(z)?,
-                    (ApiType::ChangeZone, None) => match r.get("Origin") {
-                        Some(z) if !z.contains(',') => zone(z)?,
-                        _ => return Err("target in several zones".to_owned()),
-                    },
-                    _ => Zone::Battlefield,
-                },
-                min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
-                max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
-                unique: r.flag("TargetUnique")?,
-                divide,
-                whose: match r.get("TargetsWithDefinedController") {
-                    None => None,
-                    // of the part before, which is the last one with targets when these are chosen
-                    Some("ParentTarget") => Some(Defined::Targets),
-                    Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
-                    Some(d) => Some(self.defined(d)?),
-                },
-                chooser: match r.get("TargetingPlayer") {
-                    None => None,
-                    Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
-                    Some(d) => Some(self.defined(d)?),
-                },
-                targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
-                together: TOGETHER.iter().filter(|(key, _)| r.get(key).is_some()).map(|(_, t)| *t).collect(),
-            }),
-        };
+        let target = self.target_spec(a.api, r)?;
         let op = self.op(a.api, r, target.is_some())?;
-        let mut conditions = self.conditions_of(r, "Condition", target.is_some())?;
+        let mut conditions = self.conditions(r, "Condition")?;
         match r.get("Condition") {
             None => {}
             Some("Kicked") => {
@@ -1025,11 +1285,89 @@ impl<'a> Lower<'a> {
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
         let remember_targets = r.flag("RememberTargets")?;
-        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, next });
+        let forget_others = r.flag("ForgetOtherTargets")?;
+        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
         if a.kind == AbilityKind::Sub {
             r.finish()?;
         }
         Ok(effect)
+    }
+
+    fn target_spec(self, api: ApiType, r: &Reader<'_>) -> Lowered<Option<TargetSpec>> {
+        let divide = match r.peek("DividedAsYouChoose") {
+            Some(n) if api != ApiType::DealDamage => Some(self.amount(n)?),
+            _ => None,
+        };
+        if api == ApiType::PutCounter && r.peek("Support").is_some() && r.peek("ValidTgts").is_none() {
+            let others = self.face.types.core.iter().any(|t| !matches!(t, CoreType::Instant | CoreType::Sorcery));
+            return Ok(Some(TargetSpec {
+                filter: self.filter(if others { "Creature.Other" } else { "Creature" })?,
+                zones: vec![Zone::Battlefield],
+                min: Amount::Fixed(0),
+                max: self.amount(r.need("Support")?)?,
+                unique: false,
+                limits: Vec::new(),
+                divide: None,
+                chooser: None,
+                targeting: None,
+            }));
+        }
+        let Some(filter) = r.get("ValidTgts") else { return Ok(None) };
+        let filter = self.filter(filter)?;
+        let moves = matches!(api, ApiType::ChangeZone | ApiType::ChangeZoneAll);
+        let players = filter.0.iter().any(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent | Base::Any));
+        let zones = match (r.get("TgtZone"), r.get("Origin")) {
+            _ if matches!(api, ApiType::Counter | ApiType::CopySpellAbility) => vec![Zone::Stack],
+            // where the cards are moved from is also where they are targeted
+            (_, Some(origin)) if moves && !players => zones(origin)?,
+            (Some(z), _) => zones(z)?,
+            _ => vec![Zone::Battlefield],
+        };
+        let mut limits = Vec::new();
+        // the part before is the last one with targets when these are chosen
+        let seen_before = |d: &str| match d {
+            "ParentTarget" => Ok(Defined::Targets),
+            "ParentTargetedController" => Ok(Defined::ControllerOf(Box::new(Defined::Targets))),
+            d => self.defined(d),
+        };
+        if let Some(d) = r.get("TargetsWithDefinedController") {
+            limits.push(TargetLimit::ControllerIn(seen_before(d)?));
+        }
+        for (key, limit) in [
+            ("TargetsWithSameController", TargetLimit::SameController),
+            ("TargetsWithDifferentControllers", TargetLimit::DifferentControllers),
+            ("TargetsForEachPlayer", TargetLimit::EachPlayer),
+            ("TargetsWithDifferentCMC", TargetLimit::DifferentManaValue),
+            ("TargetsWithDifferentNames", TargetLimit::DifferentNames),
+            ("TargetsWithSameCreatureType", TargetLimit::SameCreatureType),
+            ("TargetsWithoutSameCreatureType", TargetLimit::NoSharedCreatureType),
+            ("TargetsWithSameCardType", TargetLimit::SameCardType),
+            ("TargetsWithEqualToughness", TargetLimit::SameToughness),
+        ] {
+            if r.flag(key)? {
+                limits.push(limit);
+            }
+        }
+        if let Some(n) = r.get("MaxTotalTargetCMC") {
+            limits.push(TargetLimit::TotalManaValue(self.amount(n)?));
+        }
+        if let Some(n) = r.get("MaxTotalTargetPower") {
+            limits.push(TargetLimit::TotalPower(self.amount(n)?));
+        }
+        if moves && let Some(kind) = r.get("TargetType") {
+            limits.push(TargetLimit::Kind(self.filter(kind)?));
+        }
+        Ok(Some(TargetSpec {
+            filter,
+            zones,
+            min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
+            max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
+            unique: r.flag("TargetUnique")?,
+            limits,
+            divide,
+            chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
+            targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
+        }))
     }
 
     pub(crate) fn op(self, api: ApiType, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
@@ -1059,22 +1397,10 @@ impl<'a> Lower<'a> {
             }
             ApiType::DamageAll => Op::DamageAll {
                 whose: whose()?,
-                cards: r.get("ValidCards").map(|f| self.filter(f)).transpose()?,
+                cards: r.get("ValidCards").map(|f| self.filter_by_type(f)).transpose()?,
                 players: r.get("ValidPlayers").map(|p| self.defined(p)).transpose()?,
                 amount: self.amount(r.need("NumDmg")?)?,
             },
-            ApiType::Draw => Op::Draw { who: who("You")?, amount: amount("NumCards", "1")? },
-            ApiType::Discard => {
-                let mode = match r.need("Mode")? {
-                    "TgtChoose" => DiscardMode::Choose,
-                    "Random" => DiscardMode::Random,
-                    "Hand" => DiscardMode::WholeHand,
-                    m => return Err(r.bad("Mode", m)),
-                };
-                Op::Discard { who: who("You")?, amount: amount("NumCards", "1")?, mode }
-            }
-            ApiType::Mill => Op::Mill { who: who("You")?, amount: amount("NumCards", "1")? },
-            ApiType::Scry => Op::Scry { who: who("You")?, amount: amount("ScryNum", "1")? },
             ApiType::GainLife => Op::GainLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
             ApiType::LoseLife => Op::LoseLife { who: who("You")?, amount: self.amount(r.need("LifeAmount")?)? },
             ApiType::Pump => Op::Pump {
@@ -1090,7 +1416,7 @@ impl<'a> Lower<'a> {
             },
             ApiType::PumpAll => Op::PumpAll {
                 whose: whose()?,
-                filter: self.filter(r.need("ValidCards")?)?,
+                filter: self.filter_by_type(r.need("ValidCards")?)?,
                 power: self.change(r.get("NumAtt").unwrap_or("0"))?,
                 toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
                 kws: keywords(r.get("KW").unwrap_or_default())?,
@@ -1118,7 +1444,7 @@ impl<'a> Lower<'a> {
             }
             ApiType::DestroyAll => {
                 r.get("NoRegen");
-                Op::DestroyAll { whose: whose()?, filter: self.filter(r.need("ValidCards")?)? }
+                Op::DestroyAll { whose: whose()?, filter: self.filter_by_type(r.need("ValidCards")?)? }
             }
             ApiType::Sacrifice => match r.get("SacValid") {
                 None | Some("Self") if !targets => {
@@ -1134,45 +1460,9 @@ impl<'a> Lower<'a> {
             ApiType::Untap => Op::Untap { what: who("Self")? },
             ApiType::TapAll | ApiType::UntapAll => Op::TapAll {
                 whose: whose()?,
-                filter: self.filter(r.need("ValidCards")?)?,
+                filter: self.filter_by_type(r.need("ValidCards")?)?,
                 untap: api == ApiType::UntapAll,
             },
-            ApiType::ChangeZone => {
-                aim.mark();
-                self.change_zone(r, targets)?
-            }
-            ApiType::ChangeZoneAll => Op::MoveAll {
-                whose: whose()?,
-                filter: self.filter(r.need("ChangeType")?)?,
-                from: zone(r.need("Origin")?)?,
-                to: match zone(r.need("Destination")?)? {
-                    Zone::Library => return Err("value ChangeZoneAll Destination$ Library".to_owned()),
-                    z => z,
-                },
-            },
-            ApiType::Dig => {
-                if r.get("DestinationZone").is_some_and(|z| z != "Hand") {
-                    return Err("value Dig DestinationZone".to_owned());
-                }
-                let rest_grave = match r.get("DestinationZone2") {
-                    None | Some("Library") => false,
-                    Some("Graveyard") => true,
-                    Some(z) => return Err(r.bad("DestinationZone2", z)),
-                };
-                Op::Dig {
-                    who: who("You")?,
-                    look: self.amount(r.need("DigNum")?)?,
-                    take: match r.get("ChangeNum") {
-                        Some("All") => None,
-                        n => Some(self.amount(n.unwrap_or("1"))?),
-                    },
-                    filter: r.get("ChangeValid").map(|f| self.filter(f)).transpose()?,
-                    optional: r.flag("Optional")?,
-                    rest_bottom: r.get("LibraryPosition2") != Some("0"),
-                    rest_random: r.flag("RestRandomOrder")?,
-                    rest_grave,
-                }
-            }
             ApiType::Counter
                 if [
                     "Defined",
@@ -1238,127 +1528,90 @@ impl<'a> Lower<'a> {
         Ok(op)
     }
 
-    pub(crate) fn change_zone(self, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
-        let to = zone(r.need("Destination")?)?;
-        let from = match r.need("Origin")? {
-            "All" => vec![Zone::Library, Zone::Hand, Zone::Battlefield, Zone::Graveyard, Zone::Exile],
-            zones => zones.split(',').map(zone).collect::<Lowered<_>>()?,
-        };
-        let tapped = r.flag("Tapped")?;
-        if targets || r.get("Defined").is_some() {
-            let what = match r.get("Defined") {
-                None => Defined::Targets,
-                Some(_) if targets => return Err("param ChangeZone Defined with targets".to_owned()),
-                Some(d) => self.defined(d)?,
-            };
-            let bottom = match r.get("LibraryPosition") {
-                None | Some("0") => false,
-                Some("-1") => true,
-                Some(p) => return Err(r.bad("LibraryPosition", p)),
-            };
-            if r.flag("Shuffle")? {
-                return Err("param ChangeZone Shuffle".to_owned());
-            }
-            let yours = match r.get("GainControl") {
-                None => None,
-                Some("True") => Some(Defined::You),
-                Some(who) => Some(self.defined(who)?),
-            };
-            return Ok(Op::Move { what, from, to, bottom, tapped, yours, remember: r.flag("RememberChanged")? });
-        }
-        let [from] = from[..] else { return Err("value ChangeZone Origin with choice".to_owned()) };
-        if to == Zone::Library || from == Zone::Battlefield {
-            return Err(format!("value ChangeZone choose {from:?} to {to:?}"));
-        }
-        r.get("Hidden");
-        if r.get("Shuffle").is_some_and(|s| s != "True") {
-            return Err("param ChangeZone Shuffle".to_owned());
-        }
-        Ok(Op::Search {
-            from,
-            filter: self.filter(r.get("ChangeType").unwrap_or("Card"))?,
-            amount: self.amount(r.get("ChangeNum").unwrap_or("1"))?,
-            to,
-            tapped,
-            mandatory: r.flag("Mandatory")?,
-        })
-    }
-
     /// `IsPresent`/`CheckSVar` style requirements, or their `Condition...` forms.
     pub(crate) fn conditions(self, r: &Reader<'_>, prefix: &str) -> Lowered<Vec<Condition>> {
-        self.conditions_of(r, prefix, false)
+        let mut out = Vec::new();
+        let names = match prefix {
+            "" => ["IsPresent", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare"],
+            _ => {
+                ["ConditionPresent", "ConditionCompare", "ConditionZone", "ConditionCheckSVar", "ConditionSVarCompare"]
+            }
+        };
+        let not = if prefix.is_empty() { None } else { r.get("ConditionNotPresent") };
+        if let Some(filter) = r.get(names[0]).or(not) {
+            let mut filter = self.filter(filter)?;
+            let compare = if not.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
+            let (cmp, to) = self.compare(compare)?;
+            let about = r.get(if prefix.is_empty() { "PresentDefined" } else { "ConditionDefined" });
+            if prefix.is_empty()
+                && let Some(whose) = r.get("PresentPlayer")
+            {
+                let prop = match whose {
+                    "Any" => None,
+                    "You" => Some(self.whose("You")?),
+                    "Opponent" => Some(self.whose("Opponent")?),
+                    who => return Err(r.bad("PresentPlayer", who)),
+                };
+                for a in &mut filter.0 {
+                    a.props.extend(prop.clone().map(|p| (false, Prop::ControlledBy(p))));
+                }
+            }
+            let group = match about {
+                Some(d) => {
+                    // Forge does not look at the zone then
+                    r.get(names[2]);
+                    let targets = !prefix.is_empty() && r.get("ValidTgts").is_some();
+                    Group::Where(Box::new(Group::Defined(self.defined_with(d, targets)?)), filter)
+                }
+                None => {
+                    let zones = r.get(names[2]).map_or(Ok(vec![Zone::Battlefield]), zones)?;
+                    if let [zone] = zones[..] {
+                        let value = Amount::Count(Box::new(Count::Cards(zone, filter)));
+                        out.push(Condition { value, cmp, to });
+                        return self.more_conditions(r, prefix, names, out);
+                    }
+                    Group::Cards(zones, filter)
+                }
+            };
+            out.push(Condition { value: Amount::Count(Box::new(Count::Of(group, Measure::Count))), cmp, to });
+        }
+        self.more_conditions(r, prefix, names, out)
     }
 
-    /// The same for an effect that may have targets. Java: `CardTraitBase.meetsCommonRequirements`
-    /// without a prefix, `SpellAbilityCondition` with one.
-    fn conditions_of(self, r: &Reader<'_>, prefix: &str, targets: bool) -> Lowered<Vec<Condition>> {
-        let mut out = Vec::new();
-        let plain = prefix.is_empty();
-        let names = if plain {
-            ["IsPresent", "PresentCompare", "PresentZone", "CheckSVar", "SVarCompare", "PresentDefined"]
-        } else {
-            [
-                "ConditionPresent",
-                "ConditionCompare",
-                "ConditionZone",
-                "ConditionCheckSVar",
-                "ConditionSVarCompare",
-                "ConditionDefined",
-            ]
-        };
-        let defined = r.get(names[5]).map(|d| self.defined_with(d, targets)).transpose()?;
-        let absent = if plain { None } else { r.get("ConditionNotPresent") };
-        if let Some(text) = r.get(names[0]).or(absent) {
-            let zones = r.get(names[2]).unwrap_or("Battlefield");
-            let compare = if absent.is_some() { "EQ0" } else { r.get(names[1]).unwrap_or("GE1") };
-            let (cmp, to) = self.compare(compare)?;
-            let mut filter = self.filter(text)?;
-            let only = if plain { r.get("PresentPlayer") } else { None };
-            let whose = match only {
-                None | Some("Any") => None,
-                Some("You") => Some(Prop::YouControl),
-                Some("Opponent") => Some(Prop::YouDontControl),
-                Some(p) => return Err(r.bad("PresentPlayer", p)),
-            };
-            if let Some(p) = whose {
-                filter.0.iter_mut().for_each(|a| a.props.push((false, p.clone())));
-            }
-            let value = match defined {
-                Some(d) => Count::Matching(d, filter),
-                None if zones.contains(',') => {
-                    let zones = zones.split(',').map(zone).collect::<Lowered<_>>()?;
-                    Count::Measured(Measured::Cards(Group::In(zones, filter), Measure::Amount))
-                }
-                None => Count::Cards(zone(zones)?, filter),
-            };
-            out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
-        }
-        if plain && let Some(text) = r.get("IsPresent2") {
-            let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
-            let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
-            out.push(Condition { value: Amount::Count(Box::new(Count::Cards(from, self.filter(text)?))), cmp, to });
-        }
-        if let Some(value) = r.get(names[3]) {
-            let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
-            out.push(Condition { value: self.amount(value)?, cmp, to });
-        }
-        if plain {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent"] {
+    fn more_conditions(
+        self,
+        r: &Reader<'_>,
+        prefix: &str,
+        names: [&str; 5],
+        mut out: Vec<Condition>,
+    ) -> Lowered<Vec<Condition>> {
+        if prefix.is_empty() {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt"] {
                 if let Some(value) = r.get(name) {
-                    out.push(self.ability_word(name, value.eq_ignore_ascii_case("True"))?);
-                }
-            }
-            for name in ["Revolt", "FatefulHour"] {
-                if let Some(value) = r.get(name) {
+                    // nobody at all, which is more than not you
                     if value.eq_ignore_ascii_case("None") {
                         return Err(r.bad(name, value));
                     }
-                    let mut c = self.word_condition(name)?.ok_or_else(|| format!("condition {name}"))?;
-                    if !value.eq_ignore_ascii_case("True") {
-                        c.cmp = if c.cmp == Cmp::Ge { Cmp::Lt } else { Cmp::Gt };
-                    }
-                    out.push(c);
+                    let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
+                    out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
                 }
+            }
+            if let Some(phases) = r.get("ActivationPhases") {
+                out.push(during(phases)?);
+            }
+            if let Some(name) = r.get("Activation") {
+                out.push(reached(milestone(name).ok_or_else(|| format!("activation {name}"))?));
+            }
+            if let Some(text) = r.get("IsPresent2") {
+                let (cmp, to) = self.compare(r.get("PresentCompare2").unwrap_or("GE1"))?;
+                let from = zone(r.get("PresentZone2").unwrap_or("Battlefield"))?;
+                let value = Amount::Count(Box::new(Count::Cards(from, self.filter(text)?)));
+                out.push(Condition { value, cmp, to });
+            }
+            if let Some(value) = r.get("FatefulHour") {
+                let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Le } else { Cmp::Gt };
+                let value = Amount::Count(Box::new(Count::Life(Defined::You)));
+                out.push(Condition { value, cmp, to: Amount::Fixed(5) });
             }
             if let Some(who) = r.get("LifeTotal") {
                 let who = match who {
@@ -1377,59 +1630,33 @@ impl<'a> Lower<'a> {
                 out.push(Condition { value: Amount::Count(Box::new(value)), cmp, to });
             }
         } else {
-            let turn = |yours: bool| Condition {
-                value: Amount::Count(Box::new(Count::YourTurn)),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(i32::from(yours)),
-            };
-            if let Some(yours) = r.get("ConditionPlayerTurn") {
-                out.push(turn(yours != "False"));
+            // without `ConditionPresent$` Forge does not look at it
+            r.get("ConditionDefined");
+            if let Some(phases) = r.get("ConditionPhases") {
+                out.push(during(phases)?);
             }
-            if r.get("ConditionOpponentTurn").is_some() {
-                out.push(turn(false));
-            }
+            out.extend(r.get("ConditionPlayerTurn").map(|v| your_turn(v != "False")));
+            // with two players, whose turn it is if it is not yours
+            out.extend(r.get("ConditionOpponentTurn").map(|_| your_turn(false)));
+        }
+        if let Some(value) = r.get(names[3]) {
+            let (cmp, to) = self.compare(r.get(names[4]).unwrap_or("GE1"))?;
+            out.push(Condition { value: self.amount(value)?, cmp, to });
         }
         Ok(out)
-    }
-
-    /// `Threshold` and the like, which have names of their own.
-    fn ability_word(self, name: &str, on: bool) -> Lowered<Condition> {
-        let (value, n) = match name {
-            "Threshold" => (Count::Cards(Zone::Graveyard, self.filter("Card.YouOwn")?), 7),
-            "Metalcraft" => (Count::Cards(Zone::Battlefield, self.filter("Artifact.YouCtrl")?), 3),
-            "Delirium" => (Count::TypesAmong(Zone::Graveyard, self.filter("Card.YouOwn")?), 4),
-            // true with an empty hand
-            "Hellbent" => {
-                let cmp = if on { Cmp::Eq } else { Cmp::Ne };
-                let value = Amount::Count(Box::new(Count::CardsInHand(Defined::You)));
-                return Ok(Condition { value, cmp, to: Amount::Fixed(0) });
-            }
-            _ => return Err(format!("condition {name}")),
-        };
-        let cmp = if on { Cmp::Ge } else { Cmp::Lt };
-        Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(n) })
     }
 
     /// What `Count$Threshold.4.2` and the like ask. Java: `AbilityUtils.xCount`.
     fn word_condition(self, word: &str) -> Lowered<Option<Condition>> {
         let (value, cmp, n) = match word {
-            "Threshold" | "Metalcraft" | "Delirium" | "Hellbent" => return self.ability_word(word, true).map(Some),
+            _ if let Some(m) = milestone(word) => return Ok(Some(reached(m))),
             "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
-            "Revolt" => {
-                let left = Group::Left(Zone::Battlefield, self.filter("Card.YouCtrl")?);
-                (Count::Measured(Measured::Cards(left, Measure::Amount)), Cmp::Ge, 1)
-            }
             "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
             "StartingPlayer" => (Count::Measured(Measured::First), Cmp::Ge, 1),
-            "Landfall" => {
-                let lands = self.filter("Land.YouCtrl")?;
-                let entered = Group::Entered { to: Zone::Battlefield, from: None, filter: lands };
-                (Count::Measured(Measured::Cards(entered, Measure::Amount)), Cmp::Ge, 1)
-            }
             "Void" => {
                 // spells cast for their warp cost count as well, and there are none
-                let left = Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
-                (Count::Measured(Measured::Cards(left, Measure::Amount)), Cmp::Ge, 1)
+                let left = amounts::Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
+                (Count::Measured(Measured::Cards(left, amounts::Measure::Amount)), Cmp::Ge, 1)
             }
             _ => return Ok(None),
         };
@@ -1465,14 +1692,20 @@ impl<'a> Lower<'a> {
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
                 let loyalty = r.flag("Planeswalker")?;
                 r.get("Ultimate");
-                let once = r.flag("Exhaust")? || r.flag("PowerUp")?;
+                let power_up = r.flag("PowerUp")?;
+                let once = r.flag("Exhaust")? || power_up;
                 let ability = Activated {
                     loyalty,
                     once,
-                    phases: r.get("ActivationPhases").map(phases).transpose()?,
+                    power_up,
                     first_combat: r.flag("ActivationFirstCombat")?,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
-                    zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
+                    zone: match r.get("ActivationZone") {
+                        Some(z @ ("Battlefield" | "Hand" | "Graveyard")) => zone(z)?,
+                        Some(_) => return Err("param ActivationZone".to_owned()),
+                        None if cost.exile_from_grave => Zone::Graveyard,
+                        None => Zone::Battlefield,
+                    },
                     sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
                     your_turn: r.flag("PlayerTurn")?,
                     per_turn: match r.get("ActivationLimit") {
@@ -1482,13 +1715,11 @@ impl<'a> Lower<'a> {
                     conditions,
                     ..activated(cost, effect, text)
                 };
-                if r.get("ActivationZone").is_some_and(|z| zone(z) != Ok(ability.zone)) {
-                    return Err("param ActivationZone".to_owned());
-                }
                 // Forge treats it as a mana ability if any part of it makes mana
                 let mana =
                     ability.effect.target.is_none() && ability.effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
                 let plain = matches!(ability.effect.op, Op::Mana(_))
+                    && ability.zone == Zone::Battlefield
                     && ability.effect.next.is_none()
                     && ability.conditions.is_empty()
                     && ability.per_turn.is_none()
@@ -1517,10 +1748,10 @@ impl<'a> Lower<'a> {
             T::Always => Event::State,
             T::ChangesZoneAll => {
                 tests.extend(cx.watched(t.mode, &r)?.unwrap_or_default());
-                Event::Moves { from: zones(&r, "Origin")?, to: zones(&r, "Destination")? }
+                Event::Moves { from: zones_of(&r, "Origin")?, to: zones_of(&r, "Destination")? }
             }
             T::ChangesZone => {
-                let (from, to) = (zones(&r, "Origin")?, zones(&r, "Destination")?);
+                let (from, to) = (zones_of(&r, "Origin")?, zones_of(&r, "Destination")?);
                 Event::ZoneChange { from, to, card: need("ValidCard")? }
             }
             T::Attacks => {
@@ -1553,8 +1784,35 @@ impl<'a> Lower<'a> {
                 combat: r.get("CombatDamage").map(|v| v.eq_ignore_ascii_case("True")),
             },
             T::LifeGained => Event::LifeGained { player: filter("ValidPlayer")? },
-            T::Drawn => Event::Drawn { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Drawn => Event::Drawn {
+                card: filter("ValidCard")?,
+                player: filter("ValidPlayer")?,
+                number: match r.get("Number") {
+                    None => None,
+                    Some(n) => Some(n.parse().map_err(|_| r.bad("Number", n))?),
+                },
+                first: r.get("FirstCardInDrawStep").map(|v| v == "True"),
+            },
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::MilledAll => {
+                // nothing shuffles a library but effects
+                r.get("ShuffleFromEffect");
+                let deed = match t.mode {
+                    T::Scry => Deed::Scry,
+                    T::Surveil => Deed::Surveil,
+                    T::Shuffled => Deed::Shuffle,
+                    T::SeekAll => Deed::Seek,
+                    _ => Deed::MillAll,
+                };
+                Event::Did {
+                    deed,
+                    // Forge does not look at whose library it was
+                    player: filter("ValidPlayer")?.filter(|_| deed != Deed::MillAll),
+                    card: filter("ValidCard")?,
+                    first: deed == Deed::Surveil && r.flag("FirstTime")?,
+                }
+            }
+            T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             m => match cx.watched(m, &r)? {
@@ -1565,6 +1823,9 @@ impl<'a> Lower<'a> {
                 None => return Err(format!("trigger {m}")),
             },
         };
+        // the turn cannot change before the ability resolves
+        let turn = [("PlayerTurn", true), ("OpponentTurn", false)].into_iter();
+        let turn: Vec<_> = turn.filter(|(key, _)| r.get(key).is_some()).map(|(_, yes)| your_turn(yes)).collect();
         // emblems and the like
         if r.get("TriggerZones").is_some_and(|z| z.contains("Command")) {
             return Err("zone Command".to_owned());
@@ -1582,14 +1843,14 @@ impl<'a> Lower<'a> {
             optional,
             cost,
             tests,
-            zones: zones(&r, "TriggerZones")?.or_else(|| usual_zones(t, &r)),
+            zones: zones_of(&r, "TriggerZones")?.or_else(|| usual_zones(t, &r)),
             chapter: None,
             recheck: r.get("NoResolvingCheck").is_none() && t.mode != T::Always,
             resolves_per_turn: match r.get("ResolvedLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ResolvedLimit", n))?),
             },
-            conditions: cx.conditions(&r, "")?,
+            conditions: cx.conditions(&r, "")?.into_iter().chain(turn).collect(),
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
@@ -1625,17 +1886,11 @@ impl<'a> Lower<'a> {
         let mut conditions = self.conditions(&r, "")?;
         match r.get("Condition") {
             None => {}
-            Some("PlayerTurn") => conditions.push(Condition {
-                value: Amount::Count(Box::new(Count::YourTurn)),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(1),
-            }),
-            Some("NotPlayerTurn") => conditions.push(Condition {
-                value: Amount::Count(Box::new(Count::YourTurn)),
-                cmp: Cmp::Eq,
-                to: Amount::Fixed(0),
-            }),
-            Some(c) => conditions.push(self.ability_word(c, true)?),
+            Some("PlayerTurn") => conditions.push(your_turn(true)),
+            Some("NotPlayerTurn") => conditions.push(your_turn(false)),
+            Some(name) => {
+                conditions.push(self.word_condition(name)?.ok_or_else(|| format!("condition {name}"))?);
+            }
         }
         let out = match mode {
             StaticMode::Continuous => {
@@ -1672,6 +1927,11 @@ impl<'a> Lower<'a> {
                     toughness: amount("AddToughness")?,
                     kws: keywords(r.get("AddKeyword").unwrap_or_default())?,
                 };
+                // a card that works out its own size in every zone would ask for that of itself
+                let size = modifiers.set_power.iter().chain(&modifiers.set_toughness);
+                if characteristic && size.into_iter().any(measures_size) {
+                    return Err("param Continuous size of cards in other zones".to_owned());
+                }
                 Static::Continuous { affected, modifiers, conditions }
             }
             StaticMode::CantBlock => rule(Kw::CantBlock, self.filter(r.need("ValidCard")?)?, conditions),
@@ -1744,15 +2004,14 @@ impl<'a> Lower<'a> {
             (Keyword::Equip, KeywordArgs::Cost(KeywordCost::Paid(c))) if !k.details.contains(':') => {
                 let target = TargetSpec {
                     filter: self.filter("Creature.YouCtrl")?,
-                    zone: Zone::Battlefield,
+                    zones: vec![Zone::Battlefield],
                     min: Amount::Fixed(1),
                     max: Amount::Fixed(1),
                     unique: false,
+                    limits: Vec::new(),
                     divide: None,
-                    whose: None,
                     chooser: None,
                     targeting: None,
-                    together: Vec::new(),
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
@@ -1850,15 +2109,14 @@ impl CardRules {
         if !matches!(filter.0.first().map(|a| &a.base), Some(Base::Player | Base::You | Base::Opponent)) {
             let target = TargetSpec {
                 filter: filter.clone(),
-                zone: Zone::Battlefield,
+                zones: vec![Zone::Battlefield],
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
                 unique: false,
+                limits: Vec::new(),
                 divide: None,
-                whose: None,
                 chooser: None,
                 targeting: None,
-                together: Vec::new(),
             };
             self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
             self.enchant = Some(filter);
@@ -1870,7 +2128,15 @@ impl CardRules {
 
 impl Effect {
     fn new(op: Op) -> Self {
-        Self { op, target: None, conditions: Vec::new(), unless: None, remember_targets: false, next: None }
+        Self {
+            op,
+            target: None,
+            conditions: Vec::new(),
+            unless: None,
+            remember_targets: false,
+            forget_others: false,
+            next: None,
+        }
     }
 }
 
@@ -1889,7 +2155,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         per_turn: None,
         loyalty: false,
         once: false,
-        phases: None,
+        power_up: false,
         first_combat: false,
         conditions: Vec::new(),
         cost_text: String::new(),
@@ -1904,29 +2170,101 @@ pub(crate) fn alternative(base: Base) -> Alternative {
 /// Where cards are whose triggers on moving cards do not say it. Java: `TriggerChangesZone.correctZones`.
 fn usual_zones(t: &forge_cards::ability::Trigger, r: &Reader<'_>) -> Option<Vec<Zone>> {
     let card = t.params.get("ValidCard").filter(|_| t.mode == TriggerType::ChangesZone)?;
-    let from = zones(r, "Origin").ok()?;
+    let from = zones_of(r, "Origin").ok()?;
     if card.contains("Self") && from.is_none() {
-        zones(r, "Destination").ok()?
+        zones_of(r, "Destination").ok()?
     } else {
         from.filter(|z| z.contains(&Zone::Battlefield)).map(|_| vec![Zone::Battlefield])
     }
 }
 
-const TOGETHER: &[(&str, Together)] = &[
-    ("TargetsWithSameController", Together::SameController),
-    ("TargetsWithDifferentControllers", Together::DifferentControllers),
-    ("TargetsForEachPlayer", Together::ForEachPlayer),
-    ("TargetsWithDifferentNames", Together::DifferentNames),
-    ("TargetsWithDifferentCMC", Together::DifferentManaValues),
-    ("TargetsWithEqualToughness", Together::SameToughness),
-    ("TargetsWithSameCardType", Together::ShareCardType),
-    ("TargetsWithSameCreatureType", Together::ShareCreatureType),
-    ("TargetsWithoutSameCreatureType", Together::NoSharedCreatureType),
-];
+/// Whether this means something different for each effect of a spell or ability.
+fn depends_on_step(d: &Defined) -> bool {
+    match d {
+        // only filters for targets refer to the part before, which is known when they are asked
+        Defined::Targets => true,
+        Defined::Now(d)
+        | Defined::ControllerOf(d)
+        | Defined::OwnerOf(d)
+        | Defined::HostOf(d)
+        | Defined::AttachmentsOf(d)
+        | Defined::Where(d, _) => depends_on_step(d),
+        Defined::All(list) => list.iter().any(depends_on_step),
+        _ => false,
+    }
+}
 
-/// `Upkeep->BeginCombat`, `Main1,Main2->Cleanup`. Java: `PhaseType.parseRange`.
-fn phases(text: &str) -> Lowered<Vec<Phase>> {
-    const ORDER: [(&str, Phase); 13] = [
+/// `CardPower`, `GreatestCardManaCost`, ...: what is asked about several cards. `None` if unknown.
+fn measure(text: &str) -> Option<Lowered<Measure>> {
+    Some(Ok(match text {
+        "Amount" => Measure::Cards,
+        "Colors" => Measure::Colors,
+        "DifferentCardNames" => Measure::Names,
+        "CardTypes" => Measure::CardTypes { permanent: false },
+        "CardTypesPermanent" => Measure::CardTypes { permanent: true },
+        "CreatureType" => Measure::CreatureTypes,
+        // the older names of the same things
+        "GreatestPower" => Measure::Each(Fold::Greatest, Trait::Power),
+        "GreatestToughness" => Measure::Each(Fold::Greatest, Trait::Toughness),
+        _ => {
+            let folds = [("Greatest", Fold::Greatest), ("Least", Fold::Least), ("Different", Fold::Different)];
+            let found = folds.into_iter().find_map(|(name, fold)| Some((fold, text.strip_prefix(name)?)));
+            let (fold, name) = found.unwrap_or((Fold::Sum, text));
+            let what = match name {
+                "CardPower" => Trait::Power,
+                "CardToughness" => Trait::Toughness,
+                "CardManaCost" => Trait::ManaValue,
+                "CardNumColors" => Trait::Colors,
+                "CardCounters.ALL" => Trait::AllCounters,
+                _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
+                    Ok(kind) => Trait::Counters(kind),
+                    Err(missing) => return Some(Err(missing)),
+                },
+            };
+            Measure::Each(fold, what)
+        }
+    }))
+}
+
+/// Whether this depends on the power or toughness of cards outside the battlefield.
+fn measures_size(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed(_) => false,
+        Amount::Math(value, _) => measures_size(value),
+        Amount::Count(c) => match &**c {
+            Count::Of(Group::Cards(zones, _), Measure::Each(_, Trait::Power | Trait::Toughness)) => {
+                *zones != [Zone::Battlefield]
+            }
+            Count::ForAffected(a) => measures_size(a),
+            _ => false,
+        },
+    }
+}
+
+pub(crate) fn reached(m: Milestone) -> Condition {
+    Condition { value: Amount::Count(Box::new(Count::Reached(m))), cmp: Cmp::Ge, to: Amount::Fixed(1) }
+}
+
+/// One amount if this holds, and another if not.
+fn choose(c: Condition, yes: Amount, no: Amount) -> Count {
+    Count::Compare { a: c.value, cmp: c.cmp, b: c.to, yes, no }
+}
+
+fn milestone(name: &str) -> Option<Milestone> {
+    Some(match name {
+        "Threshold" => Milestone::Threshold,
+        "Metalcraft" => Milestone::Metalcraft,
+        "Delirium" => Milestone::Delirium,
+        "Hellbent" => Milestone::Hellbent,
+        "Revolt" => Milestone::Revolt,
+        "Landfall" => Milestone::Landfall,
+        _ => return None,
+    })
+}
+
+/// `Upkeep`, `Main1,Main2`, `BeginCombat->EndCombat`, ... Java: `PhaseType.parseRange`.
+fn during(text: &str) -> Lowered<Condition> {
+    let order = [
         ("Untap", Phase::Untap),
         ("Upkeep", Phase::Upkeep),
         ("Draw", Phase::Draw),
@@ -1934,48 +2272,35 @@ fn phases(text: &str) -> Lowered<Vec<Phase>> {
         ("BeginCombat", Phase::BeginCombat),
         ("Declare Attackers", Phase::DeclareAttackers),
         ("Declare Blockers", Phase::DeclareBlockers),
-        ("First Strike Damage", Phase::CombatDamage),
         ("Combat Damage", Phase::CombatDamage),
         ("EndCombat", Phase::EndCombat),
         ("Main2", Phase::Main2),
         ("End of Turn", Phase::End),
         ("Cleanup", Phase::Cleanup),
     ];
-    let at = |name: &str| {
-        let found = ORDER.iter().position(|(n, _)| n.eq_ignore_ascii_case(name.trim()));
-        found.ok_or_else(|| format!("phase {name}"))
+    let find = |name: &str| {
+        order.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| format!("phase {name}"))
     };
-    let mut out = Vec::new();
-    for part in text.trim().split(',') {
+    let mut phases = Vec::new();
+    for part in text.split(',') {
         let (from, to) = match part.split_once("->") {
-            Some((from, to)) => (at(from)?, if to.trim().is_empty() { ORDER.len() - 1 } else { at(to)? }),
+            Some((from, "")) => (find(from)?, order.len() - 1),
+            Some((from, to)) => (find(from)?, find(to)?),
             None if part == "Main" => {
-                out.extend([Phase::Main1, Phase::Main2]);
+                phases.extend([Phase::Main1, Phase::Main2]);
                 continue;
             }
-            None => (at(part)?, at(part)?),
+            None => (find(part)?, find(part)?),
         };
-        out.extend(ORDER[from..=to].iter().map(|(_, p)| *p));
+        phases.extend(order.iter().skip(from).take((to + 1).saturating_sub(from)).map(|(_, p)| *p));
     }
-    Ok(out)
+    let value = Amount::Count(Box::new(Count::During(phases)));
+    Ok(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) })
 }
 
-pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
-    match name {
-        "You" => Ok(Prop::IsYou),
-        "Opponent" | "Other" => Ok(Prop::IsOpponent),
-        "IsRemembered" => Ok(Prop::Remembered),
-        "Chosen" => Ok(Prop::Chosen),
-        "EnchantedController" => {
-            let host = Box::new(Defined::AttachedTo);
-            Ok(Prop::ControlledBy(Box::new(Defined::ControllerOf(host))))
-        }
-        "Active" => Ok(Prop::Active),
-        "descended" => Ok(Prop::Fact(Fact::Descended)),
-        "LostLifeThisTurn" => Ok(Prop::Fact(Fact::LostLife)),
-        "committedCrimeThisTurn" => Ok(Prop::Fact(Fact::Criminal)),
-        _ => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
-    }
+fn your_turn(yes: bool) -> Condition {
+    let value = Amount::Count(Box::new(Count::YourTurn));
+    Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(i32::from(yes)) }
 }
 
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
@@ -2027,8 +2352,17 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Battlefield" => Zone::Battlefield,
         "Graveyard" => Zone::Graveyard,
         "Exile" => Zone::Exile,
+        "Stack" => Zone::Stack,
         _ => return Err(format!("zone {name}")),
     })
+}
+
+/// `Hand,Graveyard`, or `All` for every zone.
+pub(crate) fn zones(text: &str) -> Lowered<Vec<Zone>> {
+    if text == "All" {
+        return Ok(vec![Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Stack, Zone::Library]);
+    }
+    text.split([',', ' ']).filter(|z| !z.is_empty()).map(zone).collect()
 }
 
 pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {

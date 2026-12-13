@@ -83,7 +83,7 @@ impl Game {
         what.types.has_subtype("Equipment") && !what.is(CoreType::Creature) && snap.types().is(CoreType::Creature)
     }
 
-    fn can_attach(&self, id: CardId, host: CardId) -> bool {
+    fn may_attach(&self, id: CardId, host: CardId) -> bool {
         let c = self.card(id);
         if id == host || self.card(host).zone != Zone::Battlefield || c.rules.is(CoreType::Creature) {
             return false;
@@ -96,7 +96,7 @@ impl Game {
 
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
     pub(crate) fn attach(&mut self, id: CardId, host: CardId) {
-        if self.can_attach(id, host) && self.card(id).attached_to != Some(host) {
+        if self.may_attach(id, host) && self.card(id).attached_to != Some(host) {
             let time = self.tick();
             let card = self.card_mut(id);
             (card.attached_to, card.timestamp) = (Some(host), time);
@@ -130,7 +130,7 @@ impl Act for Attach {
                 open.retain(|t| {
                     let Target::Card(host) = t else { return false };
                     what.iter()
-                        .all(|o| g.can_attach(o.id, host.id) && !(*moving && g.card(o.id).attached_to == Some(host.id)))
+                        .all(|o| g.may_attach(o.id, host.id) && !(*moving && g.card(o.id).attached_to == Some(host.id)))
                 });
                 open
             }
