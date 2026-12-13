@@ -58,6 +58,8 @@ struct Lists {
     /// Those that contain a space, which need care when splitting a type line.
     multiword: Vec<String>,
     creatures: Arc<BTreeSet<String>>,
+    /// The same names by the heading they are under, in order.
+    sections: Vec<(String, Vec<String>)>,
 }
 
 impl TypeLists {
@@ -65,19 +67,37 @@ impl TypeLists {
     pub fn parse(text: &str) -> Self {
         let mut all: HashMap<String, Kinds> = HashMap::new();
         let mut section = Kinds::default();
+        // editions add to headings that are there already
+        let (mut sections, mut at): (Vec<(String, Vec<String>)>, usize) = (Vec::new(), 0);
         for line in text.lines().map(crate::text::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(name) = line.strip_prefix('[') {
-                section = Kinds::section(name.trim_end_matches(']'));
+                let name = name.trim_end_matches(']');
+                section = Kinds::section(name);
+                at = sections.iter().position(|(h, _)| h == name).unwrap_or(sections.len());
+                if at == sections.len() {
+                    sections.push((name.to_owned(), Vec::new()));
+                }
                 continue;
             }
-            let kinds = all.entry(line.split(':').next().unwrap_or(line).to_owned()).or_default();
+            let name = line.split(':').next().unwrap_or(line).to_owned();
+            if let Some((_, names)) = sections.get_mut(at)
+                && !names.contains(&name)
+            {
+                names.push(name.clone());
+            }
+            let kinds = all.entry(name).or_default();
             *kinds = kinds.union(section);
         }
         let mut multiword: Vec<String> = all.keys().filter(|l| l.contains(' ')).cloned().collect();
         // longest first, so a name never hides a longer one that starts with it
         multiword.sort_by_key(|n| std::cmp::Reverse(n.len()));
         let creatures = all.iter().filter(|(_, k)| k.has(Kinds::CREATURE)).map(|(n, _)| n.clone()).collect();
-        Self(Arc::new(Lists { all, multiword, creatures: Arc::new(creatures) }))
+        Self(Arc::new(Lists { all, multiword, creatures: Arc::new(creatures), sections }))
+    }
+
+    /// The names under a heading such as `CreatureTypes`.
+    pub fn section(&self, heading: &str) -> &[String] {
+        self.0.sections.iter().find(|(h, _)| h == heading).map_or(&[], |(_, names)| names)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -230,6 +250,13 @@ impl TypeLine {
         self.core.contains(&t)
     }
 
+    /// Whether it has a type of any kind with this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.has_subtype(name)
+            || self.core.iter().any(|t| t.name() == name)
+            || self.supertypes.iter().any(|t| t.name() == name)
+    }
+
     pub fn has_subtype(&self, name: &str) -> bool {
         self.subtypes.iter().any(|s| s == name)
             || self.every_creature.as_ref().is_some_and(|all| self.can_be_creature_types() && all.contains(name))
@@ -278,7 +305,8 @@ mod tests {
 
     #[test]
     fn multiword_subtypes_stay_whole() {
-        let lists = TypeLists::parse("[PlanarTypes]\nBolas's Meditation Realm\nAlara\n");
+        let lists = TypeLists::parse("[PlanarTypes]\nBolas's Meditation Realm\nAlara\n[PlanarTypes]\nAlara\nFiora\n");
+        assert_eq!(lists.section("PlanarTypes"), ["Bolas's Meditation Realm", "Alara", "Fiora"]);
         let line = TypeLine::parse("Plane Bolas's Meditation Realm", &lists);
         assert_eq!(line.core, [CoreType::Plane]);
         assert_eq!(line.subtypes, ["Bolas's Meditation Realm"]);

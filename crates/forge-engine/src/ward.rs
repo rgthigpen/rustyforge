@@ -26,7 +26,8 @@ impl Act for CounterCause {
         let item = ctx.cause.as_ref().and_then(|c| c.item);
         let Some(at) = g.stack.iter().position(|s| Some(s.ctx.item) == item) else { return Ok(()) };
         if let Some(id) = g.stack[at].spell {
-            return g.counter_spell(io, g.obj(id), Zone::Graveyard, &Arrival::default());
+            g.counter_spell(io, g.obj(id), Zone::Graveyard, &Arrival::default())?;
+            return Ok(());
         }
         let gone = g.stack.remove(at);
         g.say(|_| format!("{} is countered", gone.text));
@@ -36,7 +37,7 @@ impl Act for CounterCause {
 
 impl Game {
     /// What is on top of the stack now has targets that may notice.
-    pub(crate) fn targets_event(&mut self) {
+    pub(crate) fn ward_event(&mut self) {
         let Some(top) = self.stack.last() else { return };
         let by = top.ctx.you;
         let mut targets: Vec<_> = Vec::new();
@@ -47,12 +48,12 @@ impl Game {
                 targets.push(*o);
             }
         }
-        if targets.is_empty() {
-            return;
-        }
         let item = self.tick();
         if let Some(top) = self.stack.last_mut() {
             top.ctx.item = item;
+        }
+        if targets.is_empty() {
+            return;
         }
         for o in targets.into_iter().filter(|o| self.on_battlefield(*o)).collect::<Vec<_>>() {
             let card = self.snap(o.id);

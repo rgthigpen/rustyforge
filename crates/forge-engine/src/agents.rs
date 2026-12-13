@@ -5,7 +5,7 @@ use forge_cards::CoreType;
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, Kw, Op, Pay, Phase, What, Zone};
-use crate::state::{CardId, Game, PlayerId};
+use crate::state::{CardId, Game, PlayerId, Target};
 
 /// Picks anything allowed. Finds engine bugs that sensible play never reaches.
 pub struct Random(JavaRandom);
@@ -151,6 +151,13 @@ fn pick_targets(g: &Game, d: &Decision, harmful: bool) -> Vec<usize> {
     order
 }
 
+fn defending(g: &Game, t: Target) -> PlayerId {
+    match t {
+        Target::Player(p) => p,
+        Target::Card(o) => g.card(o.id).controller,
+    }
+}
+
 fn attackers(g: &Game, d: &Decision) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
     for (i, c) in d.choices.iter().enumerate() {
@@ -159,7 +166,8 @@ fn attackers(g: &Game, d: &Decision) -> Vec<usize> {
         if a.power <= 0 || out.iter().any(|o| matches!(d.choices[*o], Choice::Attack(other, _) if other == *id)) {
             continue;
         }
-        let blockers: Vec<_> = creatures(g, *defender).into_iter().filter(|b| g.can_block(*b, *id)).collect();
+        let blockers: Vec<_> =
+            creatures(g, defending(g, *defender)).into_iter().filter(|b| g.can_block(*b, *id)).collect();
         // fine if nothing blocks it well: whatever kills it would die too
         let safe = blockers.iter().all(|b| {
             let b = &g.card(*b).now;
@@ -175,7 +183,7 @@ fn attackers(g: &Game, d: &Decision) -> Vec<usize> {
 
 fn block(g: &Game, d: &Decision, blocker: CardId) -> Vec<usize> {
     let b = g.card(blocker);
-    let attacks = || g.combat.iter().flat_map(|c| &c.attacks).filter(|a| a.defender == d.player);
+    let attacks = || g.combat.iter().flat_map(|c| &c.attacks).filter(|a| defending(g, a.defender) == d.player);
     let incoming: i32 =
         attacks().filter(|a| a.blockers.is_empty()).map(|a| g.card(a.attacker.id).now.power.max(0)).sum();
     let dying = incoming >= g.player(d.player).life;
@@ -241,7 +249,7 @@ impl Agent for Simple {
             // what its own text does is better
             Question::ExileInstead => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
-            Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
+            Question::Source => vec![0],
             Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend | Question::UntapSome => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),

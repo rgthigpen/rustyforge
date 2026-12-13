@@ -1,4 +1,4 @@
-//! Poison and rad counters.
+//! Rad counters.
 
 use std::sync::Arc;
 
@@ -6,12 +6,12 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::poison::{poison, rad};
+use crate::poison::rad;
 use crate::rules::{Amount, CounterKind, Defined, Op};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::Stop;
 
-/// Java: `PoisonEffect`, `RadiationEffect`.
+/// Java: `RadiationEffect`.
 #[derive(Debug)]
 struct Poison {
     kind: CounterKind,
@@ -21,7 +21,6 @@ struct Poison {
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let kind = match api {
-        ApiType::Poison => poison(),
         ApiType::Radiation => rad(),
         _ => return Ok(None),
     };
@@ -30,11 +29,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 impl Act for Poison {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
         for p in g.defined_players(&self.who, ctx, steps) {
             if n >= 0 {
-                g.add_player_counters(p, &self.kind, n);
+                g.add_player_counters(io, p, &self.kind, n, ctx.you)?;
             } else {
                 g.remove_player_counters(p, &self.kind, -n);
             }
