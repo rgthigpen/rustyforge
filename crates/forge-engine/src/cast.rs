@@ -9,7 +9,7 @@ use forge_cards::{CoreType, Supertype, TriggerType};
 use crate::chars::{mana_value, same_creature_type, shares};
 use crate::decide::{Agent, Choice, Question};
 use crate::effects::play::{Price, Terms};
-use crate::events::Arrival;
+use crate::events::{Arrival, By};
 use crate::rules::{
     Activated, Alt, Base, CardRules, Cost, Effect, Face, Filter, Fresh, Kw, Op, Pays, Permit, Phase, Prop, Shared,
     TargetLimit, TargetSpec, Way, Whose, Zone,
@@ -54,11 +54,12 @@ impl Game {
             match zone {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
+                Zone::Command => &player.command,
                 _ => &player.graveyard,
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
             let usable = |id: &&CardId| self.card(**id).controller == p && self.card(**id).detained.is_empty();
             for &id in own(zone).iter().filter(usable) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
@@ -186,6 +187,9 @@ impl Game {
         if self.cant_cast(p, &source, self.sorcery_time(p)) {
             return false;
         }
+        if !self.can_be_cast_now(p, &source) {
+            return false;
+        }
         let terms = self.permit_terms(way.permit);
         let priced = way.alt.is_some_and(|i| listed.rules.ways[i].pays != Pays::Adds)
             || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
@@ -226,6 +230,12 @@ impl Game {
     }
 
     /// Whether some X allows both paying the cost and choosing targets.
+    /// "Cast this spell only if ..."
+    pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+        spell.rules.cast_only.is_empty()
+            || self.all_hold(&spell.rules.cast_only, &Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) })
+    }
+
     fn can_start(&self, p: PlayerId, cost: &Cost, effect: Option<&Effect>, ctx: &Ctx) -> bool {
         let targets = |ctx: &Ctx| effect.is_none_or(|e| self.has_targets(e, ctx));
         if !cost.mana.symbols.contains(&ManaSymbol::X) {
@@ -300,7 +310,7 @@ impl Game {
         self.player_mut(p).lands_played += 1;
         self.use_permit(way.permit);
         self.say(|g| format!("{} plays {}", g.player(p).name, g.as_face(id, way.face).rules.name));
-        let how = Arrival { face: Some(way.face), controller: Some(p), ..Arrival::default() };
+        let how = Arrival { face: Some(way.face), controller: Some(p), by: Some((By::Land, p)), ..Arrival::default() };
         self.arrive(io, &[id], Zone::Battlefield, how)?;
         // Java: after `playChosenSpellAbility` in `PhaseHandler`
         let card = self.snap(id);
@@ -407,7 +417,7 @@ impl Game {
             loyalty: false,
             text: self.name(id).to_owned(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.use_permit(way.permit);
         self.refresh();
         self.reset_triggers();
@@ -419,6 +429,14 @@ impl Game {
         self.moves_event();
         self.unfreeze(io)?;
         Ok(true)
+    }
+
+    /// Tells the controller of what went on the stack last.
+    pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
+        let x = io[usize::from(p.0)].stacked(self, p);
+        if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
+            top.ctx.x = x;
+        }
     }
 
     pub(crate) fn activate(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, index: usize) -> Result<bool, Stop> {
@@ -453,7 +471,7 @@ impl Game {
             loyalty: ability.loyalty,
             text: ability.text.clone(),
         });
-        io[usize::from(p.0)].stacked(self, p);
+        self.show_stacked(io, p);
         self.activated_event();
         if ability.discard_source {
             let cause = Cause { player: Some(p), x: Some(x), ..Cause::default() }
@@ -624,7 +642,8 @@ impl Game {
         match t {
             Target::Player(p) => {
                 let kws = self.player(p).kws;
-                let protected = kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you;
+                let protected =
+                    kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
                     && self.player_matches(&spec.filter, p, ctx)
@@ -642,7 +661,10 @@ impl Game {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
-                    && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
+                    && (card.now.kws.has(Kw::Shroud)
+                        || card.now.kws.has(Kw::Hexproof)
+                            && card.controller != ctx.you
+                            && !self.ignores_hexproof(ctx.you, t));
                 let aims = spec.targeting.as_ref().is_none_or(|f| {
                     let item = self.stack.iter().find(|i| i.spell == Some(o.id));
                     let mut targets = item.into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
@@ -754,10 +776,7 @@ impl Game {
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
-        let total = match &effect.op {
-            Op::Damage { amount, divided: true, .. } => Some(self.amount(amount, ctx, steps).max(0)),
-            _ => spec.divide.as_ref().map(|n| self.amount(n, ctx, steps).max(0)),
-        };
+        let total = effect.op.divided().or(spec.divide.as_ref()).map(|n| self.amount(n, ctx, steps).max(0));
         if let Some(total) = total {
             // everything chosen gets at least one
             max = max.min(total as usize);

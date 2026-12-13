@@ -5,11 +5,13 @@
 
 use std::sync::Arc;
 
+use forge_cards::ApiType;
+
 use crate::effects::{Act, Io};
-use crate::lower::{Lowered, Reader, alternative, simple};
+use crate::lower::{Aim, Lower, Lowered, Reader, alternative, simple};
 use crate::rules::{Base, Defined, Event, Filter, Op, Phase, Trigger, Zone};
 use crate::state::{Ctx, Game, Obj, Step, Target};
-use crate::triggers::Delayed;
+use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
 
 /// What happens to the cards and when.
@@ -50,6 +52,34 @@ pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
     let effect = simple(Op::Act(Arc::new(fate)));
     let trigger = Trigger { zones: None, ..Trigger::new(event, effect, format!("{text} at {phase:?}")) };
     Ok(Some(AtEnd { trigger: Arc::new(trigger) }))
+}
+
+/// Java: `EndOfTurnEffect`, which does nothing else.
+#[derive(Debug)]
+struct Only {
+    what: Defined,
+    then: Option<AtEnd>,
+}
+
+pub(crate) fn effect(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api != ApiType::EndOfTurn {
+        return Ok(None);
+    }
+    let then = lower(r)?;
+    if then.is_none() {
+        return Err("param EndOfTurn without AtEOT".to_owned());
+    }
+    Ok(Some(Op::Act(Arc::new(Only { what: aim.who("Self")?, then }))))
+}
+
+impl Act for Only {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let cards = g.defined_cards(&self.what, ctx, steps);
+        if !cards.is_empty() {
+            g.at_end(&self.then, &cards, ctx);
+        }
+        Ok(())
+    }
 }
 
 impl Act for Fate {
@@ -93,7 +123,9 @@ impl Game {
                 before_event: false,
                 ..ctx.clone()
             };
-            self.delayed.push(Delayed { trigger: Arc::clone(&what.trigger), from, this_turn: false, next_turn: false });
+            let trigger = Arc::clone(&what.trigger);
+            let number = self.tick();
+            self.delayed.push(Delayed { trigger, from, this_turn: false, starts: Starts::Now, number });
         }
     }
 }

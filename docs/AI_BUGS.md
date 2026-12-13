@@ -65,7 +65,8 @@ anything is tapped.
 
 | What happens | Java | Status |
 |---|---|---|
-| With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn, or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
+| With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn": Goblin Firestarter, Wu Longbowman; without a Desert: Wall of Forgotten Pharaohs), it can only be used once and was (Exhaust: Selfless Germinator), or the discard it costs cannot be paid (Tonic Peddler) | `AiController.choosePostBlockValueAbility` only calls `canPlaySa`, never `SpellAbility.canPlay`, as every other way to play something does | Read in Java |
+| Chooses more modes than it may, if it may choose none: Bumi, King of Three Trials without a Lesson in the graveyard | `CharmAi.chooseOptionsAi` stops once it has as many as it may, and looks only after it has taken one | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -77,8 +78,8 @@ and worth keeping.
 | Chooses a target "with power X" or "with mana value X" for one X and pays another | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |
 | Targets something protected from spells with a certain mana value before X counts towards that | | Traced |
-| Chooses one target for several modes that each need a different one | the check is `SpellAbility.canTarget` | Traced |
-| Keeps the target that a mode had the last time the ability was used | `CharmEffect` copies the mode but not its targets; seen with `CountersMultiplyAi` | Traced |
+| Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
+| Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
@@ -100,6 +101,7 @@ bad choice has to be made.
 |---|---|---|
 | Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker | `AiBlockController.makeRequiredBlocks`, `removeIllegalBlocks` | Read in Java |
 | Assigns less than lethal damage to a blocker and the rest past it, when something makes its damage larger. Lethal damage does not depend on that | `ComputerUtilCombat.getEnoughDamageToKill` counts the increase | Read in Java |
+| Does the same with a blocker that any damage would destroy, because of Mortal Wound, Hot Soup or Death Pits of Rath | `ComputerUtilCombat.getDamageToKill` takes 1 for whatever has the SVar `DestroyWhenDamaged` | Read in Java |
 
 ## 7. Legal, but bad play
 
@@ -114,7 +116,9 @@ bad choice has to be made.
 
 - It casts Megaton's Fate at an artifact that went to the graveyard the turn before, and the spell does
   nothing. Perhaps `PlayerControllerAi.chooseModeForAbility` uses a list of modes and targets from an
-  earlier turn, which would belong to section 4. Seeds 7130000, game 354.
+  earlier turn, which would belong to section 4. Seeds 7130000, game 354. `DestroyAi` itself is not to
+  blame: both its ways to decide clear the targets first. So the list of modes would have to be an old
+  one, which `PlayerControllerAi.chooseModeForAbility` returns without looking at it again.
 
 ## Adding to this list
 

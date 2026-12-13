@@ -7,7 +7,8 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
@@ -352,7 +353,7 @@ impl Act for Become {
                 for p in g.defined_players(who, ctx, steps) {
                     let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
                     let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
-                    if !g.discard(io, &card)?.is_empty() {
+                    if !g.discard_by(io, &card, Some(ctx.you))?.is_empty() {
                         g.draw(io, p, 1)?;
                     }
                 }

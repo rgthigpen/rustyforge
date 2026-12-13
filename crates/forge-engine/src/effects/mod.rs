@@ -5,7 +5,7 @@ use std::sync::Arc;
 use forge_cards::{ApiType, CoreType};
 
 use crate::decide::{Agent, Choice, Question};
-use crate::events::Arrival;
+use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
@@ -27,6 +27,7 @@ mod copy;
 mod counters;
 mod damage;
 mod dig;
+mod dying;
 mod earthbend;
 mod effect;
 mod entering;
@@ -52,6 +53,7 @@ mod stack;
 pub(crate) mod tokens;
 mod turns;
 
+pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
 pub(crate) use replacing::shield_of;
@@ -65,6 +67,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
     /// Whether this is bad for what it targets. Only a hint for players choosing targets.
     fn is_harmful(&self) -> bool {
         false
+    }
+
+    /// What is divided among its targets, if anything is.
+    fn divided(&self) -> Option<&Amount> {
+        None
     }
 
     /// For effects that change damage: how much of it at most.
@@ -117,6 +124,7 @@ const FAMILIES: &[Family] = &[
     retarget::lower,
     protect::lower,
     earthbend::lower,
+    crate::at_end::effect,
 ];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
@@ -230,7 +238,8 @@ impl Game {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
-            let mut how = Arrival { attach_to, tapped: sneaks, ..Arrival::default() };
+            let by = item.ctx.source.cast.is_some().then_some((By::Cast, item.ctx.you));
+            let mut how = Arrival { attach_to, tapped: sneaks, by, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;

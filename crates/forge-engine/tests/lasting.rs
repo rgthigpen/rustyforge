@@ -104,7 +104,112 @@ fn an_effect_replaces_dying_for_what_it_remembers() {
     assert!(p.game.cards_in(Zone::Command).is_empty());
 }
 
+/// `SpellAbilityEffect.replaceDying`.
+#[test]
+fn a_spell_exiles_what_dies_later_that_turn() {
+    let mut p = with_lands();
+    let giant = p.field(YOU, &["Honor Troll"])[0];
+    p.hand(ME, &["Magma Spray", "Shock"]);
+    p.moves(ME, &["cast Magma Spray", "Honor Troll", "cast Shock", "Honor Troll"]);
+    p.run(1);
+    assert_eq!(p.zone(giant), Zone::Exile, "{}", p.log());
+    assert!(p.game.cards_in(Zone::Command).is_empty());
+}
+
+#[test]
+fn umbra_armor_is_destroyed_instead() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let umbra = p.hand(ME, &["Hyena Umbra"])[0];
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Hyena Umbra", "main2", "cast Shock", "Grizzly Bears", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.zone(umbra)), (Zone::Battlefield, Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.game.card(bears).damage, 0);
+}
+
+/// `ReplaceDamageEffect` says how much it prevented.
+#[test]
+fn a_shield_can_do_something_with_what_it_prevented() {
+    let mut p = with_lands();
+    p.hand(ME, &["Prevent and Gain"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["respond", "cast Prevent and Gain", "me"]);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 22, "{}", p.log());
+}
+
+#[test]
+fn only_an_opponent_puts_this_onto_the_battlefield() {
+    let mut p = with_lands();
+    let pods = p.hand(ME, &["Dodecapod", "Dodecapod"]);
+    p.hand(YOU, &["Mind Rot"]);
+    p.moves(YOU, &["main1", "cast Mind Rot", "me"]);
+    p.run(2);
+    assert!(pods.iter().all(|id| p.zone(*id) == Zone::Battlefield), "{}", p.log());
+
+    let mut p = with_lands();
+    let pods = p.hand(ME, &["Mind Rot", "Dodecapod", "Dodecapod"]);
+    p.moves(ME, &["cast Mind Rot", "me"]);
+    p.run(1);
+    assert!(pods.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn damage_can_stay_and_legends_can_meet() {
+    let mut p = with_lands();
+    p.field(ME, &["Patient Zero", "Mirror Gallery", "Isamaru, Hound of Konda", "Isamaru, Hound of Konda"]);
+    let troll = p.field(YOU, &["Honor Troll"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Honor Troll"]);
+    p.run(2);
+    assert_eq!(p.game.card(troll).damage, 2, "{}", p.log());
+    assert_eq!(p.board(ME).iter().filter(|n| n.starts_with("Isamaru")).count(), 2);
+}
+
+#[test]
+fn nobody_draws_past_the_limit() {
+    let mut p = with_lands();
+    p.field(YOU, &["Spirit of the Labyrinth"]);
+    p.hand(ME, &["Meditate"]);
+    p.moves(ME, &["cast Meditate"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).drawn, 1, "{}", p.log());
+}
+
 // --- triggers ---
+
+/// `TriggerHandler.handlePlayerDefinedDelTriggers`.
+#[test]
+fn a_delayed_trigger_waits_for_the_turn_of_its_player() {
+    let mut p = with_lands();
+    p.hand(ME, &["Regret Next Turn"]);
+    p.moves(ME, &["cast Regret Next Turn", "me"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+    p.run(5);
+    assert_eq!((p.life(ME), p.life(YOU)), (17, 17), "{}", p.log());
+}
+
+#[test]
+fn an_extra_turn_has_its_own_trigger() {
+    let mut p = with_lands();
+    p.hand(ME, &["Final Fortune"]);
+    p.moves(ME, &["cast Final Fortune"]);
+    p.run(5);
+    assert!(p.game.player(ME).lost, "{}", p.log());
+    assert_eq!(p.game.turn, 2);
+}
+
+#[test]
+fn a_boon_triggers_once() {
+    let mut p = with_lands();
+    p.hand(ME, &["One More Spell", "Grizzly Bears", "Grizzly Bears"]);
+    p.moves(ME, &["cast One More Spell", "cast Grizzly Bears", "cast Grizzly Bears"]);
+    p.run(3);
+    assert_eq!(p.life(ME), 24, "{}", p.log());
+}
 
 #[test]
 fn a_delayed_trigger_waits_for_its_phase() {
@@ -315,5 +420,90 @@ fn a_creature_can_be_made_to_attack_a_certain_player() {
         p.game.active = active;
         p.run(1);
         assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+/// `EndTurnEffect`: spells are exiled with the one that says so, and only cleanup is left.
+#[test]
+fn ending_the_turn_stops_everything() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let shock = p.hand(ME, &["Shock"])[0];
+    let stop = p.hand(YOU, &["Time Stop"])[0];
+    p.field(YOU, &["Island", "Island", "Island", "Island", "Island", "Island"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["cast Time Stop"]);
+    p.run(2);
+    assert_eq!((p.zone(shock), p.zone(stop)), (Zone::Exile, Zone::Exile), "{}", p.log());
+    assert_eq!((p.life(YOU), p.game.turn), (20, 2));
+}
+
+#[test]
+fn some_creatures_block_shadow_without_having_it() {
+    let mut p = with_lands();
+    let soldier = p.field(ME, &["Soltari Foot Soldier"])[0];
+    let others = p.field(YOU, &["Heartwood Dryad", "Grizzly Bears"]);
+    assert!(p.game.can_block(others[0], soldier));
+    assert!(!p.game.can_block(others[1], soldier));
+}
+
+#[test]
+fn someone_else_can_control_a_triggered_ability() {
+    let mut p = with_lands();
+    p.field(ME, &["Spiteful Gift"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (20, 22), "{}", p.log());
+}
+
+/// `GameAction.setupStaticEffect`.
+#[test]
+fn what_returns_is_changed_as_long_as_it_stays() {
+    let mut p = with_lands();
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Rise as a Skeleton", "Wrath of God"]);
+    p.moves(ME, &["cast Rise as a Skeleton"]);
+    p.run(1);
+    assert!(p.game.card(bears).rules.types.has_subtype("Skeleton"), "{}", p.log());
+    assert_eq!(p.game.cards_in(Zone::Command).len(), 1);
+    p.moves(ME, &["cast Wrath of God"]);
+    p.run(3);
+    assert!(p.zone(bears) == Zone::Graveyard && p.game.cards_in(Zone::Command).is_empty(), "{}", p.log());
+    assert!(!p.game.card(bears).rules.types.has_subtype("Skeleton"));
+}
+
+/// `SpellAbilityRestriction.canPlay`.
+#[test]
+fn some_spells_can_only_be_cast_at_certain_times() {
+    let mut p = with_lands();
+    p.hand(ME, &["Before the Fight"]);
+    p.moves(ME, &["cast Before the Fight"]);
+    p.run(2);
+    let log = p.log();
+    let (turn, cast) = (log.find("Turn 2").unwrap(), log.find("casts Before the Fight").unwrap());
+    assert!(turn < cast && p.life(ME) == 23, "{log}");
+}
+
+#[test]
+fn a_spell_may_only_come_from_a_hand() {
+    let mut p = with_lands();
+    p.field(YOU, &["Drannith Magistrate"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn an_effect_for_the_next_spell_is_gone_after_that() {
+    for (then, effects) in [(None, 1), (Some("cast Mind Rot"), 0)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Quicken the Next", "Mind Rot"]);
+        p.moves(ME, &["cast Quicken the Next"]);
+        p.moves(ME, &then.map_or(vec![], |cast| vec![cast, "you"]));
+        p.run(1);
+        assert_eq!(p.game.cards_in(Zone::Command).len(), effects, "{}", p.log());
     }
 }

@@ -10,7 +10,8 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
@@ -233,6 +234,7 @@ impl Play {
                 }
             }
         }
+        out.retain(|way| g.can_be_cast_now(p, &g.as_face(id, g.face_cast(id, *way))));
         out.retain(|way| {
             let Some(f) = &self.spell else { return true };
             let snap = Snap {

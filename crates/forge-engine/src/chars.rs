@@ -426,6 +426,7 @@ impl Game {
             Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
             Count::DamageTaken(d) => players(d).iter().map(|p| self.player(*p).damage_taken).sum(),
+            Count::Prevented => self.card(ctx.source.obj.id).prevented,
             Count::Shield(start) => self.card(ctx.source.obj.id).shield.unwrap_or(*start),
             Count::Replaced => ctx.attempt.as_ref().map_or(0, |e| e.counting.unwrap_or_else(|| e.amount())),
             Count::ForAffected(a) => self.amount(a, ctx, steps),
@@ -479,6 +480,7 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
             Count::LevelsGained => ctx.source.marks.levels_gained,

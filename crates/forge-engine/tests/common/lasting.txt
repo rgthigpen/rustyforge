@@ -193,3 +193,112 @@ Types:Creature Siren
 PT:1/1
 A:AB$ Effect | Cost$ T | ValidTgts$ Creature.OppCtrl | TgtPrompt$ Select target creature an opponent controls | RememberObjects$ Targeted | ExileOnMoved$ Battlefield | StaticAbilities$ MustAttack | IsCurse$ True | StackDescription$ {c:Targeted} attacks you this turn if able. | SpellDescription$ Target creature an opponent controls attacks you this turn if able.
 SVar:MustAttack:Mode$ MustAttack | ValidCreature$ Creature.IsRemembered | MustAttack$ You | Description$ This creature attacks you this turn if able.
+
+Name:Magma Spray
+ManaCost:R
+Types:Instant
+A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 2 | ReplaceDyingDefined$ Targeted | SpellDescription$ CARDNAME deals 2 damage to target creature. If that creature would die this turn, exile it instead.
+
+Name:Spirit of the Labyrinth
+ManaCost:1 W
+Types:Enchantment Creature Spirit
+PT:3/1
+S:Mode$ CantDraw | ValidPlayer$ Player | DrawLimit$ 1 | Description$ Each player can't draw more than one card each turn.
+
+Name:Final Fortune
+ManaCost:R R
+Types:Instant
+A:SP$ AddTurn | NumTurns$ 1 | ExtraTurnDelayedTrigger$ DBDelTrig | ExtraTurnDelayedTriggerExecute$ TrigLose | SpellDescription$ Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.
+SVar:DBDelTrig:ThisTurn$ True | Mode$ Phase | Phase$ End of Turn | TriggerDescription$ At the beginning of that turn's end step, you lose the game.
+SVar:TrigLose:DB$ LosesGame | Defined$ You
+
+Name:Hyena Umbra
+ManaCost:W
+Types:Enchantment Aura
+K:Enchant:Creature
+K:Umbra armor
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 1 | AddToughness$ 1 | AddKeyword$ First Strike | Description$ Enchanted creature gets +1/+1 and has first strike.
+
+Name:Mirror Gallery
+ManaCost:5
+Types:Artifact
+S:Mode$ IgnoreLegendRule | Description$ The "legend rule" doesn't apply.
+
+Name:Prevent and Gain
+ManaCost:W
+Types:Instant
+A:SP$ PreventDamage | ValidTgts$ Any | Amount$ 3 | PreventionSubAbility$ GlowOfLife | ShieldEffectTarget$ You | SpellDescription$ Prevent the next 3 damage that would be dealt to any target this turn. You gain life equal to the damage prevented this way.
+SVar:GlowOfLife:DB$ GainLife | Defined$ ShieldEffectTarget | LifeAmount$ PreventedDamage
+
+Name:Dodecapod
+ManaCost:4
+Types:Artifact Creature Golem
+PT:3/3
+R:Event$ Moved | ActiveZones$ Hand | ValidCard$ Card.Self | ValidCause$ SpellAbility.OppCtrl | Discard$ True | EffectOnly$ True | ReplaceWith$ SurpriseETB | Description$ If a spell or ability an opponent controls causes you to discard CARDNAME, put it onto the battlefield with two +1/+1 counters on it instead of putting it into your graveyard.
+SVar:SurpriseETB:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Hand | Destination$ Battlefield | WithCountersType$ P1P1 | WithCountersAmount$ 2
+
+Name:Patient Zero
+ManaCost:2 B
+Types:Creature Zombie
+PT:2/2
+S:Mode$ NoCleanupDamage | ValidCard$ Creature.OppCtrl | Description$ Damage isn't removed from creatures your opponents control during cleanup steps.
+
+Name:Regret Next Turn
+ManaCost:B
+Types:Sorcery
+A:SP$ DelayedTrigger | ValidTgts$ Player | Mode$ Phase | Phase$ Upkeep | DelayedTriggerDefinedPlayer$ Targeted | Execute$ TrigLose | TriggerDescription$ At the beginning of that player's next upkeep, each player loses 3 life.
+SVar:TrigLose:DB$ LoseLife | Defined$ Player | LifeAmount$ 3
+
+Name:One More Spell
+ManaCost:U
+Types:Sorcery
+A:SP$ Effect | Boon$ True | Duration$ Permanent | Triggers$ SpellCast | SpellDescription$ You get a one-time boon with "When you cast a creature spell, you gain 4 life."
+SVar:SpellCast:Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | TriggerZones$ Command | Execute$ TrigGain | TriggerDescription$ When you cast a creature spell, you gain 4 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 4
+
+Name:Time Stop
+ManaCost:4 U U
+Types:Instant
+A:SP$ EndTurn | SpellDescription$ End the turn.
+
+Name:Soltari Foot Soldier
+ManaCost:W
+Types:Creature Soltari Soldier
+PT:1/1
+K:Shadow
+
+Name:Heartwood Dryad
+ManaCost:1 G
+Types:Creature Dryad
+PT:2/1
+S:Mode$ CanBlockIfShadow | ValidAttacker$ Creature.withShadow | ValidBlocker$ Card.Self | Description$ CARDNAME can block creatures with shadow as though CARDNAME had shadow.
+
+Name:Spiteful Gift
+ManaCost:B
+Types:Creature Imp
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerController$ TriggeredCardController | TriggerDescription$ Whenever another creature dies, its controller gains 2 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 2
+
+Name:Rise as a Skeleton
+ManaCost:B
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Creature.YouOwn | StaticEffect$ Animate | SpellDescription$ Return target creature card from your graveyard to the battlefield. It's a black Skeleton in addition to its other colors and types.
+SVar:Animate:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Skeleton | AddColor$ Black
+
+Name:Before the Fight
+ManaCost:W
+Types:Instant
+A:SP$ GainLife | LifeAmount$ 3 | OpponentTurn$ True | ActivationFirstCombat$ True | ActivationPhases$ Upkeep->Declare Blockers | SpellDescription$ Cast this spell only during an opponent's turn, before the combat damage step. You gain 3 life.
+
+Name:Drannith Magistrate
+ManaCost:1 W
+Types:Creature Human Wizard
+PT:1/3
+S:Mode$ CantBeCast | ValidCard$ Card.!wasCastFromTheirHand | Caster$ Opponent | Description$ Your opponents can't cast spells from anywhere other than their hands.
+
+Name:Quicken the Next
+ManaCost:U
+Types:Instant
+A:SP$ Effect | StaticAbilities$ Quicken | ForgetOnCast$ Sorcery.YouCtrl | Duration$ Permanent | SpellDescription$ The next sorcery spell you cast can be cast as though it had flash.
+SVar:Quicken:Mode$ CastWithFlash | ValidCard$ Sorcery | ValidSA$ Spell | Caster$ You

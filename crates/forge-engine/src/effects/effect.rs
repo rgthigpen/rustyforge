@@ -7,11 +7,10 @@ use forge_cards::ApiType;
 use forge_cards::ability::SVar;
 
 use super::{Act, Io};
-use crate::lasting::Span;
-use crate::lower::{Aim, Lower, Lowered, Reader, any_zones, simple};
-use crate::rules::{Amount, CardRules, Defined, Event, Op, Static, Trigger, Zone};
+use crate::lower::{Aim, Lower, Lowered, Reader, any_zones, counter_kind, simple};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Event, Op, Static, Trigger, Zone};
 use crate::state::{Ctx, Game, Step, Target};
-use crate::triggers::Delayed;
+use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
 
 /// Java: `EffectEffect`.
@@ -22,7 +21,9 @@ struct MakeEffect {
     remember: Vec<Defined>,
     /// Without anything to remember it would do nothing.
     needs_memory: bool,
-    span: Span,
+    /// Only cards with one of these counters, and only as long as they have it.
+    needs_counter: Option<CounterKind>,
+    duration: Duration,
     /// Not if the player already has one.
     unique: bool,
     number: Option<Amount>,
@@ -47,12 +48,14 @@ struct Later {
     times: Amount,
     this_turn: bool,
     next_turn: bool,
+    /// Only during this player's next turn, or from then on.
+    turn_of: Option<Defined>,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let act: Arc<dyn Act> = match api {
-        ApiType::Effect => Arc::new(make_effect(l, r)?),
-        ApiType::DelayedTrigger | ApiType::ImmediateTrigger => Arc::new(later(l, r, api)?),
+        ApiType::Effect => Arc::new(make_effect(l, r, aim.targets)?),
+        ApiType::DelayedTrigger | ApiType::ImmediateTrigger => Arc::new(later(l, r, api, aim.targets)?),
         _ => return Ok(None),
     };
     // they only refer to targets by name
@@ -60,14 +63,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     Ok(Some(Op::Act(act)))
 }
 
-fn remembered(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Vec<Defined>> {
-    r.get("RememberObjects").map_or(Ok(Vec::new()), |list| list.split(" & ").map(|d| l.defined(d)).collect())
+fn remembered(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Vec<Defined>> {
+    r.get("RememberObjects")
+        .map_or(Ok(Vec::new()), |list| list.split(" & ").map(|d| l.defined_with(d, targets)).collect())
 }
 
-fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
+fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffect> {
     let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
     let names = |key: &str| r.get(key).into_iter().flat_map(|list| list.split(',')).map(str::trim);
-    let name = r.get("Name").map_or_else(|| "CARDNAME's Effect".to_owned(), str::to_owned);
+    // a boon is over once it has triggered
+    let boon = r.get("Boon").is_some();
+    let usual = if boon { "CARDNAME's Boon" } else { "CARDNAME's Effect" };
+    let name = r.get("Name").unwrap_or(usual).to_owned();
+    // only Forge's AI looks at the first of these, and nothing at the second
+    r.get("Stackable");
+    r.get("Defined");
     let mut rules = effect_rules(name);
     rules.colors = if rules.name.starts_with("Emblem") { rules.colors } else { l.face.colors };
     let here = || Some(vec![Zone::Command]);
@@ -82,18 +92,32 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
     }
     for name in names("Triggers") {
         let Some(SVar::Trigger(t)) = l.face.svars.get(name) else { return Err(format!("trigger {name}")) };
-        rules.triggers.push(Arc::new(Trigger { zones: here(), ..inside.trigger(t)? }));
+        let trigger = inside.trigger(t)?;
+        rules.triggers.push(Arc::new(Trigger { zones: here(), once: trigger.once || boon, ..trigger }));
     }
     for name in names("ReplacementEffects") {
         let Some(SVar::Replacement(s)) = l.face.svars.get(name) else { return Err(format!("replacement {name}")) };
         rules.replacements.push(Arc::new(crate::replace::Replacement { zones: here(), ..inside.replacement(s)? }));
     }
-    let remember = remembered(l, r)?;
+    for name in names("Abilities") {
+        let Some(SVar::Ability(a)) = l.face.svars.get(name) else { return Err(format!("sub-ability {name}")) };
+        let before = rules.activated.len();
+        inside.ability(a, &mut rules)?;
+        for a in &mut rules.activated[before..] {
+            if matches!(a.effect.op, Op::Mana(_)) || a.zone != Zone::Battlefield {
+                return Err("param Effect Abilities".to_owned());
+            }
+            Arc::make_mut(a).zone = Zone::Command;
+        }
+    }
+    let needs_counter = r.get("ForgetCounter").map(counter_kind).transpose()?;
+    let remember = remembered(l, r, targets)?;
     let (forget, exile) = (r.get("ForgetOnMoved"), r.get("ExileOnMoved"));
     let on_cast = r.get("ForgetOnCast");
-    if remember.is_empty() && (forget.is_some() || exile.is_some() || on_cast.is_some()) {
-        return Err("value Effect RememberObjects".to_owned());
-    }
+    // Java only looks at these if there can be something to remember
+    let known = !remember.is_empty();
+    let (forget, exile) = (forget.filter(|_| known), exile.filter(|_| known));
+    let needs_counter = needs_counter.filter(|_| known);
     let mut watch = |event: Event, act: Arc<dyn Act>| {
         let trigger = Trigger::new(event, simple(Op::Act(act)), String::new());
         rules.triggers.push(Arc::new(Trigger { zones: here(), immediate: true, ..trigger }));
@@ -106,18 +130,33 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
         }
     } else if let Some(from) = exile {
         watch(Event::RememberedLeft { from: any_zones(from)?, to_any: true }, Arc::new(End));
+    } else if let Some(card) = on_cast.filter(|_| !known) {
+        watch(Event::SpellCast { card: Some(inside.filter(card)?), player: None }, Arc::new(Forget));
     }
     rules.complete();
     Ok(MakeEffect {
         rules: Arc::new(rules),
         owner: r.get("EffectOwner").map_or(Ok(Defined::You), |d| l.defined(d))?,
         remember,
-        needs_memory: forget.is_some() || exile.is_some(),
-        span: Span::parse(r.get("Duration"))?,
+        needs_memory: forget.is_some() || exile.is_some() || needs_counter.is_some(),
+        needs_counter,
+        duration: l.duration(r)?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
         imprint: r.get("ImprintCards").map(|d| l.defined(d)).transpose()?,
     })
+}
+
+/// `StaticEffect$` of something that moves cards to the battlefield. Java: `GameAction.setupStaticEffect`.
+pub(super) fn for_what_enters(l: Lower<'_>, name: &str) -> Lowered<Arc<CardRules>> {
+    let Some(SVar::Static(s)) = l.face.svars.get(name) else { return Err(format!("static {name}")) };
+    let inside = Lower { in_effect: true, trigger: None, replacing: None, replaces_self: false, ..l };
+    let mut rules = effect_rules("Static Effect".to_owned());
+    rules.colors = l.face.colors;
+    rules.statics.extend(inside.static_ability(s)?.into_iter().map(Arc::new));
+    super::shield::forget_on_moved(&mut rules);
+    rules.complete();
+    Ok(Arc::new(rules))
 }
 
 /// Something in the command zone that is no card.
@@ -125,8 +164,8 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
     CardRules { name, ..CardRules::default() }
 }
 
-fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
-    for key in ["DelayedTriggerDefinedPlayer", "RememberNumber", "RememberEach"] {
+fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<Later> {
+    for key in ["RememberNumber", "RememberEach"] {
         if r.get(key).is_some() {
             return Err(format!("param {api} {key}"));
         }
@@ -142,19 +181,21 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
             ..Trigger::new(Event::Reflexive, effect, String::new())
         }
     };
+    let turn_of = r.get("DelayedTriggerDefinedPlayer").map(|d| l.defined(d)).transpose()?;
     Ok(Later {
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),
-        remember: remembered(l, r)?,
+        remember: remembered(l, r, targets)?,
         amount: r.get("RememberSVarAmount").map(|n| l.amount(n)).transpose()?,
         times: l.amount(r.get("TriggerAmount").unwrap_or("1"))?,
-        this_turn: r.get("ThisTurn").is_some() || r.get("NextTurn").is_some(),
+        this_turn: r.get("ThisTurn").is_some() || turn_of.is_none() && r.get("NextTurn").is_some(),
         next_turn: r.get("NextTurn").is_some() || r.get("UpcomingTurn").is_some(),
+        turn_of,
     })
 }
 
 impl Act for MakeEffect {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        if !g.can_begin(self.span, ctx) {
+        if g.until(self.duration, ctx).is_none() {
             return Ok(());
         }
         let mut memory: Vec<Target> = Vec::new();
@@ -163,24 +204,30 @@ impl Act for MakeEffect {
                 memory.push(t);
             }
         }
+        if let Some(kind) = &self.needs_counter {
+            memory.retain(|t| g.still_has(*t, kind));
+        }
         if memory.is_empty() && self.needs_memory {
             return Ok(());
         }
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
         let chosen = g.chosen(ctx).clone();
+        let prevented = g.card(ctx.source.obj.id).prevented;
         let imprinted = self.imprint.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         for p in g.defined_players(&self.owner, ctx, steps) {
             if self.unique && g.player(p).command.iter().any(|id| g.name(*id) == self.rules.name) {
                 continue;
             }
-            let id = g.add_effect(Arc::clone(&self.rules), p, &source);
+            let until = g.until_of(self.duration, ctx, p).unwrap_or_default();
+            let id = g.add_effect(Arc::clone(&self.rules), p, &source, until);
             let card = g.card_mut(id);
             card.remembered.clone_from(&memory);
+            card.prevented = prevented;
+            card.needs_counter.clone_from(&self.needs_counter);
             card.chosen = chosen.clone();
             card.chosen.number = number.or(card.chosen.number);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
-            g.end_later(id, self.span, ctx, p);
         }
         Ok(())
     }
@@ -218,6 +265,14 @@ impl Act for Later {
                 recalled.push(t);
             }
         }
+        let starts = match &self.turn_of {
+            Some(who) => match g.defined_players(who, ctx, steps)[..] {
+                [p, ..] => Starts::NextTurnOf(p),
+                [] => return Ok(()),
+            },
+            None if self.next_turn => Starts::NextTurn,
+            None => Starts::Now,
+        };
         let amount = self.amount.as_ref().map_or(0, |n| g.amount(n, ctx, steps));
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
@@ -230,12 +285,8 @@ impl Act for Later {
                 before_event: false,
                 ..ctx.clone()
             };
-            g.delayed.push(Delayed {
-                trigger: Arc::clone(&self.trigger),
-                from,
-                this_turn: self.this_turn,
-                next_turn: self.next_turn,
-            });
+            let (trigger, number) = (Arc::clone(&self.trigger), g.tick());
+            g.delayed.push(Delayed { trigger, from, this_turn: self.this_turn, starts, number });
         }
         Ok(())
     }

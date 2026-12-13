@@ -11,11 +11,12 @@ use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
+use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Duration, Face, Filter, Kw, KwSet, Op,
-    Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kw, KwSet, Op, Produced,
+    Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -223,32 +224,6 @@ pub struct Applied {
     pub what: What,
 }
 
-/// What ends a change that a spell or ability made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Until {
-    EndOfTurn,
-    EndOfCombat,
-    /// The beginning of the next end step.
-    EndStep,
-    /// The beginning of this player's next turn, upkeep or end step.
-    Turn(PlayerId),
-    Upkeep(PlayerId),
-    EndStepOf(PlayerId),
-    /// The end of this player's next turn. Only counts once `armed`, which happens at the end of
-    /// the turn it began in if that is the player's own.
-    EndOfTurnOf {
-        player: PlayerId,
-        armed: bool,
-    },
-    Leaves(Obj),
-    /// Someone else gets control of it.
-    ControlOf(Obj),
-    Untaps(Obj),
-    Unattached(Obj, CardId),
-    /// Nothing, not even a move to another zone.
-    Never,
-}
-
 /// Changes to particular cards from a spell or ability that has resolved.
 #[derive(Clone, Debug)]
 pub struct Lasting {
@@ -263,7 +238,7 @@ pub struct Lasting {
 
 impl Lasting {
     /// Whether it still counts for this card, which can have moved since.
-    fn is_about(&self, g: &Game, o: Obj) -> bool {
+    pub(crate) fn is_about(&self, g: &Game, o: Obj) -> bool {
         g.is_current(o) || self.until.contains(&Until::Never)
     }
 }
@@ -979,6 +954,7 @@ impl Game {
             let o = self.obj(id);
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
+            let from = c.side;
             (c.side, c.settled, c.changed_sides) = (c.controller, false, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
@@ -990,6 +966,7 @@ impl Game {
                 combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
             }
             self.say(|g| format!("{} gets control of {}", g.player(g.card(id).controller).name, g.name(id)));
+            self.changed_sides_event(id, from);
         }
         !moved.is_empty()
     }
@@ -1016,55 +993,8 @@ impl Game {
         }
     }
 
-    /// What ends a change that starts now, or `None` if it cannot even start.
-    ///
-    /// Java: `SpellAbilityEffect.checkValidDuration` and `addUntilCommand`.
-    pub(crate) fn until(&self, duration: Duration, ctx: &Ctx) -> Option<Vec<Until>> {
-        let (you, host) = (ctx.you, ctx.source.obj);
-        let own_turn = self.active == you;
-        let there = self.on_battlefield(host);
-        Some(match duration {
-            Duration::EndOfTurn => vec![Until::EndOfTurn],
-            Duration::Permanent => Vec::new(),
-            Duration::Perpetual => vec![Until::Never],
-            Duration::EndOfCombat => vec![Until::EndOfCombat],
-            Duration::NextEndStep => vec![Until::EndStep],
-            Duration::YourNextTurn => vec![Until::Turn(you)],
-            Duration::YourNextUpkeep => vec![Until::Upkeep(you)],
-            Duration::YourNextEndStep => vec![Until::EndStepOf(you)],
-            Duration::EndOfYourNextTurn => vec![Until::EndOfTurnOf { player: you, armed: !own_turn }],
-            _ if !there => return None,
-            Duration::HostLeaves => vec![Until::Leaves(host)],
-            Duration::HostLeavesOrEndOfTurn => vec![Until::Leaves(host), Until::EndOfTurn],
-            Duration::WhileControlled => {
-                if self.card(host.id).controller != you {
-                    return None;
-                }
-                vec![Until::Leaves(host), Until::ControlOf(host)]
-            }
-            Duration::WhileTapped => {
-                if !self.card(host.id).tapped {
-                    return None;
-                }
-                vec![Until::Leaves(host), Until::Untaps(host)]
-            }
-            Duration::WhileAttached => {
-                let to = self.card(host.id).attached_to?;
-                vec![Until::Leaves(host), Until::Unattached(host, to)]
-            }
-        })
-    }
-
-    /// Ends the changes that last until this.
-    pub(crate) fn end(&mut self, now: impl Fn(&Until) -> bool) {
-        let (over, kept) =
-            std::mem::take(&mut self.lasting).into_iter().partition(|l: &Lasting| l.until.iter().any(&now));
-        self.lasting = kept;
-        self.forget_copies(over);
-    }
-
     /// What something remembered as itself counts again once it is no longer a copy.
-    fn forget_copies(&mut self, over: Vec<Lasting>) {
+    pub(crate) fn forget_copies(&mut self, over: Vec<Lasting>) {
         for l in over {
             for o in l.affected.iter().filter(|o| self.card(o.id).stay == o.stay).copied().collect::<Vec<_>>() {
                 for w in &l.what {
@@ -1076,38 +1006,6 @@ impl Game {
                 }
             }
         }
-    }
-
-    /// At the end of a turn, "until the end of your next turn" starts to count.
-    pub(crate) fn end_of_turn(&mut self) {
-        let active = self.active;
-        self.end(|u| *u == Until::EndOfTurn);
-        self.end(|u| *u == Until::EndOfTurnOf { player: active, armed: true });
-        for u in self.lasting.iter_mut().flat_map(|l| &mut l.until) {
-            if *u == (Until::EndOfTurnOf { player: active, armed: false }) {
-                *u = Until::EndOfTurnOf { player: active, armed: true };
-            }
-        }
-    }
-
-    /// Ends what depends on a permanent that has left, untapped or come loose.
-    fn end_stale(&mut self) {
-        if self.lasting.is_empty() {
-            return;
-        }
-        let lasting = std::mem::take(&mut self.lasting);
-        let stale = |u: &Until| match u {
-            Until::Leaves(o) => !self.on_battlefield(*o),
-            Until::Untaps(o) => !self.card(o.id).tapped,
-            Until::Unattached(o, to) => self.card(o.id).attached_to != Some(*to),
-            _ => false,
-        };
-        let goes = |l: &Lasting| {
-            l.until.iter().any(stale) || l.players.is_empty() && !l.affected.iter().any(|o| l.is_about(self, *o))
-        };
-        let (over, kept) = lasting.into_iter().partition(goes);
-        self.lasting = kept;
-        self.forget_copies(over);
     }
 
     /// After a player's untap step: what kept their permanents tapped during it is over.

@@ -110,13 +110,15 @@ impl Game {
         hits: &[Hit],
         combat: bool,
     ) -> Result<Vec<(CardId, Target)>, Stop> {
+        let no_prevention = std::mem::take(&mut self.no_prevention);
         let mut table = Table(Vec::new());
         for (source, target, n) in hits.iter().filter(|h| h.2 > 0) {
             table.add(source, *target, *n);
         }
-        let sample = table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat).event.what);
+        let sample =
+            table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat, no_prevention).event.what);
         if sample.is_some_and(|what| self.could_be_replaced(&what)) {
-            self.replace_damage(io, &mut table, combat)?;
+            self.replace_damage(io, &mut table, combat, no_prevention)?;
         }
 
         let mut sources: Vec<Arc<Snap>> = Vec::new();
@@ -280,8 +282,8 @@ impl Game {
         self.happen_watched(TriggerType::DamageAll, all);
     }
 
-    fn blow(&self, source: &Arc<Snap>, target: Target, amount: i32, combat: bool) -> Blow {
-        let preventable = !self.cant_prevent_damage(source, target, combat);
+    fn blow(&self, source: &Arc<Snap>, target: Target, amount: i32, combat: bool, no_prevention: bool) -> Blow {
+        let preventable = !no_prevention && !self.cant_prevent_damage(source, target, combat);
         let damage = Damage {
             amount,
             sources: vec![Arc::clone(source)],
@@ -311,13 +313,19 @@ impl Game {
         players.iter().position(|p| *p == who)
     }
 
-    fn replace_damage(&mut self, io: Io<'_, '_>, table: &mut Table, combat: bool) -> Result<(), Stop> {
+    fn replace_damage(
+        &mut self,
+        io: Io<'_, '_>,
+        table: &mut Table,
+        combat: bool,
+        no_prevention: bool,
+    ) -> Result<(), Stop> {
         let players = self.alive();
         let mut lists: Vec<Vec<Candidate>> = players.iter().map(|_| Vec::new()).collect();
         let mut blows: Vec<Blow> = Vec::new();
         for (source, target, n) in table.0.iter().filter(|h| h.2 > 0) {
             let Some(seat) = self.seat(&players, *target) else { continue };
-            let blow = self.blow(source, *target, *n, combat);
+            let blow = self.blow(source, *target, *n, combat, no_prevention);
             offer(&mut lists[seat], self.candidates_for(&blow), blows.len());
             blows.push(blow);
         }
@@ -390,7 +398,7 @@ impl Game {
                         }
                     }
                     if split && outcome == Some(Outcome::Updated) {
-                        let blow = self.blow(&source, target, amount - new_amount, combat);
+                        let blow = self.blow(&source, target, amount - new_amount, combat, no_prevention);
                         let found = self.candidates_for(&blow);
                         offer(&mut lists[seat], found, blows.len());
                         rest = Some(blows.len());

@@ -11,8 +11,9 @@ use forge_cards::{CoreType, Keyword};
 use crate::decide::{Agent, Question};
 use crate::events::Arrival;
 use crate::lower::{Lower, Lowered, Missing, Tokens};
+use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Way, Zone};
-use crate::state::{CardId, Chars, Game};
+use crate::state::{CardId, Chars, Game, Target};
 use crate::turn::Stop;
 
 /// Translates every face and puts them together the way Java's `CardFactory.readCard` does.
@@ -98,6 +99,7 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         enters: all(&left.enters, &right.enters),
         replacements: all(&left.replacements, &right.replacements),
         spell: None,
+        cast_only: Vec::new(),
         extra_cost: Cost::default(),
         ways: Vec::new(),
         face: Face::Original,
@@ -179,6 +181,9 @@ impl Game {
         if self.card(id).face != Face::FaceDown {
             return Ok(false);
         }
+        if !self.can_turn_up(id) {
+            return Ok(false);
+        }
         self.show_face(id, Face::Original);
         let time = self.tick();
         self.card_mut(id).timestamp = time;
@@ -187,8 +192,21 @@ impl Game {
             self.add_counters(io, self.card(id).controller, id, &CounterKind::P1P1, 1)?;
         }
         self.refresh();
+        let mut event = self.turning_up(id);
+        self.replace(io, &mut event)?;
+        self.refresh();
         self.turned_up_event(id);
         Ok(true)
+    }
+
+    fn turning_up(&self, id: CardId) -> Attempt {
+        let (affected, card) = (Target::Card(self.obj(id)), Some(self.snap(id)));
+        Attempt { what: What::TurnUp, affected, card, outcome: None, counting: None }
+    }
+
+    /// Java: `Card.canBeTurnedFaceUp`.
+    pub(crate) fn can_turn_up(&self, id: CardId) -> bool {
+        !self.cant_happen(&self.turning_up(id))
     }
 
     /// Java: `Card.turnFaceDown`.

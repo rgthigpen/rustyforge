@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
-use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Root, Snap};
+use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Root, Snap};
 use crate::turn::Stop;
 
 /// Something that happened and whose triggers are not in line for the stack yet.
@@ -31,8 +31,24 @@ pub struct Delayed {
     pub from: Ctx,
     /// Whether it is gone once the turn is over.
     pub this_turn: bool,
-    /// Whether it only starts with the next turn.
-    pub next_turn: bool,
+    pub starts: Starts,
+    /// Tells it from others with the same trigger.
+    pub number: u64,
+}
+
+/// A turn that someone takes, with what triggers only in it.
+#[derive(Clone, Debug)]
+pub struct ExtraTurn {
+    pub player: PlayerId,
+    pub triggers: Vec<Delayed>,
+}
+
+/// When a delayed trigger starts to look for its event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Starts {
+    Now,
+    NextTurn,
+    NextTurnOf(PlayerId),
 }
 
 impl Game {
@@ -119,7 +135,7 @@ impl Game {
 
     /// Delayed triggers for this event, or the ones that were only waiting for the stack.
     fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>) -> Result<(), Stop> {
-        for d in self.delayed.clone().into_iter().filter(|d| !d.next_turn) {
+        for d in self.delayed.clone().into_iter().filter(|d| d.starts == Starts::Now) {
             let mut ctx = d.from.clone();
             ctx.kind = AbilityKind::Triggered;
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
@@ -133,8 +149,7 @@ impl Game {
                 None => d.trigger.event == Event::Reflexive,
             };
             if fires && self.all_hold(&d.trigger.conditions, &ctx) {
-                let at = self.delayed.iter().position(|x| Arc::ptr_eq(&x.trigger, &d.trigger));
-                at.map(|i| self.delayed.remove(i));
+                self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
                     self.run_now(io, &d.trigger.effect, ctx)?;
                 } else {
@@ -147,8 +162,13 @@ impl Game {
 
     /// Delayed triggers that are only about one turn come and go with it.
     pub(crate) fn next_turn_triggers(&mut self) {
-        self.delayed.retain(|d| !d.this_turn || d.next_turn);
-        self.delayed.iter_mut().for_each(|d| d.next_turn = false);
+        let active = self.active;
+        self.delayed.retain(|d| !d.this_turn || d.starts != Starts::Now);
+        for d in &mut self.delayed {
+            if d.starts == Starts::NextTurn || d.starts == Starts::NextTurnOf(active) {
+                d.starts = Starts::Now;
+            }
+        }
     }
 
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
@@ -224,6 +244,10 @@ impl Game {
                 let more =
                     if trigger.immediate { Some(0) } else { self.trigger_count(trigger, source, &w.event, &w.before) };
                 let Some(more) = more else { continue };
+                if let Some(who) = &trigger.controller {
+                    let Some(p) = self.defined_players(who, &ctx, &[]).first().copied() else { continue };
+                    ctx.you = p;
+                }
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };

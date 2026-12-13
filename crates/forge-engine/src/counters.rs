@@ -7,8 +7,8 @@ use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{CoreType, TriggerType};
 
 use crate::effects::{Act, Io};
-use crate::lasting::When;
-use crate::layers::{Until, What};
+use crate::lasting::Until;
+use crate::layers::What;
 use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
@@ -302,7 +302,6 @@ impl Game {
         }
         // changes can last as long as it stays tapped
         let o = self.obj(id);
-        self.moment(When::Untaps(o));
         self.end(|u| *u == Until::Untaps(o));
         self.card_mut(id).tapped = false;
         let card = self.snap(id);

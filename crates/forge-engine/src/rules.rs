@@ -449,6 +449,8 @@ pub enum Count {
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
     Shield(i32),
+    /// How much damage the source prevented the last time it did.
+    Prevented,
     /// How much of something is about to happen, for what replaces it.
     Replaced,
     /// In a static: the amount with the affected card in place of the source.
@@ -457,6 +459,8 @@ pub enum Count {
     Outgrown,
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
+    /// How many combat phases of this turn are over.
+    CombatsOver,
     Kicked(Amount, Amount),
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
@@ -709,6 +713,13 @@ pub struct Condition {
     pub to: Amount,
 }
 
+impl Condition {
+    pub(crate) fn kicked() -> Self {
+        let value = Amount::Count(Box::new(Count::Kicked(Amount::Fixed(1), Amount::Fixed(0))));
+        Self { value, cmp: Cmp::Ge, to: Amount::Fixed(1) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetSpec {
     pub filter: Filter,
@@ -775,6 +786,8 @@ pub struct Unless {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Duration {
     EndOfTurn,
+    /// The end of the turn after this one.
+    EndOfNextTurn,
     Permanent,
     /// Even after the card has moved to another zone.
     Perpetual,
@@ -784,10 +797,15 @@ pub enum Duration {
     YourNextTurn,
     YourNextUpkeep,
     YourNextEndStep,
+    EndOfYourNextUntap,
     EndOfYourNextTurn,
-    /// As long as the source is on the battlefield.
+    /// Phasing out does not end these.
     HostLeaves,
     HostLeavesOrEndOfTurn,
+    HostLeavesOrEndOfCombat,
+    ControlLost,
+    /// As long as the source is on the battlefield.
+    WhileThere,
     /// As long as you control the source.
     WhileControlled,
     /// As long as the source is tapped.
@@ -1024,6 +1042,13 @@ pub enum Event {
     Discarded {
         card: Option<Filter>,
         player: Option<Filter>,
+        /// Who controls the spell or ability that says so.
+        by: Option<Filter>,
+    },
+    /// Someone else got control of it.
+    ChangedSides {
+        card: Option<Filter>,
+        from: Option<Filter>,
     },
     /// Whenever its conditions hold, unless it is on the stack already.
     State,
@@ -1110,6 +1135,8 @@ pub enum Use {
 pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
+    /// Who controls the triggered ability, if not who controls its source.
+    pub controller: Option<Defined>,
     /// Who may decide that it does nothing.
     pub optional: Option<Defined>,
     /// Checked when the event happens and, with `recheck`, again on resolution.
@@ -1141,6 +1168,7 @@ impl Trigger {
             event,
             effect,
             optional: None,
+            controller: None,
             conditions: Vec::new(),
             recheck: true,
             per_turn: None,
@@ -1407,6 +1435,8 @@ pub struct CardRules {
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
+    /// When it can be cast at all. Java: `SpellAbilityRestriction`.
+    pub cast_only: Vec<Condition>,
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
     pub ways: Vec<Arc<AltCast>>,
@@ -1502,6 +1532,7 @@ impl Event {
             Self::Sacrificed { .. } => "Sacrificed",
             Self::Tapped { .. } => "Taps",
             Self::Discarded { .. } => "Discarded",
+            Self::ChangedSides { .. } => "ChangesController",
             Self::TargetedByOpponent => "BecomesTarget",
             Self::Did { deed, .. } => match deed {
                 Deed::Scry => "Scry",
@@ -1541,6 +1572,17 @@ impl Event {
                     || has(to, Zone::Hand)
             }
             _ => false,
+        }
+    }
+}
+
+impl Op {
+    /// What is divided among the targets, if anything is.
+    pub(crate) fn divided(&self) -> Option<&Amount> {
+        match self {
+            Self::Damage { amount, divided: true, .. } => Some(amount),
+            Self::Act(act) => act.divided(),
+            _ => None,
         }
     }
 }

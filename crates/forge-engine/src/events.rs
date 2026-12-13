@@ -7,7 +7,7 @@ use forge_cards::{CoreType, TriggerType};
 use crate::chars::ability_id;
 use crate::decide::Question;
 use crate::effects::Io;
-use crate::lasting::When;
+use crate::lasting::Until;
 use crate::replace::{Attempt, Outcome, What};
 use crate::rules::{
     Alternative, CounterKind, Deed, Enters, Event, Face, Filter, Kw, Op, Phase, Prop, Trigger, Use, Zone,
@@ -33,6 +33,9 @@ pub struct Arrival {
     pub counters: Vec<(CounterKind, i32)>,
     pub chosen: Chosen,
     pub how: Option<Moved>,
+    /// What moves it, where something asks for that: playing a land, a spell that was cast, or an effect
+    /// that makes its owner discard it.
+    pub by: Option<(By, PlayerId)>,
     pub exiled_with: Option<Obj>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
@@ -51,6 +54,15 @@ pub struct Arrival {
     pub face: Option<Face>,
     /// Creatures that enter attacking, and whom.
     pub attacks: Vec<(CardId, Target)>,
+    /// An effect in the command zone that is about what enters, as long as it stays.
+    pub effect: Option<CardId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Land,
+    Cast,
+    Effect,
 }
 
 /// An event as triggered abilities see it.
@@ -102,9 +114,15 @@ pub enum Happened {
     Tapped {
         card: Arc<Snap>,
     },
+    /// `by` controls the spell or ability that says so, if it is neither a cost nor a rule.
     Discarded {
         card: Arc<Snap>,
         player: PlayerId,
+        by: Option<PlayerId>,
+    },
+    ChangedSides {
+        card: Arc<Snap>,
+        from: PlayerId,
     },
     Transformed {
         card: Arc<Snap>,
@@ -162,6 +180,7 @@ impl Happened {
             | Self::Drawn { card, .. }
             | Self::Sacrificed { card, .. }
             | Self::Tapped { card }
+            | Self::ChangedSides { card, .. }
             | Self::Discarded { card, .. } => Some(card.obj.id),
             Self::Damage { source, .. } => Some(source.obj.id),
             _ => None,
@@ -178,6 +197,7 @@ impl Event {
             | Self::Drawn { card, .. }
             | Self::Sacrificed { card, .. }
             | Self::Discarded { card, .. }
+            | Self::ChangedSides { card, .. }
             | Self::Damage { source: card, .. } => card.as_ref(),
             _ => None,
         };
@@ -202,6 +222,7 @@ impl Event {
                 | (Self::Sacrificed { .. }, Happened::Sacrificed { .. })
                 | (Self::Tapped { .. }, Happened::Tapped { .. })
                 | (Self::Discarded { .. }, Happened::Discarded { .. })
+                | (Self::ChangedSides { .. }, Happened::ChangedSides { .. })
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
                 | (Self::Transformed { .. }, Happened::Transformed { .. })
                 | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
@@ -224,6 +245,8 @@ pub struct Batch {
     pub there: Vec<Obj>,
     /// What each card was, what it has become, and where.
     pub(crate) moved: Vec<(Arc<Snap>, Obj, Zone)>,
+    /// What was resolving when each of them did, as in [`Game::resolving`].
+    by: Vec<Option<u64>>,
     /// The counters that something entered with.
     pub(crate) entered_with: Vec<(Obj, Vec<(CounterKind, i32)>)>,
 }
@@ -292,8 +315,13 @@ impl Game {
             }
             None => {
                 let there = self.battlefield.iter().map(|id| self.obj(*id)).collect();
-                self.open_batch =
-                    Some(Batch { field: Arc::new(field), there, moved: Vec::new(), entered_with: Vec::new() });
+                self.open_batch = Some(Batch {
+                    field: Arc::new(field),
+                    there,
+                    moved: Vec::new(),
+                    by: Vec::new(),
+                    entered_with: Vec::new(),
+                });
                 true
             }
         }
@@ -330,7 +358,7 @@ impl Game {
                 self.counters_together(counters, by);
             }
         }
-        for (old, new, to) in batch.moved {
+        for ((old, new, to), by) in batch.moved.into_iter().zip(batch.by) {
             // what left is judged by how it was, everything else by how it is
             let left = old.zone == Zone::Battlefield;
             let card = if left { Arc::clone(&old) } else { self.snap(new.id) };
@@ -338,7 +366,7 @@ impl Game {
                 card: Some(Arc::clone(&card)),
                 moved: Some(new),
                 player: Some(card.controller),
-                by: self.resolving,
+                by,
                 ..Cause::default()
             };
             let creature = card.types().is(forge_cards::CoreType::Creature);
@@ -348,6 +376,12 @@ impl Game {
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
             self.happen_later(Happened::Moved { from: old.zone, to, card }, cause, Arc::clone(&batch.field));
+            // it went to its owner's side
+            if left && old.controller != old.owner {
+                let (card, from) = (Arc::clone(&old), old.controller);
+                let cause = Cause { card: Some(Arc::clone(&card)), player: Some(from), ..Cause::default() };
+                self.happen_later(Happened::ChangedSides { card, from }, cause, Arc::clone(&batch.field));
+            }
             if left {
                 self.watch_leaving(old.obj, new, to);
             }
@@ -552,14 +586,18 @@ impl Game {
             self.raise_counters(id, kind, *n);
         }
         let new = self.obj(id);
+        if let Some(effect) = how.effect.filter(|_| to == Zone::Battlefield) {
+            self.card_mut(effect).remembered.push(Target::Card(new));
+        }
         if old.zone == Zone::Battlefield {
-            self.moment(When::Leaves(old.obj));
+            self.end(|u| *u == Until::Leaves(old.obj));
         } else if from_stack && to == Zone::Battlefield {
             self.follow_host(old.obj, new);
         }
         if let Some(batch) = &mut self.open_batch {
             batch.moved.push((Arc::clone(old), new, to));
             batch.entered_with.push((new, counters));
+            batch.by.push(self.resolving);
         }
         if prepared {
             self.prepare(id, self.card(id).controller);
@@ -679,8 +717,11 @@ impl Game {
             }
             (Event::FullyUnlocked { card: f, player: by }, Happened::FullyUnlocked { card: c, player: p })
             | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
-            | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
+            | (Event::ChangedSides { card: f, from: by }, Happened::ChangedSides { card: c, from: p }) => {
                 card(f, c) && player(by, *p)
+            }
+            (Event::Discarded { card: f, player: who, by }, Happened::Discarded { card: c, player: p, by: says }) => {
+                card(f, c) && player(who, *p) && (by.is_none() || says.is_some_and(|p| player(by, p)))
             }
             (Event::TargetedByOpponent, Happened::Targeted { card, by }) => {
                 card.obj == ctx.source.obj && *by != ctx.you
@@ -886,6 +927,12 @@ impl Game {
         self.happen(Happened::TurnedUp { card }, cause);
     }
 
+    pub(crate) fn changed_sides_event(&mut self, id: CardId, from: PlayerId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(from), ..Cause::default() };
+        self.happen(Happened::ChangedSides { card, from }, cause);
+    }
+
     pub(crate) fn transformed_event(&mut self, id: CardId) {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
@@ -1089,6 +1136,9 @@ impl Game {
     pub(crate) fn draw(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<Vec<Obj>, Stop> {
         let mut drawn = Vec::new();
         for _ in 0..n {
+            if self.can_draw(p, 1) < 1 {
+                break;
+            }
             if self.replace(io, &mut Attempt::about_player(p, What::Draw))?.is_some() {
                 continue;
             }
@@ -1155,19 +1205,31 @@ impl Game {
         Ok(())
     }
 
+    /// For a cost or because of the rules.
     pub(crate) fn discard(&mut self, io: Io<'_, '_>, ids: &[CardId]) -> Result<Vec<Obj>, Stop> {
+        self.discard_by(io, ids, None)
+    }
+
+    /// `by` controls the spell or ability that says so.
+    pub(crate) fn discard_by(
+        &mut self,
+        io: Io<'_, '_>,
+        ids: &[CardId],
+        by: Option<PlayerId>,
+    ) -> Result<Vec<Obj>, Stop> {
         for id in ids {
             self.say(|g| format!("{} discards {}", g.player(g.card(*id).owner).name, g.name(*id)));
         }
         let mut cards = Vec::new();
-        let how = Arrival { how: Some(Moved::Discarded), ..Arrival::default() };
+        let behind = by.map(|p| (By::Effect, p));
+        let how = Arrival { how: Some(Moved::Discarded), by: behind, ..Arrival::default() };
         self.move_cards_with(io, ids, Zone::Graveyard, &how)?;
         for id in ids {
             let card = self.snap(*id);
             let player = card.owner;
             self.player_mut(player).discarded += 1;
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
-            self.happen(Happened::Discarded { card: Arc::clone(&card), player }, cause);
+            self.happen(Happened::Discarded { card: Arc::clone(&card), player, by }, cause);
             self.player_mut(player).discarded_this_turn.push(Arc::clone(&card));
             cards.push(card);
         }
@@ -1232,7 +1294,7 @@ impl Game {
                         loyalty: false,
                         text,
                     });
-                    io[usize::from(p.0)].stacked(self, p);
+                    self.show_stacked(io, p);
                     self.targets_event();
                     self.dilemma_event();
                 }

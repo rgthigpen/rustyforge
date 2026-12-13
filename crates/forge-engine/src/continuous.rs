@@ -245,6 +245,16 @@ impl<'a> Lower<'a> {
         }
     }
 
+    pub(crate) fn gain_replacement(self, name: &str, gain: &mut Gained) -> Lowered<()> {
+        match self.svar(name) {
+            Some(SVar::Replacement(r)) => {
+                gain.replacements.push(Arc::new(self.giving()?.replacement(r)?));
+                Ok(())
+            }
+            _ => Err(format!("sub-ability {name}")),
+        }
+    }
+
     /// What something would add to a card that has nothing yet.
     fn gained(self, add: impl FnOnce(Self, &mut CardRules) -> Lowered<()>) -> Lowered<Gained> {
         let mut rules = self.blank();
@@ -297,14 +307,19 @@ impl<'a> Lower<'a> {
             Some("Perpetual") => Duration::Perpetual,
             Some("UntilEndOfCombat") => Duration::EndOfCombat,
             Some("UntilNextEndStep") => Duration::NextEndStep,
-            Some("UntilEndOfTurn") => Duration::EndOfTurn,
+            Some("EndOfTurn" | "UntilEndOfTurn" | "End of Turn") => Duration::EndOfTurn,
             Some("UntilYourNextTurn") => Duration::YourNextTurn,
             Some("UntilYourNextUpkeep") => Duration::YourNextUpkeep,
             Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
             Some("UntilTheEndOfYourNextTurn") => Duration::EndOfYourNextTurn,
-            Some("UntilHostLeavesPlay" | "AsLongAsInPlay") => Duration::HostLeaves,
+            Some("UntilTheEndOfYourNextUntap") => Duration::EndOfYourNextUntap,
+            Some("ThisTurnAndNextTurn") => Duration::EndOfNextTurn,
+            Some("UntilHostLeavesPlay") => Duration::HostLeaves,
+            Some("AsLongAsInPlay") => Duration::WhileThere,
+            Some("UntilHostLeavesPlayOrEndOfCombat") => Duration::HostLeavesOrEndOfCombat,
             Some("UntilHostLeavesPlayOrEOT") => Duration::HostLeavesOrEndOfTurn,
-            Some("UntilLoseControlOfHost" | "AsLongAsControl") => Duration::WhileControlled,
+            Some("UntilLoseControlOfHost") => Duration::ControlLost,
+            Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
             Some("UntilUnattached") => Duration::WhileAttached,
             Some(d) => return Err(r.bad(key, d)),

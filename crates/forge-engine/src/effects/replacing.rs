@@ -141,6 +141,7 @@ impl Act for Shrink {
             let n = damage.min(prevent);
             damage -= n;
             g.use_shield(ctx, &self.by, prevent - n);
+            g.card_mut(ctx.source.obj.id).prevented = n;
         }
         if let Some(event) = &mut ctx.attempt {
             if damage > 0 {

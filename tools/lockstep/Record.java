@@ -323,11 +323,6 @@ public final class Record {
                     line("effect", c.getId(), c.getName(), who(c.getController()));
                 }
             }
-            for (Card c : game.getCardsIn(ZoneType.Command)) {
-                if (c.isImmutable()) {
-                    line("effect", c.getId(), effectName(c), who(c.getController()));
-                }
-            }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
             }
@@ -337,11 +332,6 @@ public final class Record {
                     line("fight", a.getId(), target(combat.getDefenderByAttacker(a)), ids(combat.getBlockers(a)));
                 }
             }
-        }
-
-        /** The name without the id of the card it is from. */
-        static String effectName(Card c) {
-            return c.getName().replaceAll(" \\(\\d+\\)", "");
         }
 
         @Subscribe
