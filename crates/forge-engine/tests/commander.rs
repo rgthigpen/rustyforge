@@ -295,3 +295,18 @@ fn a_ninja_attacks_already_when_it_is_noticed() {
     p.run(1);
     assert_eq!(p.board(ME).iter().filter(|n| **n == "Craw Wurm").count(), 2, "{}", p.log());
 }
+
+#[test]
+fn what_a_loser_had_exiled_comes_back_at_once() {
+    let mut p = Position::with_players(3);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Plains", "Plains", "Plains"]);
+    p.hand(YOU, &["Banisher Priest"]);
+    p.moves(YOU, &["cast Banisher Priest", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    p.game.player_mut(YOU).life = 0;
+    p.run(1);
+    assert!(p.game.player(YOU).lost, "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}

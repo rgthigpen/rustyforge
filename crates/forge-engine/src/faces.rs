@@ -376,7 +376,7 @@ impl Game {
         }
     }
 
-    fn becomes(&mut self, id: CardId, whole: Arc<CardRules>) {
+    pub(crate) fn becomes(&mut self, id: CardId, whole: Arc<CardRules>) {
         let card = self.card_mut(id);
         card.whole = whole;
         card.printed = Arc::clone(card.whole.face(card.face).unwrap_or(&card.whole));

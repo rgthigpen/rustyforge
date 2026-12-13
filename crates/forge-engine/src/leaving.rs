@@ -30,6 +30,8 @@ impl Game {
                     self.take_back(io, id, p)?;
                 }
             }
+            // what those had exiled until they leave is back at once. Java: `Card.runLeavesPlayCommands`
+            self.return_cards(io)?;
             self.replace_lost_monarch();
             self.replace_lost_initiative();
             self.stack.retain(|s| s.ctx.you != p);
