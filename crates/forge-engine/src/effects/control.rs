@@ -32,6 +32,8 @@ struct RepeatEach {
     forget_before_players: bool,
     together: Together,
     optional: Option<String>,
+    /// Each card is imprinted instead of remembered.
+    imprint: bool,
 }
 
 /// What the repeated effects do at the same time.
@@ -103,6 +105,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 forget_before_players: r.flag("ClearRememberedBeforeLoop")?,
                 together: together(r)?,
                 optional: optional.then_some(message),
+                imprint: r.flag("UseImprinted")?,
             })
         }
         ApiType::Repeat => {
@@ -227,9 +230,18 @@ impl Act for RepeatEach {
             let targets = if self.targets { g.defined(&Defined::Targets, ctx, steps) } else { Vec::new() };
             let cards = cards.into_iter().filter(|t| matches!(t, Target::Card(_)));
             for t in cards.chain(targets) {
-                g.remember(ctx, [t]);
-                g.run_nested(io, &self.effect, ctx, steps)?;
-                g.forget(ctx, t);
+                match t {
+                    Target::Card(o) if self.imprint => {
+                        g.chosen_mut(ctx).imprinted.push(o.id);
+                        g.run_nested(io, &self.effect, ctx, steps)?;
+                        g.chosen_mut(ctx).imprinted.retain(|id| *id != o.id);
+                    }
+                    t => {
+                        g.remember(ctx, [t]);
+                        g.run_nested(io, &self.effect, ctx, steps)?;
+                        g.forget(ctx, t);
+                    }
+                }
             }
             let Some(players) = &self.players else { return Ok(()) };
             if self.forget_before_players {

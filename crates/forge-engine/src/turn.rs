@@ -100,6 +100,7 @@ impl Game {
         self.attacked_this_turn.clear();
         self.moved_this_turn.clear();
         self.creature_died = false;
+        self.abilities_resolved.clear();
         self.resolved = 0;
         for card in &mut self.cards {
             card.uses.clear();
@@ -303,6 +304,7 @@ impl Game {
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
             }
+            self.state_triggers();
             if self.winner.is_some() || !(self.state_based(io)? || self.stack_triggers(io)?) {
                 return Ok(changed);
             }

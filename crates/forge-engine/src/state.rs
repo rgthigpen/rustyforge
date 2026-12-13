@@ -89,6 +89,8 @@ pub struct Chosen {
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
+    /// Cards it has "imprinted": remembered apart from the others.
+    pub imprinted: Vec<CardId>,
     /// Numbers an effect has stored under a name.
     pub vars: Vec<(String, i32)>,
 }
@@ -305,6 +307,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// Abilities that resolved this turn: the source, which of its effects, and whose it was.
+    pub abilities_resolved: Vec<(Obj, usize, PlayerId)>,
     /// Spells as they were when they were cast this turn.
     pub cast_this_turn: Vec<Arc<Snap>>,
     /// Creatures as they were when they attacked this turn, and what they attacked.
@@ -345,6 +349,7 @@ impl Game {
             pending: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            abilities_resolved: Vec::new(),
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             moved_this_turn: Vec::new(),

@@ -27,6 +27,7 @@ struct ChooseCard {
     mandatory: bool,
     forget_others: bool,
     remember: bool,
+    imprint: bool,
     forget: bool,
 }
 
@@ -64,6 +65,19 @@ struct ChooseNumber {
     who: Defined,
     min: Amount,
     max: Amount,
+}
+
+/// Java: `CleanUpEffect`.
+#[derive(Debug)]
+struct Cleanup {
+    memory: bool,
+    these: Option<Defined>,
+    cards: bool,
+    imprinted: bool,
+    player: bool,
+    types: bool,
+    colors: bool,
+    names: bool,
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -107,7 +121,21 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 mandatory: r.get("Mandatory").is_some() || basics,
                 forget_others: r.get("ForgetOtherRemembered").is_some(),
                 remember: r.get("RememberChosen").is_some(),
+                imprint: r.get("ImprintChosen").is_some(),
                 forget: r.get("ForgetChosen").is_some(),
+            })
+        }
+        ApiType::Cleanup => {
+            let on = |key: &str| r.get(key).is_some();
+            Arc::new(Cleanup {
+                memory: on("ClearRemembered"),
+                these: r.get("ForgetDefined").map(|d| l.defined(d)).transpose()?,
+                cards: on("ClearChosenCard"),
+                imprinted: on("ClearImprinted"),
+                player: on("ClearChosenPlayer"),
+                types: on("ClearChosenType"),
+                colors: on("ClearChosenColor"),
+                names: on("ClearNamedCard"),
             })
         }
         ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
@@ -247,8 +275,43 @@ impl Act for ChooseCard {
         if self.remember {
             g.remember(ctx, chosen.iter().copied());
         }
+        if self.imprint {
+            let imprinted = &mut g.chosen_mut(ctx).imprinted;
+            imprinted.extend(cards(&chosen));
+        }
         if self.forget {
             chosen.iter().for_each(|t| g.forget(ctx, *t));
+        }
+        Ok(())
+    }
+}
+
+impl Act for Cleanup {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.memory {
+            g.forget_all(ctx);
+        }
+        if let Some(d) = &self.these {
+            g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
+        }
+        let chosen = g.chosen_mut(ctx);
+        if self.cards {
+            chosen.cards.clear();
+        }
+        if self.imprinted {
+            chosen.imprinted.clear();
+        }
+        if self.player {
+            chosen.player = None;
+        }
+        if self.types {
+            chosen.types = None;
+        }
+        if self.colors {
+            chosen.colors = None;
+        }
+        if self.names {
+            chosen.names.clear();
         }
         Ok(())
     }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use forge_cards::CoreType;
 use forge_cards::expr::Expr;
+use forge_cards::mana::Colors;
 
 use crate::chars::mana_value;
 use crate::lower::{Lower, Lowered, counter_kind, zone};
@@ -18,6 +19,8 @@ pub enum Measured {
     Players(Defined, Over, PlayerStat),
     /// Basic land types among lands you control.
     Domain,
+    /// Mana symbols of these colours among permanents you control.
+    Devotion(Colors),
     /// Different creatures you attacked with this turn.
     Attackers,
 }
@@ -120,6 +123,16 @@ impl Lower<'_> {
                     return cards(Group::In(zones, self.filter(filter)?), measure);
                 }
                 let you = |stat| Ok(Some(Measured::Players(Defined::You, Over::Sum, stat)));
+                if let Some(colors) = what.strip_prefix("DevotionDual.").or_else(|| what.strip_prefix("Devotion.")) {
+                    let mut all = 0;
+                    for name in colors.split('.') {
+                        all |= Colors::from_name(name).ok_or_else(missing)?.0;
+                    }
+                    return Ok(Some(Measured::Devotion(Colors(all))));
+                }
+                if let Some(kind) = what.strip_prefix("YourCounters") {
+                    return self.player_stat(Defined::You, &format!("Counters.{kind}")).ok_or_else(missing)?.map(Some);
+                }
                 match what {
                     "Domain" => Ok(Some(Measured::Domain)),
                     "AttackersDeclared" => Ok(Some(Measured::Attackers)),
@@ -283,6 +296,11 @@ impl Game {
                 let lands = || self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
                 let has = |name: &&&str| lands().any(|c| c.rules.is(CoreType::Land) && c.rules.types.has_subtype(name));
                 ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().filter(has).count() as i32
+            }
+            Measured::Devotion(colors) => {
+                let own = self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == ctx.you);
+                let symbols = own.filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
+                symbols.filter(|s| s.kinds() & colors.0 != 0).count() as i32
             }
             Measured::Attackers => {
                 let mut seen = Vec::new();

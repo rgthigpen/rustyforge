@@ -100,6 +100,9 @@ impl Game {
             if t.recheck && !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(());
             }
+            if self.resolved_too_often(&t, &item.ctx) {
+                return Ok(());
+            }
             if let Some(decider) = &t.optional {
                 let Some(&p) = self.defined_players(decider, &item.ctx, &[]).first() else { return Ok(()) };
                 if !self.ask_yes(io, p, Question::May(t.text.clone()), Some(item.ctx.source.obj.id))? {
@@ -127,6 +130,12 @@ impl Game {
         }
 
         item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
+        if item.spell.is_none()
+            && let Some(first) = item.steps.first()
+        {
+            let id = crate::chars::ability_id(&first.effect);
+            self.abilities_resolved.push((item.ctx.source.obj, id, item.ctx.you));
+        }
         self.resolving = Some(Arc::new(item.clone()));
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
         self.resolving = None;
@@ -198,7 +207,6 @@ impl Game {
         let count = |g: &Self, a: &Amount| usize::try_from(g.amount(a, ctx, steps)).unwrap_or(0);
         match op {
             Op::Nothing | Op::Charm { .. } => {}
-            Op::ForgetRemembered => self.forget_all(ctx),
             Op::Damage { to, amount: n, divided } => {
                 let dealer = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
                 let hits: Vec<_> = if *divided {

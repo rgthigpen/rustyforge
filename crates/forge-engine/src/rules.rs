@@ -220,6 +220,7 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+    Imprinted,
     /// Chosen by the source, or of the chosen type.
     Chosen,
     ChosenType,
@@ -271,6 +272,12 @@ pub enum Count {
         no: Amount,
     },
     ChosenNumber,
+    /// How often this ability has resolved this turn.
+    Resolved,
+    /// Things remembered, players included.
+    RememberedSize,
+    ChosenSize,
+    ImprintedSize,
     /// Something about groups of cards or players.
     Measured(Measured),
     /// How many of these match.
@@ -326,6 +333,7 @@ pub enum Defined {
     Event(Key),
     ActivePlayer,
     ChosenCards,
+    Imprinted,
     ChosenPlayer,
     /// Those that match a filter.
     Only(Box<Defined>, Filter),
@@ -533,7 +541,6 @@ pub enum Op {
     /// Attach the source to the target.
     AttachSource,
     Mana(Produced),
-    ForgetRemembered,
     /// An effect from one of the files in `effects/`.
     Act(Arc<dyn Act>),
 }
@@ -625,6 +632,8 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
     },
+    /// Whenever its conditions hold, unless it is on the stack already.
+    State,
     /// Cards that one effect moved together.
     Moves {
         from: Option<Vec<Zone>>,
@@ -644,6 +653,8 @@ pub struct Trigger {
     pub conditions: Vec<Condition>,
     pub recheck: bool,
     pub per_turn: Option<u32>,
+    /// How often it may resolve each turn.
+    pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
     /// Where the card has to be, if that matters.
     pub zones: Option<Vec<Zone>>,
@@ -663,6 +674,7 @@ impl Trigger {
             conditions: Vec::new(),
             recheck: true,
             per_turn: None,
+            resolves_per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
             chapter: None,

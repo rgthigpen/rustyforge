@@ -7,8 +7,8 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::counters::counter_keywords;
 use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
-    Static, Zone,
+    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Filter, Kw, KwSet, MathOp,
+    Prop, Static, Zone,
 };
 use crate::state::{CardId, Chars, Chosen, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 use crate::triggers::{SpellKind, Thing};
@@ -234,6 +234,7 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
+            Prop::Imprinted => self.chosen(ctx).imprinted.contains(&card.obj.id),
             Prop::Chosen => self.chosen(ctx).cards.contains(&card.obj.id),
             Prop::ChosenType => self.chosen(ctx).types.as_ref().is_some_and(|t| types.has(t)),
             Prop::ChosenColor(any) => self.chosen(ctx).colors.is_some_and(|c| {
@@ -424,6 +425,17 @@ impl Game {
                 self.amount(if holds { yes } else { no }, ctx, steps)
             }
             Count::Measured(m) => self.measure(m, ctx, steps),
+            Count::Resolved => {
+                let now = steps.first().map_or(0, |s| ability_id(&s.effect));
+                len(&self
+                    .abilities_resolved
+                    .iter()
+                    .filter(|(o, id, _)| *o == ctx.source.obj && *id == now)
+                    .collect::<Vec<_>>())
+            }
+            Count::RememberedSize => len(&self.memory(ctx)),
+            Count::ChosenSize => len(&self.chosen(ctx).cards),
+            Count::ImprintedSize => len(&self.chosen(ctx).imprinted),
             Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
             Count::Matching(d, f) => {
                 let mut seen: Vec<Target> = Vec::new();
@@ -593,6 +605,7 @@ impl Game {
             }
             Defined::ActivePlayer => players(vec![self.active]),
             Defined::ChosenCards => self.chosen(ctx).cards.iter().map(|id| Target::Card(self.obj(*id))).collect(),
+            Defined::Imprinted => self.chosen(ctx).imprinted.iter().map(|id| Target::Card(self.obj(*id))).collect(),
             Defined::ChosenPlayer => self.chosen(ctx).player.map(Target::Player).into_iter().collect(),
             Defined::Only(d, f) => {
                 let mut all = self.defined(d, ctx, steps);
@@ -676,6 +689,11 @@ pub(crate) fn mana_value(card: &Snap) -> i32 {
         let xs = m.symbols.iter().filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();
         m.mana_value() + x * i32::try_from(xs).unwrap_or(0)
     })
+}
+
+/// Tells the abilities of a card apart.
+pub(crate) fn ability_id(effect: &Arc<Effect>) -> usize {
+    Arc::as_ptr(effect) as usize
 }
 
 fn len<T>(list: &[T]) -> i32 {

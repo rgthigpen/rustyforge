@@ -190,6 +190,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
+        T::BecomeMonstrous => &[Key::Card],
         T::SpellCastOrCopy => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin | T::Clashed => &[Key::Player],
@@ -273,7 +274,7 @@ impl Lower<'_> {
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
-            T::Cycled | T::Untaps | T::LandPlayed => any(&mut tests, "ValidCard", Key::Card)?,
+            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous => any(&mut tests, "ValidCard", Key::Card)?,
             T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 any(&mut tests, "ValidPlayer", Key::Player)?;
@@ -528,7 +529,7 @@ impl Trigger {
             | Event::Sacrificed { card, .. }
             | Event::Discarded { card, .. } => maybe(card),
             Event::Damage { source, target, .. } => maybe(source) || maybe(target),
-            Event::LifeGained { .. } | Event::Phase { .. } => false,
+            Event::LifeGained { .. } | Event::Phase { .. } | Event::State => false,
             Event::Moves { .. } | Event::Watched(_) => by_test(),
         }
     }

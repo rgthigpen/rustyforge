@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use forge_cards::{CoreType, TriggerType};
 
+use crate::chars::ability_id;
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Trigger, Zone};
 use crate::state::{
     AbilityRef, Batch, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
 };
@@ -220,6 +221,13 @@ impl Game {
         out
     }
 
+    pub(crate) fn resolved_too_often(&self, trigger: &Trigger, ctx: &Ctx) -> bool {
+        let this = ability_id(&trigger.effect);
+        let resolved = self.abilities_resolved.iter();
+        let times = resolved.filter(|(o, id, p)| *o == ctx.source.obj && *id == this && *p == ctx.you).count();
+        trigger.resolves_per_turn.is_some_and(|n| times >= n as usize)
+    }
+
     /// Puts every ability that triggers on this event in line for the stack.
     pub(crate) fn happen(&mut self, happened: &Happened<'_>, cause: &Cause) {
         self.happen_after(happened, cause, &[]);
@@ -248,12 +256,34 @@ impl Game {
                 if !self.all_hold(&trigger.conditions, &ctx) {
                     continue;
                 }
+                if self.resolved_too_often(trigger, &ctx) {
+                    continue;
+                }
                 if let Some(limit) = trigger.per_turn
                     && !self.use_trigger(now.obj, AbilityRef::Trigger(i), limit)
                 {
                     continue;
                 }
                 self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
+            }
+        }
+    }
+
+    /// Puts abilities in line whose only trigger is how things are. Java: `TriggerType.Always`.
+    pub(crate) fn state_triggers(&mut self) {
+        for id in self.battlefield.clone() {
+            let rules = Arc::clone(&self.card(id).rules);
+            for trigger in rules.triggers.iter().filter(|t| t.event == Event::State) {
+                let same = |ctx: &Ctx, t: &Arc<Trigger>| ctx.source.obj.id == id && Arc::ptr_eq(t, trigger);
+                let waiting = self.pending.iter().any(|p| same(&p.ctx, &p.trigger))
+                    || self.stack.iter().any(|s| s.trigger.as_ref().is_some_and(|t| same(&s.ctx, t)));
+                let ctx = self.ctx(id);
+                if !waiting
+                    && self.passes(&trigger.tests, &Cause::default(), &ctx).is_some()
+                    && self.all_hold(&trigger.conditions, &ctx)
+                {
+                    self.pending.push(PendingTrigger { trigger: Arc::clone(trigger), ctx });
+                }
             }
         }
     }

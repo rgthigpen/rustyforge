@@ -374,6 +374,10 @@ impl<'a> Lower<'a> {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
                         "ChosenNumber" => count(Count::ChosenNumber),
+                        "ResolvedThisTurn" => count(Count::Resolved),
+                        "RememberedSize" => count(Count::RememberedSize),
+                        "ChosenSize" => count(Count::ChosenSize),
+                        "ImprintedSize" => count(Count::ImprintedSize),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
@@ -524,6 +528,7 @@ impl<'a> Lower<'a> {
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
             "HasCounters" => return yes(Prop::HasCounters),
+            "IsImprinted" => return yes(Prop::Imprinted),
             "ChosenCard" => return yes(Prop::Chosen),
             "nonChosenCard" => return no(Prop::Chosen),
             "ChosenType" => return yes(Prop::ChosenType),
@@ -629,6 +634,9 @@ impl<'a> Lower<'a> {
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
             "ChosenCard" => now(Defined::ChosenCards),
+            "Imprinted" | "ImprintedLKI" => now(Defined::Imprinted),
+            "ImprintedController" => controller(Defined::Imprinted),
+            "ImprintedOwner" => owner(Defined::Imprinted),
             "ChosenCardController" => controller(Defined::ChosenCards),
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
@@ -865,10 +873,6 @@ impl<'a> Lower<'a> {
             ApiType::TargetOnly => {
                 aim.mark();
                 Op::Nothing
-            }
-            ApiType::Cleanup => {
-                r.get("ClearRemembered");
-                Op::ForgetRemembered
             }
             ApiType::DealDamage | ApiType::DamageAll | ApiType::Tap
                 if let Some(op) = crate::effects::richer(self, api, r, &aim)? =>
@@ -1269,6 +1273,7 @@ impl<'a> Lower<'a> {
         let need = |key: &str| cx.filter(r.need(key)?);
         let mut tests = cx.more_tests(t.mode, &r)?;
         let event = match t.mode {
+            T::Always => Event::State,
             T::ChangesZoneAll => {
                 tests.extend(cx.watched(t.mode, &r)?.unwrap_or_default());
                 Event::Moves { from: zones(&r, "Origin")?, to: zones(&r, "Destination")? }
@@ -1293,6 +1298,8 @@ impl<'a> Lower<'a> {
                     "BeginCombat" => Phase::BeginCombat,
                     "EndCombat" => Phase::EndCombat,
                     "Main2" => Phase::Main2,
+                    // the second main phase, which has a name of its own here
+                    "Main" if r.get("PhaseCount") == Some("2") => Phase::Main2,
                     p if p.eq_ignore_ascii_case("End of Turn") => Phase::End,
                     p => return Err(r.bad("Phase", p)),
                 },
@@ -1335,7 +1342,11 @@ impl<'a> Lower<'a> {
             tests,
             zones: zones(&r, "TriggerZones")?.or_else(|| usual_zones(t, &r)),
             chapter: None,
-            recheck: r.get("NoResolvingCheck").is_none(),
+            recheck: r.get("NoResolvingCheck").is_none() && t.mode != T::Always,
+            resolves_per_turn: match r.get("ResolvedLimit") {
+                None => None,
+                Some(n) => Some(n.parse().map_err(|_| r.bad("ResolvedLimit", n))?),
+            },
             conditions: cx.conditions(&r, "")?,
             per_turn: match r.get("ActivationLimit") {
                 None => None,
