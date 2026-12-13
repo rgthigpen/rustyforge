@@ -168,6 +168,15 @@ pub enum Happened {
         card: Arc<Snap>,
         player: PlayerId,
     },
+    Ridden {
+        card: Arc<Snap>,
+        saddled: bool,
+        by: Vec<Arc<Snap>>,
+    },
+    Solved {
+        card: Arc<Snap>,
+        player: PlayerId,
+    },
 }
 
 impl Happened {
@@ -240,6 +249,8 @@ impl Event {
                 | (Self::TappedForMana { .. }, Happened::TappedForMana { .. })
                 | (Self::Expended { .. }, Happened::Expended { .. })
                 | (Self::Exerted { .. }, Happened::Exerted { .. })
+                | (Self::Ridden(_), Happened::Ridden { .. })
+                | (Self::Solved { .. }, Happened::Solved { .. })
         )
     }
 }
@@ -686,7 +697,11 @@ impl Game {
             (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
                 wanted == amount && player(f, *p)
             }
-            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p }) => {
+            (Event::Ridden(r), Happened::Ridden { card, saddled, by }) => {
+                self.ridden_matches(r, card, *saddled, by, ctx)
+            }
+            (Event::Exerted { card: f, player: by }, Happened::Exerted { card: c, player: p })
+            | (Event::Solved { card: f, player: by }, Happened::Solved { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
             (event, Happened::TappedForMana { card, player, made, attached }) => {

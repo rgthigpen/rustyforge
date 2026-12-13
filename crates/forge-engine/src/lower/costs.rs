@@ -452,6 +452,8 @@ impl Lower<'_> {
                 "Cycling" => SaProp::Tag(Tag::Cycling),
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
+                "Saddle" => SaProp::Tag(Tag::Saddle),
+                "Station" => SaProp::Tag(Tag::Station),
                 "Kicked" => SaProp::Kicked,
                 "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Bargain" => SaProp::Paid(Extra::Bargain),

@@ -343,6 +343,7 @@ impl Game {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (if kept { card.damage } else { 0 }, false);
                 card.marks.must_block.clear();
+                (card.marks.crewed, card.marks.saddled) = Default::default();
             }
             self.end_of_turn();
             let mut quiet = !self.state_actions(io)?;

@@ -9,6 +9,7 @@ mod chars;
 mod combat;
 mod continuous;
 mod cost;
+pub mod crew;
 pub mod damage;
 pub mod decide;
 pub mod designations;

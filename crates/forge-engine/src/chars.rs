@@ -107,6 +107,11 @@ impl Game {
             }
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
+            Prop::Saddled => card.marks.saddled.times > 0,
+            Prop::Suspected => card.marks.suspected,
+            Prop::Solved => card.marks.solved,
+            Prop::Harnessed => card.marks.harnessed,
+            p @ (Prop::CrewedThisTurn | Prop::SaddledThisTurn | Prop::CrewedBySource) => self.rode(p, card, ctx),
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::ChosenColor => card.rules.colors.intersects(self.chosen(ctx).colors),
             Prop::ChosenType => {
@@ -649,7 +654,7 @@ impl Game {
             OfCards::Number => len(cards),
             OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
             OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
-            OfCards::TapPower => cards.iter().map(|c| c.now.power.max(0)).sum(),
+            OfCards::TapPower => cards.iter().map(|c| self.tap_power_paid(c, ctx)).sum(),
             OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
             OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
             OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),

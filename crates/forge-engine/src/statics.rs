@@ -140,11 +140,25 @@ pub enum Rule {
     CantLoseLife(Option<Filter>),
     CantPayLife(Option<Filter>),
     CantRegenerate(Option<Filter>),
+    CantCrew(Option<Filter>),
+    CantBeSuspected(Option<Filter>),
+    /// These add something else than their power where creatures are tapped for that.
+    TapPower {
+        card: Option<Filter>,
+        abilities: Vec<SaFilter>,
+        value: TapPower,
+    },
     CantPreventDamage {
         source: Option<Filter>,
         to: Option<Filter>,
         combat: Option<bool>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TapPower {
+    Toughness,
+    More(Amount),
 }
 
 /// Which triggered abilities something is about, and what they trigger on.
@@ -342,6 +356,16 @@ impl Lower<'_> {
                     Rule::CantLoseLife(filter("ValidPlayer")?),
                     Rule::CantPayLife(filter("ValidPlayer")?),
                 ],
+                M::CantCrew => vec![Rule::CantCrew(filter("ValidCard")?)],
+                M::CantBeSuspected => vec![Rule::CantBeSuspected(filter("ValidCard")?)],
+                M::TapPowerValue => vec![Rule::TapPower {
+                    card: filter("ValidCard")?,
+                    abilities: r.need("ValidSA")?.split(',').map(|f| self.sa_filter(f)).collect::<Lowered<_>>()?,
+                    value: match r.need("Value")? {
+                        "Toughness" => TapPower::Toughness,
+                        n => TapPower::More(self.amount(n)?),
+                    },
+                }],
                 M::CantRegenerate => vec![Rule::CantRegenerate(filter("ValidCard")?)],
                 M::CantPreventDamage => vec![Rule::CantPreventDamage {
                     source: filter("ValidSource")?,
@@ -378,6 +402,23 @@ impl Game {
     /// count wherever it is.
     fn any_law(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> bool) -> bool {
         self.laws(also, |rule, ctx| test(rule, ctx).then_some(())).is_some()
+    }
+
+    /// Every rule of this kind that is in effect right now.
+    pub(crate) fn each_law(&self, kind: impl Fn(&Rule) -> bool, mut each: impl FnMut(&Rule, &Ctx)) {
+        let cards = self.cards.iter().enumerate().filter(|(_, c)| !c.rules.statics.is_empty());
+        for (i, c) in cards.filter(|(_, c)| !matches!(c.zone, Zone::Nowhere | Zone::Library | Zone::Hand)) {
+            for s in &c.rules.statics {
+                let Static::Law(law) = &**s else { continue };
+                if !kind(&law.rule) || !law.works_in(c.zone) {
+                    continue;
+                }
+                let ctx = self.ctx(CardId(i as u32));
+                if self.all_hold(&law.conditions, &ctx) {
+                    each(&law.rule, &ctx);
+                }
+            }
+        }
     }
 
     fn laws<T>(&self, also: Option<CardId>, test: impl Fn(&Rule, &Ctx) -> Option<T>) -> Option<T> {
@@ -739,6 +780,15 @@ impl Game {
             Rule::CantPlayLand { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
             _ => false,
         })
+    }
+
+    pub(crate) fn cant_crew(&self, id: CardId) -> bool {
+        self.knows(|r| matches!(r, Rule::CantCrew(_)))
+            && self.any_law(None, |r, ctx| matches!(r, Rule::CantCrew(f) if self.fits(f, &self.snap(id), ctx)))
+    }
+
+    pub(crate) fn cant_be_suspected(&self, id: CardId) -> bool {
+        self.any_law(None, |r, ctx| matches!(r, Rule::CantBeSuspected(f) if self.fits(f, &self.snap(id), ctx)))
     }
 
     /// Java: `StaticAbilityCantBeCast.cantBeActivatedAbility`.

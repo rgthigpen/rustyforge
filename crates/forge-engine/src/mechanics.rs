@@ -11,6 +11,7 @@ use forge_cards::params::Params;
 use forge_cards::script::RawCard;
 use forge_cards::{CoreType, Keyword, TriggerType};
 
+use crate::crew::Riders;
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::replace::Replacement;
@@ -28,6 +29,11 @@ pub struct Marks {
     pub paired: Option<Obj>,
     /// The opponent who was promised a gift.
     pub gift: Option<PlayerId>,
+    pub crewed: Riders,
+    pub saddled: Riders,
+    pub suspected: bool,
+    pub solved: bool,
+    pub harnessed: bool,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
     /// Attackers it has to block if able, and whether only in this combat.

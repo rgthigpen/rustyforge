@@ -11,7 +11,7 @@ use crate::events::Arrival;
 use crate::lasting::Until;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
-use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, What, Zone};
+use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -119,7 +119,8 @@ impl Game {
                 self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx)).count() >= *players
             }
             Pay::TapOthers { power: true, .. } => {
-                let power = self.payable_with(part, bill).iter().map(|id| self.card(*id).now.power.max(0)).sum::<i32>();
+                let power =
+                    self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
             Pay::SacrificeAll(_) | Pay::Exert(What::Source) => true,
@@ -179,7 +180,11 @@ impl Game {
         };
         match &part.pay {
             Pay::TapOthers { what, source_too, .. } => {
-                fit(&mut field().filter(|id| !self.card(*id).tapped && (*source_too || *id != source)), what)
+                let crews = matches!(bill.of, Of::Ability(a) if a.tag == Tag::Crew);
+                let able = |id: &CardId| {
+                    !self.card(*id).tapped && (*source_too || *id != source) && !(crews && self.cant_crew(*id))
+                };
+                fit(&mut field().filter(able), what)
             }
             Pay::UntapOthers { what, source_too } => {
                 let all = self.battlefield.iter().copied();
@@ -316,7 +321,7 @@ impl Game {
                 let n = match &part.pay {
                     Pay::TapOthers { power: true, .. } => {
                         // any of them can be needed
-                        let power = cards.iter().map(|id| self.card(*id).now.power.max(0)).sum::<i32>();
+                        let power = cards.iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                         if power < n {
                             return false;
                         }
@@ -588,7 +593,7 @@ impl Game {
             }
             Pay::TapOthers { power, .. } => {
                 let cards = self.payable_with(part, bill);
-                let power_of = |g: &Self, id: &CardId| g.card(*id).now.power.max(0);
+                let power_of = |g: &Self, id: &CardId| g.tap_power(&g.snap(*id), bill);
                 let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
                 let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
                 note(self, Paid::Tapped, &cards);

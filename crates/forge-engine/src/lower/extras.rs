@@ -119,12 +119,12 @@ impl Lower<'_> {
                      | Defined$ Self | SorcerySpeed$ True",
                     field()
                 );
-                self.made_up(&text, &[], Tag::Plain, rules)?;
+                self.made_up(&text, &[], Tag::Saddle, rules)?;
             }
             K::Station => {
                 let text = "AB$ PutCounter | Cost$ tapXType<1/Creature.Other> | Defined$ Self | CounterType$ CHARGE \
                             | CounterNum$ StationX | SorcerySpeed$ True";
-                self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Plain, rules)?;
+                self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Station, rules)?;
             }
             K::Affinity => {
                 let what = field();

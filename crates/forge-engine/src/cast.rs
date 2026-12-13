@@ -17,7 +17,7 @@ use crate::rules::{
     Phase, Prop, Shared, TargetLimit, TargetSpec, Way, Whose, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, PlayerId, Root, Snap, StackItem, Step, Target,
+    AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
 };
 use crate::turn::Stop;
 
@@ -490,6 +490,8 @@ impl Game {
         let Some(receipt) = self.pay(io, &ability.cost, &bill, None)? else { return Ok(false) };
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
+        let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
+        let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
@@ -501,6 +503,7 @@ impl Game {
             trigger: None,
             text: ability.text.clone(),
         });
+        self.rode_event(id, &ability, &riders);
         self.show_stacked(io, p);
         self.targets_event();
         self.refresh();
