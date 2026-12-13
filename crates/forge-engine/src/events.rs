@@ -183,6 +183,8 @@ impl Game {
         card.targeted_by.clear();
         card.attacks_this_turn = 0;
         card.monstrous = false;
+        card.goaded.clear();
+        card.detained.clear();
         card.got_counters.clear();
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);

@@ -29,6 +29,7 @@ pub enum Fact {
     /// There is X in its mana cost.
     CostsX,
     Monstrous,
+    Goaded,
     /// It has a name chosen for the source.
     Named,
     /// Right now, not when it was last seen.
@@ -83,6 +84,7 @@ impl Lower<'_> {
             "dealtDamageToYouThisTurn" => Fact::DealtDamageToYou,
             "attackingAlone" => Fact::AttackingAlone,
             "NamedCard" => Fact::Named,
+            "IsGoaded" => Fact::Goaded,
             "hasXCost" => Fact::CostsX,
             "IsMonstrous" => Fact::Monstrous,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
@@ -205,6 +207,7 @@ impl Game {
                 card.attacking && attacks.filter(|a| self.is_current(a.attacker)).count() == 1
             }
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
+            Fact::Goaded => self.is_current(card.obj) && !self.card(card.obj.id).goaded.is_empty(),
             Fact::CostsX => card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)),
             Fact::Monstrous => card.monstrous,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),

@@ -44,7 +44,8 @@ impl Game {
             }
         };
         for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard] {
-            for &id in own(zone).iter().filter(|id| self.card(**id).controller == p) {
+            let usable = |id: &&CardId| self.card(**id).controller == p && self.card(**id).detained.is_empty();
+            for &id in own(zone).iter().filter(usable) {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
                     let mana = matches!(a.effect.op, Op::Mana(_));
                     // these are normally used while paying

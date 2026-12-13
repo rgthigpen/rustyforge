@@ -72,6 +72,10 @@ pub struct Card {
     pub targeted_by: Vec<PlayerId>,
     pub attacks_this_turn: u32,
     pub monstrous: bool,
+    /// Who goaded it, and whether that ends with their next turn.
+    pub goaded: Vec<(PlayerId, bool)>,
+    /// Who detained it. That ends with their next turn.
+    pub detained: Vec<PlayerId>,
     /// Kinds of counters put on it this turn.
     pub got_counters: Vec<CounterKind>,
     /// Uses this turn of abilities that have a limit.
@@ -439,6 +443,8 @@ impl Game {
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
             monstrous: false,
+            goaded: Vec::new(),
+            detained: Vec::new(),
             got_counters: Vec::new(),
             uses: Vec::new(),
             used_up: Vec::new(),

@@ -49,7 +49,7 @@ impl Game {
         let mut out = Vec::new();
         for &id in &self.battlefield {
             let c = self.card(id);
-            if c.controller != p || c.tapped || exclude.contains(&id) {
+            if c.controller != p || c.tapped || !c.detained.is_empty() || exclude.contains(&id) {
                 continue;
             }
             let creature = c.rules.is(CoreType::Creature);

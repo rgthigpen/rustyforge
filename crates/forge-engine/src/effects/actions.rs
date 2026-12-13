@@ -45,6 +45,20 @@ struct Withdraw {
     remember: bool,
 }
 
+/// Java: `GoadEffect`.
+#[derive(Debug)]
+struct Goad {
+    who: Defined,
+    /// Until the next turn of whoever goads, or as long as it stays.
+    ends: bool,
+    stop: bool,
+    remember: bool,
+}
+
+/// Java: `DetainEffect`.
+#[derive(Debug)]
+struct Detain(Defined);
+
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
     let op: Arc<dyn Act> = match api {
@@ -54,6 +68,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::RemoveFromCombat => {
             Arc::new(Withdraw { who: aim.who("Self")?, remember: r.flag("RememberRemovedFromCombat")? })
         }
+        ApiType::Goad => Arc::new(Goad {
+            ends: match r.get("Duration").unwrap_or("UntilYourNextTurn") {
+                "UntilYourNextTurn" => true,
+                "Permanent" => false,
+                other => return Err(r.bad("Duration", other)),
+            },
+            who: aim.who("Self")?,
+            stop: r.flag("NoLonger")?,
+            remember: r.flag("RememberGoaded")?,
+        }),
+        ApiType::Detain => Arc::new(Detain(aim.who("Self")?)),
         ApiType::Endure => Arc::new(Endure {
             who: aim.who("Self")?,
             amount: l.amount(r.get("Num").unwrap_or("1"))?,
@@ -204,5 +229,42 @@ impl Act for Withdraw {
             }
         }
         Ok(())
+    }
+}
+
+impl Act for Goad {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.who, ctx, steps) {
+            if !g.on_battlefield(o) {
+                continue;
+            }
+            if self.stop {
+                g.card_mut(o.id).goaded.clear();
+                continue;
+            }
+            g.say(|g| format!("{} goads {}", g.player(ctx.you).name, g.name(o.id)));
+            g.card_mut(o.id).goaded.push((ctx.you, self.ends));
+            if self.remember {
+                g.remember(ctx, [Target::Card(o)]);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
+    }
+}
+
+impl Act for Detain {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps).into_iter().filter(|o| g.on_battlefield(*o)).collect::<Vec<_>>() {
+            g.card_mut(o.id).detained.push(ctx.you);
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        true
     }
 }

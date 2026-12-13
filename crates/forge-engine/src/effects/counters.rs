@@ -86,6 +86,8 @@ enum Which {
 #[derive(Debug)]
 struct Move {
     from: Defined,
+    /// From all of these, chosen by the player if any number goes.
+    several: bool,
     to: Defined,
     kind: Which,
     amount: MoveAmount,
@@ -96,6 +98,30 @@ enum MoveAmount {
     All,
     Any { at_least_one: bool },
     Fixed(Amount),
+}
+
+/// Java: `CountersPutAllEffect`.
+#[derive(Debug)]
+struct PutAll {
+    whose: Option<Defined>,
+    from: Zone,
+    parts: Vec<(Filter, CounterKind, Amount)>,
+    /// Each controller puts them on their own.
+    each: bool,
+}
+
+/// Java: `CountersPutOrRemoveEffect`.
+#[derive(Debug)]
+struct Either {
+    what: Defined,
+    by: Defined,
+    kind: Option<CounterKind>,
+    amount: Amount,
+    each: bool,
+    optional: bool,
+    remember: bool,
+    /// Whether one is taken off, if that is not up to the player.
+    remove: Option<crate::rules::Condition>,
 }
 
 /// Java: `CountersMultiplyEffect`.
@@ -190,16 +216,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::MoveCounter => {
-            if r.peek("ValidSource").is_some() || r.peek("ValidDefined").is_some() {
-                return Err("value MoveCounter from or to several".to_owned());
+            if r.peek("ValidDefined").is_some() {
+                return Err("value MoveCounter to several".to_owned());
             }
+            let several = r.get("ValidSource").map(|f| l.filter(f)).transpose()?;
             let two_targets = r.peek("TargetMin") == Some("2");
             let amount = match r.get("CounterNum").unwrap_or("1") {
                 "All" => MoveAmount::All,
                 "Any" => MoveAmount::Any { at_least_one: r.get("NonZero").is_some() },
                 n => MoveAmount::Fixed(l.amount(n)?),
             };
-            let from = if two_targets {
+            let all = several.is_some();
+            let from = if let Some(f) = several {
+                Defined::Cards(Zone::Battlefield, f)
+            } else if two_targets {
                 aim.mark();
                 Defined::First(Box::new(Defined::Targets))
             } else {
@@ -212,8 +242,45 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => aim.who("Self")?,
             };
-            Arc::new(Move { from, to, kind: which(r.need("CounterType")?)?, amount })
+            Arc::new(Move { from, several: all, to, kind: which(r.need("CounterType")?)?, amount })
         }
+        ApiType::PutCounterAll => {
+            let from = zone(r.get("ValidZone").unwrap_or("Battlefield"))?;
+            let whose = aim.whose()?;
+            let (filter, kind) = (l.filter(r.need("ValidCards")?)?, counter_kind(r.need("CounterType")?)?);
+            let amount = l.amount(r.get("CounterNum").unwrap_or("1"))?;
+            let (filter2, kind2, amount2) = (r.get("ValidCards2"), r.get("CounterType2"), r.get("CounterNum2"));
+            let mut parts = vec![(filter.clone(), kind.clone(), amount.clone())];
+            if filter2.is_some() || kind2.is_some() || amount2.is_some() {
+                parts.push((
+                    filter2.map_or(Ok(filter), |f| l.filter(f))?,
+                    kind2.map_or(Ok(kind), counter_kind)?,
+                    amount2.map_or(Ok(amount), |n| l.amount(n))?,
+                ));
+            }
+            let each = match r.get("Placer") {
+                None => false,
+                Some("Controller") => true,
+                Some(p) => return Err(r.bad("Placer", p)),
+            };
+            Arc::new(PutAll { whose, from, parts, each })
+        }
+        ApiType::AddOrRemoveCounter => Arc::new(Either {
+            what: aim.who("Self")?,
+            by: r.get("DefinedPlayer").map_or(Ok(Defined::You), |d| l.defined_with(d, aim.targets))?,
+            kind: r.get("CounterType").map(counter_kind).transpose()?,
+            amount: l.amount(r.get("CounterNum").unwrap_or("1"))?,
+            each: r.flag("EachExistingCounter")?,
+            optional: r.flag("Optional")?,
+            remember: r.flag("RememberRemovedCards")?,
+            remove: match r.get("RemoveConditionSVar") {
+                Some(value) => {
+                    let (cmp, to) = l.compare(r.get("RemoveConditionSVarCompare").unwrap_or("GE1"))?;
+                    Some(crate::rules::Condition { value: l.amount(value)?, cmp, to })
+                }
+                None => None,
+            },
+        }),
         ApiType::MultiplyCounter => {
             let times = r.get("Multiplier").unwrap_or("2");
             let times = times.parse().map_err(|_| r.bad("Multiplier", times))?;
@@ -514,8 +581,53 @@ impl Act for RemoveAll {
 impl Act for Move {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         // what is gone can still say how many it had, but not give them away
-        let Some(&from) = g.defined_cards(&self.from, ctx, steps).first() else { return Ok(()) };
+        let mut sources = g.defined_cards(&self.from, ctx, steps);
+        if self.several {
+            // Java only goes on with one card to put them on
+            let Some(&to) = g.defined_cards(&self.to, ctx, steps).first() else { return Ok(()) };
+            if !g.is_current(to) {
+                return Ok(());
+            }
+            sources.retain(|o| match &self.kind {
+                Which::Kind(k) => g.count_on(Target::Card(*o), k) > 0,
+                _ => !g.card(o.id).counters.is_empty(),
+            });
+            if matches!(self.amount, MoveAmount::Any { .. }) {
+                let open: Vec<_> = sources.iter().map(|o| Target::Card(*o)).collect();
+                let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (0, open.len()))?;
+                sources.retain(|o| chosen.contains(&Target::Card(*o)));
+            }
+        } else {
+            sources.truncate(1);
+        }
         let mut puts: Puts = Vec::new();
+        for from in sources {
+            self.take(g, io, ctx, steps, from, &mut puts)?;
+        }
+        // what comes from several goes on as one lot of each kind
+        let mut lots: Puts = Vec::new();
+        for (t, k, n) in puts {
+            match lots.iter_mut().find(|(t2, k2, _)| *t2 == t && *k2 == k) {
+                Some(lot) if self.several => lot.2 += n,
+                _ => lots.push((t, k, n)),
+            }
+        }
+        g.put_counters(lots, ctx.you);
+        Ok(())
+    }
+}
+
+impl Move {
+    /// Takes counters off one card and notes where they go.
+    fn take(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        from: Obj,
+        puts: &mut Puts,
+    ) -> Result<(), Stop> {
         for to in g.defined_cards(&self.to, ctx, steps).into_iter().filter(|o| *o != from) {
             let has = g.card(from.id).counters.clone();
             let kinds = match &self.kind {
@@ -555,7 +667,80 @@ impl Act for Move {
                 puts.push((Target::Card(to), kind, n));
             }
         }
-        g.put_counters(puts, ctx.you);
+        Ok(())
+    }
+}
+
+impl Act for PutAll {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let mut puts: Vec<(PlayerId, (Target, CounterKind, i32))> = Vec::new();
+        for (i, (filter, kind, n)) in self.parts.iter().enumerate() {
+            let n = g.amount(n, ctx, steps);
+            if n <= 0 {
+                if i == 0 {
+                    return Ok(());
+                }
+                continue;
+            }
+            for id in g.find_of(self.from, &self.whose, filter, ctx, steps) {
+                let by = if self.each { g.card(id).controller } else { ctx.you };
+                puts.push((by, (Target::Card(g.obj(id)), kind.clone(), n)));
+            }
+        }
+        for p in g.in_turn_order(g.alive(), None) {
+            let own: Puts = puts.iter().filter(|(by, _)| *by == p).map(|(_, put)| put.clone()).collect();
+            if !own.is_empty() {
+                g.put_counters(own, p);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Either {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.amount, ctx, steps);
+        let Some(&p) = g.defined_players(&self.by, ctx, steps).first() else { return Ok(()) };
+        if n <= 0 {
+            return Ok(());
+        }
+        let source = Some(ctx.source.obj.id);
+        let mut puts: Puts = Vec::new();
+        for t in g.with_counters(&self.what, ctx, steps) {
+            let Target::Card(o) = t else { continue };
+            if self.optional && !g.ask_yes(io, p, Question::May("Change its counters".to_owned()), source)? {
+                continue;
+            }
+            let has: Vec<_> = g.card(o.id).counters.iter().map(|(k, _)| k.clone()).collect();
+            if has.is_empty() {
+                puts.extend(self.kind.clone().filter(|_| !self.each).map(|k| (t, k, n)));
+                continue;
+            }
+            let turns: Vec<Option<CounterKind>> =
+                if self.each { has.into_iter().map(Some).collect() } else { vec![self.kind.clone()] };
+            for kind in turns {
+                let open = match kind {
+                    Some(k) => vec![k],
+                    None => g.card(o.id).counters.iter().map(|(k, _)| k.clone()).collect(),
+                };
+                let Some(chosen) = g.choose_counter(io, p, ctx, &open)? else { continue };
+                let put = if let Some(c) = &self.remove {
+                    !g.all_hold_in(std::slice::from_ref(c), ctx, steps)
+                } else {
+                    let choices = vec![Choice::Text("put".to_owned()), Choice::Text("remove".to_owned())];
+                    g.ask(io, p, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0]
+                };
+                if put {
+                    puts.push((t, chosen, n));
+                } else {
+                    g.remove_counters(o.id, &chosen, n);
+                    if self.remember {
+                        g.remember(ctx, [t]);
+                    }
+                }
+            }
+        }
+        g.put_counters(puts, p);
         Ok(())
     }
 }

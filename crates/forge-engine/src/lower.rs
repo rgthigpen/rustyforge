@@ -1074,7 +1074,11 @@ impl<'a> Lower<'a> {
                 toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
                 kws: keywords(r.get("KW").unwrap_or_default())?,
             },
-            ApiType::PutCounter if let Some(op) = crate::effects::richer(self, api, r, &aim)? => op,
+            ApiType::PutCounter | ApiType::PutCounterAll
+                if let Some(op) = crate::effects::richer(self, api, r, &aim)? =>
+            {
+                op
+            }
             ApiType::PutCounter => Op::PutCounters {
                 what: who("Self")?,
                 kind: counter_kind(r.need("CounterType")?)?,

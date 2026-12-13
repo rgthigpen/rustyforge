@@ -109,6 +109,8 @@ impl Game {
         self.abilities_resolved.clear();
         self.resolved = 0;
         for card in &mut self.cards {
+            card.goaded.retain(|(by, ends)| !(*ends && *by == p));
+            card.detained.retain(|by| *by != p);
             card.uses.clear();
             card.targeted_by.clear();
             card.got_counters.clear();
