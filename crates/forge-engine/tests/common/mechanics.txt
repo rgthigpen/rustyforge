@@ -1069,3 +1069,60 @@ SVar:LandTapped:DB$ Tap | Defined$ Self | ETB$ True | SubAbility$ DBAddCounter
 SVar:DBAddCounter:DB$ PutCounter | ETB$ True | Defined$ Self | CounterType$ CHARGE | CounterNum$ 2
 A:AB$ Mana | Cost$ T | Produced$ W | SpellDescription$ Add {W}.
 A:AB$ Mana | Cost$ T SubCounter<1/CHARGE> | Produced$ Any | SpellDescription$ Add one mana of any color.
+
+Name:Morbid Bloom
+ManaCost:4 B G
+Types:Sorcery
+A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Creature | SubAbility$ DBToken | SpellDescription$ Exile target creature card from a graveyard, then create X 1/1 green Saproling creature tokens, where X is the exiled card's toughness.
+SVar:DBToken:DB$ Token | TokenAmount$ X | TokenScript$ g_1_1_saproling | TokenOwner$ You
+SVar:X:Targeted$CardToughness
+
+Name:Umbra Stalker
+ManaCost:4 B B B
+Types:Creature Elemental
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ Chroma — CARDNAME's power and toughness are each equal to the number of black mana symbols in the mana costs of cards in your graveyard.
+SVar:X:Count$ChromaInGrave.Black
+
+Name:Saproling Token
+ManaCost:no cost
+Colors:green
+Types:Creature Saproling
+PT:1/1
+
+Name:The Guardian of Forever
+ManaCost:3
+Types:Legendary Artifact Creature Construct
+PT:0/6
+K:Defender
+A:AB$ DelayedTrigger | Cost$ 4 Sac<1/Creature.Other+!token/another nontoken creature> | Mode$ Phase | Phase$ End of Turn | RememberObjects$ SacrificedCards | Execute$ TrigReturn | TriggerDescription$ Return that card to the battlefield under its owner's control at the beginning of the next end step. | SpellDescription$ Return that card to the battlefield under its owner's control at the beginning of the next end step.
+SVar:TrigReturn:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Graveyard,Exile | Destination$ Battlefield
+
+Name:Mimic Vat
+ManaCost:3
+Types:Artifact
+T:Mode$ ChangesZone | ValidCard$ Creature.!token | Origin$ Battlefield | Destination$ Graveyard | OptionalDecider$ You | Execute$ TrigReturn | TriggerZones$ Battlefield | TriggerDescription$ Imprint — Whenever a nontoken creature dies, you may exile that card. If you do, return each other card exiled with CARDNAME to its owner's graveyard.
+SVar:TrigReturn:DB$ ChangeZone | Origin$ Exile | Destination$ Graveyard | Defined$ Imprinted | SubAbility$ DBCleanup | ConditionPresent$ Card.inRealZone Graveyard | ConditionDefined$ TriggeredNewCardLKICopy | ConditionCompare$ EQ1
+SVar:DBCleanup:DB$ Cleanup | ClearImprinted$ True | SubAbility$ DBExile | ConditionPresent$ Card.inRealZone Graveyard | ConditionDefined$ TriggeredNewCardLKICopy | ConditionCompare$ EQ1
+SVar:DBExile:DB$ ChangeZone | Imprint$ True | Origin$ Graveyard | Destination$ Exile | Defined$ TriggeredNewCardLKICopy | AILogic$ MimicVat
+A:AB$ CopyPermanent | Cost$ 3 T | Defined$ Imprinted.ExiledWithSource | Choices$ Card | PumpKeywords$ Haste | AtEOT$ Exile | AILogic$ MimicVat | SpellDescription$ Create a token that's a copy of a card exiled with CARDNAME. It gains haste. Exile it at the beginning of the next end step.
+T:Mode$ ChangesZone | Origin$ Exile | Destination$ Any | Static$ True | ValidCard$ Card.IsImprinted+ExiledWithSource | Execute$ DBForget
+SVar:DBForget:DB$ Bookkeeping | ForgetImprinted$ TriggeredCard
+T:Mode$ ChangesZone | Origin$ Battlefield | ValidCard$ Card.Self | Destination$ Any | Execute$ DBCleanImprinted | Static$ True
+SVar:DBCleanImprinted:DB$ Cleanup | ClearImprinted$ True
+
+Name:Syr Joshua and Syr Saxon
+ManaCost:G W
+Types:Legendary Creature Human Knight
+PT:2/3
+K:Double team
+S:Mode$ IgnoreLegendRule | ValidCard$ Permanent.YouCtrl+Legendary+namedSyr Joshua and Syr Saxon | IsPresent$ Permanent.Legendary+YouCtrl+namedSyr Joshua and Syr Saxon | PresentCompare$ EQ2 | Description$ If you control exactly two legendary permanents named Syr Joshua and Syr Saxon, the "legend rule" doesn't apply to them.
+S:Mode$ Continuous | Affected$ Creature.YouCtrl+Other+namedSyr Joshua and Syr Saxon | AddKeyword$ Battle Cry | Description$ Each other creature you control named Syr Joshua and Syr Saxon has battle cry.
+
+Name:Topiary Lecturer
+ManaCost:2 G
+Types:Creature Elf Druid
+PT:1/2
+K:Increment
+A:AB$ Mana | Cost$ T | Produced$ G | Amount$ X | SpellDescription$ Add an amount of {G} equal to this creature's power.
+SVar:X:Count$CardPower

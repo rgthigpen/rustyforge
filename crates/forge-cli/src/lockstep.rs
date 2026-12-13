@@ -1116,7 +1116,7 @@ impl Follower {
                         let same = |c: &Choice| {
                             let Choice::Trigger { source, about, text: t } = c else { return false };
                             self.is(r.id(2), *source)
-                                && (!text || same_text(g, *source, t, r.get(7)))
+                                && (!text || same_text(g, *source, t, r.get(7)) || same_end(t, r.get(7)))
                                 && (!cause || about.iter().all(|t| causes.contains(&plain(g, *t))))
                         };
                         let open = |i: &usize| !places.contains(&Some(*i)) && same(&d.choices[*i]);
@@ -2392,7 +2392,8 @@ impl Follower {
         let mut taken = taken
             .filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?))
             .filter(|n| *n > 0);
-        let cards = given.iter().filter(|r| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard"));
+        let left = |r: &&&Record| r.kind() == "move" && matches!(r.get(2), "Battlefield" | "Graveyard");
+        let cards = given.iter().filter(|r| left(r) || r.kind() == "tap");
         taken.next().or(Some(cards.count() as i32).filter(|n| *n > 0))
     }
 
@@ -2955,7 +2956,9 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
     };
     // a spell that always costs one of several things in addition is not a basic one in Java
     let one_of = || !g.as_face(card, g.face_cast(card, way)).rules.one_of.is_empty();
-    let alt_fits = r.get(8) == alt || alt == "-" && r.get(8) == "OtherCost" && one_of();
+    // a person only decides while casting it whether to offer something
+    let told = if r.get(8) == "-" && extra == Some("Offering") { "Offering" } else { r.get(8) };
+    let alt_fits = told == alt || alt == "-" && told == "OtherCost" && one_of();
     r.get(7) == format!("{face:?}") && alt_fits && (host != "-") == way.permit.is_some() && permitted
 }
 
@@ -2970,6 +2973,13 @@ fn plain(g: &Game, t: Target) -> Target {
         }
         t => t,
     }
+}
+
+/// Whether both mean the same of a token that is exiled or sacrificed at the end of something: `ExileCombat at
+/// EndCombat` here, and `Exile Name (12) at the end of combat.` in Java.
+fn same_end(here: &str, java: &str) -> bool {
+    let verb = java.split(' ').next().unwrap_or_default();
+    java.contains(" at the ") && here.contains(" at ") && !verb.is_empty() && here.starts_with(verb)
 }
 
 /// Forge writes `CARDNAME` where the engine has the name, except in what other cards give. It also
@@ -3190,7 +3200,7 @@ impl Agent for Seat {
         false
     }
 
-    fn graveyard_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
+    fn zone_order(&mut self, g: &Game, p: PlayerId, cards: &[CardId], to: Zone) -> Option<Vec<CardId>> {
         let mut f = self.0.borrow_mut();
         // what cannot be destroyed, for example, may be part of what they put in order
         let asked = |f: &Follower, r: &Record| -> Option<Vec<CardId>> {
@@ -3200,7 +3210,7 @@ impl Agent for Seat {
         };
         let i = (f.at..f.until).find(|i| {
             let r = &f.records[*i];
-            let there = r.kind() == "order" && r.get(2) == "Graveyard" && player(r.get(1)) == Some(p);
+            let there = r.kind() == "order" && r.get(2) == format!("{to:?}") && player(r.get(1)) == Some(p);
             !r.used && there && asked(&f, r).is_some()
         });
         if let Some(i) = i {
@@ -3436,10 +3446,12 @@ fn skip_aura_targets(records: &mut [Record]) {
             continue;
         }
         let id = r.get(2);
-        let mut rest = records[i + 2..].iter().take_while(|r| r.kind() != "state");
-        let before = rest.by_ref().take_while(|r| !(r.kind() == "move" && r.get(1) == id && r.get(2) == "Stack"));
-        let asks = before.filter(|r| r.kind() == "choose" && r.get(2) == id).count() > 0;
-        if asks {
+        let rest = || records[i + 2..].iter().take_while(|r| r.kind() != "state");
+        let leaves = |r: &Record| r.kind() == "move" && r.get(1) == id && r.get(2) == "Stack";
+        // any other spell can choose its own target too, such as one that populates and has a creature as a target
+        let enters = rest().find(|r| leaves(r)).is_some_and(|r| r.get(3) == "Battlefield");
+        let asks = rest().take_while(|r| !leaves(r)).any(|r| r.kind() == "choose" && r.get(2) == id);
+        if enters && asks {
             records[i].used = true;
             records[i + 1].used = true;
         }

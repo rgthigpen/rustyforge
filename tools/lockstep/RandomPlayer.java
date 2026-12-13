@@ -491,6 +491,11 @@ class RandomPlayer extends PlayerControllerAi {
     }
 
     @Override
+    public Card chooseCardToKeepStickers(CardCollectionView options) {
+        return isRandom() ? some(options, 1).get(0) : super.chooseCardToKeepStickers(options);
+    }
+
+    @Override
     public int chooseStickerNamePosition(Sticker sticker, Card target) {
         return isRandom() && !target.stickerWouldFillBlank() ? between(0, target.getName().split(" ").length)
                 : super.chooseStickerNamePosition(sticker, target);
