@@ -174,3 +174,15 @@ K:Flying
 T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature | CombatDamage$ True | TriggerZones$ Battlefield | Execute$ TrigDestroy | TriggerDescription$ Whenever CARDNAME deals combat damage to a creature, destroy that creature.
 SVar:TrigDestroy:DB$ Destroy | Defined$ TriggeredTargetLKICopy
 K:Dredge:5
+
+Name:Hold Still
+ManaCost:W
+Types:Instant
+A:SP$ Effect | ValidTgts$ Creature | RememberObjects$ Targeted | StaticAbilities$ Stay | ForgetOnMoved$ Battlefield | Duration$ UntilYourNextTurn | SpellDescription$ Target creature can't attack until your next turn.
+SVar:Stay:Mode$ CantAttack | ValidCard$ Card.IsRemembered | Description$ That creature can't attack.
+
+Name:Later Growth
+ManaCost:G
+Types:Instant
+A:SP$ DelayedTrigger | Mode$ Phase | Phase$ Upkeep | NextTurn$ True | Execute$ TrigGain | TriggerDescription$ You gain 3 life at the beginning of the next turn's upkeep. | SpellDescription$ You gain 3 life at the beginning of the next turn's upkeep.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 3

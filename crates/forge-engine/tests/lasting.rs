@@ -277,3 +277,29 @@ fn dredge_replaces_a_draw_if_the_library_is_big_enough() {
     assert_eq!(p.zone(imp), Zone::Hand, "{}", p.log());
     assert_eq!((p.game.player(ME).library.len(), p.game.player(ME).graveyard.len()), (5, 5));
 }
+
+#[test]
+fn an_effect_lasts_until_the_next_turn_of_its_controller() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Hold Still"]);
+    p.moves(ME, &["cast Hold Still", "Grizzly Bears"]);
+    // not in turn 2, but in turn 4
+    p.run(1);
+    assert_eq!(p.game.cards_in(Zone::Command).len(), 1, "{}", p.log());
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.run(3);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+    assert!(p.log().contains("--- Turn 4: you ---\nyou draws a card\nGrizzly Bears attacks me"), "{}", p.log());
+    assert!(p.game.cards_in(Zone::Command).is_empty());
+}
+
+#[test]
+fn a_trigger_for_the_next_turn_is_gone_after_it() {
+    let mut p = with_lands();
+    p.hand(ME, &["Later Growth"]);
+    p.moves(ME, &["main1", "cast Later Growth"]);
+    p.run(3);
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+    assert!(p.game.delayed.is_empty());
+}
