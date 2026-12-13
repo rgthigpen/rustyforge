@@ -1094,6 +1094,12 @@ impl<'a> Lower<'a> {
                 };
                 Defined::Valid(place, self.filter(filter)?)
             }
+            // what comes after the first dot is asked of the result
+            _ if (text.starts_with("AttachedTo ") || text.starts_with("AttachedBy ")) && text.contains('.') => {
+                let (of, rest) = text.split_once('.').unwrap_or_default();
+                let parts: Vec<_> = rest.split(',').map(|p| format!("Card.{p}")).collect();
+                Defined::Where(Box::new(self.defined_with(of, targets)?), self.filter(&parts.join(","))?)
+            }
             _ if text.starts_with("AttachedTo ") => {
                 Defined::AttachmentsOf(Box::new(self.defined(&text["AttachedTo ".len()..])?))
             }
@@ -2021,7 +2027,8 @@ impl<'a> Lower<'a> {
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
-                rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
+                let cost_text = k.details.clone();
+                rules.activated.push(Arc::new(Activated { sorcery_speed: true, cost_text, ..equip }));
             }
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {

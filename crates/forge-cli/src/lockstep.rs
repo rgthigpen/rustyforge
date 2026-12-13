@@ -599,9 +599,18 @@ impl Follower {
             }
             _ => false,
         });
+        let paid = || {
+            d.choices.iter().position(|c| match c {
+                Choice::Activate(id, n) if *id == card && r.get(2) == "use" => {
+                    let cost = &g.card(card).rules.activated[*n].cost_text;
+                    !cost.is_empty() && cost == r.get(6)
+                }
+                _ => false,
+            })
+        };
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
-        let answer = picked.or_else(any).map(|i| vec![i]);
+        let answer = picked.or_else(paid).or_else(any).map(|i| vec![i]);
         if answer.is_none() {
             self.check_doomed_blocker(g, i);
         }
@@ -624,7 +633,13 @@ impl Follower {
         let mut out = Vec::new();
         let mut found = false;
         while out.len() < d.max {
-            let same = |r: &Record| player(r.get(1)) == Some(d.player) && (r.get(2) == "-" || Some(r.id(2)) == source);
+            // Java also asks for a player where there is only one
+            let player_too = d.choices.iter().any(|c| matches!(c, Choice::Player(_)));
+            let same = |r: &Record| {
+                player(r.get(1)) == Some(d.player)
+                    && (r.get(2) == "-" || Some(r.id(2)) == source)
+                    && (player_too || !r.get(4).starts_with('p'))
+            };
             let Some(i) = self.find("picks", same) else { break };
             self.done(i);
             let r = &self.records[i];
@@ -715,8 +730,10 @@ impl Follower {
         let limited = |a: &std::sync::Arc<forge_engine::rules::Activated>| {
             // `AiController.chooseCardsToDiscard` gives what there is, and `AiCostDecision` is content
             let hand = g.player(g.card(card).controller).hand.len();
+            let again = a.once
+                && g.card(card).used_up.iter().any(|i| std::sync::Arc::ptr_eq(a, &g.card(card).rules.activated[*i]));
             let short = a.cost.discard.as_ref().is_some_and(|(n, _)| hand < *n);
-            same_text(g, card, &a.text, r.get(4)) && (!a.conditions.is_empty() || short)
+            same_text(g, card, &a.text, r.get(4)) && (!a.conditions.is_empty() || short || again)
         };
         if g.phase == Phase::DeclareBlockers && blocks && g.card(card).rules.activated.iter().any(limited) {
             self.fail(format!(
@@ -1007,6 +1024,8 @@ impl Agent for Seat {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return;
         };
+        // what was just made can have triggered already
+        f.match_made(g);
         let mut differences = Vec::new();
         f.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
         if !differences.is_empty() {
@@ -1113,9 +1132,29 @@ struct Replayed {
     problem: Option<String>,
 }
 
+/// To choose several things Forge's AI chooses one after another. Some recordings have those choices
+/// too, right before the line that has all of them.
+fn skip_inner_picks(records: &mut [Record]) {
+    for i in 0..records.len() {
+        let whole = |r: &Record| r.kind() == "choose" && r.get(3) == "entity" && !r.get(4).is_empty();
+        let twin = |r: &Record, p: &Record| p.kind() == "picks" && p.get(4) == r.get(4) && p.get(1) == r.get(1);
+        if !whole(&records[i]) || !records.get(i + 1).is_some_and(|p| twin(&records[i], p) && p.get(3) == "all") {
+            continue;
+        }
+        let parts: Vec<String> = records[i].get(4).split(',').map(str::to_owned).collect();
+        let Some(start) = i.checked_sub(parts.len()) else { continue };
+        let one = |r: &Record, part: &str| r.kind() == "picks" && r.get(3) == "one" && r.get(4) == part;
+        let own = start > 0 && records[start - 1].kind() == "choose" && twin(&records[start - 1], &records[start]);
+        if !own && records[start..i].iter().zip(&parts).all(|(r, part)| one(r, part)) {
+            records[start..i].iter_mut().for_each(|r| r.used = true);
+        }
+    }
+}
+
 fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
-    let records: Vec<_> =
+    let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
+    skip_inner_picks(&mut records);
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
     let mut ids = HashMap::new();

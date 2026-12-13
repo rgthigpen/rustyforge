@@ -502,3 +502,27 @@ Types:Creature Dinosaur
 PT:2/5
 T:Mode$ AbilityCast | ValidActivatingPlayer$ Opponent | ValidCard$ Creature.inZoneBattlefield,Land.inZoneBattlefield | ValidSA$ SpellAbility.!ManaAbility | TriggerZones$ Battlefield | OptionalDecider$ You | Execute$ TrigDraw | TriggerDescription$ Whenever an opponent activates an ability of a creature or land that isn't a mana ability, you may draw a card.
 SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ 1
+
+Name:Captain America, Living Legend
+ManaCost:1 W U
+Types:Legendary Creature Human Soldier Hero
+PT:3/4
+K:Vigilance
+T:Mode$ Taps | ValidCard$ Creature.YouCtrl | FirstTime$ True | PlayerTurn$ True | Execute$ TrigUntap | TriggerZones$ Battlefield | TriggerDescription$ Whenever a creature you control becomes tapped during your turn, if it's the first time that creature has become tapped this turn, untap it.
+SVar:TrigUntap:DB$ Untap | Defined$ TriggeredCardLKICopy
+
+Name:Mythweaver Poq
+ManaCost:3 G
+Types:Legendary Creature Cat Shaman
+PT:*/*
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X | Description$ CARDNAME's power and toughness are each equal to the number of lands you control.
+SVar:X:Count$Valid Land.YouCtrl
+T:Mode$ ChangesZoneAll | ValidCards$ Land.YouCtrl+!token | Destination$ Battlefield | TriggerZones$ Battlefield | ActivationLimit$ 1 | Execute$ TrigConjure | TriggerDescription$ Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.
+SVar:TrigConjure:DB$ MakeCard | Conjure$ True | DefinedName$ TriggeredCards | Zone$ Battlefield
+
+Name:Greater Werewolf
+ManaCost:4 B
+Types:Creature Werewolf
+PT:2/4
+T:Mode$ Phase | Phase$ EndCombat | Execute$ TrigCounter | TriggerZones$ Battlefield | TriggerDescription$ At end of combat, put a -0/-2 counter on each creature blocking or blocked by CARDNAME.
+SVar:TrigCounter:DB$ PutCounterAll | CounterType$ M0M2 | CounterNum$ 1 | ValidCards$ Creature.blockingSource,Creature.blockedBySource

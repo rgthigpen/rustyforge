@@ -111,7 +111,7 @@ impl Game {
         if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.not_batched(|g| g.leave_stack(id, Zone::Graveyard, false));
+                self.moved_apart(|g| g.leave_stack(id, Zone::Graveyard, false));
             }
             return Ok(());
         }
@@ -163,7 +163,7 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.not_batched(|g| g.leave_stack(id, Zone::Graveyard, false));
+            self.moved_apart(|g| g.leave_stack(id, Zone::Graveyard, false));
         }
         Ok(())
     }

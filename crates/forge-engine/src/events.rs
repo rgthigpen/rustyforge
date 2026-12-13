@@ -210,6 +210,7 @@ impl Game {
         card.chosen = Default::default();
         card.targeted_by.clear();
         card.attacks_this_turn = 0;
+        card.taps_this_turn = 0;
         card.monstrous = false;
         card.bonded = None;
         card.goaded.clear();
@@ -534,7 +535,11 @@ impl Game {
 
     pub(crate) fn tapped_event(&mut self, id: CardId) {
         let card = self.snap(id);
+        let taps = &mut self.card_mut(id).taps_this_turn;
+        *taps += 1;
+        let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        let cause = cause.flag(Flag::FirstTime, first);
         self.happen(&Happened::Tapped { card: &card }, &cause);
     }
 
@@ -661,9 +666,9 @@ impl Game {
     pub(crate) fn gain_life(&mut self, p: PlayerId, n: i32) {
         if n > 0 && !self.player(p).lost {
             let player = self.player_mut(p);
-            player.life += n;
+            player.life = player.life.saturating_add(n);
             let first = player.life_gained_this_turn == 0;
-            player.life_gained_this_turn += n;
+            player.life_gained_this_turn = player.life_gained_this_turn.saturating_add(n);
             self.say(|g| format!("{} gains {n} life ({})", g.player(p).name, g.player(p).life));
             let cause = Cause { player: Some(p), amount: n, ..Cause::default() }.flag(Flag::FirstTime, first);
             self.happen(&Happened::LifeGained { player: p }, &cause);
@@ -672,7 +677,8 @@ impl Game {
 
     pub(crate) fn lose_life(&mut self, p: PlayerId, n: i32) {
         if n > 0 {
-            self.player_mut(p).life -= n;
+            let player = self.player_mut(p);
+            player.life = player.life.saturating_sub(n);
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
             self.life_lost_event(p, n);
         }
@@ -681,7 +687,7 @@ impl Game {
     fn life_lost_event(&mut self, p: PlayerId, n: i32) {
         let player = self.player_mut(p);
         let first = player.life_lost_this_turn == 0;
-        player.life_lost_this_turn += n;
+        player.life_lost_this_turn = player.life_lost_this_turn.saturating_add(n);
         self.player_event(TriggerType::LifeLost, p, n, first.then_some(Flag::FirstTime));
     }
 

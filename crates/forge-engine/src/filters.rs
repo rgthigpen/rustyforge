@@ -148,8 +148,7 @@ impl Game {
             Fact::Named => self.chosen(ctx).names.contains(&card.rules.name),
             Fact::Goaded => self.is_current(card.obj) && !self.card(card.obj.id).goaded.is_empty(),
             Fact::EnchantedByAny(f) => {
-                let on = |id: &&crate::state::CardId| self.card(**id).attached_to == Some(card.obj.id);
-                self.battlefield.iter().filter(on).any(|id| self.matches(f, &self.snap(*id), ctx))
+                card.attachments.iter().filter_map(|o| self.known(*o)).any(|a| self.matches(f, &a, ctx))
             }
             Fact::BlockedThisTurn => self.blocked_this_turn.contains(&card.obj),
             Fact::SameController(d) => {
@@ -168,7 +167,14 @@ impl Game {
             Fact::Blocked => card.fight.blocked == Some(true),
             Fact::Unblocked => card.fight.blocked == Some(false),
             Fact::Blocking(d) => these(d).iter().any(|o| card.fight.blocks.contains(o)),
-            Fact::BlockedBySource => card.fight.blocked_by.contains(&ctx.source.obj),
+            // Java: `Combat.getBandOfAttacker` still finds an attacker that has left combat, even if it
+            // has become another object since
+            Fact::BlockedBySource => {
+                let attacks = self.combat.iter().flat_map(|c| c.attacks.iter().chain(&c.removed));
+                let source = ctx.source.obj;
+                let still = |a: &crate::state::Attack| a.attacker.id == card.obj.id && a.blockers.contains(&source);
+                card.fight.blocked_by.contains(&source) || self.on_battlefield(source) && { attacks }.any(still)
+            }
             Fact::Modified => {
                 card.equipped || !card.counters.is_empty() || card.enchanted_by.contains(&card.controller)
             }

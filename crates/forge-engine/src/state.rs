@@ -71,6 +71,7 @@ pub struct Card {
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
     pub attacks_this_turn: u32,
+    pub taps_this_turn: u32,
     pub monstrous: bool,
     /// When it got the first of its manabond counters.
     pub bonded: Option<u64>,
@@ -148,6 +149,8 @@ pub struct Snap {
     /// Not under its controller's control since the turn began.
     pub new: bool,
     pub monstrous: bool,
+    /// The Auras, Equipment and so on that are on it.
+    pub attachments: Vec<Obj>,
     /// Controllers of the Auras on it.
     pub enchanted_by: Vec<PlayerId>,
     pub damaged_by: Vec<Obj>,
@@ -349,6 +352,8 @@ pub struct Combat {
     pub attacks: Vec<Attack>,
     pub blocks_declared: bool,
     pub dealt_first_strike: Vec<Obj>,
+    /// What attacked until an effect removed it from combat.
+    pub removed: Vec<Attack>,
 }
 
 /// Cards that moved because of one effect, for triggers that only look at it as a whole.
@@ -494,6 +499,7 @@ impl Game {
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
+            taps_this_turn: 0,
             monstrous: false,
             bonded: None,
             goaded: Vec::new(),
@@ -615,6 +621,12 @@ impl Game {
                     .map(|a| a.blocked),
                 blocks: attacks().filter(|a| a.blockers.contains(&obj)).map(|a| a.attacker).collect(),
                 blocked_by: attacks().filter(|a| a.attacker == obj).flat_map(|a| &a.blockers).copied().collect(),
+            },
+            attachments: if c.zone == Zone::Battlefield {
+                let on_it = self.battlefield.iter().filter(|b| self.card(**b).attached_to == Some(id));
+                on_it.map(|b| self.obj(*b)).collect()
+            } else {
+                Vec::new()
             },
             enchanted_by: if c.zone == Zone::Battlefield {
                 let on_it = self.battlefield.iter().map(|b| self.card(*b)).filter(|b| b.attached_to == Some(id));

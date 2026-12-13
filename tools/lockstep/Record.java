@@ -546,6 +546,9 @@ public final class Record {
          * {@code refused} is nothing at all, although the effect did not allow that.
          */
         private void picks(SpellAbility sa, String how, Iterable<? extends GameObject> picked) {
+            if (inside > 0) {
+                return;
+            }
             out.line("picks", Recorder.who(player), sa == null ? "-" : sa.getHostCard().getId(), how,
                     StreamSupport.stream(picked.spliterator(), false).map(Recorder::target).collect(Collectors.joining(",")));
         }

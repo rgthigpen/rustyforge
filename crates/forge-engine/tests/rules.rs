@@ -497,6 +497,26 @@ fn an_activated_ability_is_copied() {
     assert_eq!(p.zone(armasaur[0]), Zone::Battlefield);
 }
 
+#[test]
+fn a_land_that_is_played_enters_like_any_other() {
+    let mut p = with_lands();
+    p.field(ME, &["Mythweaver Poq"]);
+    p.hand(ME, &["Forest"]);
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!(p.log().matches("Mythweaver Poq triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn only_the_first_time_it_is_tapped_counts() {
+    let mut p = with_lands();
+    p.field(ME, &["Captain America, Living Legend", "Prodigal Sorcerer"]);
+    p.moves(ME, &["use Prodigal Sorcerer", "you", "use Prodigal Sorcerer", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "untapped once\n{}", p.log());
+    assert_eq!(p.log().matches("Living Legend triggers").count(), 1, "{}", p.log());
+}
+
 // --- triggers ---
 
 #[test]

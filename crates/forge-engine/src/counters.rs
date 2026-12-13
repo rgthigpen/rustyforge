@@ -211,12 +211,11 @@ impl Game {
         true
     }
 
-    /// Forgets what moved since `what` began: nothing looks at it as a whole.
-    pub(crate) fn not_batched<T>(&mut self, what: impl FnOnce(&mut Self) -> T) -> T {
-        let before: Batch = std::mem::take(&mut self.batch);
-        let out = what(self);
-        self.batch = before;
-        out
+    /// What moved because of `what`, which is not part of what moved before.
+    pub(crate) fn moved_apart(&mut self, what: impl FnOnce(&mut Self)) -> Batch {
+        let before = std::mem::take(&mut self.batch);
+        what(self);
+        std::mem::replace(&mut self.batch, before)
     }
 
     pub(crate) fn tapped_together(&mut self, cards: &[CardId]) {

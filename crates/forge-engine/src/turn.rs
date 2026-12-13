@@ -118,6 +118,7 @@ impl Game {
             card.got_counters.clear();
             card.damaged_by.clear();
             card.attacks_this_turn = 0;
+            card.taps_this_turn = 0;
         }
 
         self.phase = Phase::Untap;

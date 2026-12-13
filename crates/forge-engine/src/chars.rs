@@ -912,11 +912,9 @@ impl Game {
             }
             Defined::AttachmentsOf(d) => {
                 let hosts = self.defined(d, ctx, steps);
-                let on = |id: &&CardId| {
-                    let to = self.card(**id).attached_to;
-                    hosts.iter().any(|t| matches!(t, Target::Card(o) if Some(o.id) == to))
-                };
-                self.battlefield.iter().filter(on).map(|id| Target::Card(self.obj(*id))).collect()
+                let known = hosts.iter().filter_map(|t| if let Target::Card(o) = t { self.known(*o) } else { None });
+                // whatever has become of them since, as Java asks for their current state
+                known.flat_map(|h| h.attachments.clone()).map(|o| Target::Card(self.obj(o.id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
             Defined::TriggerCard => {
