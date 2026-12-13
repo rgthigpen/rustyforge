@@ -203,6 +203,10 @@ pub enum Prop {
     AttachedTo(Box<Whose>),
     /// Is one of the cards this refers to.
     In(Defined),
+    /// Matches a filter about the first of these cards, in place of the source.
+    About(Defined, Filter),
+    /// A player who had a permanent card put into their graveyard this turn.
+    Descended,
     ExiledWithSource,
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
@@ -321,6 +325,7 @@ pub enum PlayerTrait {
     Discarded,
     LandsPlayed,
     TopManaValue,
+    Descended,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -330,6 +335,10 @@ pub enum Milestone {
     Metalcraft,
     Delirium,
     Hellbent,
+    /// A land entered under your control this turn.
+    Landfall,
+    /// A permanent you controlled left the battlefield this turn.
+    Revolt,
 }
 
 /// Cards or players to be counted or measured.
@@ -345,6 +354,8 @@ pub enum Group {
         from: Option<Zone>,
         card: Filter,
     },
+    /// Cards that left a zone this turn, as they were before.
+    Left(Zone, Filter),
     /// Those that match.
     Where(Box<Group>, Filter),
 }
@@ -360,6 +371,7 @@ pub enum Measure {
         permanent: bool,
     },
     CreatureTypes,
+    BasicLandTypes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +391,8 @@ pub enum Trait {
     Colors,
     Counters(CounterKind),
     AllCounters,
+    /// Symbols of any of these colors in its mana cost.
+    Symbols(Colors),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -406,8 +420,9 @@ pub enum Defined {
     Targets,
     /// Everything the whole spell or ability targets.
     AllTargets,
-    /// The nearest targets that are players.
+    /// The nearest targets that are players, or those that are cards.
     TargetedPlayers,
+    TargetedCards,
     /// Targets of the nearest effect before this one that has any.
     ParentTargets,
     Remembered,
@@ -474,6 +489,8 @@ pub enum TargetLimit {
     ControllerIn(Defined),
     SameController,
     DifferentControllers,
+    /// One for each player. A target whose controller changes is no longer legal.
+    EachPlayer,
     /// The mana values add up to no more than this.
     TotalManaValue(Amount),
     TotalPower(Amount),
@@ -491,8 +508,9 @@ pub struct Effect {
     pub target: Option<TargetSpec>,
     pub conditions: Vec<Condition>,
     pub unless: Option<Unless>,
-    /// Later effects can refer to what this one targeted.
+    /// Later effects can refer to what this one targeted, and maybe to nothing else.
     pub remember_targets: bool,
+    pub forget_others: bool,
     pub next: Option<Arc<Effect>>,
 }
 

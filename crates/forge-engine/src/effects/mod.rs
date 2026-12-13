@@ -57,8 +57,10 @@ impl Game {
             let (before, rest) = item.steps.split_at_mut(i);
             let step = &mut rest[0];
             if let Some(spec) = step.effect.target.clone() {
-                let legal: Vec<_> =
-                    step.targets.iter().map(|t| self.is_legal(*t, &spec, &item.ctx, before, &step.targets)).collect();
+                let still = |t: &Target| {
+                    self.is_legal(*t, &spec, &item.ctx, before, &step.targets) && self.kept_controller(*t, &spec, step)
+                };
+                let legal: Vec<_> = step.targets.iter().map(still).collect();
                 let mut keep = legal.iter();
                 step.targets.retain(|_| *keep.next().unwrap_or(&false));
                 let mut keep = legal.iter();
@@ -125,6 +127,9 @@ impl Game {
                 }
             }
             if effect.remember_targets {
+                if effect.forget_others {
+                    self.change_memory(&mut item.ctx, |remembered, _| remembered.clear());
+                }
                 let targets = steps[i].targets.clone();
                 self.remember(&mut item.ctx, targets);
             }

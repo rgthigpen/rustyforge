@@ -181,6 +181,8 @@ pub struct Ctx {
 pub struct Step {
     pub effect: Arc<Effect>,
     pub targets: Vec<Target>,
+    /// Who controlled the targets that are cards when they were chosen.
+    pub controllers: Vec<(CardId, PlayerId)>,
     /// Shares of a divided effect, matching `targets`.
     pub shares: Vec<i32>,
 }
@@ -219,6 +221,15 @@ pub struct Lasting {
     pub toughness: i32,
     pub kws: KwSet,
     pub until_end_of_turn: bool,
+}
+
+/// A card that changed zones this turn.
+#[derive(Clone, Debug)]
+pub struct MoveNote {
+    pub before: Arc<Snap>,
+    pub after: Arc<Snap>,
+    pub from: Zone,
+    pub to: Zone,
 }
 
 /// Cards moved "until this leaves the battlefield", each with the zone it goes back to.
@@ -262,8 +273,7 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
-    /// Every card that changed zones this turn, as it was on arrival, and the zones.
-    pub moves: Vec<(Arc<Snap>, Zone, Zone)>,
+    pub moves: Vec<MoveNote>,
     /// Cards that come back when something leaves the battlefield.
     pub until_left: Vec<UntilLeft>,
     /// Those of them that are about to.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::decide::{Agent, Question};
 use crate::rules::{CounterKind, Deed, Enters, Event, Kw, Phase, Zone};
 use crate::state::{
-    AbilityRef, CardId, Cause, Ctx, Game, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+    AbilityRef, CardId, Cause, Ctx, Game, MoveNote, Moved, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
 
@@ -76,9 +76,8 @@ impl Game {
             let creature = card.types().is(forge_cards::CoreType::Creature);
             self.creature_died |= old.zone == Zone::Battlefield && to == Zone::Graveyard && creature;
             if old.zone != to {
-                // on the battlefield it counts as what it is there, elsewhere as what it was before
-                let then = if to == Zone::Battlefield { self.snap(new.id) } else { Arc::clone(old) };
-                self.moves.push((then, old.zone, to));
+                let after = self.snap(new.id);
+                self.moves.push(MoveNote { before: Arc::clone(old), after, from: old.zone, to });
             }
             self.happen_after(&event, &cause, &field);
             if to != Zone::Battlefield {

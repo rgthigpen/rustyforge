@@ -328,7 +328,7 @@ struct Search {
     choose: bool,
     from: Vec<Zone>,
     from_instead: Vec<Zone>,
-    kinds: Vec<Pick>,
+    kinds: Vec<Filter>,
     /// Whether one card of each kind is found, instead of any that is of one of them.
     each: bool,
     amount: Option<Amount>,
@@ -364,57 +364,12 @@ enum Total {
     Power,
 }
 
-/// Which cards fit. Some filters are about another card than the source of the effect.
-#[derive(Debug)]
-struct Pick {
-    about: Option<Defined>,
-    filter: Filter,
-}
-
-impl Pick {
-    /// Java: `AbilityUtils.filterListByType`.
-    fn read(l: Lower<'_>, text: &str) -> Lowered<Self> {
-        for (name, about) in [
-            ("Remembered", Defined::RememberedLki),
-            ("TargetedCard", Defined::AllTargets),
-            ("Targeted", Defined::AllTargets),
-            ("TriggeredCard", Defined::TriggerCard),
-        ] {
-            if let Some(rest) = text.strip_prefix(name)
-                && (rest.is_empty() || rest.starts_with('.'))
-            {
-                if name == "TriggeredCard" {
-                    l.defined(name)?;
-                }
-                if text.contains(',') {
-                    return Err(format!("filter {name} among others"));
-                }
-                return Ok(Self { about: Some(about), filter: l.filter(&format!("Card{rest}"))? });
-            }
-        }
-        Ok(Self { about: None, filter: l.filter(text)? })
-    }
-
-    fn keep(&self, g: &Game, ctx: &Ctx, steps: &[Step], ids: &[CardId]) -> Vec<CardId> {
-        let about = match &self.about {
-            None => Some(Arc::clone(&ctx.source)),
-            Some(d) => g.defined(d, ctx, steps).into_iter().find_map(|t| match t {
-                Target::Card(o) => g.known(o).or_else(|| Some(g.snap(o.id))),
-                Target::Player(_) => None,
-            }),
-        };
-        let Some(source) = about else { return Vec::new() };
-        let ctx = Ctx { source, ..ctx.clone() };
-        ids.iter().copied().filter(|id| g.matches(&self.filter, &g.sized_snap(*id), &ctx)).collect()
-    }
-}
-
 #[derive(Debug)]
 struct MoveAll {
     whose: Option<Defined>,
     every_zone: bool,
     from: Vec<Zone>,
-    kind: Pick,
+    kind: Filter,
     landing: Landing,
     optional: bool,
     shuffle: bool,
@@ -493,8 +448,8 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     // nothing is filtered if the script names the cards
     let (each, kinds) = match (kinds.strip_prefix("EACH "), &what) {
         (_, Some(_)) | (None, None) if kinds.is_empty() || what.is_some() => (false, Vec::new()),
-        (Some(list), _) => (true, list.split(" & ").map(|k| Pick::read(l, k)).collect::<Lowered<_>>()?),
-        (None, _) => (false, vec![Pick::read(l, kinds)?]),
+        (Some(list), _) => (true, list.split(" & ").map(|k| l.filter_by_type(k)).collect::<Lowered<_>>()?),
+        (None, _) => (false, vec![l.filter_by_type(kinds)?]),
     };
     let mut total = None;
     for (key, what) in [("WithTotalCMC", Total::ManaValue), ("WithTotalPower", Total::Power)] {
@@ -566,7 +521,7 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         whose: aim.whose()?,
         every_zone: r.flag("UseAllOriginZones")?,
         from: zones(r.need("Origin")?)?,
-        kind: Pick::read(l, r.get("ChangeType").unwrap_or("Card"))?,
+        kind: l.filter_by_type(r.get("ChangeType").unwrap_or("Card"))?,
         landing,
         optional: r.get("Optional").is_some(),
         shuffle: r.flag("Shuffle")?,
@@ -729,7 +684,7 @@ impl Search {
         let mut from = self.from.clone();
         if !self.from_instead.is_empty() {
             let there: Vec<_> = self.from_instead.iter().flat_map(|z| g.cards_of_player(p, *z)).collect();
-            let there = self.fitting(g, ctx, steps, &there);
+            let there = self.fitting(g, ctx, &there);
             if !g.ask_yes(io, decider, Question::May("search the library".to_owned()), source)? {
                 from.clear();
             }
@@ -770,7 +725,7 @@ impl Search {
             g.remember(ctx, [Target::Player(p)]);
         }
         if !self.each {
-            open = self.fitting(g, ctx, steps, &open);
+            open = self.fitting(g, ctx, &open);
         }
         self.landing.memory.clear(g, ctx);
 
@@ -799,10 +754,10 @@ impl Search {
         Ok(Some(Found { whose: p, ids, place, shuffle }))
     }
 
-    fn fitting(&self, g: &Game, ctx: &Ctx, steps: &[Step], ids: &[CardId]) -> Vec<CardId> {
+    fn fitting(&self, g: &Game, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
         match &self.kinds[..] {
             [] => ids.to_vec(),
-            [kind, ..] => kind.keep(g, ctx, steps, ids),
+            [kind, ..] => g.keep(kind, ctx, ids),
         }
     }
 
@@ -828,7 +783,7 @@ impl Search {
             let mut chosen: Vec<CardId> = Vec::new();
             for kind in &self.kinds {
                 for _ in 0..n {
-                    let mut fit = kind.keep(g, ctx, steps, &open);
+                    let mut fit = g.keep(kind, ctx, &open);
                     fit.retain(|id| !chosen.contains(id));
                     let min = usize::from(mandatory && !fit.is_empty());
                     chosen.extend(g.ask_cards(
@@ -896,7 +851,7 @@ impl Act for MoveAll {
         };
         let mut ids: Vec<_> = self.from.iter().flat_map(|z| g.cards_in(*z)).collect();
         ids.retain(|id| whose.iter().any(|p| g.is_in_zone_of(*id, *p)));
-        ids = self.kind.keep(g, ctx, steps, &ids);
+        ids = g.keep(&self.kind, ctx, &ids);
         if self.optional && !g.ask_yes(io, ctx.you, Question::May("move them".to_owned()), source)? {
             return Ok(());
         }
@@ -939,6 +894,10 @@ impl Game {
         if let Some(combat) = self.combat.as_mut().filter(|_| can) {
             combat.attacks.push(Attack { attacker: o, defender, blocked: false, blockers: Vec::new() });
         }
+    }
+
+    fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
+        ids.iter().copied().filter(|id| self.matches(filter, &self.sized_snap(*id), ctx)).collect()
     }
 
     /// Whether an Aura or Equipment can be attached to something.

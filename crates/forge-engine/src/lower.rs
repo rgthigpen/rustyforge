@@ -359,6 +359,9 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
+            "Targeted" if !matches!(e.body.as_str(), "CardPower" | "CardToughness" | "CardManaCost") => {
+                self.group_count(Group::Defined(Defined::TargetedCards), &e.body).ok_or_else(missing)?
+            }
             "Targeted" => match e.body.as_str() {
                 "CardPower" => count(Count::TargetPower),
                 "CardToughness" => count(Count::TargetToughness),
@@ -379,16 +382,11 @@ impl<'a> Lower<'a> {
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
             "Remembered" | "RememberedLKI" | "Imprinted" | "ExiledWith" | "ParentTargeted" | "TriggeredCard" => {
                 let name = if e.source == "ParentTargeted" { "ParentTarget" } else { &e.source };
-                let mut group = match self.defined(name)? {
+                let group = match self.defined(name)? {
                     Defined::Now(d) if *d == Defined::TriggerCard => Group::TriggerCard,
                     d => Group::Defined(d),
                 };
-                let mut body = e.body.as_str();
-                while let Some(valid) = body.strip_prefix("Valid ") {
-                    let (filter, rest) = valid.split_once('$').unwrap_or((valid, "Amount"));
-                    (group, body) = (Group::Where(Box::new(group), self.filter(filter)?), rest);
-                }
-                count(Count::Of(group, measure(body).ok_or_else(missing)??))
+                self.group_count(group, &e.body).ok_or_else(missing)?
             }
             source => match self.counted_players(source) {
                 Some((who, several)) => self.player_count(who?, several, &e.body).ok_or_else(missing)?,
@@ -399,6 +397,19 @@ impl<'a> Lower<'a> {
             None => Ok(value),
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
         }
+    }
+
+    /// Java: `AbilityUtils.handlePaid`.
+    fn group_count(self, mut group: Group, mut body: &str) -> Option<Lowered<Amount>> {
+        while let Some(valid) = body.strip_prefix("Valid ") {
+            let (filter, rest) = valid.split_once('$').unwrap_or((valid, "Amount"));
+            let filter = match self.filter(filter) {
+                Ok(f) => f,
+                Err(missing) => return Some(Err(missing)),
+            };
+            (group, body) = (Group::Where(Box::new(group), filter), rest);
+        }
+        Some(measure(body)?.map(|m| Amount::Count(Box::new(Count::Of(group, m)))))
     }
 
     /// The players in front of the `$`, and whether the rest can be about several of them.
@@ -496,6 +507,27 @@ impl<'a> Lower<'a> {
             "Metalcraft" => either(Milestone::Metalcraft, rest),
             "Delirium" => either(Milestone::Delirium, rest),
             "Hellbent" => either(Milestone::Hellbent, rest),
+            "Landfall" => either(Milestone::Landfall, rest),
+            "Revolt" => either(Milestone::Revolt, rest),
+            "YouDescendedThisTurn" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
+            }
+            "Domain" if rest.is_empty() => self
+                .filter("Land.YouCtrl")
+                .and_then(|f| count(Count::Of(Group::Cards(vec![Zone::Battlefield], f), Measure::BasicLandTypes))),
+            "Devotion" | "DevotionDual" => (|| {
+                let mut colors = rest.split('.').map(|c| Colors::from_name(c).filter(|c| c.count() == 1));
+                let colors = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
+                let symbols = Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?);
+                let cards = Group::Cards(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?);
+                count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))
+            })(),
+            _ if body.starts_with("LeftGraveyardThisTurn ") => self
+                .filter(&body["LeftGraveyardThisTurn ".len()..])
+                .and_then(|f| count(Count::Of(Group::Left(Zone::Graveyard, f), Measure::Count))),
+            _ if body.starts_with("LeftBattlefieldThisTurn ") => self
+                .filter(&body["LeftBattlefieldThisTurn ".len()..])
+                .and_then(|f| count(Count::Of(Group::Left(Zone::Battlefield, f), Measure::Count))),
             "YouDrewThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Drawn))
             }
@@ -592,6 +624,34 @@ impl<'a> Lower<'a> {
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
     }
 
+    /// A filter that can be about another card than the source of the effect, if it begins with that.
+    /// Java: `AbilityUtils.filterListByType`, which replaces the word wherever it is.
+    pub(crate) fn filter_by_type(self, text: &str) -> Lowered<Filter> {
+        let begins = |name: &str| text.strip_prefix(name).is_some_and(|r| r.is_empty() || r.starts_with(['.', ',']));
+        let found = [
+            ("Remembered", Defined::RememberedLki),
+            ("TargetedCard", Defined::TargetedCards),
+            ("Targeted", Defined::TargetedCards),
+            ("TriggeredCard", Defined::TriggerCard),
+            ("Triggered", Defined::TriggerCard),
+        ];
+        let Some((name, about)) = found.into_iter().find(|(name, _)| begins(name)) else { return self.filter(text) };
+        if about == Defined::TriggerCard {
+            self.defined("TriggeredCard")?;
+            if text.contains("Attached") {
+                return Err("filter about what was attached to it".to_owned());
+            }
+        }
+        // filters do not know which effect asks, so there can be only one with targets
+        let svars = self.face.svars.iter().filter_map(|(_, s)| if let SVar::Ability(a) = s { Some(a) } else { None });
+        let targeting = svars.chain(&self.face.abilities).filter(|a| a.params.contains("ValidTgts")).count();
+        if about == Defined::TargetedCards && targeting > 1 {
+            return Err(format!("filter {name} with several targets"));
+        }
+        let inner = self.filter(&text.replace(name, "Card"))?;
+        Ok(Filter(vec![Alternative { props: vec![(false, Prop::About(about, inner))], ..alternative(Base::Card) }]))
+    }
+
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
@@ -627,6 +687,7 @@ impl<'a> Lower<'a> {
             "Opponent" | "Other" => Ok(Prop::IsOpponent),
             "IsRemembered" => Ok(Prop::Remembered),
             "Active" => Ok(Prop::ActivePlayer),
+            "descended" => Ok(Prop::Descended),
             "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
             _ => match name.strip_prefix("HasCardsIn") {
                 Some(z) => Ok(Prop::HasCardsIn(zone(z)?)),
@@ -683,6 +744,7 @@ impl<'a> Lower<'a> {
             "surveilledThisTurn" => return yes(Prop::Surveilled),
             "hasABasicLandType" => return yes(Prop::HasBasicLandType),
             "hasXCost" => return yes(Prop::HasXCost),
+            "NotDefinedTargeted" => return no(Prop::In(Defined::AllTargets)),
             "Permanent" => return yes(Prop::PermanentCard),
             "sameName" => return yes(Prop::Shares(Shared::Name, None)),
             _ => {}
@@ -981,7 +1043,8 @@ impl<'a> Lower<'a> {
         };
         let next = r.get("SubAbility").map(|name| self.sub(name)).transpose()?;
         let remember_targets = r.flag("RememberTargets")?;
-        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, next });
+        let forget_others = r.flag("ForgetOtherTargets")?;
+        let effect = Arc::new(Effect { op, target, conditions, unless, remember_targets, forget_others, next });
         if a.kind == AbilityKind::Sub {
             r.finish()?;
         }
@@ -1009,6 +1072,7 @@ impl<'a> Lower<'a> {
         for (key, limit) in [
             ("TargetsWithSameController", TargetLimit::SameController),
             ("TargetsWithDifferentControllers", TargetLimit::DifferentControllers),
+            ("TargetsForEachPlayer", TargetLimit::EachPlayer),
             ("TargetsWithDifferentCMC", TargetLimit::DifferentManaValue),
             ("TargetsWithDifferentNames", TargetLimit::DifferentNames),
             ("TargetsWithSameCreatureType", TargetLimit::SameCreatureType),
@@ -1056,7 +1120,7 @@ impl<'a> Lower<'a> {
             }
             ApiType::DamageAll => Op::DamageAll {
                 whose: whose()?,
-                cards: r.get("ValidCards").map(|f| self.filter(f)).transpose()?,
+                cards: r.get("ValidCards").map(|f| self.filter_by_type(f)).transpose()?,
                 players: r.get("ValidPlayers").map(|p| self.defined(p)).transpose()?,
                 amount: self.amount(r.need("NumDmg")?)?,
             },
@@ -1075,7 +1139,7 @@ impl<'a> Lower<'a> {
             },
             ApiType::PumpAll => Op::PumpAll {
                 whose: whose()?,
-                filter: self.filter(r.need("ValidCards")?)?,
+                filter: self.filter_by_type(r.need("ValidCards")?)?,
                 power: self.change(r.get("NumAtt").unwrap_or("0"))?,
                 toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
                 kws: keywords(r.get("KW").unwrap_or_default())?,
@@ -1098,7 +1162,7 @@ impl<'a> Lower<'a> {
             }
             ApiType::DestroyAll => {
                 r.get("NoRegen");
-                Op::DestroyAll { whose: whose()?, filter: self.filter(r.need("ValidCards")?)? }
+                Op::DestroyAll { whose: whose()?, filter: self.filter_by_type(r.need("ValidCards")?)? }
             }
             ApiType::Sacrifice => match r.get("SacValid") {
                 None | Some("Self") if !targets => {
@@ -1114,7 +1178,7 @@ impl<'a> Lower<'a> {
             ApiType::Untap => Op::Untap { what: who("Self")? },
             ApiType::TapAll | ApiType::UntapAll => Op::TapAll {
                 whose: whose()?,
-                filter: self.filter(r.need("ValidCards")?)?,
+                filter: self.filter_by_type(r.need("ValidCards")?)?,
                 untap: api == ApiType::UntapAll,
             },
             ApiType::Token => {
@@ -1222,7 +1286,7 @@ impl<'a> Lower<'a> {
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent"] {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt"] {
                 if let Some(value) = r.get(name) {
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
                     out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
@@ -1272,7 +1336,12 @@ impl<'a> Lower<'a> {
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
                 let ability = Activated {
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
-                    zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
+                    zone: match r.get("ActivationZone") {
+                        Some(z @ ("Battlefield" | "Hand" | "Graveyard")) => zone(z)?,
+                        Some(_) => return Err("param ActivationZone".to_owned()),
+                        None if cost.exile_from_grave => Zone::Graveyard,
+                        None => Zone::Battlefield,
+                    },
                     sorcery_speed: r.flag("SorcerySpeed")?,
                     your_turn: r.flag("PlayerTurn")?,
                     per_turn: match r.get("ActivationLimit") {
@@ -1282,13 +1351,11 @@ impl<'a> Lower<'a> {
                     conditions,
                     ..activated(cost, effect, text)
                 };
-                if r.get("ActivationZone").is_some_and(|z| zone(z) != Ok(ability.zone)) {
-                    return Err("param ActivationZone".to_owned());
-                }
                 // Forge treats it as a mana ability if any part of it makes mana
                 let mana =
                     ability.effect.target.is_none() && ability.effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
                 let plain = matches!(ability.effect.op, Op::Mana(_))
+                    && ability.zone == Zone::Battlefield
                     && ability.effect.next.is_none()
                     && ability.conditions.is_empty()
                     && ability.per_turn.is_none()
@@ -1625,7 +1692,15 @@ impl CardRules {
 
 impl Effect {
     fn new(op: Op) -> Self {
-        Self { op, target: None, conditions: Vec::new(), unless: None, remember_targets: false, next: None }
+        Self {
+            op,
+            target: None,
+            conditions: Vec::new(),
+            unless: None,
+            remember_targets: false,
+            forget_others: false,
+            next: None,
+        }
     }
 }
 
@@ -1713,6 +1788,7 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Metalcraft" => Milestone::Metalcraft,
         "Delirium" => Milestone::Delirium,
         "Hellbent" => Milestone::Hellbent,
+        "Revolt" => Milestone::Revolt,
         _ => return None,
     })
 }

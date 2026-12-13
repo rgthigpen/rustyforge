@@ -253,6 +253,13 @@ impl Game {
         legal.len() >= min && (spec.limits.is_empty() || more(self, spec, ctx, &legal, &mut Vec::new(), min))
     }
 
+    /// Whether a target still has the controller it was chosen for, if that matters.
+    pub(crate) fn kept_controller(&self, t: Target, spec: &TargetSpec, step: &Step) -> bool {
+        let Target::Card(o) = t else { return true };
+        let now = (o.id, self.card(o.id).controller);
+        !spec.limits.contains(&TargetLimit::EachPlayer) || step.controllers.contains(&now)
+    }
+
     /// Whether a target goes together with the others of the same effect.
     fn within_limits(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step], others: &[Target]) -> bool {
         let Target::Card(o) = t else { return true };
@@ -269,6 +276,7 @@ impl Game {
             TargetLimit::ControllerIn(d) => self.defined_players(d, ctx, steps).contains(&card.controller),
             TargetLimit::SameController => others.iter().all(|c| c.controller == card.controller),
             TargetLimit::DifferentControllers => others.iter().all(|c| c.controller != card.controller),
+            TargetLimit::EachPlayer => others.iter().all(|c| c.controller != card.controller),
             TargetLimit::DifferentManaValue => others.iter().all(|c| mana_value(c) != mana_value(&card)),
             TargetLimit::DifferentNames => others.iter().all(|c| c.rules.name != card.rules.name),
             TargetLimit::SameCreatureType => {
@@ -289,6 +297,8 @@ impl Game {
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;
         }
+        // once they are chosen, it only matters that nobody else controls them
+        let each_player = spec.limits.contains(&TargetLimit::EachPlayer);
         // filters can refer to what was targeted before
         let before: Vec<_> = steps.iter().flat_map(|s| &s.targets).copied().collect();
         let ctx = &if before.is_empty() { ctx.clone() } else { Ctx { targets: before, ..ctx.clone() } };
@@ -297,7 +307,7 @@ impl Game {
             Target::Card(o) => {
                 if !self.is_current(o)
                     || !spec.zones.contains(&self.card(o.id).zone)
-                    || !self.within_limits(t, spec, ctx, steps, others)
+                    || !self.within_limits(t, spec, ctx, steps, if each_player { &[] } else { others })
                 {
                     return false;
                 }
@@ -341,7 +351,12 @@ impl Game {
                 },
                 None => Default::default(),
             };
-            steps.push(Step { effect: Arc::clone(e), targets, shares });
+            let cards = targets.iter().filter_map(|t| match t {
+                Target::Card(o) => Some((o.id, self.card(o.id).controller)),
+                Target::Player(_) => None,
+            });
+            let controllers = cards.collect();
+            steps.push(Step { effect: Arc::clone(e), targets, controllers, shares });
             if let Op::Charm { modes, min, max } = &e.op {
                 let open: Vec<_> = modes.iter().filter(|(m, _)| self.has_targets(m, ctx)).collect();
                 if open.len() < *min {

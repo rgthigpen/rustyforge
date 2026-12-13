@@ -218,7 +218,12 @@ impl Game {
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
             Prop::YouDontOwn => card.owner != ctx.you,
-            Prop::IsYou | Prop::IsOpponent | Prop::Is(_) | Prop::ActivePlayer | Prop::HasCardsIn(_) => false,
+            Prop::IsYou
+            | Prop::IsOpponent
+            | Prop::Is(_)
+            | Prop::ActivePlayer
+            | Prop::HasCardsIn(_)
+            | Prop::Descended => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
@@ -257,6 +262,13 @@ impl Game {
             }),
             Prop::In(d) => {
                 self.defined(d, ctx, &[]).iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id))
+            }
+            Prop::About(d, f) => {
+                let source = self.defined(d, ctx, &[]).into_iter().find_map(|t| match t {
+                    Target::Card(o) => self.known(o).or_else(|| Some(self.snap(o.id))),
+                    Target::Player(_) => None,
+                });
+                source.is_some_and(|source| self.matches(f, card, &Ctx { source, ..ctx.clone() }))
             }
             Prop::ExiledWithSource => card.exiled_with == Some(ctx.source.obj),
             Prop::InZone(z) => card.zone == *z,
@@ -310,6 +322,7 @@ impl Game {
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
+                    Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
                     _ => false,
                 };
@@ -467,6 +480,11 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::Descended => {
+                let permanent = |c: &Snap| c.owner == p && !c.token && c.rules.is_permanent();
+                let count = self.moves.iter().filter(|m| m.to == Zone::Graveyard && permanent(&m.after)).count();
+                i32::try_from(count).unwrap_or(i32::MAX)
+            }
             PlayerTrait::TopManaValue => player.library.first().map_or(0, |id| mana_value(&self.snap(*id))),
         }
     }
@@ -495,6 +513,11 @@ impl Game {
                 card_types(&cards, false) >= 4
             }
             Milestone::Hellbent => self.player(p).hand.is_empty(),
+            Milestone::Landfall => {
+                let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
+                self.moves.iter().any(|m| m.to == Zone::Battlefield && land(&m.after))
+            }
+            Milestone::Revolt => self.moves.iter().any(|m| m.from == Zone::Battlefield && m.before.controller == p),
         }
     }
 
@@ -519,8 +542,14 @@ impl Game {
                 (zones.iter().flat_map(|z| self.find(*z, f, ctx)).map(|id| self.snap(id)).collect(), Vec::new())
             }
             Group::Entered { to, from, card } => {
-                let moves = self.moves.iter().filter(|(_, was, now)| now == to && from.is_none_or(|z| z == *was));
-                (moves.map(|(s, ..)| Arc::clone(s)).filter(|s| self.matches(card, s, ctx)).collect(), Vec::new())
+                let moves = self.moves.iter().filter(|m| m.to == *to && from.is_none_or(|z| z == m.from));
+                // on the battlefield it counts as what it is there, elsewhere as what it was before
+                let then = moves.map(|m| if *to == Zone::Battlefield { &m.after } else { &m.before });
+                (then.filter(|s| self.matches(card, s, ctx)).map(Arc::clone).collect(), Vec::new())
+            }
+            Group::Left(from, f) => {
+                let left = self.moves.iter().filter(|m| m.from == *from && self.matches(f, &m.before, ctx));
+                (left.map(|m| Arc::clone(&m.before)).collect(), Vec::new())
             }
             Group::Where(g, f) => {
                 let (mut cards, mut players) = self.group(g, ctx, steps);
@@ -540,6 +569,11 @@ impl Game {
             Trait::Colors => c.rules.colors.count() as i32,
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
+            Trait::Symbols(colors) => c
+                .rules
+                .mana_cost
+                .as_ref()
+                .map_or(0, |m| m.symbols.iter().filter(|s| s.colors().intersects(*colors)).count() as i32),
         };
         match measure {
             Measure::Count => len(&cards) + len(&players),
@@ -559,6 +593,10 @@ impl Game {
             }
             Measure::Names => len(&unique(cards.iter().map(|c| &c.rules.name).collect())),
             Measure::CardTypes { permanent } => card_types(&cards, *permanent),
+            Measure::BasicLandTypes => {
+                let there = |t: &&&str| cards.iter().any(|c| c.types().has_subtype(t));
+                BASIC_LANDS.iter().filter(there).count() as i32
+            }
             Measure::CreatureTypes => len(&unique(cards.iter().flat_map(|c| creature_types(c)).collect())),
         }
     }
@@ -675,11 +713,11 @@ impl Game {
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
             Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
-            Defined::TargetedPlayers => {
-                let chosen =
-                    |s: &Step| s.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect::<Vec<_>>();
+            Defined::TargetedPlayers | Defined::TargetedCards => {
+                let wanted = |t: &&Target| matches!(t, Target::Player(_)) == matches!(d, Defined::TargetedPlayers);
+                let chosen = |s: &Step| s.targets.iter().filter(wanted).copied().collect::<Vec<_>>();
                 let near = steps.iter().rev().map(chosen).find(|l| !l.is_empty());
-                near.unwrap_or_else(|| ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect())
+                near.unwrap_or_else(|| ctx.targets.iter().filter(wanted).copied().collect())
             }
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
