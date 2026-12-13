@@ -38,11 +38,12 @@ impl Format {
         Some(format)
     }
 
-    pub fn random_cards(self, pool: &Pool, rng: &mut JavaRandom) -> Cards {
+    /// `aim` is the place of the card in the focus that the deck is about.
+    pub fn random_cards(self, pool: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Cards {
         if self.commander {
             commander_deck(pool, rng)
         } else {
-            Cards { commanders: Deck::new(), main: random_deck(&pool.all, &pool.focus, &pool.basics, rng) }
+            Cards { commanders: Deck::new(), main: random_deck(pool, aim, rng) }
         }
     }
 }

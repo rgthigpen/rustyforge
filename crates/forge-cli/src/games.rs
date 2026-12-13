@@ -132,7 +132,9 @@ pub fn write_decks(
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
-            let cards = format.random_cards(&pool, &mut rng);
+            let aim = usize::try_from(game).map_or(0, |g| g * format.players + player);
+            let aim = (!pool.focus.is_empty()).then(|| aim % pool.focus.len());
+            let cards = format.random_cards(&pool, aim, &mut rng);
             let lines = |cards: &Deck, own: Option<Zone>| {
                 let cards = cards.iter().filter(|c| c.own_deck() == own);
                 cards.map(|c| format!("1 {}\n", c.name)).collect::<String>()
@@ -211,7 +213,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
 fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, Result<Outcome, String>) {
     let run = || {
         let mut rng = JavaRandom::new(seed);
-        let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, &mut rng)).collect();
+        let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, None, &mut rng)).collect();
         let decks = cards.iter().enumerate().map(|(i, c)| (format!("Player {}", i + 1), c.main.clone())).collect();
         let mut game = Game::new(decks, seed, show);
         for (p, c) in game.player_ids().zip(cards) {
@@ -252,15 +254,32 @@ const ANY_COLOR: [&str; 7] = [
     "Vivid Meadow",
 ];
 
+/// For decks that are about something expensive.
+const MANA_ARTIFACTS: [&str; 6] =
+    ["Sol Ring", "Mind Stone", "Worn Powerstone", "Thran Dynamo", "Hedron Archive", "Gilded Lotus"];
+
+/// How many copies of the card that a deck is about it has.
+const COPIES: usize = 4;
+
+/// Cards other than lands that have a subtype which this one mentions.
+fn kin(card: &CardRules, pool: &[Arc<CardRules>]) -> Deck {
+    let words: HashSet<&str> = card.oracle.split(|c: char| !c.is_alphabetic()).collect();
+    let mentioned = |t: &String| words.contains(t.as_str()) || words.contains(format!("{t}s").as_str());
+    let fits =
+        |c: &&Arc<CardRules>| c.name != card.name && !c.is(CoreType::Land) && c.types.subtypes.iter().any(mentioned);
+    pool.iter().filter(fits).cloned().collect()
+}
+
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
-/// With a `focus`, its cards decide the colours and half of the deck comes from them.
-pub fn random_deck(
-    pool: &[Arc<CardRules>],
-    focus: &[Arc<CardRules>],
-    basics: &[Arc<CardRules>],
-    rng: &mut JavaRandom,
-) -> Deck {
-    let wanted = if focus.is_empty() { Colors::NONE } else { identity(&focus[rng.below(focus.len())]) };
+/// With a `focus`, half of the deck comes from its cards. If one of them is named by `aim`, the deck is about that
+/// one: it has several copies of it, its colours, and cards of the kinds that it mentions.
+pub fn random_deck(Pool { all: pool, focus, basics }: &Pool, aim: Option<usize>, rng: &mut JavaRandom) -> Deck {
+    let aimed = aim.and_then(|i| focus.get(i));
+    let wanted = match aimed {
+        Some(card) => identity(card),
+        None if focus.is_empty() => Colors::NONE,
+        None => identity(&focus[rng.below(focus.len())]),
+    };
     let mut colors: Vec<usize> = (0..5).filter(|c| wanted.0 & (1 << c) != 0).collect();
     while colors.len() < 2 {
         let c = rng.below(5);
@@ -273,9 +292,26 @@ pub fn random_deck(
     let all_focus = focus;
     let focus: Deck = focus.iter().filter(|c| fits(c)).cloned().collect();
     let (mut lands, mut spells) = (Deck::new(), Deck::new());
+    // what opens Attractions and the like has to be there for one of them to be used
+    let kin: Deck = match aimed.map(|c| (c, c.own_deck())) {
+        Some((_, Some(own))) => pool.iter().filter(|c| c.needs_decks.contains(&own) && fits(c)).cloned().collect(),
+        Some((card, None)) => kin(card, pool).into_iter().filter(|c| fits(c)).collect(),
+        None => Deck::new(),
+    };
+    if let Some(card) = aimed.filter(|c| c.own_deck().is_none()) {
+        let list = if card.is(CoreType::Land) { &mut lands } else { &mut spells };
+        list.extend((0..COPIES).map(|_| Arc::clone(card)));
+        if card.mana_cost.as_ref().is_some_and(|m| m.mana_value() >= 6) {
+            spells.extend(pool.iter().filter(|c| MANA_ARTIFACTS.contains(&c.name.as_str())).cloned());
+        }
+    }
     // few cards fit some colours, so stop looking at some point
     for tries in 0..100_000 {
-        let from = if !focus.is_empty() && tries % 2 == 0 { &focus } else { pool };
+        let from = match tries % 4 {
+            0 | 2 if !focus.is_empty() => &focus,
+            1 if !kin.is_empty() => &kin,
+            _ => pool,
+        };
         let card = &from[rng.below(from.len())];
         let (list, most) = if card.is(CoreType::Land) { (&mut lands, 4) } else { (&mut spells, 36) };
         if list.len() < most && fits(card) && !basics.iter().any(|b| b.name == card.name) {
@@ -310,6 +346,9 @@ pub fn random_deck(
         .collect();
     deck.extend(basic);
     add_own_decks(&mut deck, pool, all_focus, rng);
+    if let Some(card) = aimed.filter(|c| c.own_deck().is_some() && c.own_deck() != Some(Zone::StickerSheets)) {
+        deck.extend((0..COPIES).map(|_| Arc::clone(card)));
+    }
     deck
 }
 
