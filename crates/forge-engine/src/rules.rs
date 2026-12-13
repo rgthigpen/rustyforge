@@ -1038,6 +1038,14 @@ impl Event {
         }
     }
 
+    /// Whether this is about the card itself moving and about nothing else.
+    pub fn only_self(&self) -> bool {
+        match self {
+            Self::ZoneChange { card, .. } => card.0.iter().all(|a| a.props.iter().any(|(_, p)| *p == Prop::SelfCard)),
+            _ => false,
+        }
+    }
+
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {

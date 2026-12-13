@@ -27,6 +27,12 @@ pub struct Waiting {
     ctx: Ctx,
 }
 
+impl Waiting {
+    pub(crate) fn by(&self) -> PlayerId {
+        self.ctx.you
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fate {
     /// If the player who did this still controls it.

@@ -105,3 +105,63 @@ fn what_a_player_owns_leaves_with_them() {
     assert_eq!(p.zone(angel), Zone::Nowhere, "{}", p.log());
     assert!(!p.game.player(ME).lost && !p.game.player(YOU).lost);
 }
+
+#[test]
+fn what_others_own_comes_back_when_a_player_leaves() {
+    let mut p = Position::with_players(3);
+    p.field(THIRD, &["Island", "Island", "Island", "Island"]);
+    p.field(THIRD, &["Plains", "Plains", "Plains"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(THIRD, &["Control Magic", "Banisher Priest"]);
+    p.moves(THIRD, &["cast Control Magic", "Craw Wurm", "cast Banisher Priest", "Grizzly Bears"]);
+    p.run(3);
+    assert_eq!((p.game.card(wurm).controller, p.zone(bear)), (THIRD, Zone::Exile), "{}", p.log());
+    p.game.player_mut(THIRD).life = 0;
+    p.run(1);
+    assert_eq!((p.game.card(wurm).controller, p.zone(wurm)), (YOU, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.zone(bear), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn going_to_the_command_zone_is_not_noticed_by_the_commander() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.game.add_commanders(ME, vec![rules("Splinter, the Mentor")]);
+    let rat = p.game.player(ME).command[0];
+    p.field(YOU, &["Island"; 3]);
+    p.hand(YOU, &["Leadership Vacuum"]);
+    p.moves(ME, &["cast Splinter, the Mentor"]);
+    p.moves(YOU, &["main2", "cast Leadership Vacuum", "me"]);
+    p.run(2);
+    assert_eq!(p.zone(rat), Zone::Command, "{}", p.log());
+    assert_eq!(p.game.player(ME).command, [rat]);
+    assert_eq!(p.board(ME), ["Swamp"; 4], "{}", p.log());
+}
+
+#[test]
+fn radiance_reaches_everything_of_the_same_colour() {
+    let mut p = Position::new();
+    p.field(ME, PLAINS);
+    p.field(ME, &["Serra Angel"]);
+    p.field(ME, &["Banisher Priest", "Grizzly Bears"]);
+    p.hand(ME, &["Wojek Siren"]);
+    let all =
+        ["cast Wojek Siren", "Serra Angel", "attack Serra Angel", "attack Banisher Priest", "attack Grizzly Bears"];
+    p.moves(ME, &all);
+    p.run(1);
+    // 5 and 3 and 2
+    assert_eq!(p.life(YOU), 10, "{}", p.log());
+}
+
+#[test]
+fn odric_shares_what_one_of_them_has() {
+    let mut p = Position::new();
+    p.field(ME, &["Odric, Lunarch Marshal", "Serra Angel"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.run(1);
+    // it did not tap to attack
+    assert!(!p.game.card(bear).tapped, "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+}

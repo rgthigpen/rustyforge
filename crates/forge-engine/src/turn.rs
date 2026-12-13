@@ -373,12 +373,14 @@ impl Game {
     /// One round of state-based actions (CR 704).
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
+        let mut losers = Vec::new();
         for p in self.alive() {
             let player = self.player(p);
             let poison = self.count_on(Target::Player(p), &poison());
             if player.life <= 0 || player.drew_from_empty || poison >= DEADLY || self.has_lost_to_commander(p) {
                 self.say(|g| format!("{} loses the game", g.player(p).name));
                 self.player_mut(p).lost = true;
+                losers.push(p);
                 changed = true;
             }
         }
@@ -388,7 +390,7 @@ impl Game {
             return Ok(true);
         }
         if changed {
-            self.remove_losers();
+            self.remove_losers(&losers);
         }
 
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
@@ -493,35 +495,6 @@ impl Game {
             }
         }
         Ok(false)
-    }
-
-    /// CR 800.4a: everything a player owns leaves with them.
-    fn remove_losers(&mut self) {
-        let lost: Vec<_> = self.player_ids().filter(|p| self.player(*p).lost).collect();
-        let gone = |id: &CardId, cards: &[crate::state::Card]| lost.contains(&cards[id.0 as usize].owner);
-        let cards = std::mem::take(&mut self.cards);
-        self.battlefield.retain(|id| !gone(id, &cards));
-        self.phased.retain(|p| !gone(&p.card, &cards));
-        self.stack.retain(|s| !lost.contains(&s.ctx.you) && s.spell.is_none_or(|id| !gone(&id, &cards)));
-        self.pending.retain(|t| !lost.contains(&t.ctx.you));
-        self.cards = cards;
-        for p in &lost {
-            let player = self.player_mut(*p);
-            for list in
-                [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile, &mut player.command]
-            {
-                list.clear();
-            }
-        }
-        for i in 0..self.cards.len() {
-            if lost.contains(&self.cards[i].owner) {
-                self.cards[i].zone = Zone::Nowhere;
-                self.cards[i].stay += 1;
-            } else if self.cards[i].attached_to.is_some_and(|to| lost.contains(&self.card(to).owner)) {
-                self.cards[i].attached_to = None;
-            }
-        }
-        self.replace_lost_monarch();
     }
 
     // --- asking players ---

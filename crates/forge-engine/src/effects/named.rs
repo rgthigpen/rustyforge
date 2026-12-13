@@ -459,7 +459,8 @@ impl Game {
                     }
                     Enters::Devour(filter, n) => {
                         let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
-                        counters(gone.len() as i32 * n);
+                        let known = self.card(id).remembered.len();
+                        counters((gone.len() + known) as i32 * n);
                     }
                 }
             }

@@ -14,8 +14,8 @@ use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Filter, Gained, KwSet, Op, Static,
-    Trigger, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Filter, Gained, KwSet, Op,
+    Static, Trigger, Zone,
 };
 use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -402,6 +402,10 @@ impl Act for CopyTokens {
                     made_for.resize(made.len(), other);
                 }
             }
+            // Java has each remember its player until it is there, which devour counts
+            for (id, other) in made.iter().zip(&made_for) {
+                g.card_mut(*id).remembered.extend(other.map(Target::Player));
+            }
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
             if *self.pump != AbilityChange::default()
@@ -410,6 +414,9 @@ impl Act for CopyTokens {
                 g.alter(moved.clone(), vec![What::Abilities(Arc::clone(&self.pump))], until);
             }
             for (o, made_for) in moved.iter().zip(made_for) {
+                // when it has devoured it has forgotten whom to attack
+                let devours = g.card(o.id).rules.enters.iter().any(|e| matches!(e, Enters::Devour(..)));
+                let made_for = made_for.filter(|_| !devours);
                 match &self.attacks {
                     None => {}
                     Some(Attacks::Anybody) => g.joins_attack(io, ctx, *o, None)?,

@@ -211,7 +211,7 @@ impl Game {
     }
 
     /// What was moved only until this leaves the battlefield is on its way back.
-    fn host_left(&mut self, host: Obj) {
+    pub(crate) fn host_left(&mut self, host: Obj) {
         let (gone, rest) = std::mem::take(&mut self.until_left).into_iter().partition(|u| u.host == host);
         self.until_left = rest;
         let gone: Vec<crate::state::UntilLeft> = gone;
@@ -262,7 +262,7 @@ impl Game {
     }
 
     /// `before` is the battlefield as abilities that look back in time see it.
-    fn happen_after(&mut self, happened: &Happened<'_>, cause: &Cause, before: &[Arc<Snap>]) {
+    pub(crate) fn happen_after(&mut self, happened: &Happened<'_>, cause: &Cause, before: &[Arc<Snap>]) {
         for now in &self.watchers(before) {
             let left = !self.on_battlefield(now.obj) && now.zone != Zone::Command;
             let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
@@ -272,6 +272,11 @@ impl Game {
             for (i, trigger) in triggers.chain(earlier) {
                 let source = if trigger.event.looks_back() { then } else { now };
                 let mut ctx = self.ctx_of(Arc::clone(source));
+                if left && self.card(now.obj.id).zone == Zone::Command && !trigger.event.only_self() {
+                    // `GameAction.moveTo` forgets what moved together for this zone, and so
+                    // Java does not look at what the card could do on the battlefield
+                    continue;
+                }
                 if left && !trigger.event.looks_back() || !self.event_matches(&trigger.event, happened, &ctx) {
                     continue;
                 }

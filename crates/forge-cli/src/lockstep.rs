@@ -943,9 +943,11 @@ impl Follower {
     /// Cards chosen to be moved are the ones that moved next.
     fn moved(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let mut picked = Vec::new();
+        // all but the one that stays
+        let most = if d.question == Question::KeepLegend { d.choices.len() - 1 } else { d.max };
         for i in self.at..self.until {
             let r = &self.records[i];
-            if r.used || r.kind() != "move" || picked.len() == d.max {
+            if r.used || r.kind() != "move" || picked.len() == most {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {

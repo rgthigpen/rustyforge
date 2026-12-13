@@ -417,7 +417,7 @@ impl Card {
     }
 
     /// Java: `Card.getController`.
-    fn apply_control(&mut self) {
+    pub(crate) fn apply_control(&mut self) {
         if self.zone == Zone::Battlefield {
             let last = self.changes.iter().rev().find_map(|a| match a.what {
                 What::Control(p) if a.time > self.controlled_since => Some(p),
