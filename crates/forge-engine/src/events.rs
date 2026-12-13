@@ -595,6 +595,7 @@ impl Game {
         let from_stack = old.zone == Zone::Stack;
         if to != Zone::Battlefield {
             self.show_face(id, how.face.unwrap_or_default());
+            self.card_mut(id).look_as_usual();
         }
         if let Some(list) = self.zone_list(owner, old.zone) {
             list.retain(|c| *c != id);

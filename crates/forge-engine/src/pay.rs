@@ -661,10 +661,11 @@ impl Game {
                     self.untap(*id, None);
                 }
             }
-            Pay::Unattach(_) => {
+            Pay::Unattach(_) | Pay::UnattachThis(_) => {
                 for id in self.payable_with(part, bill) {
                     self.unattach(id);
                 }
+                self.refresh();
             }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);
@@ -680,12 +681,6 @@ impl Game {
                 for id in &cards {
                     self.tap(*id);
                 }
-            }
-            Pay::UnattachThis(_) => {
-                for id in self.payable_with(part, bill) {
-                    self.unattach(id);
-                }
-                self.refresh();
             }
             Pay::SacrificeAll(_) | Pay::SacrificeThis(_) => {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
@@ -745,6 +740,14 @@ impl Game {
                 }
                 note(self, Paid::Exiled, &cards);
                 for id in cards {
+                    // a spell will not resolve after that, and a copy of one is nowhere
+                    if from[..] == [Zone::Stack] {
+                        self.stack.retain(|s| s.spell != Some(id));
+                        if self.card(id).token {
+                            self.end_spell_copy(id);
+                            continue;
+                        }
+                    }
                     self.exile_to_pay(io, id, bill.source())?;
                 }
             }

@@ -364,12 +364,22 @@ impl Lower<'_> {
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
-                    let abilities = match r.get("ValidSA") {
-                        None | Some("Spell") => Vec::new(),
-                        Some(f) if f.starts_with("Activated.") => vec![self.sa_filter(f)?],
+                    let (mut card, mut abilities) = (filter("ValidCard")?, Vec::new());
+                    match r.get("ValidSA") {
+                        None | Some("Spell") => {}
+                        Some(f) if f.starts_with("Activated.") => abilities.push(self.sa_filter(f)?),
+                        // what is only about the card. Targets and X are not known yet when this is asked
+                        Some(f)
+                            if f.starts_with("Spell.")
+                                && r.get("ValidCard") == Some("Card")
+                                && !f.contains("IsTargeting")
+                                && !f.contains("XCost") =>
+                        {
+                            card = Some(self.filter(&f.replacen("Spell.", "Card.", 1))?);
+                        }
                         Some(_) => return Err("param CastWithFlash ValidSA".to_owned()),
-                    };
-                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")?, abilities }]
+                    }
+                    vec![Rule::CastWithFlash { card, who: filter("Caster")?, abilities }]
                 }
                 M::CantPlayLand => {
                     vec![Rule::CantPlayLand {

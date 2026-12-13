@@ -35,26 +35,7 @@ enum Where {
     Choose(Zone, Filter, bool),
 }
 
-/// Java: `UnattachEffect`.
-#[derive(Debug)]
-struct Unattach(Defined);
-
-impl Act for Unattach {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for o in g.defined_cards(&self.0, ctx, steps) {
-            if g.on_battlefield(o) {
-                g.unattach(o.id);
-            }
-        }
-        g.refresh();
-        Ok(())
-    }
-}
-
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    if api == ApiType::Unattach {
-        return Ok(Some(Op::Act(Arc::new(Unattach(aim.who("Self")?)))));
-    }
     if api != ApiType::Attach {
         return Ok(None);
     }

@@ -18,6 +18,8 @@ use crate::state::{Cause, Ctx, Game, PlayerId, Snap, StackItem, Target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Activator,
+    /// What let a land be played. No script can refer to it.
+    Allowing,
     Card,
     Cards,
     Player,
@@ -288,7 +290,15 @@ impl Lower<'_> {
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
             T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
-                any(&mut tests, "ValidCard", Key::Card)?
+                any(&mut tests, "ValidCard", Key::Card)?;
+                if mode == T::LandPlayed
+                    && let Some(how) = r.get("ValidSA")
+                {
+                    if how != "SpellAbility.MayPlaySource" {
+                        return Err(r.bad("ValidSA", how));
+                    }
+                    tests.push(Test::Any { key: Key::Allowing, filter: self.filter("Card.Self")?, inverted: false });
+                }
             }
             T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
                 any(&mut tests, "ValidCard", Key::Card)?;
@@ -464,6 +474,7 @@ impl Lower<'_> {
                 "SpellAbility" => SpellBase::Any,
                 _ => return Err(format!("spell filter {base}")),
             };
+            let thanks_to_source = self.filter("Card.CastSa Spell.MayPlaySource")?;
             let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
                 let (negated, name) = p.strip_prefix('!').map_or((false, p), |rest| (true, rest));
                 let prop = match name {
@@ -472,6 +483,8 @@ impl Lower<'_> {
                     "singleTarget" => SpellProp::SingleTarget,
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
+                    "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
+                    "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
                         _ => return Err(format!("spell filter {name}")),

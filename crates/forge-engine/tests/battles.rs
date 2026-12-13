@@ -90,3 +90,11 @@ fn a_battle_without_defense_is_put_into_the_graveyard() {
     p.run(1);
     assert_eq!(p.zone(siege), Zone::Graveyard, "{}", p.log());
 }
+
+#[test]
+fn melee_counts_players_and_not_battles() {
+    let (mut p, _) = with_siege(&["attack Craw Wurm at Invasion of Zendikar", "attack Deputized Protester"]);
+    p.field(ME, &["Deputized Protester", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.log().contains("deals 3 damage to you"), "{}", p.log());
+}

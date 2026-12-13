@@ -7,7 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Kw, Static, Zone};
+use crate::rules::{CounterKind, Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PendingTrigger, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -471,9 +471,20 @@ impl Game {
             return Ok(Vec::new());
         }
         let (always, may) = self.as_unblocked(&source);
+        let walker = |t: &Target| matches!(t, Target::Card(o) if !self.card(o.id).rules.is(CoreType::Battle));
+        let over = trample && source.now.kws.has(Kw::TramplesOver) && walker(&player);
+        let beyond = self.defending_player(player).filter(|_| over).map_or(player, Target::Player);
         let question = || Question::May(format!("{} deals damage as though it weren't blocked", source.rules.name));
         if a.blocked && (always || may && self.ask_yes(io, source.controller, question(), Some(source.obj.id))?) {
-            return Ok(vec![(source, player, power)]);
+            return Ok(vec![(source, beyond, power)]);
+        }
+        // what is more than lethal for the planeswalker goes on to its controller
+        if let Target::Card(o) = player
+            && over
+            && self.on_battlefield(o)
+        {
+            let all = if a.blocked { [blockers, &[o]].concat() } else { vec![o] };
+            return self.divide_damage(io, &source, &all, Some(beyond), so_far);
         }
         if !a.blocked || blockers.is_empty() {
             return Ok(if !a.blocked || trample { vec![(source, player, power)] } else { Vec::new() });
@@ -503,7 +514,11 @@ impl Game {
         for (i, b) in blockers.iter().enumerate() {
             let card = self.card(b.id);
             let assigned = so_far.iter().filter(|(_, t, _)| *t == Target::Card(*b)).map(|(.., n)| n).sum::<i32>();
-            let toughness = (card.now.toughness - card.damage - assigned).max(0);
+            let left_of_it = match card.rules.is(CoreType::Creature) {
+                true => card.now.toughness - card.damage,
+                false => self.count_on(Target::Card(*b), &CounterKind::Loyalty),
+            };
+            let toughness = (left_of_it - assigned).max(0);
             let dead = so_far.iter().any(|(s, t, _)| *t == Target::Card(*b) && s.now.kws.has(Kw::Deathtouch));
             let most = match (dead, source.now.kws.has(Kw::Deathtouch)) {
                 (true, _) => 0,
