@@ -23,7 +23,7 @@ use crate::filters::Fact;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Fresh, Kw, KwSet, MathOp, Modifiers,
-    Op, Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    Op, Phase, Produced, Prop, Static, TargetSpec, Together, Trigger, Unless, Zone,
 };
 use crate::triggers::{Key, Test, zones};
 
@@ -339,6 +339,29 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// `Result/Minus.Noted` for an effect that stores it. Java: `StoreSVarEffect`, which asks
+    /// `AbilityUtils.xCount`, and that knows neither a plain number, which is how dice leave their
+    /// result, nor anything that is not a count. It takes those for zero.
+    pub(crate) fn count_svar(self, text: &str) -> Lowered<Amount> {
+        let (name, math) = text.split_once('/').map_or((text, None), |(n, m)| (n, Some(m)));
+        let by_dice =
+            |a: &Ability| ["ResultSVar", "ChosenSVar", "OtherSVar"].iter().any(|k| a.params.get(k) == Some(name));
+        let of_svar = |v: &SVar| matches!(v, SVar::Ability(a) if by_dice(a));
+        let value = if self.face.abilities.iter().any(by_dice) || self.face.svars.iter().any(|(_, v)| of_svar(v)) {
+            Amount::Fixed(0)
+        } else {
+            match self.face.svars.get(name) {
+                Some(SVar::Number(_)) => self.amount(name)?,
+                Some(SVar::Expr(e)) if ["Count", "Number"].contains(&e.source.as_str()) => self.amount(name)?,
+                _ => return Err(format!("value StoreSVar Expression$ {text}")),
+            }
+        };
+        match math {
+            None => Ok(value),
+            Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
+        }
+    }
+
     /// Whether some effect of this card writes a number under this name.
     fn is_named_by_effect(self, name: &str) -> bool {
         let keys = ["ResultSVar", "ChosenSVar", "OtherSVar"];
@@ -462,6 +485,13 @@ impl<'a> Lower<'a> {
             "HalfDown" => MathOp::HalfDown,
             "Negative" => MathOp::Negate,
             "LimitMax" => MathOp::Max(arg()?),
+            "LimitMin" => MathOp::Min(arg()?),
+            "DivideEvenlyDown" => MathOp::DivideDown(arg()?),
+            "DivideEvenlyUp" => MathOp::DivideUp(arg()?),
+            "ThirdUp" => MathOp::ThirdUp,
+            "ThirdDown" => MathOp::ThirdDown,
+            "Mod" => MathOp::Remainder(arg()?),
+            "Abs" => MathOp::Absolute,
             _ => return Err(format!("math {name}")),
         })
     }
@@ -570,9 +600,9 @@ impl<'a> Lower<'a> {
             }
         };
         let player = matches!(base, Base::Player | Base::You | Base::Opponent);
-        // this can be a player too, and few of these mean something for one
+        // this can be a player too, for whom Java says no to everything about cards
         if base == Base::Any
-            && let Some(p) = a.props.iter().find(|p| !matches!(p.name.as_str(), "Other" | "wasDealtDamageThisTurn"))
+            && let Some(p) = a.props.iter().find(|p| !p.negated && p.name != "wasDealtDamageThisTurn")
         {
             return Err(format!("filter Any.{}", p.name));
         }
@@ -588,9 +618,10 @@ impl<'a> Lower<'a> {
         let no = |p| Ok((true, p));
         match name {
             "Self" => return yes(Prop::SelfCard),
-            "Other" | "StrictlyOther" => return yes(Prop::Other),
+            "Other" => return yes(Prop::Other),
+            "StrictlyOther" => return no(Prop::Strictly),
             "YouCtrl" | "YourTeamCtrl" => return yes(Prop::YouControl),
-            "StrictlySelf" => return yes(Prop::SelfCard),
+            "StrictlySelf" => return yes(Prop::Strictly),
             "YouDontCtrl" | "OppCtrl" => return yes(Prop::YouDontControl),
             "YouOwn" => return yes(Prop::YouOwn),
             "OppOwn" | "YouDontOwn" => return yes(Prop::YouDontOwn),
@@ -910,6 +941,8 @@ impl<'a> Lower<'a> {
                     max: self.amount(r.need("Support")?)?,
                     unique: false,
                     divide: None,
+                    whose: None,
+                    together: Vec::new(),
                 })
             }
             None => None,
@@ -928,6 +961,14 @@ impl<'a> Lower<'a> {
                 max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
                 unique: r.flag("TargetUnique")?,
                 divide,
+                whose: match r.get("TargetsWithDefinedController") {
+                    None => None,
+                    // of the part before, which is the last one with targets when these are chosen
+                    Some("ParentTarget") => Some(Defined::Targets),
+                    Some("ParentTargetedController") => Some(Defined::ControllerOf(Box::new(Defined::Targets))),
+                    Some(d) => Some(self.defined(d)?),
+                },
+                together: TOGETHER.iter().filter(|(key, _)| r.get(key).is_some()).map(|(_, t)| *t).collect(),
             }),
         };
         let op = self.op(a.api, r, target.is_some())?;
@@ -1266,6 +1307,18 @@ impl<'a> Lower<'a> {
                     out.push(self.ability_word(name, value.eq_ignore_ascii_case("True"))?);
                 }
             }
+            for name in ["Revolt", "FatefulHour"] {
+                if let Some(value) = r.get(name) {
+                    if value.eq_ignore_ascii_case("None") {
+                        return Err(r.bad(name, value));
+                    }
+                    let mut c = self.word_condition(name)?.ok_or_else(|| format!("condition {name}"))?;
+                    if !value.eq_ignore_ascii_case("True") {
+                        c.cmp = if c.cmp == Cmp::Ge { Cmp::Lt } else { Cmp::Gt };
+                    }
+                    out.push(c);
+                }
+            }
             if let Some(who) = r.get("LifeTotal") {
                 let who = match who {
                     "You" => Defined::You,
@@ -1321,6 +1374,10 @@ impl<'a> Lower<'a> {
         let (value, cmp, n) = match word {
             "Threshold" | "Metalcraft" | "Delirium" | "Hellbent" => return self.ability_word(word, true).map(Some),
             "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
+            "Revolt" => {
+                let left = Group::Left(Zone::Battlefield, self.filter("Card.YouCtrl")?);
+                (Count::Measured(Measured::Cards(left, Measure::Amount)), Cmp::Ge, 1)
+            }
             "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
             "StartingPlayer" => (Count::Measured(Measured::First), Cmp::Ge, 1),
             "Landfall" => {
@@ -1650,6 +1707,8 @@ impl<'a> Lower<'a> {
                     max: Amount::Fixed(1),
                     unique: false,
                     divide: None,
+                    whose: None,
+                    together: Vec::new(),
                 };
                 let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
@@ -1752,6 +1811,8 @@ impl CardRules {
                 max: Amount::Fixed(1),
                 unique: false,
                 divide: None,
+                whose: None,
+                together: Vec::new(),
             };
             self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
             self.enchant = Some(filter);
@@ -1803,6 +1864,18 @@ fn usual_zones(t: &forge_cards::ability::Trigger, r: &Reader<'_>) -> Option<Vec<
         from.filter(|z| z.contains(&Zone::Battlefield)).map(|_| vec![Zone::Battlefield])
     }
 }
+
+const TOGETHER: &[(&str, Together)] = &[
+    ("TargetsWithSameController", Together::SameController),
+    ("TargetsWithDifferentControllers", Together::DifferentControllers),
+    ("TargetsForEachPlayer", Together::ForEachPlayer),
+    ("TargetsWithDifferentNames", Together::DifferentNames),
+    ("TargetsWithDifferentCMC", Together::DifferentManaValues),
+    ("TargetsWithEqualToughness", Together::SameToughness),
+    ("TargetsWithSameCardType", Together::ShareCardType),
+    ("TargetsWithSameCreatureType", Together::ShareCreatureType),
+    ("TargetsWithoutSameCreatureType", Together::NoSharedCreatureType),
+];
 
 /// `Upkeep->BeginCombat`, `Main1,Main2->Cleanup`. Java: `PhaseType.parseRange`.
 fn phases(text: &str) -> Lowered<Vec<Phase>> {

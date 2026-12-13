@@ -29,6 +29,7 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            parent: Vec::new(),
             vars: Vec::new(),
         }
     }
@@ -248,8 +249,10 @@ impl Game {
             Prop::OwnedBy(d) => self.defined_players(d, ctx, &[]).contains(&card.owner),
             Prop::In(zone) => card.zone == *zone,
             Prop::Fact(f) => self.fact_holds(f, card, ctx),
-            Prop::SelfCard => card.obj == ctx.source.obj,
-            Prop::Other => card.obj != ctx.source.obj,
+            // Java only compares ids here, so a card that went somewhere and came back is the same
+            Prop::SelfCard => card.obj.id == ctx.source.obj.id,
+            Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::Strictly => card.obj == ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
@@ -387,6 +390,16 @@ impl Game {
                     MathOp::HalfUp => n.div_euclid(2) + n.rem_euclid(2),
                     MathOp::HalfDown => n.div_euclid(2),
                     MathOp::Max(b) => n.min(eval(b)),
+                    MathOp::Min(b) => n.max(eval(b)),
+                    MathOp::DivideUp(b) => match eval(b) {
+                        0 => 0,
+                        b => n / b + i32::from(n % b != 0),
+                    },
+                    MathOp::DivideDown(b) => n.checked_div(eval(b)).unwrap_or(0),
+                    MathOp::Remainder(b) => n.checked_rem(eval(b)).unwrap_or(0),
+                    MathOp::ThirdUp => n.div_euclid(3) + i32::from(n.rem_euclid(3) != 0),
+                    MathOp::ThirdDown => n.div_euclid(3),
+                    MathOp::Absolute => n.saturating_abs(),
                     MathOp::NotNegative => n.max(0),
                     MathOp::Negate => n.saturating_neg(),
                 }
@@ -591,6 +604,7 @@ impl Game {
             Defined::Players => players(self.alive()),
             Defined::Targets => targeted(steps),
             Defined::AllTargets => ctx.targets.iter().map(|t| self.follow(*t)).collect(),
+            Defined::ParentTargets if steps.is_empty() => ctx.parent.clone(),
             Defined::ParentTargets => targeted(steps.split_last().map_or(&[], |(_, before)| before)),
             Defined::Remembered => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };

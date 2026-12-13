@@ -231,6 +231,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What the part before targets, while the targets of the next one are looked for.
+    pub parent: Vec<Target>,
     /// Numbers effects have given a name, such as the result of a die.
     pub vars: Vec<(String, i32)>,
 }
@@ -242,6 +244,8 @@ pub struct Step {
     pub targets: Vec<Target>,
     /// Shares of a divided effect, matching `targets`.
     pub shares: Vec<i32>,
+    /// Who controlled the targets when they were chosen.
+    pub controllers: Vec<Option<PlayerId>>,
 }
 
 #[derive(Clone, Debug)]

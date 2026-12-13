@@ -576,6 +576,16 @@ impl Follower {
         let any =
             || d.choices.iter().position(|c| r.get(2) == "use" && matches!(c, Choice::Activate(id, _) if *id == card));
         let answer = picked.or_else(any).map(|i| vec![i]);
+        let blocks = g.snap(card).blocking && g.card(card).controller == d.player;
+        if answer.is_none() && r.get(2) == "use" && g.phase == Phase::DeclareBlockers && blocks {
+            let knows = g.card(card).rules.activated.iter().any(|a| same_text(g, card, &a.text, r.get(4)));
+            if knows {
+                // `AiController.choosePostBlockValueAbility` gives a blocker that will die a last use of its
+                // abilities, and only asks whether they are worth it, not `canPlay` or whether it can pay
+                self.fail(format!("{AI_ODDITY}it used an ability of a blocker that could not be used"));
+            }
+        }
+        let r = &self.records[i];
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";

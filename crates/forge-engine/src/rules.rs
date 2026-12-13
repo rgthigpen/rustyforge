@@ -204,6 +204,8 @@ pub enum Base {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prop {
     SelfCard,
+    /// The source, and it has not been anywhere else since.
+    Strictly,
     Other,
     YouControl,
     YouDontControl,
@@ -323,6 +325,14 @@ pub enum MathOp {
     HalfUp,
     HalfDown,
     Max(Amount),
+    Min(Amount),
+    /// Nothing, if divided by zero.
+    DivideUp(Amount),
+    DivideDown(Amount),
+    Remainder(Amount),
+    ThirdUp,
+    ThirdDown,
+    Absolute,
     NotNegative,
     Negate,
 }
@@ -384,6 +394,25 @@ pub struct TargetSpec {
     pub unique: bool,
     /// How much the targets share between them, each getting at least one.
     pub divide: Option<Amount>,
+    /// Cards only count if one of these controls them.
+    pub whose: Option<Defined>,
+    /// What the targets have to have in common, or must not.
+    pub together: Vec<Together>,
+}
+
+/// Java: `TargetsWithSameController$` and its relatives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Together {
+    SameController,
+    DifferentControllers,
+    /// One for each player. Once chosen, they only have to stay with who had them.
+    ForEachPlayer,
+    DifferentNames,
+    DifferentManaValues,
+    SameToughness,
+    ShareCardType,
+    ShareCreatureType,
+    NoSharedCreatureType,
 }
 
 /// One step of a spell or ability, with whatever follows it.

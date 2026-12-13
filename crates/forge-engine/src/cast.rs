@@ -5,9 +5,10 @@ use std::sync::Arc;
 use forge_cards::mana::ManaSymbol;
 use forge_cards::{CoreType, TriggerType};
 
+use crate::chars::mana_value;
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Activated, Base, Cost, Effect, Filter, Fresh, Kw, Op, Phase, TargetSpec, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, PlayerId, StackItem, Step, Target};
+use crate::rules::{Activated, Base, Cost, Defined, Effect, Filter, Fresh, Kw, Op, Phase, TargetSpec, Together, Zone};
+use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, PlayerId, Snap, StackItem, Step, Target};
 use crate::triggers::{Key, Thing};
 use crate::turn::Stop;
 
@@ -240,6 +241,7 @@ impl Game {
 
     /// Whether every required target could be chosen.
     pub(crate) fn has_targets(&self, effect: &Effect, ctx: &Ctx) -> bool {
+        let mut before: Vec<Target> = Vec::new();
         effect.chain().all(|e| {
             let modes = match &e.op {
                 Op::Charm { min, repeat, .. } => {
@@ -251,7 +253,13 @@ impl Game {
             };
             let targets = e.target.as_ref().is_none_or(|t| {
                 let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
-                min == 0 || self.legal_targets(t, ctx, &[]).len() >= min
+                let enough = |ctx: &Ctx| self.largest_together(t, &self.legal_targets(t, ctx, &[])).len() >= min;
+                // what the part before could target may matter here
+                let possible = min == 0
+                    || enough(ctx)
+                    || before.iter().any(|b| enough(&Ctx { parent: vec![*b], targets: vec![*b], ..ctx.clone() }));
+                before = self.legal_targets(t, ctx, &[]);
+                possible
             });
             modes && targets
         })
@@ -283,6 +291,12 @@ impl Game {
     }
 
     pub(crate) fn is_legal(&self, t: Target, spec: &TargetSpec, ctx: &Ctx, steps: &[Step]) -> bool {
+        let mut known = None;
+        if let Some(parent) = steps.iter().rev().find(|s| s.effect.target.is_some()) {
+            let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+            known = Some(Ctx { parent: parent.targets.clone(), targets, ..ctx.clone() });
+        }
+        let ctx = known.as_ref().unwrap_or(ctx);
         if spec.unique && steps.iter().any(|s| s.targets.contains(&t)) {
             return false;
         }
@@ -298,9 +312,50 @@ impl Game {
                 }
                 let protected = card.zone == Zone::Battlefield
                     && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
-                !protected && self.matches(&spec.filter, &card, ctx)
+                // before anything is targeted, whoever will be could control it
+                let whose = spec.whose.as_ref().filter(|d| !steps.is_empty() || **d != Defined::Targets);
+                let right = whose.is_none_or(|d| self.defined_players(d, ctx, steps).contains(&card.controller));
+                !protected && right && self.matches(&spec.filter, &card, ctx)
             }
         }
+    }
+
+    /// Whether a card can be a target along with another one.
+    pub(crate) fn fit_together(&self, spec: &TargetSpec, a: Target, b: Target) -> bool {
+        let (Target::Card(a), Target::Card(b)) = (a, b) else { return true };
+        if a == b || spec.together.is_empty() {
+            return true;
+        }
+        let (Some(a), Some(b)) = (self.known(a), self.known(b)) else { return true };
+        let creature = |s: &Snap| s.types().is(CoreType::Creature) || s.types().is(CoreType::Kindred);
+        let shares = || creature(&a) && creature(&b) && a.types().subtypes.iter().any(|t| b.types().has_subtype(t));
+        spec.together.iter().all(|rule| match rule {
+            Together::SameController => a.controller == b.controller,
+            Together::DifferentControllers | Together::ForEachPlayer => a.controller != b.controller,
+            Together::DifferentNames => a.rules.name != b.rules.name,
+            Together::DifferentManaValues => mana_value(&a) != mana_value(&b),
+            Together::SameToughness => a.now.toughness == b.now.toughness,
+            Together::ShareCardType => CoreType::ALL.iter().any(|t| a.types().is(*t) && b.types().is(*t)),
+            Together::ShareCreatureType => shares(),
+            Together::NoSharedCreatureType => !shares(),
+        })
+    }
+
+    /// As many of these as can be targets together, or close to that many.
+    fn largest_together(&self, spec: &TargetSpec, legal: &[Target]) -> Vec<Target> {
+        if spec.together.is_empty() {
+            return legal.to_vec();
+        }
+        let from = |first: usize| {
+            let mut out: Vec<Target> = Vec::new();
+            for t in legal[first..].iter().chain(&legal[..first]) {
+                if out.iter().all(|o| self.fit_together(spec, *o, *t)) {
+                    out.push(*t);
+                }
+            }
+            out
+        };
+        (0..legal.len()).map(from).max_by_key(Vec::len).unwrap_or_default()
     }
 
     /// Chooses modes and targets. `None` if a required target does not exist.
@@ -332,7 +387,9 @@ impl Game {
                 },
                 None => Default::default(),
             };
-            steps.push(Step { effect: Arc::clone(e), targets, shares });
+            let controller = |t: &Target| if let Target::Card(o) = t { Some(self.card(o.id).controller) } else { None };
+            let controllers = targets.iter().map(controller).collect();
+            steps.push(Step { effect: Arc::clone(e), targets, shares, controllers });
             if let Op::Charm { min, max, repeat, .. } = &e.op {
                 let size = |a| usize::try_from(self.amount(a, ctx, &[])).unwrap_or(0);
                 let (min, max) = (size(min), size(max));
@@ -371,7 +428,8 @@ impl Game {
     ) -> Result<Option<Aimed>, Stop> {
         let legal = self.legal_targets(spec, ctx, steps);
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
-        let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
+        let most = self.largest_together(spec, &legal);
+        let (min, mut max) = (size(&spec.min), size(&spec.max).min(most.len()));
         let total = match &effect.op {
             Op::Damage { amount, divided: true, .. } => Some(self.amount(amount, ctx, steps).max(0)),
             _ => spec.divide.as_ref().map(|n| self.amount(n, ctx, steps).max(0)),
@@ -390,8 +448,20 @@ impl Game {
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
         let question = Question::Target { what: describe(&spec.filter), part, harmful: effect.is_harmful() };
-        let picked = self.ask(io, p, question, source, choices.collect(), min, max)?;
-        let targets: Vec<_> = picked.into_iter().map(|i| legal[i]).collect();
+        let choices: Vec<_> = choices.collect();
+        let mut targets: Vec<Target> = Vec::new();
+        for attempt in 0.. {
+            let picked = self.ask(io, p, question.clone(), source, choices.clone(), min, max)?;
+            targets = picked.into_iter().map(|i| legal[i]).collect();
+            if targets.iter().all(|a| targets.iter().all(|b| self.fit_together(spec, *a, *b))) {
+                break;
+            }
+            // they do not go together, so ask again, but not forever
+            if attempt == 20 {
+                targets = most.iter().copied().take(min.max(1).min(max)).collect();
+                break;
+            }
+        }
 
         let mut shares = Vec::new();
         if let Some(mut left) = total {

@@ -801,10 +801,11 @@ impl Game {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        let mut pending = std::mem::take(&mut self.pending);
         for p in self.alive() {
+            // what triggered because of an earlier player's abilities can join in here already
+            let pending = std::mem::take(&mut self.pending);
             let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
-            pending = rest;
+            self.pending = rest;
             mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());

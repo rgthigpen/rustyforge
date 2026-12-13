@@ -385,7 +385,7 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             let value = match kind {
                 "Number" | "Calculate" => l.amount(text)?,
                 "Count" => l.amount(&format!("Count${text}"))?,
-                "CountSVar" => l.amount(&format!("SVar${text}"))?,
+                "CountSVar" => l.count_svar(text)?,
                 "Targeted" => l.amount(&format!("Targeted${text}"))?,
                 _ => return Err(r.bad("Type", kind)),
             };

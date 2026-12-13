@@ -88,7 +88,16 @@ impl Game {
             let (before, rest) = item.steps.split_at_mut(i);
             let step = &mut rest[0];
             if let Some(spec) = step.effect.target.clone() {
-                let legal: Vec<_> = step.targets.iter().map(|t| self.is_legal(*t, &spec, &item.ctx, before)).collect();
+                let each = spec.together == [crate::rules::Together::ForEachPlayer];
+                let fits = |t: Target, was: Option<PlayerId>| match t {
+                    Target::Card(o) if each => Some(self.card(o.id).controller) == was,
+                    _ => step.targets.iter().all(|o| self.fit_together(&spec, *o, t)),
+                };
+                let was = step.controllers.iter().copied().chain(std::iter::repeat(None));
+                let legal = |(t, was): (&Target, _)| self.is_legal(*t, &spec, &item.ctx, before) && fits(*t, was);
+                let legal: Vec<_> = step.targets.iter().zip(was).map(legal).collect();
+                let mut keep = legal.iter();
+                step.controllers.retain(|_| *keep.next().unwrap_or(&false));
                 let mut keep = legal.iter();
                 step.targets.retain(|_| *keep.next().unwrap_or(&false));
                 let mut keep = legal.iter();
@@ -167,7 +176,7 @@ impl Game {
         let mut all = steps.to_vec();
         let mut next = Some(effect);
         while let Some(e) = next {
-            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new() });
+            all.push(Step { effect: Arc::clone(e), targets: Vec::new(), shares: Vec::new(), controllers: Vec::new() });
             next = e.next.as_ref();
         }
         self.refresh();
