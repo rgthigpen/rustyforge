@@ -476,11 +476,21 @@ impl Act for ChooseType {
 }
 
 impl Act for ChooseColor {
+    fn colors(&self) -> Option<u8> {
+        Some(COLORS.iter().enumerate().filter(|(_, c)| self.colors.contains(c)).fold(0, |set, (k, _)| set | 1 << k))
+    }
+
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+            // for mana it can be settled already
+            let kind = ctx.choose.first().copied();
+            let settled = kind.and_then(|k| self.colors.iter().position(|c| COLORS.get(k) == Some(c)));
             let question = Question::Choose(Wanted::Colors);
-            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?;
+            let picked = match settled {
+                Some(i) => vec![i],
+                None => g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?,
+            };
             let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == self.colors[*i]));
             let mask = chosen.fold(0, |mask, i| mask | 1 << i);
             if mask == 0 {

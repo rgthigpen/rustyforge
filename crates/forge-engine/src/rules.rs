@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
-use forge_cards::types::TypeLine;
+use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype, TriggerType};
 
 use crate::amounts::Measured;
@@ -67,6 +67,7 @@ evergreen! {
     StartYourEngines = "Start your engines",
     Infect = "Infect",
     Banding = "Banding",
+    Reconfigure = "can be taken off again",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
@@ -354,6 +355,10 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// It can make mana of one of these kinds.
+    Makes(u8),
+    /// It has an activated ability that makes mana, or one that does not.
+    ActivatedForMana(bool),
     Saddled,
     Suspected,
     Solved,
@@ -437,6 +442,10 @@ pub enum Amount {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Count {
+    /// Unspent mana of yours of these kinds.
+    Unspent(u8),
+    /// Counters that were removed to pay for this.
+    CountersPaid,
     /// X as chosen when the spell or ability was put on the stack.
     XPaid,
     Cards(Zone, Filter),
@@ -527,7 +536,7 @@ pub enum Count {
     SourceManaValue,
     /// Of the spell that is cast, as it is cast.
     SpellManaValue,
-    /// Of the card that is played, with the face that it has outside the stack.
+    /// Of the card that is played, with the face that is played.
     PlayedManaValue,
     /// Whether the source matches chooses between the two.
     SourceIs(Filter, Amount, Amount),
@@ -657,6 +666,8 @@ pub enum Trait {
     /// The mana spent to cast it.
     ManaSpent,
     /// Symbols of any of these colors in its mana cost.
+    /// Such symbols of the color that was chosen.
+    ChosenSymbols,
     Symbols(Colors),
 }
 
@@ -1015,6 +1026,8 @@ pub enum Duration {
 pub struct Produced {
     pub kinds: Kinds,
     pub amount: Amount,
+    /// Each choice is this much mana of that kind.
+    pub each: Option<Amount>,
     pub who: Defined,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
@@ -1034,6 +1047,14 @@ pub enum Kinds {
     Identity,
     /// All of it one kind that other cards have or could make.
     Like(Like),
+    /// The chosen color, or one of these kinds. `each` is chosen separately.
+    Chosen { or: u8, each: bool },
+    /// One of each color among these cards.
+    ColorsOf(Valid),
+    /// As much of each kind as the player has already.
+    Again,
+    /// What the colored symbols in the mana costs of these cards ask for, and maybe the generic mana.
+    Symbols { of: Defined, generic: bool },
 }
 
 /// Java: `ManaReflected`.
@@ -1066,6 +1087,8 @@ pub struct ManaSpec {
     pub counters: Option<(Filter, CounterKind, Amount)>,
     /// What a matching spell it is spent on gains.
     pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    /// Triggers on the spell it is spent on being cast.
+    pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
 }
@@ -1093,6 +1116,8 @@ pub enum SaBase {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
     ManaAbility,
+    /// Its cost has {T}.
+    Taps,
     Tag(Tag),
     Kicked,
     Paid(Extra),
@@ -1314,6 +1339,15 @@ pub struct Cost {
     pub more: Vec<More>,
     /// Everything that is not mana, in the order it is paid.
     pub parts: Vec<Part>,
+    /// Nobody is asked whether to pay it.
+    pub mandatory: bool,
+    /// More mana, as many times as the player chooses. That number is X.
+    pub times_x: Option<ManaCost>,
+    /// The largest X, if there is one, and the kind of mana that X has to be paid with.
+    pub x_max: Option<Amount>,
+    pub x_kind: Option<ManaSymbol>,
+    /// The mana cost of this card as well, with so much less generic mana.
+    pub mana_of: Option<(Defined, i32)>,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1336,6 +1370,8 @@ pub struct Part {
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Source,
+    /// The card that gives this ability to its source, see [`GIVER`].
+    This(CardId),
     /// The whole hand.
     Hand,
     Random,
@@ -1407,6 +1443,8 @@ pub enum Pay {
     Forage,
     /// It does not untap in its controller's next untap step.
     Exert(What),
+    /// Takes an Equipment off what it is attached to.
+    Unattach(What),
 }
 
 impl Pay {
@@ -1420,8 +1458,11 @@ impl Pay {
         match self {
             Self::Tap => -1,
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
+            // beheld and then exiled
+            Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
             Self::TapOthers { .. }
             | Self::TapThis(_)
+            | Self::Unattach(_)
             | Self::UnattachThis(_)
             | Self::GainLife(..)
             | Self::Reveal(..)
@@ -1496,11 +1537,16 @@ impl Cost {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
         self.announces
             || self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
+            || self.times_x.is_some()
             || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
     pub fn is_free(&self) -> bool {
-        self.parts.is_empty() && self.mana.generic <= 0 && self.mana.symbols.is_empty()
+        self.parts.is_empty()
+            && self.mana.generic <= 0
+            && self.mana.symbols.is_empty()
+            && self.times_x.is_none()
+            && self.mana_of.is_none()
     }
 
     /// Both costs together (Java: `Cost.add`). Only parts with a fixed amount can be merged into one.
@@ -1522,6 +1568,11 @@ impl Cost {
         if self.x.is_none() {
             self.x.clone_from(&other.x);
         }
+        self.mandatory |= other.mandatory;
+        self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
+        self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
+        self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
+        self.x_kind = self.x_kind.or(other.x_kind);
         for part in &other.parts {
             let merges = match part.pay {
                 Pay::PutCounters(..) => true,
@@ -1562,7 +1613,10 @@ pub const GIVER: Obj = Obj { id: CardId(u32::MAX), stay: 0 };
 impl Cost {
     fn given_by(&mut self, giver: CardId) {
         for part in &mut self.parts {
-            if let Pay::SacrificeThis(id) | Pay::TapThis(id) | Pay::UnattachThis(id) = &mut part.pay
+            if let Pay::SacrificeThis(id)
+            | Pay::TapThis(id)
+            | Pay::UnattachThis(id)
+            | Pay::Exile { what: What::This(id), .. } = &mut part.pay
                 && *id == GIVER.id
             {
                 *id = giver;
@@ -1761,11 +1815,11 @@ pub enum Event {
         card: Option<Filter>,
         player: Option<Filter>,
     },
-    /// `made` are the kinds of mana that count.
+    /// `made` are the kinds of mana that count, or nothing if it has to be of the chosen color.
     TappedForMana {
         card: Option<Filter>,
         player: Option<Filter>,
-        made: u8,
+        made: Option<u8>,
     },
 }
 
@@ -1808,6 +1862,8 @@ pub struct Trigger {
     /// Checked when the event happens and, with `recheck`, again on resolution.
     pub conditions: Vec<Condition>,
     pub recheck: bool,
+    /// The phases in which it triggers. It can resolve in another one.
+    pub phases: Option<Vec<Phase>>,
     pub per_turn: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
@@ -1860,6 +1916,7 @@ impl Trigger {
             controller: None,
             conditions: Vec::new(),
             recheck: true,
+            phases: None,
             per_turn: None,
             resolves_per_turn: None,
             tests: Vec::new(),
@@ -1970,7 +2027,7 @@ pub struct PriceChange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// Pay this as well, this many times.
-    More(Cost, Times),
+    More(Box<Cost>, Times),
     Less {
         by: Times,
         /// The mana taken off each time. Generic if there is none.
@@ -2295,6 +2352,8 @@ pub struct CardRules {
     /// Whether it has a power and toughness at all.
     pub sized: bool,
     pub kws: KwSet,
+    /// With reconfigure: how it stops being a creature while it is attached.
+    pub no_creature: Option<Arc<TypeChange>>,
     /// Keywords that are more than a yes or no, such as those for abilities in the lists below.
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.

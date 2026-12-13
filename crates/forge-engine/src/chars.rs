@@ -10,8 +10,9 @@ use crate::filters::Fact;
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Face, Filter, Fold, Group,
-    Kw, MathOp, Measure, Milestone, OfCards, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
+    ANY_COLOR, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Event, Face, Filter, Fold,
+    Group, Kw, MathOp, Measure, Milestone, OfCards, Op, Permit, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait,
+    Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::watched::{SpellKind, Thing};
@@ -27,6 +28,7 @@ impl Game {
             kind: AbilityKind::None,
             you: source.controller,
             x: source.x_paid,
+            x_is_own: false,
             extras: source.extras,
             source,
             cause: None,
@@ -43,6 +45,8 @@ impl Game {
             recalled: Vec::new(),
             recalled_amount: 0,
             attempt: None,
+            counters_paid: 0,
+            if_chosen: None,
             before_event: false,
             root: None,
             item: 0,
@@ -148,6 +152,15 @@ impl Game {
             }
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
+            Prop::Makes(kinds) => kinds & self.mana_made_by(card.obj.id) != 0,
+            Prop::ActivatedForMana(mana) => {
+                // an ability that triggers on mana and makes more is one of mana too
+                let more = |t: &Arc<Trigger>| {
+                    matches!(t.event, Event::TappedForMana { .. })
+                        && t.effect.chain().any(|e| matches!(e.op, Op::Mana(_)))
+                };
+                card.rules.activated.iter().any(|a| a.is_mana == *mana) || *mana && card.rules.triggers.iter().any(more)
+            }
             Prop::Saddled => card.marks.saddled.times > 0,
             Prop::Suspected => card.marks.suspected,
             Prop::Solved => card.marks.solved,
@@ -231,7 +244,7 @@ impl Game {
                 Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
                 _ => false,
             }),
-            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
+            Prop::CastFor(alt) => card.cast.and_then(|c| c.alt) == Some(*alt),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
             Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
@@ -551,6 +564,11 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::Unspent(kinds) => {
+                let pool = &self.player(ctx.you).pool;
+                pool.iter().filter(|m| kinds & (1 << m.kind) != 0).count() as i32
+            }
+            Count::CountersPaid => ctx.counters_paid,
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::OwnMain => i32::from(
                 self.active == ctx.you && matches!(self.phase, crate::rules::Phase::Main1 | crate::rules::Phase::Main2),
@@ -575,7 +593,11 @@ impl Game {
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
             Count::SpellManaValue => mana_value(&ctx.source),
-            Count::PlayedManaValue => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
+            // Java: `Spell.getAlternateHost` is the card with the face that is cast, if it is another one
+            Count::PlayedManaValue => match ctx.source.rules.face {
+                Face::LeftSplit | Face::RightSplit | Face::Backside | Face::Secondary => mana_value(&ctx.source),
+                _ => mana_value(&self.as_face(ctx.source.obj.id, Face::Original)),
+            },
             Count::PaidWith(how, what) => {
                 let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
                 self.count_cards(what, &cards, ctx)
@@ -734,11 +756,8 @@ impl Game {
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
             Trait::X => c.x_paid,
-            Trait::Symbols(colors) => c
-                .rules
-                .mana_cost
-                .as_ref()
-                .map_or(0, |m| m.symbols.iter().filter(|s| s.colors().intersects(*colors)).count() as i32),
+            Trait::Symbols(colors) => symbols(c, *colors),
+            Trait::ChosenSymbols => symbols(c, self.chosen_colors(ctx)),
         };
         match measure {
             Measure::Count => len(&cards) + len(&players),
@@ -834,6 +853,11 @@ impl Game {
             return &how.chosen;
         }
         if self.is_current(source) { &self.card(source.id).chosen } else { &self.gone(ctx).chosen }
+    }
+
+    /// The colors chosen for the source, or the one that is being tried.
+    pub(crate) fn chosen_colors(&self, ctx: &Ctx) -> Colors {
+        ctx.if_chosen.or(self.chosen(ctx).colors).unwrap_or_default()
     }
 
     pub(crate) fn chosen_mut<'a>(&'a mut self, ctx: &'a mut Ctx) -> &'a mut Chosen {
@@ -1039,7 +1063,16 @@ impl Game {
                 card.map(Target::Card).into_iter().collect()
             }
             Defined::NewTriggerCard => {
-                let card = self.defined(&Defined::TriggerCard, ctx, steps);
+                // what has entered the battlefield since then is still the same object in Java
+                let new = |t: Target| match t {
+                    Target::Card(o) => {
+                        let card = self.card(o.id);
+                        let entered = card.zone == Zone::Battlefield && card.stay == o.stay + 1;
+                        Target::Card(if entered { self.obj(o.id) } else { o })
+                    }
+                    Target::Player(_) => t,
+                };
+                let card: Vec<_> = self.defined(&Defined::TriggerCard, ctx, steps).into_iter().map(new).collect();
                 // Java does not do that for melded permanents
                 let melded = |t: &Target| {
                     let Target::Card(o) = t else { return false };
@@ -1223,6 +1256,12 @@ const OTHER_SUBTYPES: &[&str] = &[
     "Fortification", "Gold", "Heartwood", "Incubator", "Infinity", "Junk", "Lander", "Map", "Mutagen", "Powerstone",
     "Spacecraft", "Stone", "Treasure", "Vehicle", "Vibranium",
 ];
+
+/// How many symbols in its mana cost have one of these colors.
+fn symbols(c: &Snap, colors: Colors) -> i32 {
+    let cost = c.rules.mana_cost.as_ref();
+    cost.map_or(0, |m| len(&m.symbols.iter().filter(|s| s.colors().intersects(colors)).collect::<Vec<_>>()))
+}
 
 pub(crate) fn creature_types(card: &Snap) -> Vec<&str> {
     let types = card.types();

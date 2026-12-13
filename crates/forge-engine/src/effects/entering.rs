@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use forge_cards::{ApiType, CoreType};
+use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, Reader, counter_kind};
@@ -15,8 +15,6 @@ use crate::turn::Stop;
 enum Enters {
     Tapped(bool),
     Counters(CounterKind, Amount),
-    /// +1/+1 counters for a creature and charge counters for anything else.
-    Sunburst(Amount),
 }
 
 /// Java: `TapEffect`, `UntapEffect` and `CountersPutEffect` with `ETB$ True`.
@@ -41,25 +39,16 @@ impl Act for Enters {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = match self {
             Self::Counters(_, n) => g.amount(n, ctx, steps),
-            Self::Sunburst(n) => g.amount(n, ctx, steps),
             Self::Tapped(_) => 0,
         };
-        let creature = ctx.source.rules.is(CoreType::Creature);
         let Some(Attempt { what: What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut() else { return Ok(()) };
         match self {
             Self::Tapped(tapped) => how.tapped = *tapped,
-            Self::Counters(..) | Self::Sunburst(_) if n <= 0 => {}
-            Self::Counters(..) | Self::Sunburst(_) => {
-                let kind = match self {
-                    Self::Counters(kind, _) => kind.clone(),
-                    _ if creature => CounterKind::P1P1,
-                    _ => CounterKind::Named("CHARGE".into()),
-                };
-                match how.counters.iter_mut().find(|(k, _)| *k == kind) {
-                    Some((_, have)) => *have += n,
-                    None => how.counters.push((kind, n)),
-                }
-            }
+            Self::Counters(kind, _) if n > 0 => match how.counters.iter_mut().find(|(k, _)| k == kind) {
+                Some((_, have)) => *have += n,
+                None => how.counters.push((kind.clone(), n)),
+            },
+            Self::Counters(..) => {}
         }
         Ok(())
     }
@@ -72,9 +61,4 @@ pub(crate) fn enters_tapped() -> Arc<dyn Act> {
 
 pub(crate) fn enters_with(kind: CounterKind, n: Amount) -> Arc<dyn Act> {
     Arc::new(Enters::Counters(kind, n))
-}
-
-/// For each color of mana spent on it, whatever it is that has sunburst by then.
-pub(crate) fn sunburst(colors: Amount) -> Arc<dyn Act> {
-    Arc::new(Enters::Sunburst(colors))
 }

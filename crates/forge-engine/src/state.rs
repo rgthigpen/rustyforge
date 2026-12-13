@@ -515,6 +515,8 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
+    /// That X was chosen for this triggered ability itself, and is not the one of its source.
+    pub x_is_own: bool,
     pub extras: Extras,
     pub cause: Option<Arc<Cause>>,
     /// Life lost because of the last such effect of this spell or ability.
@@ -544,6 +546,10 @@ pub struct Ctx {
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
     pub before_event: bool,
+    /// Counters that were removed to pay for it.
+    pub counters_paid: i32,
+    /// A color that might still be chosen, to find out what would happen then.
+    pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
@@ -1196,11 +1202,13 @@ impl Game {
             if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
                 return Err(format!("{} has impossible counters or damage", c.rules.name));
             }
-            if c.attached_to.is_some_and(|to| {
-                let there = matches!(self.card(to).zone, Zone::Battlefield | Zone::Graveyard);
+            let left = |to: &CardId| {
+                let there = matches!(self.card(*to).zone, Zone::Battlefield | Zone::Graveyard);
                 c.zone == Zone::Battlefield && !there
-            }) {
-                return Err(format!("{} is attached to something that left", c.rules.name));
+            };
+            if let Some(to) = c.attached_to.filter(left) {
+                let (host, zone) = (&self.card(to).whole.name, self.card(to).zone);
+                return Err(format!("{} is attached to {host}, which is in {zone:?}", c.rules.name));
             }
         }
         Ok(())
