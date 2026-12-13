@@ -253,6 +253,8 @@ pub enum Prop {
     /// It has a keyword that starts like this, and that is more than a yes or no.
     Keyword(&'static str),
     CastFor(Alt),
+    /// The source let it be cast. Java: `Spell.MayPlaySource`.
+    CastThanksToSource,
     ControlledBy(Whose),
     OwnedBy(Whose),
     /// Attached to something that matches, or that this refers to.

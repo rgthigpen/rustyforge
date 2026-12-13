@@ -341,6 +341,10 @@ impl Gained {
         if let Some(plot) = &mut gain.casting.plot {
             plot.own_mana = true;
         }
+        if let Some((cost, _)) = &mut gain.casting.mummy {
+            cost.own_mana = true;
+            return true;
+        }
         let others = gain.casting.madness.is_some() || gain.casting.miracle.is_some();
         !others && (!gain.casting.ways.is_empty() || !gain.activated.is_empty())
     }

@@ -9,7 +9,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::poison::poison;
 use crate::rules::{
     Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure,
-    Milestone, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
+    Milestone, Permit, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
 };
 use crate::state::{CardId, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
 
@@ -185,6 +185,10 @@ impl Game {
             Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
             Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
             Prop::FaceDown => card.rules.face.is_down(),
+            Prop::CastThanksToSource => card.cast.is_some_and(|c| match c.way.permit {
+                Some(Permit::Static(id, _)) => id == ctx.source.obj.id,
+                _ => false,
+            }),
             Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),

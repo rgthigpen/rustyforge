@@ -14,7 +14,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::lower::{activated, simple};
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Face,
-    Filter, Kw, KwSet, Op, Produced, Prop, Static, Trigger, Zone,
+    Filter, Kw, KwSet, Mummy, Op, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -59,6 +59,8 @@ pub struct Gained {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Casting {
     pub ways: Vec<Arc<AltCast>>,
+    pub when_cast: Vec<Arc<Trigger>>,
+    pub mummy: Option<(Cost, Mummy)>,
     pub cascade: u32,
     pub rebound: bool,
     pub foretell: bool,
@@ -75,6 +77,8 @@ impl Casting {
         use std::mem::take;
         Self {
             ways: take(&mut rules.ways),
+            when_cast: take(&mut rules.when_cast),
+            mummy: rules.mummy.take(),
             cascade: take(&mut rules.cascade),
             rebound: take(&mut rules.rebound),
             foretell: take(&mut rules.foretell),
@@ -95,8 +99,13 @@ impl Casting {
     }
 
     pub(crate) fn add_to(&self, rules: &mut CardRules) {
-        let Self { ways, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } = self;
+        let Self { ways, when_cast, mummy, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } =
+            self;
         rules.ways.extend(ways.iter().cloned());
+        rules.when_cast.extend(when_cast.iter().cloned());
+        if mummy.is_some() {
+            rules.mummy.clone_from(mummy);
+        }
         rules.cascade += cascade;
         rules.rebound |= rebound;
         rules.foretell |= foretell;
@@ -111,8 +120,13 @@ impl Casting {
     }
 
     fn take_from(&self, rules: &mut CardRules) {
-        let Self { ways, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } = self;
+        let Self { ways, when_cast, mummy, cascade, rebound, foretell, has_suspend, plot, madness, miracle, enchant } =
+            self;
         rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
+        rules.when_cast.retain(|t| !when_cast.iter().any(|lost| Arc::ptr_eq(t, lost)));
+        if mummy.is_some() && rules.mummy == *mummy {
+            rules.mummy = None;
+        }
         rules.cascade = rules.cascade.saturating_sub(*cascade);
         rules.rebound &= !rebound;
         rules.foretell &= !foretell;
@@ -576,6 +590,10 @@ impl Card {
                 rules.lose_named(|name| change.lose_named.iter().any(|lost| name.starts_with(lost)));
                 rules.gain(&change.gain);
             }
+        }
+        // the tokens copy the card and nothing that changes it
+        if let Some((cost, kind)) = rules.mummy.take() {
+            rules.activated.push(Arc::new(crate::ways::mummy(base, cost, kind)));
         }
         Arc::new(rules)
     }

@@ -1393,3 +1393,30 @@ fn a_card_exiled_face_down_can_be_played_by_who_may_look() {
     p.run(2);
     assert_eq!((before - p.life(YOU), p.zone(bolt)), (2, Zone::Graveyard), "{}", p.log());
 }
+
+#[test]
+fn a_card_can_be_given_embalm() {
+    let mut p = with_lands();
+    p.field(ME, &["Cursecloth Wrappings"]);
+    let bear = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Cursecloth Wrappings", "Grizzly Bears", "use Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Exile, "{}", p.log());
+    let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token);
+    let token = p.game.card(*token.expect("no token"));
+    assert!(token.rules.types.has_subtype("Zombie") && token.rules.mana_cost.is_none());
+}
+
+#[test]
+fn spells_can_be_given_ripple() {
+    let mut p = with_lands();
+    p.field(ME, &["Thrumming Stone"]);
+    p.hand(ME, &["Shock"]);
+    let more = p.put(ME, Zone::Library, &["Shock"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|c| *c != more);
+    library.insert(0, more);
+    p.moves(ME, &["cast Shock", "you", "yes", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 16, "{}", p.log());
+}
