@@ -4,7 +4,7 @@ use forge_cards::CoreType;
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, Kw, Op, Phase, Zone};
+use crate::rules::{CardRules, Kw, Op, Pay, Phase, What, Zone};
 use crate::state::{CardId, Game, PlayerId};
 
 /// Picks anything allowed. Finds engine bugs that sensible play never reaches.
@@ -98,7 +98,9 @@ fn ability_worth(g: &Game, me: PlayerId, id: CardId, index: usize) -> Option<i32
     if matches!(a.effect.op, Op::AttachSource) && card.attached_to.is_some() {
         return None;
     }
-    if a.cost.sacrifice.is_some() || a.cost.discard.is_some() || a.cost.sacrifice_source && g.turn < 8 {
+    let gives_up =
+        |p: &crate::rules::Part| matches!(p.pay, Pay::Sacrifice(What::Cards(_)) | Pay::Discard(What::Cards(_)));
+    if a.cost.parts.iter().any(gives_up) || a.cost.uses_up_source() && g.turn < 8 {
         return None;
     }
     effect_worth(g, me, &a.effect)
@@ -220,8 +222,8 @@ impl Agent for Simple {
             Question::Target { harmful, .. } => pick_targets(g, d, *harmful),
             Question::Attack => attackers(g, d),
             Question::Block(id) => block(g, d, *id),
-            Question::Kick | Question::May(_) | Question::PayUnless(_) => vec![0],
-            Question::X => sorted(true, 1),
+            Question::Extra(_) | Question::May(_) | Question::PayUnless(_) => vec![0],
+            Question::X | Question::Times(_) => sorted(true, 1),
             Question::Find(_) | Question::KeepLegend => sorted(true, most),
             Question::Discard | Question::Sacrifice | Question::Bottom => sorted(false, d.min),
             Question::ScryBottom => Vec::new(),

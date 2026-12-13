@@ -1,0 +1,184 @@
+//! Keywords about costs. Forge turns each of them into ordinary abilities, triggers and statics in
+//! `CardFactoryUtil`; the same lines are read here.
+
+use std::sync::Arc;
+
+use forge_cards::Keyword;
+use forge_cards::ability::{AbilityKind, SVar};
+use forge_cards::compile::{Face, line};
+use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
+
+use super::{Lower, Lowered, Reader};
+use crate::rules::{CardRules, Cost, Extra, Tag};
+
+impl Lower<'_> {
+    /// Reads a line as if the card had it, with these SVars besides its own.
+    fn made_up(self, text: &str, svars: &[(&str, &str)], tag: Tag, rules: &mut CardRules) -> Lowered<()> {
+        let mut face = Face::clone(self.face);
+        for (name, value) in svars {
+            face.svars.insert(name, line(value));
+        }
+        let own = Lower { face: &face, types: self.types, tokens: self.tokens, trigger: None };
+        match line(text) {
+            SVar::Ability(a) if a.kind == AbilityKind::Activated => {
+                let r = Reader::new(a.api.name(), &a.params);
+                r.get("Cost");
+                let effect = own.effect_from(&a, &r)?;
+                let mut ability = own.activated_ability(&a, &r, effect)?;
+                ability.tag = tag;
+                // Forge shows its own words for these, which nobody compares
+                r.finish()?;
+                rules.activated.push(Arc::new(ability));
+            }
+            SVar::Trigger(t) => rules.triggers.push(Arc::new(own.trigger(&t)?)),
+            SVar::Static(s) => rules.statics.push(Arc::new(own.static_ability(&s)?)),
+            other => return Err(format!("keyword line {other:?}")),
+        }
+        Ok(())
+    }
+
+    fn extra(self, text: &str) -> Lowered<Cost> {
+        self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)
+    }
+
+    /// Whether this was one of the keywords this file knows.
+    pub(crate) fn cost_keyword(self, keyword: Keyword, k: &KeywordLine, rules: &mut CardRules) -> Lowered<bool> {
+        use Keyword as K;
+        // everything after the keyword, separated by colons
+        let mut fields = k.details.split(':');
+        let mut field = || fields.next().unwrap_or_default();
+        match keyword {
+            K::Convoke => rules.pays_with.convoke = true,
+            K::Improvise => rules.pays_with.improvise = true,
+            K::Delve => rules.pays_with.delve = true,
+            K::Kicker => match &k.args {
+                KeywordArgs::Cost(KeywordCost::Paid(c)) => rules.optional.push((Extra::Kicker, self.cost(c)?)),
+                KeywordArgs::Costs(costs) if costs.len() == 2 => {
+                    rules.optional.push((Extra::Kicker, self.cost(&costs[0])?));
+                    rules.optional.push((Extra::SecondKicker, self.cost(&costs[1])?));
+                }
+                _ => return Ok(false),
+            },
+            K::Multikicker => rules.optional.push((Extra::Multikicker, self.extra(field())?)),
+            K::Buyback => rules.optional.push((Extra::Buyback, self.extra(&k.details)?)),
+            K::Entwine => rules.optional.push((Extra::Entwine, self.extra(field())?)),
+            K::Bargain => {
+                rules.optional.push((Extra::Bargain, self.extra("Sac<1/Artifact;Enchantment;Card.token>")?));
+            }
+            K::Affinity => {
+                let what = field();
+                let join = if what.contains('.') { "+" } else { "." };
+                let count = format!("Count$Valid {what}{join}YouCtrl");
+                let text =
+                    "Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ AffinityX | EffectZone$ All";
+                self.made_up(text, &[("AffinityX", &count)], Tag::Plain, rules)?;
+            }
+            K::Undaunted => {
+                let text =
+                    "Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ Undaunted | EffectZone$ All";
+                self.made_up(text, &[], Tag::Plain, rules)?;
+            }
+            K::Strive | K::Escalate => {
+                let text = format!(
+                    "Mode$ RaiseCost | ValidCard$ Card.Self | Type$ Spell | Amount$ {} | Cost$ {} | EffectZone$ All",
+                    keyword.name(),
+                    field()
+                );
+                self.made_up(&text, &[], Tag::Plain, rules)?;
+            }
+            K::Cycling => {
+                let text = format!("AB$ Draw | Cost$ {} Discard<1/CARDNAME> | ActivationZone$ Hand", field());
+                self.made_up(&text, &[], Tag::Cycling, rules)?;
+            }
+            K::Typecycling => {
+                let (what, cost) = (field().to_owned(), field().to_owned());
+                let text = format!(
+                    "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
+                     | Destination$ Hand | ChangeType$ {what}"
+                );
+                self.made_up(&text, &[], Tag::Cycling, rules)?;
+            }
+            K::Transmute => {
+                let text = format!(
+                    "AB$ ChangeZone | Cost$ {} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
+                     | Destination$ Hand | ChangeType$ Card.cmcEQTransmuteX | SorcerySpeed$ True",
+                    field()
+                );
+                self.made_up(&text, &[("TransmuteX", "Count$CardManaCost")], Tag::Plain, rules)?;
+            }
+            K::Transfigure => {
+                let text = format!(
+                    "AB$ ChangeZone | Cost$ {} Sac<1/CARDNAME> | Origin$ Library | Destination$ Battlefield \
+                     | ChangeType$ Creature.cmcEQTransfigureX | SorcerySpeed$ True",
+                    field()
+                );
+                self.made_up(&text, &[("TransfigureX", "Count$CardManaCost")], Tag::Plain, rules)?;
+            }
+            K::Outlast => {
+                let text = format!(
+                    "AB$ PutCounter | Cost$ {} T | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | SorcerySpeed$ True",
+                    field()
+                );
+                self.made_up(&text, &[], Tag::Outlast, rules)?;
+            }
+            K::Reinforce => {
+                let (n, cost) = (field().to_owned(), field().to_owned());
+                let text = format!(
+                    "AB$ PutCounter | CounterType$ P1P1 | ActivationZone$ Hand | ValidTgts$ Creature \
+                     | Cost$ {cost} Discard<1/CARDNAME> | CounterNum$ {n}"
+                );
+                let x = [("X", "Count$xPaid")];
+                self.made_up(&text, if n == "X" { &x } else { &[] }, Tag::Plain, rules)?;
+            }
+            K::Scavenge => {
+                let text = format!(
+                    "AB$ PutCounter | Cost$ {} ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard \
+                     | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ ScavengeX | SorcerySpeed$ True",
+                    field()
+                );
+                self.made_up(&text, &[("ScavengeX", "Exiled$CardPower")], Tag::Plain, rules)?;
+            }
+            K::Equip => {
+                let (cost, valid, _, more) = (field().to_owned(), field().to_owned(), field(), field());
+                let valid = if valid.is_empty() { "Creature.YouCtrl" } else { &valid };
+                let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
+                let text = format!(
+                    "AB$ Attach | FromKeyword$ True | Cost$ {cost} | ValidTgts$ {valid} | SorcerySpeed$ True{more}"
+                );
+                self.made_up(&text, &[], Tag::Equip, rules)?;
+            }
+            K::Fortify => {
+                let text = format!(
+                    "AB$ Attach | FromKeyword$ True | Cost$ {} | ValidTgts$ Land.YouCtrl | SorcerySpeed$ True \
+                     | IsPresent$ Fortification.Self+nonCreature",
+                    field()
+                );
+                self.made_up(&text, &[], Tag::Plain, rules)?;
+            }
+            K::Echo | K::CumulativeUpkeep => {
+                let (name, present) = match keyword {
+                    K::Echo => ("Echo", "Card.Self+cameUnderControlSinceLastUpkeep"),
+                    _ => ("CumulativeUpkeep", "Card.Self"),
+                };
+                let effect = format!("DB$ Sacrifice | SacValid$ Self | {name}$ {}", field());
+                let text = format!(
+                    "Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | IsPresent$ {present} \
+                     | Execute$ KeywordEffect | TriggerDescription$ {}",
+                    k.raw
+                );
+                self.made_up(&text, &[("KeywordEffect", &effect)], Tag::Plain, rules)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// `K:AlternateAdditionalCost:Sac<1/Creature>:3 B`
+    pub(crate) fn one_of_costs(self, text: &str, rules: &mut CardRules) -> Lowered<()> {
+        for cost in text.split(':') {
+            rules.one_of.push((cost.to_owned(), self.extra(cost)?));
+        }
+        Ok(())
+    }
+}

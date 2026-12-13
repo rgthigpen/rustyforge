@@ -5,11 +5,12 @@
 
 use std::sync::Arc;
 
-use forge_cards::mana::{Colors, ManaCost};
+use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
+use crate::state::Paid;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -112,6 +113,17 @@ pub enum CounterKind {
     Named(Arc<str>),
 }
 
+impl CounterKind {
+    /// The name in scripts.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::P1P1 => "P1P1",
+            Self::M1M1 => "M1M1",
+            Self::Named(n) => n,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmp {
     Eq,
@@ -186,12 +198,17 @@ pub enum Prop {
     Attacking,
     Blocking,
     Kicked,
+    /// One particular kicker was paid, or it was bargained.
+    Paid(Extra),
+    /// Its controller has not had an upkeep with it yet.
+    NewSinceUpkeep,
     Historic,
     /// The source is attached to it.
     HasSourceAttached,
     Enchanted,
     Equipped,
     EnteredThisTurn,
+    InZone(Zone),
     Power(Cmp, Amount),
     Toughness(Cmp, Amount),
     ManaValue(Cmp, Amount),
@@ -233,8 +250,80 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// How often the kicker was paid.
+    TimesKicked,
+    /// Something about the cards the cost was paid with.
+    PaidWith(Paid, OfCards),
+    /// The mana value of the source.
+    SourceManaValue,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
+}
+
+/// What to count about the cards a cost was paid with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OfCards {
+    Number,
+    Matching(Filter),
+    Power,
+    Toughness,
+    ManaValue,
+    Counters(CounterKind),
+    /// Different card types.
+    Types,
+    /// Colors of each, added up.
+    Colors,
+}
+
+/// Something extra that can be paid while casting a spell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Extra {
+    Kicker,
+    SecondKicker,
+    Multikicker,
+    Buyback,
+    Entwine,
+    Bargain,
+}
+
+impl Extra {
+    /// The name in recordings of Forge's games.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Kicker => "Kicker1",
+            Self::SecondKicker => "Kicker2",
+            Self::Multikicker => "MULTIKICKER",
+            Self::Buyback => "Buyback",
+            Self::Entwine => "Entwine",
+            Self::Bargain => "Bargain",
+        }
+    }
+
+    /// Whether it can be paid any number of times.
+    pub const fn repeats(self) -> bool {
+        matches!(self, Self::Multikicker)
+    }
+}
+
+/// How often each [`Extra`] was paid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras([u8; 6]);
+
+impl Extras {
+    pub fn get(self, e: Extra) -> i32 {
+        i32::from(self.0[e as usize])
+    }
+
+    pub fn with(mut self, e: Extra, n: i32) -> Self {
+        self.0[e as usize] = u8::try_from(n).unwrap_or(u8::MAX);
+        self
+    }
+
+    /// Java: `getKickerMagnitude`.
+    pub fn times_kicked(self) -> i32 {
+        self.get(Extra::Multikicker) + self.get(Extra::Kicker) + self.get(Extra::SecondKicker)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,6 +361,8 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// The cards the cost was paid with, as they were then.
+    PaidWith(Paid),
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -329,11 +420,93 @@ pub enum DiscardMode {
     WholeHand,
 }
 
+/// The mana an effect makes. Kinds of mana are numbered 0 to 4 in WUBRG order, 5 is colorless.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Produced {
-    /// Each colour that can be made; `COLORLESS_MANA` for colourless.
-    pub kinds: u8,
+    pub kinds: Kinds,
     pub amount: Amount,
+    pub who: Defined,
+    /// What is special about this mana, if anything.
+    pub spec: Option<Arc<ManaSpec>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kinds {
+    /// All of it the same kind, one of this set.
+    One(u8),
+    /// Each chosen separately.
+    Each(u8),
+    /// Each chosen separately, and none twice.
+    Different(u8),
+    /// Exactly this, as often as the amount says.
+    Fixed(Vec<u8>),
+    /// All of it one kind that other cards have or could make.
+    Like(Like),
+}
+
+/// Java: `ManaReflected`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Like {
+    /// A color of these.
+    ColorOf(Valid),
+    /// What the lands among these could make; only colors, or colorless too.
+    MadeBy { cards: Valid, colorless: bool },
+    /// What was made by whatever triggered this.
+    Made { colorless: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Valid {
+    Cards(Zone, Filter),
+    Defined(Defined),
+}
+
+/// How mana can be spent and what happens then.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManaSpec {
+    /// It can only be spent on one of these, if there are any.
+    pub only: Vec<SaFilter>,
+    /// It cannot pay for generic costs.
+    pub no_generic: bool,
+    /// It stays in the pool until the end of the turn.
+    pub persistent: bool,
+    /// It stays in the pool until the end of combat.
+    pub combat: bool,
+    /// What a matching spell it is spent on enters with.
+    pub counters: Option<(Filter, CounterKind, Amount)>,
+    /// What a matching spell it is spent on gains.
+    pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    /// A matching spell it is spent on cannot be countered.
+    pub no_counter: Option<Filter>,
+}
+
+/// A filter for spells and abilities (Java: `SpellAbility.isValid`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaFilter {
+    pub negated: bool,
+    pub base: SaBase,
+    pub props: Vec<(bool, SaProp)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaBase {
+    Any,
+    Spell,
+    Activated,
+    NotSpell,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SaProp {
+    ManaAbility,
+    Tag(Tag),
+    Kicked,
+    Paid(Extra),
+    YouControl,
+    OpponentControls,
+    ManaValue(Cmp, Amount),
+    /// Something about its card.
+    Card(Prop),
 }
 
 pub const COLORLESS_MANA: u8 = 32;
@@ -490,16 +663,192 @@ impl PartialEq for dyn Act {
     }
 }
 
+/// What something costs. Mana is paid after the parts whose [`Pay::order`] is negative and before
+/// the others, as in Forge.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cost {
     pub mana: ManaCost,
-    pub tap: bool,
-    pub life: Option<Amount>,
-    pub sacrifice_source: bool,
-    pub sacrifice: Option<(usize, Filter)>,
-    pub discard: Option<(usize, Filter)>,
-    pub remove_counters: Option<(CounterKind, i32)>,
-    pub exile_from_grave: bool,
+    /// What an X in the mana is if the script works it out. Otherwise the player chooses it.
+    pub x: Option<Amount>,
+    /// The smallest X that may be chosen.
+    pub x_min: i32,
+    /// Everything that is not mana, in the order it is paid.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub pay: Pay,
+    /// How many or how much.
+    pub amount: Amount,
+}
+
+/// Which cards a part of a cost is paid with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    Source,
+    /// The whole hand.
+    Hand,
+    Random,
+    Cards(Filter),
+}
+
+/// Whose cards a part of a cost can be paid with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Payer,
+    Anyone,
+    /// Anyone, but all of them have to belong to the same player.
+    OnePlayer,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pay {
+    Tap,
+    Untap,
+    Life,
+    Damage,
+    Mill,
+    Draw(Filter),
+    /// This many players gain life.
+    GainLife(Filter, usize),
+    /// Tap other permanents: this many, or any number of them with this much power.
+    TapOthers {
+        what: Filter,
+        source_too: bool,
+        power: bool,
+        crew: bool,
+    },
+    UntapOthers {
+        what: Filter,
+        source_too: bool,
+    },
+    Sacrifice(What),
+    Discard(What),
+    Exile {
+        from: Vec<Zone>,
+        whose: Whose,
+        what: What,
+    },
+    Return(What),
+    /// Show cards from these zones.
+    Reveal(Vec<Zone>, What),
+    /// Remove counters of one kind from one permanent.
+    Counters(Option<CounterKind>, What),
+    /// Remove counters from any number of permanents.
+    AnyCounters(Option<CounterKind>, What),
+    PutCounters(CounterKind, What),
+    ToLibrary {
+        from: Zone,
+        whose: Whose,
+        what: What,
+        bottom: bool,
+    },
+    ExiledToGraveyard(Filter),
+    /// Exile cards from the graveyard with this much mana value together.
+    Evidence,
+}
+
+impl Pay {
+    /// Forge's `paymentOrder`. Mana has 0.
+    pub fn order(&self) -> i32 {
+        match self {
+            Self::Tap => -1,
+            Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
+            Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) => 5,
+            Self::PutCounters(..) => 6,
+            Self::Life => 7,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
+            Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
+            Self::Sacrifice(_) | Self::Exile { .. } | Self::ExiledToGraveyard(_) | Self::Evidence => 15,
+            Self::UntapOthers { .. } => 18,
+            Self::Untap | Self::Mill | Self::Draw(_) => 20,
+        }
+    }
+}
+
+impl Cost {
+    pub fn of(parts: Vec<Part>) -> Self {
+        let mut cost = Self { parts, ..Self::default() };
+        cost.sort();
+        cost
+    }
+
+    pub fn tap() -> Self {
+        Self::of(vec![Part { pay: Pay::Tap, amount: Amount::Fixed(1) }])
+    }
+
+    pub fn sort(&mut self) {
+        self.parts.sort_by_key(|p| p.pay.order());
+    }
+
+    pub fn has(&self, pay: &Pay) -> bool {
+        self.parts.iter().any(|p| p.pay == *pay)
+    }
+
+    /// Whether paying moves the source somewhere else.
+    pub fn uses_up_source(&self) -> bool {
+        self.parts.iter().any(|p| {
+            matches!(
+                &p.pay,
+                Pay::Sacrifice(What::Source)
+                    | Pay::Discard(What::Source)
+                    | Pay::Return(What::Source)
+                    | Pay::Exile { what: What::Source, .. }
+                    | Pay::ToLibrary { what: What::Source, .. }
+            )
+        })
+    }
+
+    /// Whether a player has to choose X for this.
+    pub fn asks_x(&self) -> bool {
+        let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
+        self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X) || self.parts.iter().any(|p| chosen(&p.amount))
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.parts.is_empty() && self.mana.generic <= 0 && self.mana.symbols.is_empty()
+    }
+
+    /// Both costs together (Java: `Cost.add`). Only parts with a fixed amount can be merged into one.
+    pub fn add(&mut self, other: &Self, merge: bool) {
+        self.mana.generic += other.mana.generic;
+        self.mana.symbols.splice(0..0, other.mana.symbols.iter().copied());
+        self.x_min = self.x_min.max(other.x_min);
+        if self.x.is_none() {
+            self.x.clone_from(&other.x);
+        }
+        for part in &other.parts {
+            let merges = match part.pay {
+                Pay::PutCounters(..) => true,
+                Pay::Discard(_)
+                | Pay::Draw(_)
+                | Pay::Life
+                | Pay::Sacrifice(_)
+                | Pay::TapOthers { .. }
+                | Pay::Exile { .. } => merge,
+                _ => false,
+            };
+            let same = |p: &&mut Part| p.pay == part.pay && matches!(p.amount, Amount::Fixed(_));
+            match (self.parts.iter_mut().filter(|_| merges).find(same), &part.amount) {
+                (Some(Part { amount: Amount::Fixed(have), .. }), Amount::Fixed(n)) => *have += n,
+                _ => self.parts.push(part.clone()),
+            }
+        }
+        self.sort();
+    }
+}
+
+/// What kind of thing an ability is, where card text asks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tag {
+    #[default]
+    Plain,
+    Equip,
+    Cycling,
+    Crew,
+    Outlast,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -507,7 +856,9 @@ pub struct Activated {
     pub cost: Cost,
     pub effect: Arc<Effect>,
     pub zone: Zone,
-    pub discard_source: bool,
+    pub tag: Tag,
+    /// CR 605.1a: does not use the stack.
+    pub is_mana: bool,
     pub sorcery_speed: bool,
     pub your_turn: bool,
     pub per_turn: Option<u32>,
@@ -519,24 +870,67 @@ pub struct Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    ZoneChange { from: Option<Vec<Zone>>, to: Option<Vec<Zone>>, card: Filter },
-    Attacks { card: Filter, alone: bool },
-    Blocks { card: Filter, attacker: Option<Filter> },
-    Blocked { card: Filter },
-    Phase { phase: Phase, player: Filter },
-    SpellCast { card: Option<Filter>, player: Option<Filter> },
-    Damage { source: Option<Filter>, target: Option<Filter>, combat: Option<bool> },
-    LifeGained { player: Option<Filter> },
-    Drawn { card: Option<Filter>, player: Option<Filter> },
-    Sacrificed { card: Option<Filter>, player: Option<Filter> },
-    Tapped { card: Filter },
-    Discarded { card: Option<Filter>, player: Option<Filter> },
+    ZoneChange {
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        card: Filter,
+    },
+    Attacks {
+        card: Filter,
+        alone: bool,
+    },
+    Blocks {
+        card: Filter,
+        attacker: Option<Filter>,
+    },
+    Blocked {
+        card: Filter,
+    },
+    Phase {
+        phase: Phase,
+        player: Filter,
+    },
+    SpellCast {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Damage {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+    },
+    LifeGained {
+        player: Option<Filter>,
+    },
+    Drawn {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Sacrificed {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    Tapped {
+        card: Filter,
+    },
+    Discarded {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
+    /// `made` are the kinds of mana that count.
+    TappedForMana {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        made: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trigger {
     pub event: Event,
     pub effect: Arc<Effect>,
+    /// It happens immediately instead of using the stack.
+    pub at_once: bool,
     pub optional: bool,
     /// Checked when the event happens and again on resolution.
     pub conditions: Vec<Condition>,
@@ -581,6 +975,67 @@ pub enum Static {
         blocker: Filter,
         conditions: Vec<Condition>,
     },
+    Price(PriceChange),
+}
+
+/// Changes what spells or abilities cost (Java: `CostAdjustment`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PriceChange {
+    pub change: Change,
+    pub card: Option<Filter>,
+    pub sa: Vec<SaFilter>,
+    pub activator: Option<Filter>,
+    /// Only spells, or only activated abilities.
+    pub base: SaBase,
+    /// Where the card has to be. A spell is judged by where it is cast from.
+    pub from: Option<Vec<Zone>>,
+    /// Something it has to target, or must not target if this is false.
+    pub target: Option<(Filter, bool)>,
+    /// Where the source has to be; anywhere if this is empty.
+    pub zones: Vec<Zone>,
+    pub conditions: Vec<Condition>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Pay this as well, this many times.
+    More(Cost, Times),
+    Less {
+        by: Times,
+        /// The mana taken off each time. Generic if there is none.
+        mana: Option<ManaCost>,
+        /// Symbols the cost does not have are not taken off the generic part.
+        only_colored: bool,
+        /// The least mana it can come to.
+        least: i32,
+    },
+    /// At least this much mana.
+    AtLeast(i32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Times {
+    /// Worked out for the source of the change.
+    Fixed(Amount),
+    /// Worked out for the spell or ability, but still with the source of the change.
+    Relative(Amount),
+    /// Worked out for the card that costs more or less.
+    Affected(Amount),
+    Opponents,
+    /// Once for each target beyond the first.
+    Targets,
+    /// Once for each mode beyond the first.
+    Modes,
+    /// Once for each symbol of these colors in the mana cost.
+    Symbols(u8),
+}
+
+/// What else can help to pay for a spell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaysWith {
+    pub convoke: bool,
+    pub improvise: bool,
+    pub delve: bool,
 }
 
 /// Something that happens to a permanent as it enters.
@@ -592,6 +1047,7 @@ pub enum Enters {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRules {
+    pub pays_with: PaysWith,
     pub name: String,
     /// `None` if it cannot be cast.
     pub mana_cost: Option<ManaCost>,
@@ -604,7 +1060,10 @@ pub struct CardRules {
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
-    pub kicker: Option<Cost>,
+    /// What can be paid for while casting it.
+    pub optional: Vec<(Extra, Cost)>,
+    /// One of these has to be paid as well, named as the script has them.
+    pub one_of: Vec<(String, Cost)>,
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,

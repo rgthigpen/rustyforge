@@ -6,8 +6,8 @@ use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
 use crate::rules::{
-    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, Prop,
-    Static, Zone,
+    Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Kw, KwSet, MathOp, OfCards,
+    Prop, Static, Zone,
 };
 use crate::state::{CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Step, Target};
 
@@ -21,11 +21,14 @@ impl Game {
         Ctx {
             you: source.controller,
             x: source.x_paid,
-            kicked: source.kicked,
+            extras: source.extras,
             source,
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            paid: Vec::new(),
+            choose: Vec::new(),
+            tapped_for_mana: false,
         }
     }
 
@@ -208,7 +211,7 @@ impl Game {
         holds != a.negated
     }
 
-    fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
+    pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
@@ -232,7 +235,9 @@ impl Game {
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
-            Prop::Kicked => card.kicked,
+            Prop::Kicked => card.extras.times_kicked() > 0,
+            Prop::Paid(extra) => card.extras.get(*extra) > 0,
+            Prop::NewSinceUpkeep => card.new_since_upkeep,
             Prop::Historic => {
                 types.is(CoreType::Artifact)
                     || types.supertypes.contains(&Supertype::Legendary)
@@ -242,6 +247,7 @@ impl Game {
             Prop::Enchanted => card.enchanted,
             Prop::Equipped => card.equipped,
             Prop::EnteredThisTurn => card.entered_this_turn,
+            Prop::InZone(zone) => card.zone == *zone,
             Prop::Power(cmp, to) => compare(cmp, card.now.power, to),
             Prop::Toughness(cmp, to) => compare(cmp, card.now.toughness, to),
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
@@ -373,8 +379,31 @@ impl Game {
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
-            Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
+            Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
+            Count::TimesKicked => ctx.extras.times_kicked(),
+            Count::SourceManaValue => mana_value(&source()),
+            Count::PaidWith(how, what) => {
+                let cards: Vec<_> = ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| &**c).collect();
+                self.count_cards(what, &cards, ctx)
+            }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
+        }
+    }
+
+    /// Java: `AbilityUtils.handlePaid`.
+    fn count_cards(&self, what: &OfCards, cards: &[&Snap], ctx: &Ctx) -> i32 {
+        match what {
+            OfCards::Number => len(cards),
+            OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
+            OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
+            OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
+            OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
+            OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),
+            OfCards::Types => {
+                let has = |t: &&CoreType| cards.iter().any(|c| c.types().is(**t));
+                len(&CoreType::ALL.iter().filter(has).collect::<Vec<_>>())
+            }
+            OfCards::Colors => cards.iter().map(|c| c.rules.colors.count() as i32).sum(),
         }
     }
 
@@ -486,6 +515,9 @@ impl Game {
                 card.map(Target::Card).into_iter().collect()
             }
             Defined::TriggerTarget => cause.and_then(|c| c.target).into_iter().collect(),
+            Defined::PaidWith(how) => {
+                ctx.paid.iter().filter(|(h, _)| h == how).map(|(_, c)| Target::Card(c.obj)).collect()
+            }
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()

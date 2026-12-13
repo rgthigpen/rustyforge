@@ -1,0 +1,953 @@
+//! Finding a way to pay for mana costs: what to tap, in which order, and what to spend.
+//!
+//! Players decide what to pay for, not how. Forge's AI has its own preferences; when a game of it is
+//! replayed, the recording says what it used and nothing here is asked.
+
+use std::sync::Arc;
+
+use forge_cards::{CoreType, Supertype};
+
+use crate::cost::{Bill, Of, Owed};
+use crate::decide::{Agent, Choice, Question};
+use crate::rules::{Activated, COLORLESS_MANA, Effect, Event, Kinds, Like, Op, Part, Pay, Produced, What, Zone};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Step};
+use crate::turn::Stop;
+
+/// Kinds of mana, and a seventh that only pays for generic costs: tapped or exiled helpers.
+const KINDS: usize = 7;
+const GENERIC_ONLY: u8 = 1 << 6;
+/// A kind may be snow, and it may be good only for what is being paid for in the end.
+const SNOW: usize = 1;
+const LAST_ONLY: usize = 2;
+const SLOTS: usize = KINDS * 4;
+type Slots = [i16; SLOTS];
+
+/// Filters whose own cost is paid on the way.
+const MOST_STAGES: usize = 3;
+
+/// How long to look for a way to pay before saying there is none. Real costs need far less.
+const SIMPLE_STEPS: u32 = 5_000;
+const FILTER_STEPS: u32 = 5_000;
+
+/// One use of a mana ability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManaUse {
+    pub card: CardId,
+    /// Which of the card's activated abilities.
+    pub ability: usize,
+    /// The kinds of mana to choose where there is a choice, in order. Empty to be asked.
+    pub made: Vec<usize>,
+    pub x: i32,
+}
+
+/// Mana to spend, by [`Slots`].
+#[derive(Clone, Debug)]
+pub(crate) struct Spend(Slots);
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Plan {
+    /// Tapped or exiled, and the symbol that pays for, if it is not a generic one.
+    pub helpers: Vec<(CardId, Option<usize>)>,
+    /// What to use, and what each pays for its own mana cost.
+    pub uses: Vec<(ManaUse, Option<Spend>)>,
+    pub spend: Option<Spend>,
+    /// Phyrexian symbols paid with life.
+    pub life: i32,
+}
+
+/// Mana made by one way of using an ability. Each entry is the kinds it can be.
+type Output = Vec<u8>;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Way {
+    ability: usize,
+    x: i32,
+    outputs: Vec<Output>,
+    /// How many entries of the output are chosen rather than fixed, for `ManaUse::made`.
+    different: bool,
+    flags: usize,
+    /// What has to be paid first.
+    owed: Option<Owed>,
+    price: u8,
+}
+
+/// Which source, which way of using it and which output of that.
+type Filter = (usize, usize, usize);
+
+/// Something that can be used once for mana.
+struct Source {
+    card: CardId,
+    ways: Vec<Way>,
+    helper: bool,
+    price: (u8, bool, u32),
+}
+
+#[derive(Clone, Copy)]
+struct Need {
+    stage: usize,
+    kinds: u8,
+    snow: bool,
+    or: Or,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Or {
+    Nothing,
+    TwoGeneric,
+    Life,
+}
+
+#[derive(Clone)]
+struct State {
+    /// What there is. Mana made by a filter is only there for later stages.
+    pools: [Slots; MOST_STAGES + 1],
+    /// Mana whose kind is still open: the kinds, the flags, since which stage, and which pick and
+    /// which of its mana it is.
+    open: Vec<(u8, usize, usize, usize, usize)>,
+    spent: [Slots; MOST_STAGES + 1],
+    generic: [i32; MOST_STAGES + 1],
+    life: i32,
+}
+
+struct Pick {
+    source: usize,
+    way: usize,
+    made: Vec<u8>,
+}
+
+struct Search<'a> {
+    sources: &'a [Source],
+    used: Vec<bool>,
+    picks: Vec<Pick>,
+    /// The stage of what is being paid for in the end.
+    last: usize,
+    most_life: i32,
+    /// Gives up after this many steps.
+    left: &'a mut u32,
+}
+
+impl Mana {
+    fn slot(&self, last_only: bool) -> usize {
+        self.kind + KINDS * (usize::from(self.snow) * SNOW + usize::from(last_only) * LAST_ONLY)
+    }
+}
+
+impl Game {
+    /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
+    pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
+        let Some((spec, source)) = &mana.spec else { return true };
+        spec.only.is_empty() || {
+            let ctx = self.ctx_of(Arc::clone(source));
+            spec.only.iter().any(|f| self.sa_matches(f, bill, &ctx))
+        }
+    }
+
+    /// The pool as far as it can pay for this.
+    fn usable_pool(&self, bill: &Bill<'_>) -> Slots {
+        let mut out = [0; SLOTS];
+        for m in self.player(bill.payer).pool.iter().filter(|m| self.may_spend(m, bill)) {
+            out[m.slot(m.spec.is_some())] += 1;
+        }
+        out
+    }
+
+    /// Takes what was planned out of the pool.
+    pub(crate) fn spend(&mut self, bill: &Bill<'_>, spend: &Spend) -> Option<Vec<Mana>> {
+        let mut out = Vec::new();
+        for (slot, n) in spend.0.iter().enumerate() {
+            for _ in 0..*n {
+                let fits = |m: &&Mana| m.slot(m.spec.is_some()) == slot && self.may_spend(m, bill);
+                let mana = self.player(bill.payer).pool.iter().find(fits)?.clone();
+                let pool = &mut self.player_mut(bill.payer).pool;
+                let at = pool.iter().position(|m| *m == mana)?;
+                out.push(pool.remove(at));
+            }
+        }
+        Some(out)
+    }
+
+    /// What in the pool pays for all of this, or `None` if it does not. Helps when a recording says
+    /// what was made but not what was spent.
+    pub(crate) fn spend_from_pool(&self, owed: &Owed, bill: &Bill<'_>, life: i32) -> Option<(Spend, i32)> {
+        let plan = search(self.usable_pool(bill), &[], &[], owed, life, &mut { SIMPLE_STEPS })?;
+        Some((plan.spend?, plan.life))
+    }
+
+    /// Whether exactly this mana pays, and how many Phyrexian symbols are then paid with life.
+    pub(crate) fn pays_exactly(&self, owed: &Owed, mana: &[Mana], life: i32) -> Option<i32> {
+        let mut pool = [0; SLOTS];
+        mana.iter().for_each(|m| pool[m.slot(false)] += 1);
+        let mut needs = Vec::new();
+        add_needs(owed, 0, &mut needs);
+        spends_all(&needs, owed.generic, &pool, life / 2)
+    }
+
+    /// A way to pay. Cards in `avoid` are not used up, nor tapped if that is said.
+    pub(crate) fn plan(&self, owed: &Owed, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Option<Plan> {
+        let pool = self.usable_pool(bill);
+        if owed.is_nothing() {
+            return Some(Plan { spend: Some(Spend([0; SLOTS])), ..Plan::default() });
+        }
+        let life = self.player(bill.payer).life;
+        let sources = self.sources(bill, avoid);
+        let mut budget = SIMPLE_STEPS;
+        if could_pay(&pool, &sources, owed, false)
+            && let Some(plan) = search(pool, &sources, &[], owed, life, &mut budget)
+        {
+            return Some(plan);
+        }
+        if !could_pay(&pool, &sources, owed, true) {
+            return None;
+        }
+        let mut filters: Vec<Filter> = Vec::new();
+        for (i, s) in sources.iter().enumerate() {
+            for (j, w) in s.ways.iter().enumerate().filter(|(_, w)| w.owed.is_some()) {
+                // of several sizes only the largest
+                if s.ways.iter().all(|o| o.ability != w.ability || o.x <= w.x) {
+                    filters.extend((0..w.outputs.len()).map(|o| (i, j, o)));
+                }
+            }
+        }
+        // as few filters as possible
+        budget = FILTER_STEPS;
+        for n in 1..=MOST_STAGES.min(filters.len()) {
+            let mut chain = Vec::new();
+            let mut attempt = |c: &[Filter]| search(pool, &sources, c, owed, life, &mut budget);
+            if let Some(plan) = chains(&filters, n, &mut chain, &mut attempt) {
+                return Some(plan);
+            }
+        }
+        None
+    }
+
+    fn sources(&self, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Vec<Source> {
+        let p = bill.payer;
+        let mut out = Vec::new();
+        let player = self.player(p);
+        for (zone, cards) in
+            [(Zone::Battlefield, &self.battlefield), (Zone::Hand, &player.hand), (Zone::Graveyard, &player.graveyard)]
+        {
+            for &id in cards {
+                let c = self.card(id);
+                if c.controller == p && c.rules.activated.iter().any(|a| a.is_mana && a.zone == zone) {
+                    self.card_sources(id, zone, bill, avoid, &mut out);
+                }
+            }
+        }
+        let help = self.helpers(bill);
+        let free = |id: &CardId| avoid.iter().all(|(a, _)| a != id);
+        let mut helper = |id: CardId, kinds: u8, price| {
+            let way = Way {
+                ability: 0,
+                x: 0,
+                outputs: vec![vec![kinds | GENERIC_ONLY]],
+                different: false,
+                flags: LAST_ONLY,
+                owed: None,
+                price: 0,
+            };
+            out.push(Source { card: id, ways: vec![way], helper: true, price: (price, false, 0) });
+        };
+        for id in help.exile.into_iter().filter(free) {
+            helper(id, 0, 0);
+        }
+        for id in help.convoke.into_iter().filter(free) {
+            helper(id, self.card(id).rules.colors.0, 2);
+        }
+        for id in help.improvise.into_iter().filter(free) {
+            helper(id, 0, 2);
+        }
+        out.sort_by_key(|s| s.price);
+        out
+    }
+
+    fn card_sources(&self, id: CardId, zone: Zone, bill: &Bill<'_>, avoid: &[(CardId, bool)], out: &mut Vec<Source>) {
+        let c = self.card(id);
+        let avoided = avoid.iter().find(|(a, _)| *a == id).map(|(_, tap)| *tap);
+        let creature = c.rules.is(CoreType::Creature);
+        let mut once: Vec<Way> = Vec::new();
+        for (i, a) in c.rules.activated.iter().enumerate() {
+            if !a.is_mana || a.zone != zone {
+                continue;
+            }
+            let taps = a.cost.has(&Pay::Tap);
+            let uses_up = a.cost.uses_up_source();
+            // paying with itself, or with what the cost needs for something else
+            let own = matches!(bill.of, Of::Ability(b) if bill.source() == id && std::ptr::eq(b, &raw const **a));
+            if own
+                || uses_up && avoided.is_some()
+                || taps && avoided == Some(true)
+                || !self.usable_now(bill.payer, id, i, a)
+            {
+                continue;
+            }
+            let ways = self.ways(id, i, a, bill);
+            if ways.is_empty() {
+                continue;
+            }
+            if taps || uses_up || a.per_turn.is_some() {
+                once.extend(ways);
+                continue;
+            }
+            for _ in 0..self.times_usable(id, a, bill.payer) {
+                let price = (ways[0].price, creature, kinds_of(&ways));
+                out.push(Source { card: id, ways: ways.clone(), helper: false, price });
+            }
+        }
+        if !once.is_empty() {
+            once.sort_by_key(|w| w.price);
+            let price = (once[0].price, creature, kinds_of(&once));
+            out.push(Source { card: id, ways: once, helper: false, price });
+        }
+    }
+
+    /// How often an ability that does not tap or use up its source could be used.
+    fn times_usable(&self, id: CardId, a: &Activated, p: PlayerId) -> usize {
+        let ctx = Ctx { you: p, ..self.ctx(id) };
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(a), steps: Some(&[]) };
+        let times = a.cost.parts.iter().map(|part| {
+            let n = usize::try_from(self.amount(&part.amount, &ctx, &[])).unwrap_or(0).max(1);
+            match &part.pay {
+                Pay::Life => usize::try_from(self.player(p).life).unwrap_or(0) / n,
+                Pay::Counters(kind, What::Source) => {
+                    let snap = self.snap(id);
+                    let have =
+                        kind.as_ref().map_or_else(|| snap.counters.iter().map(|(_, n)| n).sum(), |k| snap.counters(k));
+                    usize::try_from(have).unwrap_or(0) / n
+                }
+                _ => self.payable_with(part, &bill).len() / n,
+            }
+        });
+        times.min().unwrap_or(3).min(10)
+    }
+
+    /// Everything but the cost (Java: `SpellAbilityRestriction`).
+    pub(crate) fn usable_now(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
+        let used = self.uses(id, AbilityRef::Activated(index));
+        if a.sorcery_speed && !self.sorcery_time(p)
+            || a.your_turn && self.active != p
+            || a.per_turn.is_some_and(|n| used >= n)
+        {
+            return false;
+        }
+        a.conditions.is_empty() || self.all_hold(&a.conditions, &self.ctx(id))
+    }
+
+    fn ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
+        let mut out = Vec::new();
+        let most = if a.cost.asks_x() { 12 } else { 0 };
+        for x in 0..=most {
+            let ctx = Ctx { you: bill.payer, x, ..self.ctx(id) };
+            let own = Bill { ctx: &ctx, payer: bill.payer, of: Of::Ability(a), steps: Some(&[]) };
+            if !a.cost.parts.iter().all(|p| self.can_pay_part(p, &own)) {
+                break;
+            }
+            let made = a.effect.chain().filter(|e| self.all_hold(&e.conditions, &ctx)).filter_map(|e| match &e.op {
+                Op::Mana(m) => Some(m),
+                _ => None,
+            });
+            let mut outputs: Vec<Output> = vec![Vec::new()];
+            let (mut different, mut flags) = (false, if is_snow(self, id) { SNOW } else { 0 });
+            let mut usable = true;
+            for m in made {
+                if let Some(spec) = &m.spec {
+                    let mana = Mana { spec: Some((Arc::clone(spec), self.snap(id))), ..Mana::plain(0, id) };
+                    usable &= self.may_spend(&mana, bill);
+                    flags |= LAST_ONLY;
+                }
+                different |= matches!(m.kinds, Kinds::Different(_));
+                let mut more = self.outputs(m, &ctx);
+                if more.is_empty() {
+                    more.push(Vec::new());
+                }
+                outputs = outputs.iter().flat_map(|o| more.iter().map(move |m| [&o[..], &m[..]].concat())).collect();
+            }
+            outputs.retain(|o| !o.is_empty());
+            if a.cost.has(&Pay::Tap) {
+                for o in &mut outputs {
+                    o.extend(self.bonus_mana(id, bill.payer, o));
+                }
+            }
+            if !usable || outputs.is_empty() {
+                continue;
+            }
+            let mana = &a.cost.mana;
+            let owed = (mana.generic > 0 || !mana.symbols.is_empty()).then(|| self.owed(&a.cost, x, &own));
+            let owed = owed.filter(|o| !o.is_nothing());
+            out.push(Way { ability: index, x, outputs, different, flags, owed, price: price(a) });
+        }
+        out
+    }
+
+    /// What an effect could make right now.
+    fn outputs(&self, m: &Produced, ctx: &Ctx) -> Vec<Output> {
+        let n = usize::try_from(self.amount(&m.amount, ctx, &[])).unwrap_or(0);
+        if n == 0 {
+            return Vec::new();
+        }
+        let one = |set: u8| {
+            if set == 0 {
+                Vec::new()
+            } else if n == 1 {
+                vec![vec![set]]
+            } else {
+                (0..6).filter(|k| set & (1 << k) != 0).map(|k| vec![1 << k; n]).collect()
+            }
+        };
+        match &m.kinds {
+            Kinds::One(set) => one(*set),
+            Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
+            Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
+            Kinds::Like(like) => one(self.like(like, ctx)),
+        }
+    }
+
+    /// The kinds of mana to choose from (Java: `CardUtil.getReflectableManaColors`).
+    pub(crate) fn like(&self, like: &Like, ctx: &Ctx) -> u8 {
+        use crate::rules::Valid;
+        let cards = |v: &Valid| match v {
+            Valid::Cards(zone, f) => self.find(*zone, f, ctx),
+            Valid::Defined(d) => self.defined_cards(d, ctx, &[]).iter().map(|o| o.id).collect(),
+        };
+        match like {
+            Like::ColorOf(v) => cards(v).iter().fold(0, |set, id| set | self.card(*id).rules.colors.0),
+            Like::MadeBy { cards: v, colorless } => {
+                let mut set = 0;
+                for id in cards(v) {
+                    for a in self.card(id).rules.activated.iter().filter(|a| a.is_mana) {
+                        let ctx = self.ctx(id);
+                        for e in a.effect.chain() {
+                            let Op::Mana(m) = &e.op else { continue };
+                            set |= match &m.kinds {
+                                Kinds::One(k) | Kinds::Each(k) | Kinds::Different(k) => *k,
+                                Kinds::Fixed(list) => list.iter().fold(0, |s, k| s | 1 << k),
+                                // two such lands would ask each other forever
+                                Kinds::Like(Like::MadeBy { .. }) => 0,
+                                Kinds::Like(l) => self.like(l, &ctx),
+                            };
+                        }
+                    }
+                }
+                if *colorless { set } else { set & !COLORLESS_MANA }
+            }
+            Like::Made { colorless } => {
+                let made = ctx.cause.as_ref().map_or(0, |c| c.made);
+                if *colorless { made } else { made & !COLORLESS_MANA }
+            }
+        }
+    }
+
+    /// Mana from abilities that trigger when this is tapped for mana.
+    fn bonus_mana(&self, tapped: CardId, p: PlayerId, output: &Output) -> Output {
+        let made = output.iter().fold(0, |set, k| set | k);
+        let mut out = Vec::new();
+        let card = self.snap(tapped);
+        for &id in &self.battlefield {
+            for t in self.card(id).rules.triggers.iter().filter(|t| t.at_once) {
+                let Event::TappedForMana { .. } = &t.event else { continue };
+                let mut ctx = self.ctx(id);
+                if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
+                    ctx.cause = Some(Arc::new(self.tapped_for_mana_cause(&card, p, made)));
+                    for e in t.effect.chain() {
+                        if let Op::Mana(m) = &e.op
+                            && self.defined_players(&m.who, &ctx, &[]).contains(&p)
+                        {
+                            let outputs = self.outputs(m, &ctx);
+                            // several possible kinds are chosen later
+                            let n = outputs.first().map_or(0, Vec::len);
+                            out.extend((0..n).map(|i| outputs.iter().fold(0, |set, o| set | o[i])));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Game {
+    /// Puts mana into a pool and says which kinds it was (Java: `ManaEffect`, `ManaReflectedEffect`).
+    pub(crate) fn add_mana(
+        &mut self,
+        io: &mut [Box<dyn Agent + '_>],
+        made: &Produced,
+        p: PlayerId,
+        ctx: &mut Ctx,
+        steps: &[Step],
+    ) -> Result<u8, Stop> {
+        let n = usize::try_from(self.amount(&made.amount, ctx, steps)).unwrap_or(0);
+        if n == 0 {
+            return Ok(0);
+        }
+        let id = ctx.source.obj.id;
+        let mut kinds = Vec::new();
+        match &made.kinds {
+            Kinds::Fixed(list) => {
+                kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
+                ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
+            }
+            Kinds::One(_) | Kinds::Like(_) => {
+                let set = match &made.kinds {
+                    Kinds::Like(like) => self.like(like, ctx),
+                    Kinds::One(set) => *set,
+                    _ => 0,
+                };
+                let chosen = self.choose_kind(io, p, set, id, ctx)?;
+                ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
+                kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
+            }
+            Kinds::Each(set) | Kinds::Different(set) => {
+                let mut set = *set;
+                for _ in 0..n {
+                    let Some(kind) = self.choose_kind(io, p, set, id, ctx)? else { break };
+                    kinds.push(kind);
+                    if matches!(made.kinds, Kinds::Different(_)) {
+                        set &= !(1 << kind);
+                    }
+                }
+            }
+        }
+        let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let snow = source.types().supertypes.contains(&Supertype::Snow);
+        let spec = made.spec.as_ref().map(|s| (Arc::clone(s), Arc::clone(&source)));
+        let mana = kinds.iter().map(|kind| Mana { kind: *kind, snow, card: id, spec: spec.clone() });
+        self.player_mut(p).pool.extend(mana);
+        Ok(kinds.iter().fold(0, |set, k| set | 1 << k))
+    }
+
+    /// The next kind that was decided on in advance, or else the player's choice.
+    fn choose_kind(
+        &self,
+        io: &mut [Box<dyn Agent + '_>],
+        p: PlayerId,
+        set: u8,
+        source: CardId,
+        ctx: &mut Ctx,
+    ) -> Result<Option<usize>, Stop> {
+        if !ctx.choose.is_empty() {
+            let kind = ctx.choose.remove(0);
+            if set & (1 << kind) != 0 {
+                return Ok(Some(kind));
+            }
+        }
+        let kinds: Vec<_> = (0..6).filter(|k| set & (1 << k) != 0).collect();
+        let names = ["white", "blue", "black", "red", "green", "colorless"];
+        let choices = kinds.iter().map(|k| Choice::Text(names[*k].to_owned())).collect();
+        let picked = self.ask(io, p, Question::ManaColor, Some(source), choices, 1, 1)?;
+        Ok(picked.first().map(|i| kinds[*i]))
+    }
+}
+
+fn is_snow(g: &Game, id: CardId) -> bool {
+    g.card(id).rules.types.supertypes.contains(&Supertype::Snow)
+}
+
+/// How much using an ability hurts, apart from tapping. Cheap ones are used first.
+fn price(a: &Activated) -> u8 {
+    let part = |p: &Part| match p.pay {
+        Pay::Tap => 0,
+        Pay::Life | Pay::Damage => 1,
+        Pay::TapOthers { .. } => 2,
+        _ => 3,
+    };
+    let hurts = |e: &Effect| match e.op {
+        Op::Mana(_) | Op::GainLife { .. } => 0,
+        _ => 1,
+    };
+    a.cost.parts.iter().map(part).chain(a.effect.chain().map(hurts)).max().unwrap_or(0)
+}
+
+fn most(w: &Way) -> i32 {
+    w.outputs.iter().map(|o| o.len() as i32).max().unwrap_or(0)
+}
+
+/// Whether there is enough mana if every source could be used in all its ways at once. Says no
+/// quickly to most of what cannot be paid for.
+fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bool {
+    // how many of each set of kinds there are
+    let mut units: Vec<(u8, i32)> = Vec::new();
+    for (at, n) in pool.iter().enumerate().filter(|(_, n)| **n > 0) {
+        units.push((1 << (at % KINDS), i32::from(*n)));
+    }
+    let mut total = units.iter().map(|(_, n)| n).sum::<i32>();
+    for s in sources {
+        let ways = || s.ways.iter().filter(|w| filters || w.owed.is_none());
+        let net = |w: &Way| most(w) - w.owed.as_ref().map_or(0, |o| o.mana_value());
+        total += ways().map(net).max().unwrap_or(0).max(0);
+        let kinds = ways().flat_map(|w| &w.outputs).flatten().fold(0, |set, k| set | k);
+        units.push((kinds, ways().map(most).max().unwrap_or(0)));
+    }
+    let needs: Vec<u8> = owed
+        .symbols
+        .iter()
+        .filter(|s| !s.is_phyrexian() && s.mana_value() == 1 && !s.is_snow())
+        .map(|s| s.kinds())
+        .collect();
+    let fewest = owed.generic + owed.symbols.iter().filter(|s| !s.is_phyrexian()).count() as i32;
+    if total < fewest {
+        return false;
+    }
+    // gives each symbol a unit, moving earlier ones to others where necessary
+    fn give(need: usize, needs: &[u8], units: &[(u8, i32)], taken: &mut Vec<Vec<usize>>, seen: &mut Vec<bool>) -> bool {
+        for (u, (kinds, n)) in units.iter().enumerate() {
+            if kinds & needs[need] == 0 || seen[u] {
+                continue;
+            }
+            seen[u] = true;
+            if (taken[u].len() as i32) < *n {
+                taken[u].push(need);
+                return true;
+            }
+            for i in 0..taken[u].len() {
+                if give(taken[u][i], needs, units, taken, seen) {
+                    taken[u][i] = need;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    let mut taken = vec![Vec::new(); units.len()];
+    (0..needs.len()).all(|i| give(i, &needs, &units, &mut taken, &mut vec![false; units.len()]))
+}
+
+fn kinds_of(ways: &[Way]) -> u32 {
+    ways.iter().flat_map(|w| &w.outputs).flatten().fold(0, |set, k| set | k).count_ones()
+}
+
+/// Tries every ordered choice of `n` filters on different permanents.
+fn chains(
+    filters: &[Filter],
+    n: usize,
+    chain: &mut Vec<Filter>,
+    attempt: &mut impl FnMut(&[Filter]) -> Option<Plan>,
+) -> Option<Plan> {
+    if chain.len() == n {
+        return attempt(chain);
+    }
+    for f in filters {
+        if chain.iter().all(|c| c.0 != f.0) {
+            chain.push(*f);
+            let found = chains(filters, n, chain, attempt);
+            if found.is_some() {
+                return found;
+            }
+            chain.pop();
+        }
+    }
+    None
+}
+
+fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
+    for s in &owed.symbols {
+        let or = match (s.is_phyrexian(), s.mana_value()) {
+            (true, _) => Or::Life,
+            (_, 2) => Or::TwoGeneric,
+            _ => Or::Nothing,
+        };
+        let kinds = if s.is_snow() { 63 } else { s.kinds() };
+        needs.push(Need { stage, kinds, snow: s.is_snow(), or });
+    }
+}
+
+/// Looks for a way to pay `owed`, using these filters in this order on the way.
+fn search(pool: Slots, sources: &[Source], chain: &[Filter], owed: &Owed, life: i32, left: &mut u32) -> Option<Plan> {
+    let last = chain.len();
+    let mut state = State {
+        pools: [[0; SLOTS]; MOST_STAGES + 1],
+        open: Vec::new(),
+        spent: [[0; SLOTS]; MOST_STAGES + 1],
+        generic: [0; MOST_STAGES + 1],
+        life: 0,
+    };
+    state.pools[0] = pool;
+    let mut search =
+        Search { sources, used: vec![false; sources.len()], picks: Vec::new(), last, most_life: life, left };
+    let mut needs = Vec::new();
+    for (stage, (i, j, o)) in chain.iter().enumerate() {
+        let way = &sources[*i].ways[*j];
+        let first = way.owed.as_ref()?;
+        state.generic[stage] = first.generic;
+        add_needs(first, stage, &mut needs);
+        search.used[*i] = true;
+        search.add(&mut state, *i, *j, *o, stage + 1);
+    }
+    state.generic[last] = owed.generic;
+    add_needs(owed, last, &mut needs);
+    // the pickiest symbols first
+    needs.sort_by_key(|n| (n.or != Or::Nothing, n.kinds.count_ones(), n.stage));
+    let end = search.solve(&needs, state)?;
+
+    let mut plan = Plan { life: end.life, ..Plan::default() };
+    let mut filters = Vec::new();
+    for (n, pick) in search.picks.iter().enumerate() {
+        let source = &sources[pick.source];
+        let made: Vec<_> = pick.made.iter().map(|k| k.trailing_zeros() as usize).collect();
+        if source.helper {
+            let kind = made[0];
+            plan.helpers.push((source.card, (kind < 6).then_some(kind)));
+            continue;
+        }
+        let way = &source.ways[pick.way];
+        let one = ManaUse { card: source.card, ability: way.ability, made, x: way.x };
+        if n < last {
+            filters.push((one, Some(Spend(end.spent[n]))));
+        } else {
+            plan.uses.push((one, None));
+        }
+    }
+    plan.uses.extend(filters);
+    let mut spend = end.spent[last];
+    // what helps is not mana
+    for flags in 0..4 {
+        spend[6 + KINDS * flags] = 0;
+    }
+    for (_, kind) in &plan.helpers {
+        if let Some(k) = kind {
+            spend[k + KINDS * LAST_ONLY] -= 1;
+        }
+    }
+    plan.spend = Some(Spend(spend));
+    Some(plan)
+}
+
+fn spends_all(needs: &[Need], generic: i32, pool: &Slots, most_life: i32) -> Option<i32> {
+    let left = || pool.iter().map(|n| i32::from(*n)).sum::<i32>();
+    let Some((need, rest)) = needs.split_first() else { return (left() == generic).then_some(0) };
+    let fits = |at: &usize| {
+        let (kind, flags) = (at % KINDS, at / KINDS);
+        pool[*at] > 0 && kind < 6 && need.kinds & (1 << kind) != 0 && (!need.snow || flags & SNOW != 0)
+    };
+    let one = (0..SLOTS).filter(fits).find_map(|at| {
+        let mut pool = *pool;
+        pool[at] -= 1;
+        spends_all(rest, generic, &pool, most_life)
+    });
+    one.or_else(|| match need.or {
+        Or::Nothing => None,
+        Or::TwoGeneric => spends_all(rest, generic + 2, pool, most_life),
+        Or::Life if most_life > 0 => spends_all(rest, generic, pool, most_life - 1).map(|n| n + 1),
+        Or::Life => None,
+    })
+}
+
+impl Search<'_> {
+    /// Uses a source: its mana is there from this stage on.
+    fn add(&mut self, state: &mut State, source: usize, way: usize, output: usize, stage: usize) {
+        let w = &self.sources[source].ways[way];
+        let pick = self.picks.len();
+        for (i, kinds) in w.outputs[output].iter().enumerate() {
+            if kinds.count_ones() == 1 {
+                state.pools[stage][slot(*kinds, w.flags)] += 1;
+            } else {
+                state.open.push((*kinds, w.flags, stage, pick, i));
+            }
+        }
+        let made = w.outputs[output].iter().map(|k| if k.count_ones() == 1 { *k } else { 1 << k.trailing_zeros() });
+        self.picks.push(Pick { source, way, made: made.collect() });
+    }
+
+    fn usable(&self, flags: usize, stage: usize) -> bool {
+        flags & LAST_ONLY == 0 || stage == self.last
+    }
+
+    fn solve(&mut self, needs: &[Need], state: State) -> Option<State> {
+        *self.left = self.left.checked_sub(1)?;
+        let Some((need, rest)) = needs.split_first() else { return self.pay_generic(state) };
+        // mana that can only be spent here first, snow last
+        for flags in [LAST_ONLY, 0, LAST_ONLY | SNOW, SNOW] {
+            if !self.usable(flags, need.stage) || need.snow && flags & SNOW == 0 {
+                continue;
+            }
+            for kind in (0..6).filter(|k| need.kinds & (1 << k) != 0) {
+                let at = kind + KINDS * flags;
+                let Some(from) = (0..=need.stage).find(|s| state.pools[*s][at] > 0) else { continue };
+                let mut next = state.clone();
+                next.pools[from][at] -= 1;
+                next.spent[need.stage][at] += 1;
+                if let Some(done) = self.solve(rest, next) {
+                    return Some(done);
+                }
+            }
+        }
+        let mut seen: Vec<(u8, usize, usize, usize)> = Vec::new();
+        for i in 0..state.open.len() {
+            let (kinds, flags, stage, pick, nth) = state.open[i];
+            let both = kinds & need.kinds;
+            if both == 0
+                || stage > need.stage
+                || !self.usable(flags, need.stage)
+                || need.snow && flags & SNOW == 0
+                || seen.contains(&(kinds, flags, stage, pick))
+            {
+                continue;
+            }
+            seen.push((kinds, flags, stage, pick));
+            for kind in (0..6).filter(|k| both & (1 << k) != 0) {
+                if !self.may_make(pick, nth, kind, &state) {
+                    continue;
+                }
+                let mut next = state.clone();
+                next.open.remove(i);
+                next.spent[need.stage][kind + KINDS * flags] += 1;
+                let before = std::mem::replace(&mut self.picks[pick].made[nth], 1 << kind);
+                if let Some(done) = self.solve(rest, next) {
+                    return Some(done);
+                }
+                self.picks[pick].made[nth] = before;
+            }
+        }
+        let sources = self.sources;
+        let mut tried: Vec<&[Way]> = Vec::new();
+        for (i, source) in sources.iter().enumerate() {
+            // identical sources fail identically
+            if self.used[i] || tried.contains(&&source.ways[..]) {
+                continue;
+            }
+            tried.push(&source.ways);
+            for (j, way) in source.ways.iter().enumerate() {
+                if way.owed.is_some() || !self.usable(way.flags, need.stage) || need.snow && way.flags & SNOW == 0 {
+                    continue;
+                }
+                for (o, output) in way.outputs.iter().enumerate() {
+                    if !output.iter().any(|k| k & need.kinds != 0) {
+                        continue;
+                    }
+                    let mut seen = 0;
+                    for (nth, kinds) in output.iter().enumerate() {
+                        for kind in (0..6).filter(|k| kinds & need.kinds & (1 << k) != 0) {
+                            if seen & (1 << kind) != 0 {
+                                continue;
+                            }
+                            seen |= 1 << kind;
+                            let mut next = state.clone();
+                            self.used[i] = true;
+                            self.add(&mut next, i, j, o, 0);
+                            let at = kind + KINDS * way.flags;
+                            if kinds.count_ones() == 1 {
+                                next.pools[0][at] -= 1;
+                            } else {
+                                let pick = self.picks.len() - 1;
+                                next.open.retain(|o| (o.3, o.4) != (pick, nth));
+                                self.picks[pick].made[nth] = 1 << kind;
+                            }
+                            next.spent[need.stage][at] += 1;
+                            if let Some(done) = self.solve(rest, next) {
+                                return Some(done);
+                            }
+                            self.picks.pop();
+                            self.used[i] = false;
+                        }
+                    }
+                }
+            }
+        }
+        match need.or {
+            Or::Nothing => None,
+            Or::TwoGeneric => {
+                let mut next = state;
+                next.generic[need.stage] += 2;
+                self.solve(rest, next)
+            }
+            Or::Life => {
+                let mut next = state;
+                next.life += 1;
+                (2 * next.life <= self.most_life).then(|| self.solve(rest, next))?
+            }
+        }
+    }
+
+    /// Whether mana with an open kind can still be this one; some abilities make each kind once.
+    fn may_make(&self, pick: usize, nth: usize, kind: usize, state: &State) -> bool {
+        let p = &self.picks[pick];
+        let way = &self.sources[p.source].ways[p.way];
+        let settled = |i: usize| state.open.iter().all(|o| (o.3, o.4) != (pick, i));
+        !way.different || (0..p.made.len()).all(|i| i == nth || !settled(i) || p.made[i] != 1 << kind)
+    }
+
+    fn pay_generic(&mut self, mut state: State) -> Option<State> {
+        let before = self.picks.len();
+        for stage in 0..=self.last {
+            while state.generic[stage] > 0 {
+                if self.one_generic(&mut state, stage) {
+                    state.generic[stage] -= 1;
+                } else if !self.one_more(&mut state, stage) {
+                    for p in self.picks.drain(before..) {
+                        self.used[p.source] = false;
+                    }
+                    return None;
+                }
+            }
+        }
+        self.settle_open(&state);
+        Some(state)
+    }
+
+    /// Spends one mana that is there: helpers and colorless before colors, snow last.
+    fn one_generic(&mut self, state: &mut State, stage: usize) -> bool {
+        for flags in [LAST_ONLY, 0, LAST_ONLY | SNOW, SNOW] {
+            if !self.usable(flags, stage) {
+                continue;
+            }
+            for kind in (0..KINDS).rev() {
+                let at = kind + KINDS * flags;
+                if let Some(from) = (0..=stage).find(|s| state.pools[*s][at] > 0) {
+                    state.pools[from][at] -= 1;
+                    state.spent[stage][at] += 1;
+                    return true;
+                }
+            }
+        }
+        for i in 0..state.open.len() {
+            let (kinds, flags, since, pick, nth) = state.open[i];
+            if since > stage || !self.usable(flags, stage) {
+                continue;
+            }
+            // a helper rather pays as just generic
+            let kind =
+                (0..KINDS).rev().find(|k| kinds & (1 << k) != 0 && (*k == 6 || self.may_make(pick, nth, *k, state)));
+            if let Some(kind) = kind {
+                state.open.remove(i);
+                state.spent[stage][kind + KINDS * flags] += 1;
+                self.picks[pick].made[nth] = 1 << kind;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Uses one more source: the first in order, in the way that makes the most but not too much.
+    fn one_more(&mut self, state: &mut State, stage: usize) -> bool {
+        let wanted = state.generic[stage];
+        for (i, source) in self.sources.iter().enumerate() {
+            if self.used[i] {
+                continue;
+            }
+            let ways = source.ways.iter().enumerate().filter(|(_, w)| w.owed.is_none() && self.usable(w.flags, stage));
+            let best = ways.min_by_key(|(_, w)| {
+                let n = most(w);
+                (if n >= wanted { n - wanted } else { 100 + wanted - n }, w.price)
+            });
+            if let Some((j, _)) = best {
+                self.used[i] = true;
+                self.add(state, i, j, 0, 0);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Mana nobody needs still has a kind.
+    fn settle_open(&mut self, state: &State) {
+        let mut left = state.clone();
+        while let Some((kinds, _, _, pick, nth)) = left.open.pop() {
+            if let Some(kind) = (0..6).find(|k| kinds & (1 << k) != 0 && self.may_make(pick, nth, *k, &left)) {
+                self.picks[pick].made[nth] = 1 << kind;
+            }
+        }
+    }
+}
+
+fn slot(kind: u8, flags: usize) -> usize {
+    kind.trailing_zeros() as usize + KINDS * flags
+}

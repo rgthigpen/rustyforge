@@ -1,276 +1,689 @@
-//! Paying costs. Mana is paid automatically: the player decides what to pay for, not how.
+//! Paying costs, part by part in the order Forge pays them (Java: `CostPayment`).
+
+use std::sync::Arc;
 
 use forge_cards::CoreType;
-use forge_cards::mana::{ManaCost, ManaSymbol};
+use forge_cards::mana::ManaSymbol;
 
-use crate::decide::{Agent, Choice, ManaSource, Question};
-use crate::rules::{Cost, Kw, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Target};
+use crate::cost::{Bill, Of, Owed};
+use crate::decide::{Agent, Choice, Paying, Question};
+use crate::events::Arrival;
+use crate::mana::{ManaUse, Plan, Spend};
+use crate::rules::{Cost, CounterKind, Kw, Part, Pay, Phase, What, Whose, Zone};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Paid, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
-/// One permanent's mana abilities. It can be used once.
-struct Source {
-    card: CardId,
-    options: Vec<MadeBy>,
-    /// Sources with a lower price are used first.
-    price: (bool, bool, u32),
+type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
+
+/// How much a card counts towards a total, such as its power.
+type Worth<'a> = &'a dyn Fn(&Game, &CardId) -> i32;
+
+/// What a cost was paid with.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Receipt {
+    pub cards: Vec<(Paid, Arc<Snap>)>,
+    pub mana: Vec<Mana>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct MadeBy {
-    ability: usize,
-    kinds: u8,
-    amount: i32,
+/// The two ways permanents are used for costs. Something can be tapped and then sacrificed, but
+/// neither of them twice.
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Tapped,
+    Gone,
 }
 
-/// Which abilities to use, the kind of mana each makes, and what is left in the pool after paying.
-pub(crate) struct Plan {
-    uses: Vec<(CardId, usize, usize)>,
-    pool: [i32; 6],
-    /// The pool just before paying.
-    made: [i32; 6],
-}
-
-enum Need {
-    /// One mana of any of these kinds.
-    Kind(u8),
-    /// One mana of these kinds, or two of anything.
-    KindOrTwo(u8),
-}
-
-struct Search<'a> {
-    sources: &'a [Source],
-    used: Vec<bool>,
-    picks: Vec<(usize, MadeBy, usize)>,
+fn use_of(pay: &Pay) -> Option<Use> {
+    match pay {
+        Pay::TapOthers { .. } => Some(Use::Tapped),
+        Pay::Sacrifice(_) | Pay::Return(_) | Pay::Exile { .. } | Pay::ToLibrary { .. } | Pay::Discard(_) => {
+            Some(Use::Gone)
+        }
+        _ => None,
+    }
 }
 
 impl Game {
-    fn mana_sources(&self, p: PlayerId, exclude: &[CardId], allow_sacrifice: bool) -> Vec<Source> {
-        let mut out = Vec::new();
-        for &id in &self.battlefield {
-            let c = self.card(id);
-            if c.controller != p || c.tapped || exclude.contains(&id) {
-                continue;
+    fn sick(&self, id: CardId) -> bool {
+        let c = self.card(id);
+        c.rules.is(CoreType::Creature) && !c.settled && !self.has(id, Kw::Haste)
+    }
+
+    // --- whether it can be paid ---
+
+    pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        let cost = self.raised(cost, bill);
+        cost.parts.iter().all(|p| self.can_pay_part(p, bill)) && self.plan_cost(&cost, bill).is_some()
+    }
+
+    /// Whether X may be so large that only the mana for it is missing. Larger ones need not be tried.
+    pub(crate) fn can_pay_mana(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        let cost = self.raised(cost, bill);
+        self.plan_mana(&cost, bill, true).is_some()
+    }
+
+    /// Java: `CostPart.canPay`. Says nothing about other parts of the cost.
+    pub(crate) fn can_pay_part(&self, part: &Part, bill: &Bill<'_>) -> bool {
+        let id = bill.source();
+        let card = self.card(id);
+        let on_battlefield = card.zone == Zone::Battlefield;
+        let n = self.amount(&part.amount, bill.ctx, bill.steps.unwrap_or_default());
+        let count = usize::try_from(n).unwrap_or(0);
+        let payer = self.player(bill.payer);
+        match &part.pay {
+            Pay::Tap => on_battlefield && !card.tapped && !self.sick(id),
+            Pay::Untap => on_battlefield && card.tapped && !self.sick(id),
+            Pay::Life => n <= 0 || payer.life >= n,
+            Pay::Damage | Pay::Discard(What::Hand) | Pay::Reveal(_, What::Hand) => true,
+            Pay::Mill => count <= payer.library.len(),
+            Pay::Draw(who) => self.alive().into_iter().any(|p| self.player_matches(who, p, bill.ctx)),
+            Pay::GainLife(who, players) => {
+                self.alive().into_iter().filter(|p| self.player_matches(who, *p, bill.ctx)).count() >= *players
             }
-            let creature = c.rules.is(CoreType::Creature);
-            if creature && !c.settled && !self.has(id, Kw::Haste) {
-                continue;
+            Pay::TapOthers { power: true, .. } => {
+                let power = self.payable_with(part, bill).iter().map(|id| self.card(*id).now.power.max(0)).sum::<i32>();
+                power >= n
             }
-            let ctx = self.ctx(id);
-            let (mut options, mut sacrifices) = (Vec::new(), false);
-            for (ability, a) in c.rules.activated.iter().enumerate() {
-                if let Op::Mana(made) = &a.effect.op
-                    && a.zone == Zone::Battlefield
-                    && (allow_sacrifice || !a.cost.sacrifice_source)
-                {
-                    let amount = self.amount(&made.amount, &ctx, &[]);
-                    if amount > 0 {
-                        options.push(MadeBy { ability, kinds: made.kinds, amount });
-                        sacrifices |= a.cost.sacrifice_source;
-                    }
+            Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
+            Pay::Counters(kind, what) => {
+                let enough = |id: &CardId| self.counters_on(*id, kind) >= n;
+                match what {
+                    What::Source => enough(&id),
+                    _ => self.payable_with(part, bill).iter().any(enough),
                 }
             }
-            if !options.is_empty() {
-                let kinds = options.iter().fold(0, |k, o| k | o.kinds);
-                out.push(Source { card: id, options, price: (sacrifices, creature, kinds.count_ones()) });
+            Pay::AnyCounters(kind, _) => {
+                self.payable_with(part, bill).iter().map(|id| self.counters_on(*id, kind)).sum::<i32>() >= n
             }
+            Pay::PutCounters(..) => !self.payable_with(part, bill).is_empty(),
+            Pay::Exile { whose: Whose::OnePlayer, .. } | Pay::ToLibrary { whose: Whose::OnePlayer, .. } => {
+                let cards = self.payable_with(part, bill);
+                self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
+            }
+            Pay::Sacrifice(What::Source)
+            | Pay::Discard(What::Source)
+            | Pay::Return(What::Source)
+            | Pay::Reveal(_, What::Source)
+            | Pay::Exile { what: What::Source, .. }
+            | Pay::ToLibrary { what: What::Source, .. } => !self.payable_with(part, bill).is_empty(),
+            _ => self.payable_with(part, bill).len() >= count,
         }
-        out.sort_by_key(|s| s.price);
-        out
     }
 
-    pub(crate) fn plan(
-        &self,
-        mana: &ManaCost,
-        x: i32,
-        p: PlayerId,
-        exclude: &[CardId],
-        allow_sacrifice: bool,
-    ) -> Option<Plan> {
-        self.plan_with(mana, x, p, exclude, allow_sacrifice, None)
+    fn value_of(&self, id: CardId) -> i32 {
+        crate::chars::mana_value(&self.snap(id))
     }
 
-    /// Like [`Game::plan`], but using exactly the permanents in `only` if that is given.
-    fn plan_with(
-        &self,
-        mana: &ManaCost,
-        x: i32,
-        p: PlayerId,
-        exclude: &[CardId],
-        allow_sacrifice: bool,
-        only: Option<&[ManaSource]>,
-    ) -> Option<Plan> {
-        let (generic, mut needs) = needs(mana, x);
-        let pool = self.player(p).pool;
-        if generic == 0 && needs.is_empty() && only.is_none_or(<[_]>::is_empty) {
-            return Some(Plan { uses: Vec::new(), pool, made: pool });
-        }
-        let mut sources = self.mana_sources(p, exclude, allow_sacrifice);
-        if let Some(only) = only {
-            sources.retain_mut(|s| {
-                let Some(wanted) = only.iter().find(|o| o.card == s.card) else { return false };
-                let abilities = &self.card(s.card).rules.activated;
-                s.options.retain(|o| {
-                    o.kinds & (1 << wanted.kind) != 0 && abilities[o.ability].cost.sacrifice_source == wanted.sacrificed
+    fn counters_on(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
+        let snap = self.snap(id);
+        kind.as_ref().map_or_else(|| snap.counters.iter().map(|(_, n)| n).sum(), |k| snap.counters(k))
+    }
+
+    /// The cards a part of a cost can be paid with.
+    pub(crate) fn payable_with(&self, part: &Part, bill: &Bill<'_>) -> Vec<CardId> {
+        let source = bill.source();
+        let p = bill.payer;
+        // whatever the filter says about "you" is about who pays
+        let ctx = Ctx { you: p, ..bill.ctx.clone() };
+        let field = || self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
+        let here = |zone| if self.card(source).zone == zone { vec![source] } else { Vec::new() };
+        let fit = |cards: &mut dyn Iterator<Item = CardId>, f| -> Vec<CardId> {
+            cards.filter(|id| self.matches(f, &self.sized_snap(*id), &ctx)).collect()
+        };
+        match &part.pay {
+            Pay::TapOthers { what, source_too, .. } => {
+                fit(&mut field().filter(|id| !self.card(*id).tapped && (*source_too || *id != source)), what)
+            }
+            Pay::UntapOthers { what, source_too } => {
+                let all = self.battlefield.iter().copied();
+                fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
+            }
+            Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
+            Pay::Sacrifice(What::Cards(f)) | Pay::Return(What::Cards(f)) => fit(&mut field(), f),
+            Pay::Discard(what) => {
+                let hand = self.player(p).hand.iter().copied();
+                match what {
+                    What::Source => here(Zone::Hand),
+                    What::Hand => hand.collect(),
+                    What::Random => hand.filter(|id| *id != source).collect(),
+                    What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
+                }
+            }
+            Pay::Reveal(from, what) => match what {
+                What::Source => vec![source],
+                What::Cards(f) => {
+                    let cards = from.iter().flat_map(|z| self.payers_cards(*z, p));
+                    fit(&mut cards.filter(|id| *id != source || !bill.is_spell()), f)
+                }
+                _ => from.iter().flat_map(|z| self.payers_cards(*z, p)).collect(),
+            },
+            Pay::Exile { from, whose, what } => {
+                let all = from.iter().flat_map(|z| match whose {
+                    Whose::Payer => self.payers_cards(*z, p),
+                    _ => self.cards_in(*z),
                 });
-                s.options.iter_mut().for_each(|o| o.kinds = 1 << wanted.kind);
-                !s.options.is_empty()
-            });
-        }
-        let most = |s: &Source| s.options.iter().map(|o| o.amount).max().unwrap_or(0);
-        let available = pool.iter().sum::<i32>() + sources.iter().map(most).sum::<i32>();
-        if available < generic + i32::try_from(needs.len()).unwrap_or(i32::MAX) {
-            return None;
-        }
-        // the pickiest symbols first
-        needs.sort_by_key(|n| match n {
-            Need::Kind(k) => k.count_ones(),
-            Need::KindOrTwo(k) => 10 + k.count_ones(),
-        });
-        let mut search = Search { sources: &sources, used: vec![false; sources.len()], picks: Vec::new() };
-        let mut pool = search.solve(&needs, generic, pool)?;
-        if only.is_some() {
-            for (i, source) in sources.iter().enumerate().filter(|(i, _)| !search.used[*i]) {
-                let option = source.options[0];
-                let kind = option.kinds.trailing_zeros() as usize;
-                pool[kind] += option.amount;
-                search.picks.push((i, option, kind));
+                match what {
+                    What::Source => all.filter(|id| *id == source).collect(),
+                    // only ever the top cards, whatever they are
+                    What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
+                    What::Cards(f) => fit(&mut all.filter(|id| from[..] != [Zone::Hand] || *id != source), f),
+                    _ => all.collect(),
+                }
             }
-        }
-        let uses = search.picks.iter().map(|(s, o, kind)| (sources[*s].card, o.ability, *kind)).collect();
-        let mut made = self.player(p).pool;
-        for (_, option, kind) in &search.picks {
-            made[*kind] += option.amount;
-        }
-        Some(Plan { uses, pool, made })
-    }
-
-    /// Permanents that cannot make mana for a cost because the cost uses them itself.
-    fn excluded(cost: &Cost, source: CardId) -> Vec<CardId> {
-        if cost.tap || cost.sacrifice_source { vec![source] } else { Vec::new() }
-    }
-
-    pub(crate) fn can_pay(&self, cost: &Cost, x: i32, p: PlayerId, ctx: &Ctx) -> bool {
-        let id = ctx.source.obj.id;
-        let c = self.card(id);
-        let on_battlefield = c.zone == Zone::Battlefield;
-        if cost.tap {
-            let sick = c.rules.is(CoreType::Creature) && !c.settled && !self.has(id, Kw::Haste);
-            if !on_battlefield || c.tapped || sick {
-                return false;
+            Pay::ToLibrary { from, whose, what, .. } => {
+                let mut all = match whose {
+                    Whose::Payer => self.payers_cards(*from, p),
+                    _ => self.cards_in(*from),
+                }
+                .into_iter();
+                match what {
+                    What::Source => all.filter(|id| *id == source).collect(),
+                    What::Cards(f) => fit(&mut all, f),
+                    _ => all.collect(),
+                }
             }
+            Pay::Counters(_, what) | Pay::AnyCounters(_, what) | Pay::PutCounters(_, what) => match what {
+                What::Cards(f) if matches!(part.pay, Pay::PutCounters(..)) => {
+                    fit(&mut self.battlefield.iter().copied(), f)
+                }
+                What::Cards(f) => fit(&mut field(), f),
+                _ => here(Zone::Battlefield),
+            },
+            Pay::ExiledToGraveyard(f) => fit(&mut self.cards_in(Zone::Exile).into_iter(), f),
+            Pay::Evidence => self.player(p).graveyard.clone(),
+            _ => Vec::new(),
         }
-        if cost.sacrifice_source && !on_battlefield || cost.exile_from_grave && c.zone != Zone::Graveyard {
-            return false;
-        }
-        if let Some(life) = &cost.life
-            && self.player(p).life < self.amount(life, ctx, &[])
-        {
-            return false;
-        }
-        if cost.sacrifice.as_ref().is_some_and(|(n, _)| self.sacrificable(cost, p, ctx).len() < *n)
-            || cost.discard.as_ref().is_some_and(|(n, _)| self.discardable(cost, p, ctx).len() < *n)
-        {
-            return false;
-        }
-        if let Some((kind, n)) = &cost.remove_counters
-            && self.snap(id).counters(kind) < *n
-        {
-            return false;
-        }
-        self.plan_cost(cost, x, p, ctx).is_some()
     }
 
-    /// Mana for a whole cost. Something sacrificed for mana cannot also be the sacrifice.
-    fn plan_cost(&self, cost: &Cost, x: i32, p: PlayerId, ctx: &Ctx) -> Option<Plan> {
-        let excluded = Self::excluded(cost, ctx.source.obj.id);
-        let Some((n, _)) = &cost.sacrifice else { return self.plan(&cost.mana, x, p, &excluded, true) };
-        self.plan(&cost.mana, x, p, &excluded, false).or_else(|| {
-            let plan = self.plan(&cost.mana, x, p, &excluded, true)?;
-            let mut left = self.sacrificable(cost, p, ctx);
-            left.retain(|id| plan.uses.iter().all(|(card, ..)| card != id));
-            (left.len() >= *n).then_some(plan)
+    fn payers_cards(&self, zone: Zone, p: PlayerId) -> Vec<CardId> {
+        match zone {
+            Zone::Battlefield => self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p).collect(),
+            Zone::Library => self.player(p).library.clone(),
+            Zone::Hand => self.player(p).hand.clone(),
+            Zone::Graveyard => self.player(p).graveyard.clone(),
+            Zone::Exile => self.player(p).exile.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Mana for a whole cost, leaving enough for its other parts.
+    fn plan_cost(&self, cost: &Cost, bill: &Bill<'_>) -> Option<Plan> {
+        if cost.parts.iter().all(|p| use_of(&p.pay).is_none()) {
+            return self.plan_mana(cost, bill, true);
+        }
+        // first without touching anything that could pay for the other parts
+        self.plan_mana(cost, bill, false)
+            .filter(|plan| self.leaves_enough(cost, bill, plan))
+            .or_else(|| self.plan_mana(cost, bill, true).filter(|plan| self.leaves_enough(cost, bill, plan)))
+    }
+
+    fn plan_mana(&self, cost: &Cost, bill: &Bill<'_>, all: bool) -> Option<Plan> {
+        let mut avoid = Vec::new();
+        if cost.uses_up_source() || cost.has(&Pay::Tap) {
+            avoid.push((bill.source(), true));
+        }
+        if !all {
+            for part in &cost.parts {
+                if let Some(used) = use_of(&part.pay) {
+                    avoid.extend(self.payable_with(part, bill).into_iter().map(|id| (id, used == Use::Tapped)));
+                }
+            }
+            // if it is in there twice, tapping counts
+            avoid.sort_by_key(|(id, tap)| (*id, !tap));
+            avoid.dedup_by_key(|(id, _)| *id);
+        }
+        self.plan(&self.owed(cost, bill.ctx.x, bill), bill, &avoid)
+    }
+
+    /// Whether the other parts of the cost can be paid with different cards.
+    fn leaves_enough(&self, cost: &Cost, bill: &Bill<'_>, plan: &Plan) -> bool {
+        let used: Vec<_> = plan
+            .uses
+            .iter()
+            .map(|(u, _)| {
+                let cost = &self.card(u.card).rules.activated[u.ability].cost;
+                (u.card, cost.has(&Pay::Tap), cost.uses_up_source())
+            })
+            .chain(plan.helpers.iter().map(|(id, _)| {
+                let gone = self.card(*id).zone != Zone::Battlefield;
+                (*id, !gone, gone)
+            }))
+            .collect();
+        [Use::Tapped, Use::Gone].into_iter().all(|kind| {
+            let parts = cost.parts.iter().filter(|p| use_of(&p.pay) == Some(kind));
+            let mut wanted: Vec<(Vec<CardId>, usize)> = Vec::new();
+            for part in parts {
+                let mut cards = self.payable_with(part, bill);
+                cards.retain(|id| {
+                    !used.iter().any(|(u, tapped, gone)| u == id && (*gone || *tapped && kind == Use::Tapped))
+                });
+                let n = self.amount(&part.amount, bill.ctx, bill.steps.unwrap_or_default());
+                let n = match &part.pay {
+                    Pay::TapOthers { power: true, .. } => {
+                        // any of them can be needed
+                        let power = cards.iter().map(|id| self.card(*id).now.power.max(0)).sum::<i32>();
+                        if power < n {
+                            return false;
+                        }
+                        continue;
+                    }
+                    Pay::Discard(What::Hand) => continue,
+                    Pay::Sacrifice(What::Source)
+                    | Pay::Discard(What::Source)
+                    | Pay::Return(What::Source)
+                    | Pay::Exile { what: What::Source, .. }
+                    | Pay::ToLibrary { what: What::Source, .. } => 1,
+                    _ => usize::try_from(n).unwrap_or(0),
+                };
+                wanted.push((cards, n));
+            }
+            wanted.sort_by_key(|(cards, _)| cards.len());
+            distinct(&wanted, &mut Vec::new())
         })
     }
 
-    fn sacrificable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
-        let Some((_, filter)) = &cost.sacrifice else { return Vec::new() };
-        let mut list = self.find(Zone::Battlefield, filter, ctx);
-        list.retain(|id| self.card(*id).controller == p && !(cost.sacrifice_source && *id == ctx.source.obj.id));
-        list
-    }
+    // --- paying ---
 
-    fn discardable(&self, cost: &Cost, p: PlayerId, ctx: &Ctx) -> Vec<CardId> {
-        let Some((_, filter)) = &cost.discard else { return Vec::new() };
-        let hand = self.player(p).hand.iter().copied();
-        hand.filter(|id| *id != ctx.source.obj.id && self.matches(filter, &self.snap(*id), ctx)).collect()
-    }
-
-    /// Pays a cost that [`Game::can_pay`] allowed. False if it turns out to be impossible.
+    /// Pays a cost, or returns `None` if that turns out to be impossible. `spend` is the mana set
+    /// aside for it, if that was decided already.
     pub(crate) fn pay(
         &mut self,
-        io: &mut [Box<dyn Agent + '_>],
+        io: Io<'_, '_>,
         cost: &Cost,
-        x: i32,
-        p: PlayerId,
-        ctx: &Ctx,
+        bill: &Bill<'_>,
+        spend: Option<&Spend>,
+    ) -> Result<Option<Receipt>, Stop> {
+        let cost = self.raised(cost, bill).into_owned();
+        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) {
+            return Ok(None);
+        }
+        let mut receipt = Receipt::default();
+        let split = cost.parts.partition_point(|p| p.pay.order() < 0);
+        let (first, rest) = cost.parts.split_at(split);
+        for part in first {
+            if !self.pay_part(io, part, bill, &mut receipt)? {
+                return Ok(None);
+            }
+        }
+        if !self.pay_mana(io, &cost, bill, spend, &mut receipt)? {
+            return Ok(None);
+        }
+        for part in rest {
+            if !self.pay_part(io, part, bill, &mut receipt)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(receipt))
+    }
+
+    fn pay_mana(
+        &mut self,
+        io: Io<'_, '_>,
+        cost: &Cost,
+        bill: &Bill<'_>,
+        spend: Option<&Spend>,
+        receipt: &mut Receipt,
     ) -> Result<bool, Stop> {
-        if !self.can_pay(cost, x, p, ctx) {
+        if let Some(spend) = spend {
+            let Some(mana) = self.spend(bill, spend) else { return Ok(false) };
+            receipt.mana = mana;
+            return Ok(true);
+        }
+        let p = bill.payer;
+        let mut owed = self.owed(cost, bill.ctx.x, bill);
+        if owed.is_nothing() && cost.mana.symbols.is_empty() && cost.mana.generic <= 0 {
+            return Ok(true);
+        }
+        let (spend, life) = if let Some(given) = io[usize::from(p.0)].payment(self, p, bill.source()) {
+            self.help(&given.helpers, &mut owed);
+            for u in &given.uses {
+                if !self.use_mana(io, p, u, None)? {
+                    return Ok(false);
+                }
+            }
+            match self.spent_as_given(bill, &owed, &given) {
+                Some((mana, life)) => {
+                    receipt.mana = mana;
+                    (None, life)
+                }
+                None => match self.spend_from_pool(&owed, bill, self.player(p).life) {
+                    Some((spend, life)) => (Some(spend), life),
+                    None => return Ok(false),
+                },
+            }
+        } else {
+            let Some(plan) = self.plan_cost(cost, bill) else { return Ok(false) };
+            let symbol = |kind: usize| ManaSymbol::parse(["W", "U", "B", "R", "G", "C"][kind]);
+            let helpers: Vec<_> = plan.helpers.iter().map(|(id, kind)| (*id, kind.and_then(symbol))).collect();
+            self.help(&helpers, &mut owed);
+            for (u, own) in &plan.uses {
+                if !self.use_mana(io, p, u, own.as_ref())? {
+                    return Ok(false);
+                }
+            }
+            (plan.spend, plan.life)
+        };
+        if let Some(spend) = spend {
+            let Some(mana) = self.spend(bill, &spend) else { return Ok(false) };
+            receipt.mana = mana;
+        }
+        for _ in 0..life {
+            self.lose_life(p, 2);
+        }
+        Ok(true)
+    }
+
+    /// Taps or exiles what helps to pay: for a symbol, or for generic mana.
+    fn help(&mut self, helpers: &[(CardId, Option<ManaSymbol>)], owed: &mut Owed) {
+        for (id, symbol) in helpers {
+            match symbol {
+                Some(s) => owed.less_symbol(*s, 1),
+                None => owed.less_generic(1),
+            }
+            if self.card(*id).zone == Zone::Graveyard {
+                self.move_cards(&[*id], Zone::Exile);
+            } else {
+                self.tap(*id);
+            }
+        }
+    }
+
+    /// Spends the mana a recording says was spent, or leaves what it says was left.
+    fn spent_as_given(
+        &mut self,
+        bill: &Bill<'_>,
+        owed: &Owed,
+        given: &crate::decide::Payment,
+    ) -> Option<(Vec<Mana>, i32)> {
+        let p = bill.payer;
+        let mut pool = self.player(p).pool.clone();
+        let mut mana = Vec::new();
+        if let Some(spent) = &given.spent {
+            for (kind, card) in spent {
+                let at = pool.iter().position(|m| m.kind == *kind && m.card == *card)?;
+                mana.push(pool.remove(at));
+            }
+        } else {
+            let made = self.player(p).mana();
+            let left = given.left?;
+            for kind in 0..6 {
+                for _ in 0..(made[kind] - left[kind]).max(0) {
+                    let at = pool.iter().position(|m| m.kind == kind)?;
+                    mana.push(pool.remove(at));
+                }
+            }
+            if (0..6).any(|k| left[k] > made[k]) {
+                return None;
+            }
+        }
+        let life = self.pays_exactly(owed, &mana, self.player(p).life)?;
+        self.player_mut(p).pool = pool;
+        Some((mana, life))
+    }
+
+    /// Uses a mana ability. It does not go on the stack.
+    pub(crate) fn use_mana(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        u: &ManaUse,
+        spend: Option<&Spend>,
+    ) -> Result<bool, Stop> {
+        let rules = Arc::clone(&self.card(u.card).rules);
+        let Some(ability) = rules.activated.get(u.ability) else { return Ok(false) };
+        if !self.usable_now(p, u.card, u.ability, ability) {
             return Ok(false);
         }
-        // in the order Forge pays: tapping, mana, life, counters, discarding, sacrificing
-        let id = ctx.source.obj.id;
-        let choose = |list: Vec<CardId>| list.into_iter().map(Choice::Card).collect::<Vec<_>>();
-        let chosen = io[usize::from(p.0)].mana_sources(self, p);
-        let excluded = Self::excluded(cost, id);
-        let plan = match &chosen {
-            Some(only) => self.plan_with(&cost.mana, x, p, &excluded, true, Some(only)),
-            None => self.plan_cost(cost, x, p, ctx),
+        let mut ctx = Ctx { you: p, x: u.x, ..self.ctx(u.card) };
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(ability), steps: Some(&[]) };
+        let Some(receipt) = self.pay(io, &ability.cost, &bill, spend)? else { return Ok(false) };
+        ctx.paid = receipt.cards;
+        ctx.choose.clone_from(&u.made);
+        ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
+        self.count_use(u.card, AbilityRef::Activated(u.ability));
+        let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
+        let mut item = StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() };
+        self.run_steps(io, &mut item)?;
+        Ok(true)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of cost")]
+    fn pay_part(&mut self, io: Io<'_, '_>, part: &Part, bill: &Bill<'_>, receipt: &mut Receipt) -> Result<bool, Stop> {
+        if !self.can_pay_part(part, bill) {
+            return Ok(false);
+        }
+        let (id, p) = (bill.source(), bill.payer);
+        let n = self.amount(&part.amount, bill.ctx, bill.steps.unwrap_or_default()).max(0);
+        let count = usize::try_from(n).unwrap_or(0);
+        let mut note = |g: &Self, what, cards: &[CardId]| {
+            receipt.cards.extend(cards.iter().map(|id| (what, g.snap(*id))));
         };
-        let Some(plan) = plan else { return Ok(false) };
-        if cost.tap {
-            self.tap(id);
-        }
-        for (card, ability, _) in plan.uses {
-            self.tap(card);
-            if self.card(card).rules.activated[ability].cost.sacrifice_source {
-                self.sacrifice(&[card]);
+        match &part.pay {
+            Pay::Tap => self.tap(id),
+            Pay::Untap => self.card_mut(id).tapped = false,
+            Pay::Life => self.lose_life(p, n),
+            Pay::Damage => {
+                let source = self.known(bill.ctx.source.obj).unwrap_or_else(|| Arc::clone(&bill.ctx.source));
+                self.deal_damage(&[(source, Target::Player(p), n)], false);
+            }
+            Pay::Mill => {
+                let top: Vec<_> = self.player(p).library.iter().take(count).copied().collect();
+                self.move_cards(&top, Zone::Graveyard);
+            }
+            Pay::Draw(who) => {
+                for q in self.alive().into_iter().filter(|q| self.player_matches(who, *q, bill.ctx)).collect::<Vec<_>>()
+                {
+                    self.draw(q, n);
+                }
+            }
+            Pay::GainLife(who, players) => {
+                let who = self.alive().into_iter().filter(|q| self.player_matches(who, *q, bill.ctx));
+                for q in who.take(*players).collect::<Vec<_>>() {
+                    self.gain_life(q, n);
+                }
+            }
+            Pay::TapOthers { power, .. } => {
+                let cards = self.payable_with(part, bill);
+                let power_of = |g: &Self, id: &CardId| g.card(*id).now.power.max(0);
+                let worth: Option<Worth<'_>> = if *power { Some(&power_of) } else { None };
+                let cards = self.pick(io, bill, Question::Pay(Paying::Tap), cards, n, worth)?;
+                note(self, Paid::Tapped, &cards);
+                cards.iter().for_each(|id| self.tap(*id));
+            }
+            Pay::UntapOthers { .. } => {
+                let cards = self.payable_with(part, bill);
+                let cards = self.pick(io, bill, Question::Pay(Paying::Untap), cards, n, None)?;
+                note(self, Paid::Untapped, &cards);
+                cards.iter().for_each(|id| self.card_mut(*id).tapped = false);
+            }
+            Pay::Sacrifice(what) => {
+                let mut cards = self.payable_with(part, bill);
+                if *what != What::Source {
+                    cards = self.pick(io, bill, Question::Sacrifice, cards, n, None)?;
+                }
+                note(self, Paid::Sacrificed, &cards);
+                self.sacrifice(&cards);
+            }
+            Pay::Discard(what) => {
+                let mut cards = self.payable_with(part, bill);
+                match what {
+                    What::Source => {}
+                    What::Hand => cards = self.in_graveyard_order(io, &cards),
+                    What::Random => {
+                        cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {
+                            Some(given) => given,
+                            None => {
+                                self.rng.shuffle(&mut cards);
+                                cards.truncate(count);
+                                cards
+                            }
+                        }
+                    }
+                    What::Cards(_) => cards = self.pick(io, bill, Question::Discard, cards, n, None)?,
+                }
+                note(self, Paid::Discarded, &cards);
+                self.discard(&cards);
+            }
+            Pay::Exile { from, whose, what } => {
+                let mut cards = self.payable_with(part, bill);
+                if from[..] == [Zone::Library] {
+                    cards.truncate(count);
+                } else if *what != What::Source {
+                    let question = Question::Pay(Paying::Exile);
+                    cards = self.pick_of(io, bill, question, cards, n, *whose)?;
+                }
+                note(self, Paid::Exiled, &cards);
+                for id in cards {
+                    self.move_cards(&[id], Zone::Exile);
+                }
+            }
+            Pay::Return(what) => {
+                let mut cards = self.payable_with(part, bill);
+                if *what != What::Source {
+                    cards = self.pick(io, bill, Question::Pay(Paying::Return), cards, n, None)?;
+                }
+                note(self, Paid::Returned, &cards);
+                for id in cards {
+                    self.move_cards(&[id], Zone::Hand);
+                }
+            }
+            Pay::Reveal(_, what) => {
+                let mut cards = self.payable_with(part, bill);
+                if matches!(what, What::Cards(_)) {
+                    cards = self.pick(io, bill, Question::Pay(Paying::Reveal), cards, n, None)?;
+                }
+                note(self, Paid::Revealed, &cards);
+                for id in &cards {
+                    self.say(|g| format!("{} reveals {}", g.player(p).name, g.name(*id)));
+                }
+            }
+            Pay::Counters(kind, what) => {
+                let mut from = id;
+                if *what != What::Source {
+                    let mut cards = self.payable_with(part, bill);
+                    cards.retain(|id| self.counters_on(*id, kind) >= n);
+                    match self.pick(io, bill, Question::Pay(Paying::Counters), cards, 1, None)?.first() {
+                        Some(id) => from = *id,
+                        None => return Ok(false),
+                    }
+                }
+                if !self.remove_counters(io, bill, from, kind, n)? {
+                    return Ok(false);
+                }
+            }
+            Pay::AnyCounters(kind, _) => {
+                for _ in 0..n {
+                    let mut cards = self.payable_with(part, bill);
+                    cards.retain(|id| self.counters_on(*id, kind) > 0);
+                    let from = self.pick(io, bill, Question::Pay(Paying::Counters), cards, 1, None)?;
+                    let Some(from) = from.first() else { return Ok(false) };
+                    if !self.remove_counters(io, bill, *from, kind, 1)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Pay::PutCounters(kind, what) => {
+                let mut to = self.payable_with(part, bill);
+                if *what != What::Source {
+                    to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
+                }
+                to.iter().for_each(|id| self.add_counters(*id, kind, n));
+            }
+            Pay::ToLibrary { whose, what, bottom, .. } => {
+                let mut cards = self.payable_with(part, bill);
+                if *what != What::Source {
+                    cards = self.pick_of(io, bill, Question::Pay(Paying::ToLibrary), cards, n, *whose)?;
+                }
+                for id in cards {
+                    self.move_cards_with(&[id], Zone::Library, Arrival { bottom: *bottom, ..Arrival::default() });
+                }
+            }
+            Pay::ExiledToGraveyard(_) => {
+                let cards = self.payable_with(part, bill);
+                for id in self.pick(io, bill, Question::Pay(Paying::ToGraveyard), cards, n, None)? {
+                    self.move_cards(&[id], Zone::Graveyard);
+                }
+            }
+            Pay::Evidence => {
+                let cards = self.payable_with(part, bill);
+                let value = |g: &Self, id: &CardId| g.value_of(*id);
+                let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
+                note(self, Paid::Exiled, &cards);
+                for id in cards {
+                    self.move_cards(&[id], Zone::Exile);
+                }
             }
         }
-        let mut left = plan.pool;
-        if let Some(wanted) = io[usize::from(p.0)].mana_left(self, p) {
-            let made = plan.made;
-            let spent: [i32; 6] = std::array::from_fn(|k| made[k] - wanted[k]);
-            if spent.iter().all(|n| *n >= 0) && spend_exactly(&cost.mana, x, spent) {
-                left = wanted;
+        self.refresh();
+        Ok(true)
+    }
+
+    /// Asks which cards to pay with: `n` of them, or any number that are worth `n` together.
+    fn pick(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        question: Question,
+        cards: Vec<CardId>,
+        n: i32,
+        worth: Option<Worth<'_>>,
+    ) -> Result<Vec<CardId>, Stop> {
+        let choices = cards.iter().copied().map(Choice::Card).collect();
+        let count = usize::try_from(n).unwrap_or(0).min(cards.len());
+        let (min, max) = if worth.is_some() { (usize::from(n > 0), cards.len()) } else { (count, count) };
+        let mut picked = self.ask_cards(io, bill.payer, question, Some(bill.source()), choices, min, max)?;
+        if let Some(worth) = worth {
+            // not enough yet: whatever comes next
+            for id in cards {
+                if picked.iter().map(|id| worth(self, id)).sum::<i32>() < n && !picked.contains(&id) {
+                    picked.push(id);
+                }
             }
         }
-        self.player_mut(p).pool = left;
-        if let Some(life) = &cost.life {
-            let n = self.amount(life, ctx, &[]);
-            self.lose_life(p, n);
+        Ok(picked)
+    }
+
+    /// Like [`Game::pick`], for cards that may all have to belong to the same player.
+    fn pick_of(
+        &self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        question: Question,
+        mut cards: Vec<CardId>,
+        n: i32,
+        whose: Whose,
+    ) -> Result<Vec<CardId>, Stop> {
+        if whose == Whose::OnePlayer {
+            let count = usize::try_from(n).unwrap_or(0);
+            let enough = |p: &PlayerId| cards.iter().filter(|id| self.card(**id).owner == *p).count() >= count;
+            let players: Vec<_> = self.alive().into_iter().filter(enough).collect();
+            let choices = players.iter().copied().map(Choice::Player).collect();
+            let source = Some(bill.source());
+            let picked = self.ask(io, bill.payer, Question::Pay(Paying::Whose), source, choices, 1, 1)?;
+            let owner = picked.first().map(|i| players[*i]);
+            cards.retain(|id| Some(self.card(*id).owner) == owner);
         }
-        if let Some((kind, n)) = &cost.remove_counters {
-            self.add_counters(id, kind, -n);
+        self.pick(io, bill, question, cards, n, None)
+    }
+
+    fn remove_counters(
+        &mut self,
+        io: Io<'_, '_>,
+        bill: &Bill<'_>,
+        from: CardId,
+        kind: &Option<CounterKind>,
+        n: i32,
+    ) -> Result<bool, Stop> {
+        if let Some(kind) = kind {
+            self.add_counters(from, kind, -n);
+            return Ok(true);
         }
-        if let Some((n, _)) = &cost.discard {
-            let choices = choose(self.discardable(cost, p, ctx));
-            let cards = self.ask_cards(io, p, Question::Discard, Some(id), choices, *n, *n)?;
-            self.discard(&cards);
-        }
-        if cost.sacrifice_source {
-            self.sacrifice(&[id]);
-        }
-        if let Some((n, _)) = &cost.sacrifice {
-            let choices = choose(self.sacrificable(cost, p, ctx));
-            if choices.len() < *n {
-                return Ok(false);
-            }
-            let cards = self.ask_cards(io, p, Question::Sacrifice, Some(id), choices, *n, *n)?;
-            self.sacrifice(&cards);
-        }
-        if cost.exile_from_grave {
-            self.move_cards(&[id], Zone::Exile);
+        for _ in 0..n {
+            let kinds: Vec<_> = self.card(from).counters.iter().map(|(k, _)| k.clone()).collect();
+            let choices = kinds.iter().map(|k| Choice::Text(k.name().to_owned())).collect();
+            let picked = self.ask(io, bill.payer, Question::CounterKind, Some(from), choices, 1, 1)?;
+            let Some(kind) = picked.first().map(|i| &kinds[*i]) else { return Ok(false) };
+            self.add_counters(from, kind, -1);
         }
         Ok(true)
     }
@@ -288,107 +701,36 @@ impl Game {
             _ => None,
         }
     }
-}
 
-/// Generic mana and everything else a cost needs.
-fn needs(mana: &ManaCost, x: i32) -> (i32, Vec<Need>) {
-    let (mut generic, mut needs) = (mana.generic.max(0), Vec::new());
-    for s in &mana.symbols {
-        if *s == ManaSymbol::X {
-            generic += x;
-        } else if s.mana_value() == 2 {
-            needs.push(Need::KindOrTwo(s.kinds()));
-        } else {
-            needs.push(Need::Kind(s.kinds()));
+    /// Mana that nothing keeps is lost at the end of each step (Java: `ManaPool.clearPool`).
+    pub(crate) fn empty_pools(&mut self) {
+        let phase = self.phase;
+        for p in &mut self.players {
+            p.pool.retain(|m| {
+                m.spec.as_ref().is_some_and(|(s, _)| {
+                    phase != Phase::Cleanup && (s.persistent || s.combat && phase != Phase::EndCombat)
+                })
+            });
         }
     }
-    (generic, needs)
 }
 
-fn spends_all(needs: &[Need], generic: i32, pool: [i32; 6]) -> bool {
-    let Some((need, rest)) = needs.split_first() else { return pool.iter().sum::<i32>() == generic };
-    let (Need::Kind(kinds) | Need::KindOrTwo(kinds)) = need;
-    let one = (0..6).filter(|k| kinds & (1 << k) != 0 && pool[*k] > 0).any(|k| {
-        let mut pool = pool;
-        pool[k] -= 1;
-        spends_all(rest, generic, pool)
-    });
-    one || matches!(need, Need::KindOrTwo(_)) && spends_all(rest, generic + 2, pool)
-}
-
-/// Whether exactly this mana pays for the cost.
-fn spend_exactly(mana: &ManaCost, x: i32, pool: [i32; 6]) -> bool {
-    let (generic, needs) = needs(mana, x);
-    spends_all(&needs, generic, pool)
-}
-
-impl Search<'_> {
-    /// Returns the pool that is left once everything is paid.
-    fn solve(&mut self, needs: &[Need], generic: i32, pool: [i32; 6]) -> Option<[i32; 6]> {
-        let Some((need, rest)) = needs.split_first() else { return self.pay_generic(generic, pool) };
-        let (Need::Kind(kinds) | Need::KindOrTwo(kinds)) = need;
-        for kind in (0..6).filter(|k| kinds & (1 << k) != 0 && pool[*k] > 0) {
-            let mut pool = pool;
-            pool[kind] -= 1;
-            if let Some(left) = self.solve(rest, generic, pool) {
-                return Some(left);
-            }
-        }
-        let mut tried: Vec<&[MadeBy]> = Vec::new();
-        let sources = self.sources;
-        for (i, source) in sources.iter().enumerate() {
-            // identical sources fail identically
-            if self.used[i] || tried.contains(&&source.options[..]) {
-                continue;
-            }
-            tried.push(&source.options);
-            for option in &source.options {
-                for kind in (0..6).filter(|k| kinds & option.kinds & (1 << k) != 0) {
-                    let mut pool = pool;
-                    pool[kind] += option.amount - 1;
-                    self.used[i] = true;
-                    self.picks.push((i, *option, kind));
-                    if let Some(left) = self.solve(rest, generic, pool) {
-                        return Some(left);
-                    }
-                    self.picks.pop();
-                    self.used[i] = false;
-                }
-            }
-        }
-        match need {
-            Need::KindOrTwo(_) => self.solve(rest, generic + 2, pool),
-            Need::Kind(_) => None,
-        }
+/// Whether each list can give that many cards without any card being used twice.
+fn distinct(wanted: &[(Vec<CardId>, usize)], used: &mut Vec<CardId>) -> bool {
+    let Some(((cards, n), rest)) = wanted.split_first() else { return true };
+    if rest.is_empty() {
+        return cards.iter().filter(|id| !used.contains(id)).count() >= *n;
     }
-
-    fn pay_generic(&mut self, generic: i32, mut pool: [i32; 6]) -> Option<[i32; 6]> {
-        let picked = self.picks.len();
-        for (i, source) in self.sources.iter().enumerate() {
-            if pool.iter().sum::<i32>() >= generic {
-                break;
-            }
-            if !self.used[i] {
-                let best = source.options.iter().max_by_key(|o| o.amount)?;
-                let kind = best.kinds.trailing_zeros() as usize;
-                pool[kind] += best.amount;
-                self.used[i] = true;
-                self.picks.push((i, *best, kind));
-            }
-        }
-        if pool.iter().sum::<i32>() < generic {
-            for (i, ..) in self.picks.drain(picked..) {
-                self.used[i] = false;
-            }
-            return None;
-        }
-        let mut owed = generic;
-        // keep colours, spend colourless
-        for kind in (0..6).rev() {
-            let spent = owed.min(pool[kind]);
-            pool[kind] -= spent;
-            owed -= spent;
-        }
-        Some(pool)
+    if *n == 0 {
+        return distinct(rest, used);
     }
+    let one_less = |i: usize| -> Vec<(Vec<CardId>, usize)> {
+        std::iter::once((cards[i + 1..].to_vec(), n - 1)).chain(rest.iter().cloned()).collect()
+    };
+    (0..cards.len()).filter(|i| !used.contains(&cards[*i])).collect::<Vec<_>>().into_iter().any(|i| {
+        used.push(cards[i]);
+        let fits = distinct(&one_less(i), used);
+        used.pop();
+        fits
+    })
 }

@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use forge_cards::CoreType;
+use forge_engine::decide::Paying;
 use forge_engine::rules::{Phase, Zone};
 use forge_engine::state::{CardId, PlayerId};
 use forge_engine::{Agent, Choice, Decision, Game, Question};
@@ -142,7 +143,9 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Bottom => "Put on the bottom of your library:".to_owned(),
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
-        Question::Kick => "Pay the kicker cost?".to_owned(),
+        Question::Extra(extra) => format!("Also pay for {extra:?}?"),
+        Question::Times(extra) => format!("How often to pay for {extra:?}?"),
+        Question::OneCost => "Pay which of these as well?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
         Question::Attack => "Attack with:".to_owned(),
@@ -155,6 +158,20 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
+        Question::Pay(how) => match how {
+            Paying::Tap => "Tap to pay:",
+            Paying::Untap => "Untap to pay:",
+            Paying::Exile => "Exile to pay:",
+            Paying::Return => "Return to pay:",
+            Paying::Reveal => "Reveal to pay:",
+            Paying::Counters => "Remove a counter from:",
+            Paying::PutCounters => "Put counters on:",
+            Paying::ToLibrary => "Put into the library to pay:",
+            Paying::ToGraveyard => "Put into the graveyard to pay:",
+            Paying::Whose => "Whose cards?",
+        }
+        .to_owned(),
+        Question::CounterKind => "Remove which counter?".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
         Question::ScryTop => "Order on top of your library, the first on top:".to_owned(),

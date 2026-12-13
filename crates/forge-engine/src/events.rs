@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use crate::decide::{Agent, Question};
-use crate::rules::{CounterKind, Enters, Event, Kw, Phase, Zone};
-use crate::state::{AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target};
+use crate::rules::{CounterKind, Enters, Event, Extras, Kw, Phase, Zone};
+use crate::state::{
+    AbilityRef, CardId, Cause, Ctx, Game, Lasting, Obj, PendingTrigger, PlayerId, Snap, StackItem, Target,
+};
 use crate::turn::Stop;
 
 /// How cards enter or move, where that is up to the effect moving them.
@@ -29,6 +31,7 @@ enum Happened<'a> {
     Sacrificed { card: &'a Snap, player: PlayerId },
     Tapped { card: &'a Snap },
     Discarded { card: &'a Snap, player: PlayerId },
+    TappedForMana { card: &'a Snap, player: PlayerId, made: u8 },
 }
 
 impl Game {
@@ -117,10 +120,12 @@ impl Game {
         card.counters.clear();
         card.uses.clear();
         card.remembered.clear();
+        card.cant_be_countered = false;
+        let gifts = (std::mem::take(&mut card.enters_with), std::mem::take(&mut card.gains));
         if !(from_stack && to == Zone::Battlefield) {
-            (card.x_paid, card.kicked) = (0, false);
+            (card.x_paid, card.extras) = (0, Extras::default());
         }
-        card.entered_turn = turn;
+        (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             card.tapped = tapped;
@@ -131,6 +136,13 @@ impl Game {
                 list.insert(0, id);
             } else {
                 list.push(id);
+            }
+        }
+        if to == Zone::Battlefield && from_stack {
+            counters.extend(gifts.0);
+            for (kws, until_end_of_turn) in gifts.1 {
+                let affected = vec![self.obj(id)];
+                self.lasting.push(Lasting { affected, power: 0, toughness: 0, kws, until_end_of_turn });
             }
         }
         for (kind, n) in counters {
@@ -240,6 +252,9 @@ impl Game {
                 card(f, c) && player(by, *p)
             }
             (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
+            (event, Happened::TappedForMana { card, player, made }) => {
+                self.tapped_for_mana_matches(event, card, *player, *made, ctx)
+            }
             _ => false,
         }
     }
@@ -261,6 +276,43 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
         self.happen(&Happened::Tapped { card: &card }, &cause);
+    }
+
+    pub(crate) fn tapped_for_mana_matches(&self, e: &Event, card: &Snap, p: PlayerId, made: u8, ctx: &Ctx) -> bool {
+        let Event::TappedForMana { card: f, player, made: wanted } = e else { return false };
+        wanted & made != 0
+            && f.as_ref().is_none_or(|f| self.matches(f, card, ctx))
+            && player.as_ref().is_none_or(|f| self.player_matches(f, p, ctx))
+    }
+
+    pub(crate) fn tapped_for_mana_cause(&self, card: &Arc<Snap>, player: PlayerId, made: u8) -> Cause {
+        Cause { card: Some(Arc::clone(card)), player: Some(player), made, ..Cause::default() }
+    }
+
+    /// Something was tapped for mana. What happens at once does so here, such as making more mana.
+    pub(crate) fn tapped_for_mana(
+        &mut self,
+        io: &mut [Box<dyn Agent + '_>],
+        ctx: &mut Ctx,
+        made: u8,
+    ) -> Result<(), Stop> {
+        let card = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
+        let cause = self.tapped_for_mana_cause(&card, ctx.you, made);
+        let before = self.pending.len();
+        self.happen(&Happened::TappedForMana { card: &card, player: ctx.you, made }, &cause);
+        let new = self.pending.split_off(before);
+        let (now, later): (Vec<_>, Vec<_>) = new.into_iter().partition(|t| t.trigger.at_once);
+        self.pending.extend(later);
+        for mut t in now {
+            t.ctx.choose = std::mem::take(&mut ctx.choose);
+            if let Some(steps) = self.choose_steps(io, t.ctx.you, &t.trigger.effect, &t.ctx)? {
+                let text = t.trigger.text.clone();
+                let mut item = StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text };
+                self.run_steps(io, &mut item)?;
+                ctx.choose = item.ctx.choose;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn attack_event(&mut self, id: CardId, defender: PlayerId, alone: bool) {

@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use forge_cards::ability::{Ability, AbilityKind, Replacement, SVar, StaticAbility};
 use forge_cards::compile::{Card, Face};
-use forge_cards::cost::{Cost as ScriptCost, CostKind};
-use forge_cards::expr::{Amount as ScriptAmount, Expr};
+use forge_cards::cost::Cost as ScriptCost;
+use forge_cards::expr::Expr;
 use forge_cards::filter::{Alternative as ScriptAlternative, Filter as ScriptFilter};
-use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
+use forge_cards::keyword::{KeywordArgs, KeywordLine};
 use forge_cards::mana::{Colors, ManaSymbol};
 use forge_cards::params::Params;
 use forge_cards::script::Layout;
@@ -19,10 +19,16 @@ use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
 use crate::rules::{
-    ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Modifiers, Op,
-    Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    Activated, Affected, Alternative, Amount, Base, CardRules, Cmp, Condition, Cost, Count, CounterKind, Defined,
+    DiscardMode, Duration, Effect, Enters, Event, Extra, Filter, Kinds, Kw, KwSet, MathOp, Modifiers, OfCards, Op,
+    PaysWith, Phase, Produced, Prop, Static, Tag, TargetSpec, Trigger, Unless, Zone,
 };
+use crate::state::Paid;
+
+mod costs;
+mod extras;
+
+pub(crate) use costs::mana_kinds;
 
 /// Why a card cannot be used yet, as `kind detail`.
 pub type Missing = String;
@@ -163,6 +169,7 @@ impl<'a> Lower<'a> {
         let f = self.face;
         let mut missing = Vec::new();
         let mut rules = CardRules {
+            pays_with: PaysWith::default(),
             name: f.name.clone(),
             mana_cost: f.mana_cost.clone(),
             colors: f.colors,
@@ -172,7 +179,8 @@ impl<'a> Lower<'a> {
             kws: KwSet::EMPTY,
             spell: None,
             extra_cost: Cost::default(),
-            kicker: None,
+            optional: Vec::new(),
+            one_of: Vec::new(),
             activated: Vec::new(),
             triggers: Vec::new(),
             statics: Vec::new(),
@@ -192,11 +200,11 @@ impl<'a> Lower<'a> {
         missing.extend(
             ["Attraction", "Contraption"].iter().filter(|t| f.types.has_subtype(t)).map(|t| format!("type {t}")),
         );
-        if f.mana_cost.as_ref().is_some_and(|m| m.symbols.iter().any(|s| s.is_phyrexian() || s.is_snow())) {
-            missing.push("cost phyrexian or snow mana".to_owned());
-        }
         if f.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)) {
-            missing.extend(self.check_x().err());
+            match self.worked_out_x() {
+                Ok(x) => rules.extra_cost.x = x,
+                Err(e) => missing.push(e),
+            }
         }
         if !f.variants.is_empty() {
             missing.push("layout variants".to_owned());
@@ -232,9 +240,10 @@ impl<'a> Lower<'a> {
         ];
         for (name, color) in lands {
             if rules.types.has_subtype(name) {
-                let op = Op::Mana(Produced { kinds: color.0, amount: Amount::Fixed(1) });
-                let cost = Cost { tap: true, ..Cost::default() };
-                rules.activated.push(Arc::new(activated(cost, simple(op), String::new())));
+                let made =
+                    Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
+                let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+                rules.activated.push(Arc::new(Activated { is_mana: true, ..ability }));
             }
         }
     }
@@ -314,6 +323,8 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
+                        "TimesKicked" => count(Count::TimesKicked),
+                        "CardManaCost" => count(Count::SourceManaValue),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
@@ -332,6 +343,23 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" => count(Count::TriggerCardPower),
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
+            name if paid(name).is_some() => {
+                let how = paid(name).ok_or_else(missing)?;
+                let what = match e.body.split_once(['.', ' ']) {
+                    Some(("Valid", f)) if e.body.starts_with("Valid ") => OfCards::Matching(self.filter(f)?),
+                    Some(("CardCounters", kind)) => OfCards::Counters(counter_kind(kind)?),
+                    _ => match e.body.trim() {
+                        "Amount" => OfCards::Number,
+                        "CardPower" => OfCards::Power,
+                        "CardToughness" => OfCards::Toughness,
+                        "CardManaCost" => OfCards::ManaValue,
+                        "CardTypes" => OfCards::Types,
+                        "CardNumColors" => OfCards::Colors,
+                        _ => return Err(missing()),
+                    },
+                };
+                count(Count::PaidWith(how, what))
+            }
             _ => Err(missing()),
         }?;
         match e.operators.first() {
@@ -433,6 +461,10 @@ impl<'a> Lower<'a> {
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
+            "kicked 1" => return yes(Prop::Paid(Extra::Kicker)),
+            "kicked 2" => return yes(Prop::Paid(Extra::SecondKicker)),
+            "bargained" => return yes(Prop::Paid(Extra::Bargain)),
+            "cameUnderControlSinceLastUpkeep" => return yes(Prop::NewSinceUpkeep),
             "Historic" => return yes(Prop::Historic),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
             "enchanted" => return yes(Prop::Enchanted),
@@ -450,6 +482,9 @@ impl<'a> Lower<'a> {
                 let (cmp, to) = self.compare(rest)?;
                 return yes(make(cmp, to));
             }
+        }
+        if let Some(z) = name.strip_prefix("inZone") {
+            return yes(Prop::InZone(zone(z)?));
         }
         if let Some(rest) = name.strip_prefix("counters_") {
             let (compare, kind) = rest.split_once('_').ok_or_else(|| format!("filter {name}"))?;
@@ -515,6 +550,7 @@ impl<'a> Lower<'a> {
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
             "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
@@ -534,58 +570,6 @@ impl<'a> Lower<'a> {
             "TriggeredDefendingPlayer" => Defined::DefendingPlayer,
             _ => return Err(format!("defined {text}")),
         })
-    }
-
-    // --- costs ---
-
-    /// An `X` in a cost is chosen by the player unless the script says how to work it out.
-    pub(crate) fn check_x(self) -> Lowered<()> {
-        match self.face.svars.get("X") {
-            None => Ok(()),
-            Some(SVar::Expr(e)) if e.source == "Count" && e.body == "xPaid" && e.operators.is_empty() => Ok(()),
-            Some(_) => Err("cost with a calculated X".to_owned()),
-        }
-    }
-
-    pub(crate) fn cost(self, c: &ScriptCost) -> Lowered<Cost> {
-        let mut out = Cost { mana: c.mana.clone().unwrap_or_default(), ..Cost::default() };
-        if out.mana.symbols.contains(&ManaSymbol::X) {
-            self.check_x()?;
-        }
-        if c.mana_restriction.is_some() || c.x_min.is_some() || c.waterbend.is_some() || c.mandatory {
-            return Err("cost special mana".to_owned());
-        }
-        if out.mana.symbols.iter().any(|s| s.is_phyrexian() || s.is_snow()) {
-            return Err("cost phyrexian or snow mana".to_owned());
-        }
-        for part in &c.parts {
-            let missing = || format!("cost {}", part.kind.token());
-            let fixed = || match part.amount() {
-                ScriptAmount::Fixed(n) => usize::try_from(n).map_err(|_| missing()),
-                ScriptAmount::Named(_) => Err(missing()),
-            };
-            let of_source = part.arg(1) == Some("CARDNAME") || part.arg(1) == Some("NICKNAME");
-            match part.kind {
-                CostKind::Tap => out.tap = true,
-                CostKind::PayLife => out.life = Some(self.amount(&part.amount().to_string())?),
-                CostKind::Sacrifice if of_source => out.sacrifice_source = true,
-                CostKind::Sacrifice if out.sacrifice.is_none() => {
-                    out.sacrifice = Some((fixed()?, self.filter(&list(part.arg(1).unwrap_or_default()))?));
-                }
-                CostKind::Discard
-                    if out.discard.is_none() && !matches!(part.arg(1), Some("Hand" | "Random" | "CARDNAME")) =>
-                {
-                    out.discard = Some((fixed()?, self.filter(&list(part.arg(1).unwrap_or_default()))?));
-                }
-                CostKind::SubCounter if part.args.len() == 2 && out.remove_counters.is_none() => {
-                    let n = i32::try_from(fixed()?).map_err(|_| missing())?;
-                    out.remove_counters = Some((counter_kind(&part.args[1])?, n));
-                }
-                CostKind::ExileFromGrave if of_source => out.exile_from_grave = true,
-                _ => return Err(missing()),
-            }
-        }
-        Ok(out)
     }
 
     // --- effects ---
@@ -634,10 +618,7 @@ impl<'a> Lower<'a> {
         let unless = match r.get("UnlessCost") {
             None => None,
             Some(text) => {
-                let cost = match ScriptCost::parse(text) {
-                    Ok(c) => self.cost(&c)?,
-                    Err(_) => return Err("cost unless amount".to_owned()),
-                };
+                let cost = self.unless_cost(text, r)?;
                 let payer =
                     self.defined_with(r.get("UnlessPayer").unwrap_or("TargetedController"), target.is_some())?;
                 Some(Unless { cost, payer, switched: r.flag("UnlessSwitched")? })
@@ -728,6 +709,21 @@ impl<'a> Lower<'a> {
                 r.get("NoRegen");
                 Op::DestroyAll { whose: whose()?, filter: self.filter(r.need("ValidCards")?)? }
             }
+            // equip and fortify; nothing else may say this
+            ApiType::Attach if targets && r.flag("FromKeyword")? => {
+                aim.mark();
+                Op::AttachSource
+            }
+            ApiType::Sacrifice if r.get("Echo").or_else(|| r.get("CumulativeUpkeep")).is_some() => {
+                r.get("SacValid");
+                let cumulative = r.get("Echo").is_none();
+                let text = r.get("Echo").or_else(|| r.get("CumulativeUpkeep")).unwrap_or_default();
+                let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
+                if cumulative && !crate::effects::upkeep::can_add_up(&cost) {
+                    return Err("cost of cumulative upkeep that is worked out".to_owned());
+                }
+                Op::Act(Arc::new(crate::effects::upkeep::Keep { cost, cumulative }))
+            }
             ApiType::Sacrifice => match r.get("SacValid") {
                 None | Some("Self") if !targets => {
                     if r.get("Defined").is_some_and(|d| d != "Self" && d != "You") {
@@ -811,14 +807,9 @@ impl<'a> Lower<'a> {
                 });
                 Op::Charm { modes: modes.collect::<Lowered<_>>()?, min: count(min)?, max: count(max)? }
             }
-            ApiType::Mana => {
-                let text = r.need("Produced")?;
-                let kinds = mana_kinds(text).ok_or_else(|| "value Mana Produced".to_owned())?;
-                let amount = amount("Amount", "1")?;
-                if text.starts_with("Combo") && amount != Amount::Fixed(1) {
-                    return Err("value Mana Produced combination".to_owned());
-                }
-                Op::Mana(Produced { kinds, amount })
+            ApiType::Mana | ApiType::ManaReflected => {
+                aim.mark();
+                Op::Mana(self.produced(r, targets)?)
             }
             _ => crate::effects::lower(self, api, r, &aim)?,
         };
@@ -914,42 +905,14 @@ impl<'a> Lower<'a> {
                         return Err("cost differs from mana cost".to_owned());
                     }
                     cost.mana = Default::default();
+                    cost.x = cost.x.or_else(|| rules.extra_cost.x.take());
                     rules.extra_cost = cost;
                 }
                 r.finish()?;
                 rules.spell = Some(effect);
             }
             AbilityKind::Activated => {
-                let cost = self.cost(a.cost.as_ref().ok_or("cost none")?)?;
-                let conditions = self.conditions(&r, "")?;
-                let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
-                let ability = Activated {
-                    cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
-                    zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
-                    sorcery_speed: r.flag("SorcerySpeed")?,
-                    your_turn: r.flag("PlayerTurn")?,
-                    per_turn: match r.get("ActivationLimit") {
-                        None => None,
-                        Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
-                    },
-                    conditions,
-                    ..activated(cost, effect, text)
-                };
-                if r.get("ActivationZone").is_some_and(|z| zone(z) != Ok(ability.zone)) {
-                    return Err("param ActivationZone".to_owned());
-                }
-                // Forge treats it as a mana ability if any part of it makes mana
-                let mana =
-                    ability.effect.target.is_none() && ability.effect.chain().any(|e| matches!(e.op, Op::Mana(_)));
-                let plain = matches!(ability.effect.op, Op::Mana(_))
-                    && ability.effect.next.is_none()
-                    && ability.conditions.is_empty()
-                    && ability.per_turn.is_none()
-                    && ability.cost
-                        == Cost { tap: true, sacrifice_source: ability.cost.sacrifice_source, ..Cost::default() };
-                if mana && !plain {
-                    return Err("ability mana with extra costs or effects".to_owned());
-                }
+                let ability = self.activated_ability(a, &r, effect)?;
                 r.finish()?;
                 rules.activated.push(Arc::new(ability));
             }
@@ -999,6 +962,14 @@ impl<'a> Lower<'a> {
             T::Drawn => Event::Drawn { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
+            T::TapsForMana => Event::TappedForMana {
+                card: filter("ValidCard")?,
+                player: filter("Activator")?,
+                made: match r.get("Produced") {
+                    None => 63,
+                    Some(text) => mana_kinds(text).ok_or_else(|| r.bad("Produced", text))?,
+                },
+            },
             T::Discarded => Event::Discarded { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             m => return Err(format!("trigger {m}")),
         };
@@ -1014,9 +985,11 @@ impl<'a> Lower<'a> {
             Some("You") => true,
             Some(d) => return Err(r.bad("OptionalDecider", d)),
         };
+        let at_once = matches!(event, Event::TappedForMana { .. }) && r.flag("Static")?;
         let trigger = Trigger {
             event,
             effect: cx.sub(r.need("Execute")?)?,
+            at_once,
             optional,
             conditions: cx.conditions(&r, "")?,
             per_turn: match r.get("ActivationLimit") {
@@ -1091,6 +1064,9 @@ impl<'a> Lower<'a> {
                     Some(b) => Static::CantBlockBy { attacker, blocker: self.filter(b)?, conditions },
                 }
             }
+            StaticMode::ReduceCost | StaticMode::RaiseCost | StaticMode::SetCost => {
+                Static::Price(self.price_change(mode, &r, std::mem::take(&mut conditions))?)
+            }
             m => return Err(format!("static {m}")),
         };
         r.finish()?;
@@ -1144,27 +1120,12 @@ impl<'a> Lower<'a> {
             rules.kws = rules.kws.with(flag);
             return Ok(());
         }
+        if self.cost_keyword(keyword, k, rules)? {
+            return Ok(());
+        }
         match (keyword, &k.args) {
             (Keyword::Enchant, _) => {
                 rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?)?
-            }
-            (Keyword::Equip, KeywordArgs::Cost(KeywordCost::Paid(c))) if !k.details.contains(':') => {
-                let target = TargetSpec {
-                    filter: self.filter("Creature.YouCtrl")?,
-                    zone: Zone::Battlefield,
-                    min: Amount::Fixed(1),
-                    max: Amount::Fixed(1),
-                    unique: false,
-                };
-                let effect = Effect { target: Some(target), ..Effect::new(Op::AttachSource) };
-                let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
-                rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
-            }
-            (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
-            (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
-                let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });
-                let cycle = activated(self.cost(c)?, draw, format!("Cycling {}", k.details));
-                rules.activated.push(Arc::new(Activated { zone: Zone::Hand, discard_source: true, ..cycle }));
             }
             (Keyword::Prowess, KeywordArgs::None) => {
                 let one = Amount::Fixed(1);
@@ -1180,6 +1141,7 @@ impl<'a> Lower<'a> {
                         kws: KwSet::EMPTY,
                         duration: Duration::EndOfTurn,
                     }),
+                    at_once: false,
                     optional: false,
                     conditions: Vec::new(),
                     per_turn: None,
@@ -1217,6 +1179,7 @@ impl<'a> Lower<'a> {
                 rules.kws = rules.kws.with(Kw::MustAttack);
             }
             "CARDNAME can't block." => rules.kws = rules.kws.with(Kw::CantBlock),
+            "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Unblockable" | "CARDNAME can't be blocked." => rules.kws = rules.kws.with(Kw::Unblockable),
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
             name => return Err(format!("keyword line {name}")),
@@ -1258,7 +1221,8 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         cost,
         effect,
         zone: Zone::Battlefield,
-        discard_source: false,
+        tag: Tag::Plain,
+        is_mana: false,
         sorcery_speed: false,
         your_turn: false,
         per_turn: None,
@@ -1286,8 +1250,23 @@ pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
 }
 
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
-fn list(text: &str) -> String {
+pub(crate) fn list(text: &str) -> String {
     text.replace(';', ",")
+}
+
+/// What Forge calls the cards a cost was paid with. With `Cards` at the end they are the cards as
+/// they are afterwards, which only matters for what they become in another zone.
+fn paid(name: &str) -> Option<Paid> {
+    Some(match name {
+        "Sacrificed" => Paid::Sacrificed,
+        "Discarded" | "DiscardedCards" => Paid::Discarded,
+        "Exiled" => Paid::Exiled,
+        "Returned" => Paid::Returned,
+        "Revealed" | "RevealedCards" => Paid::Revealed,
+        "Tapped" | "TappedCards" => Paid::Tapped,
+        "Untapped" | "UntappedCards" => Paid::Untapped,
+        _ => return None,
+    })
 }
 
 pub(crate) fn evergreen(name: &str) -> Option<Kw> {
@@ -1347,16 +1326,4 @@ pub(crate) fn count_zone(body: &str) -> Option<(Zone, &str)> {
     ]
     .into_iter()
     .find_map(|(prefix, zone)| Some((zone, body.strip_prefix(prefix)?)))
-}
-
-/// `G`, `C`, `Any`, `Combo R G`, `Combo Any`
-pub(crate) fn mana_kinds(text: &str) -> Option<u8> {
-    let letter =
-        |s: &str| Some(if s == "C" { COLORLESS_MANA } else { Colors::from_name(s).filter(|c| c.count() == 1)?.0 });
-    match text.strip_prefix("Combo ") {
-        _ if text == "Any" || text == "Combo Any" => Some(ANY_COLOR),
-        Some(list) => list.split(' ').map(letter).try_fold(0, |all, k| Some(all | k?)),
-        None if text.len() == 1 => letter(text),
-        None => None,
-    }
 }

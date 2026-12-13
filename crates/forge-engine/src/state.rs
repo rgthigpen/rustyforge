@@ -7,7 +7,7 @@ use std::sync::Arc;
 use forge_cards::types::TypeLine;
 
 use crate::rng::JavaRandom;
-use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{CardRules, CounterKind, Effect, Extras, KwSet, ManaSpec, Phase, Trigger, Zone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -59,7 +59,15 @@ pub struct Card {
     pub entered_turn: u32,
     pub timestamp: u64,
     pub x_paid: i32,
-    pub kicked: bool,
+    pub extras: Extras,
+    /// For echo: whether its controller has not had an upkeep with it yet.
+    pub new_since_upkeep: bool,
+    /// What it gets when it enters because of the mana spent on it: counters, and keywords that may
+    /// end with the turn.
+    pub enters_with: Vec<(CounterKind, i32)>,
+    pub gains: Vec<(KwSet, bool)>,
+    /// Because of the mana spent on it.
+    pub cant_be_countered: bool,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     /// Uses this turn of abilities that have a limit.
@@ -94,7 +102,8 @@ pub struct Snap {
     pub blocking: bool,
     pub entered_this_turn: bool,
     pub x_paid: i32,
-    pub kicked: bool,
+    pub extras: Extras,
+    pub new_since_upkeep: bool,
     pub remembered: Vec<Target>,
     pub uses: Vec<(AbilityRef, u32)>,
 }
@@ -109,6 +118,31 @@ impl Snap {
     }
 }
 
+/// One mana in a pool.
+#[derive(Clone, Debug)]
+pub struct Mana {
+    /// 0 to 4 in WUBRG order, 5 for colorless.
+    pub kind: usize,
+    pub snow: bool,
+    /// What made it.
+    pub card: CardId,
+    /// What is special about it, for the card that made it as it was then.
+    pub spec: Option<(Arc<ManaSpec>, Arc<Snap>)>,
+}
+
+impl Mana {
+    pub fn plain(kind: usize, card: CardId) -> Self {
+        Self { kind, snow: false, card, spec: None }
+    }
+}
+
+impl PartialEq for Mana {
+    fn eq(&self, other: &Self) -> bool {
+        let spec = |m: &Self| m.spec.as_ref().map(|(s, _)| Arc::as_ptr(s));
+        (self.kind, self.snow, self.card, spec(self)) == (other.kind, other.snow, other.card, spec(other))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     pub name: String,
@@ -118,11 +152,19 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
-    /// White, blue, black, red, green, colorless.
-    pub pool: [i32; 6],
+    pub pool: Vec<Mana>,
     pub lands_played: u32,
     pub drew_from_empty: bool,
     pub lost: bool,
+}
+
+impl Player {
+    /// How much mana there is of each kind: white, blue, black, red, green, colorless.
+    pub fn mana(&self) -> [i32; 6] {
+        let mut out = [0; 6];
+        self.pool.iter().for_each(|m| out[m.kind] += 1);
+        out
+    }
 }
 
 /// What an ability remembers about the event that triggered it.
@@ -136,6 +178,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// The kinds of mana that were made, as a set.
+    pub made: u8,
 }
 
 /// Who and what an effect, filter or amount is evaluated for.
@@ -144,12 +188,30 @@ pub struct Ctx {
     pub source: Arc<Snap>,
     pub you: PlayerId,
     pub x: i32,
-    pub kicked: bool,
+    pub extras: Extras,
     pub cause: Option<Arc<Cause>>,
     /// Life lost because of the last such effect of this spell or ability.
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// What its cost was paid with.
+    pub paid: Vec<(Paid, Arc<Snap>)>,
+    /// For a mana ability being used while paying: the kinds of mana to choose.
+    pub choose: Vec<usize>,
+    /// For a mana ability: whether its cost included tapping.
+    pub tapped_for_mana: bool,
+}
+
+/// What happened to a card to pay a cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paid {
+    Sacrificed,
+    Discarded,
+    Exiled,
+    Returned,
+    Revealed,
+    Tapped,
+    Untapped,
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -292,7 +354,11 @@ impl Game {
             entered_turn: 0,
             timestamp: 0,
             x_paid: 0,
-            kicked: false,
+            extras: Extras::default(),
+            new_since_upkeep: true,
+            enters_with: Vec::new(),
+            gains: Vec::new(),
+            cant_be_countered: false,
             remembered: Vec::new(),
             uses: Vec::new(),
             last: None,
@@ -395,7 +461,8 @@ impl Game {
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
-            kicked: c.kicked,
+            extras: c.extras,
+            new_since_upkeep: c.new_since_upkeep,
             remembered: c.remembered.clone(),
             uses: c.uses.clone(),
         })
@@ -491,9 +558,6 @@ impl Game {
             if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
                 return Err(format!("{} is attached to something that left", c.rules.name));
             }
-        }
-        if self.players.iter().any(|p| p.pool.iter().any(|n| *n < 0)) {
-            return Err("negative mana".to_owned());
         }
         Ok(())
     }

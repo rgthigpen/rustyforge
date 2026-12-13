@@ -105,6 +105,13 @@ impl Game {
         }
 
         self.step(io, Phase::Upkeep)?;
+        for id in self.battlefield.clone() {
+            let turn = self.turn;
+            let card = self.card_mut(id);
+            if card.controller == p && card.entered_turn < turn {
+                card.new_since_upkeep = false;
+            }
+        }
         // the whole first draw step of a two-player game is skipped
         if (self.turn > 1 || self.players.len() != 2) && self.winner.is_none() {
             self.phase = Phase::Draw;
@@ -182,10 +189,6 @@ impl Game {
             self.priority(io)?;
         }
         Ok(())
-    }
-
-    fn empty_pools(&mut self) {
-        self.players.iter_mut().for_each(|p| p.pool = [0; 6]);
     }
 
     /// CR 117: players act until all of them pass with an empty stack.

@@ -1,0 +1,55 @@
+//! Paying every upkeep, or losing the permanent: echo and cumulative upkeep.
+
+use super::{Act, Io};
+use crate::cost::{Bill, Of};
+use crate::decide::Question;
+use crate::rules::{Amount, Cost, CounterKind, Part};
+use crate::state::{Ctx, Game, Step};
+use crate::turn::Stop;
+
+/// Java: `SacrificeEffect` with `Echo` or `CumulativeUpkeep`.
+#[derive(Debug)]
+pub(crate) struct Keep {
+    pub cost: Cost,
+    /// The cost grows with an age counter each time.
+    pub cumulative: bool,
+}
+
+/// The same cost `n` times.
+fn times(cost: &Cost, n: i32) -> Cost {
+    let mut total = Cost { x: cost.x.clone(), ..Cost::default() };
+    for _ in 0..n {
+        total.add(cost, true);
+    }
+    total
+}
+
+impl Act for Keep {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        let here = |g: &Game| g.on_battlefield(o);
+        let mut cost = self.cost.clone();
+        if self.cumulative {
+            let age = CounterKind::Named("AGE".into());
+            if here(g) {
+                g.add_counters(o.id, &age, 1);
+            }
+            cost = times(&cost, g.known(o).map_or(0, |s| s.counters(&age)));
+        }
+        let you = ctx.you;
+        let bill = Bill { ctx, payer: you, of: Of::Effect, steps: Some(steps) };
+        let text = || Question::PayUnless(format!("keep {}", ctx.source.rules.name));
+        let paid = g.can_pay(&cost, &bill)
+            && g.ask_yes(io, you, text(), Some(o.id))?
+            && g.pay(io, &cost, &bill, None)?.is_some();
+        if !paid && here(g) && g.card(o.id).controller == you {
+            g.sacrifice(&[o.id]);
+        }
+        Ok(())
+    }
+}
+
+/// Parts with an amount that is worked out could not be added up.
+pub(crate) fn can_add_up(cost: &Cost) -> bool {
+    cost.parts.iter().all(|p: &Part| matches!(p.amount, Amount::Fixed(_)))
+}

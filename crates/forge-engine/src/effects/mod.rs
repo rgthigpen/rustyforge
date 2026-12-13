@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
+use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Defined, DiscardMode, Duration, Filter, KwSet, Op, Zone};
+use crate::rules::{Amount, Defined, DiscardMode, Duration, Extra, Filter, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod fight;
+pub(crate) mod upkeep;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -91,12 +93,13 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            self.move_cards(&[id], Zone::Graveyard);
+            let back = item.ctx.extras.get(Extra::Buyback) > 0;
+            self.move_cards(&[id], if back { Zone::Hand } else { Zone::Graveyard });
         }
         Ok(())
     }
 
-    fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
+    pub(crate) fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
         for i in 0..item.steps.len() {
             self.departed.clear();
             let steps = &item.steps[..=i];
@@ -107,10 +110,12 @@ impl Game {
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
                 for p in self.defined_players(&unless.payer, &item.ctx, steps) {
-                    if !paid && self.can_pay(&unless.cost, item.ctx.x, p, &item.ctx) {
+                    let ctx = item.ctx.clone();
+                    let bill = Bill { ctx: &ctx, payer: p, of: Of::Effect, steps: Some(steps) };
+                    if !paid && self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless(item.text.clone());
                         paid = self.ask_yes(io, p, question, Some(item.ctx.source.obj.id))?
-                            && self.pay(io, &unless.cost, item.ctx.x, p, &item.ctx)?;
+                            && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
                 }
                 if paid != unless.switched {
@@ -376,7 +381,8 @@ impl Game {
             Op::Act(act) => act.run(self, io, ctx, steps)?,
             Op::CounterSpell => {
                 for o in self.defined_cards(&Defined::Targets, ctx, steps) {
-                    if !self.card(o.id).rules.cant_be_countered {
+                    let c = self.card(o.id);
+                    if !c.rules.cant_be_countered && !c.cant_be_countered {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
                         self.stack.retain(|s| s.spell != Some(o.id));
                         self.move_cards(&[o.id], Zone::Graveyard);
@@ -395,13 +401,12 @@ impl Game {
                 }
             }
             Op::Mana(made) => {
-                let n = amount(self, &made.amount);
-                let kinds: Vec<_> = (0..6).filter(|k| made.kinds & (1 << k) != 0).collect();
-                let names = ["white", "blue", "black", "red", "green", "colorless"];
-                let choices = kinds.iter().map(|k| Choice::Text(names[*k].to_owned())).collect();
-                let picked = self.ask(io, ctx.you, Question::ManaColor, source, choices, 1, 1)?;
-                if let Some(kind) = picked.first().map(|i| kinds[*i]) {
-                    self.player_mut(ctx.you).pool[kind] += n;
+                let mut kinds = 0;
+                for p in self.defined_players(&made.who, ctx, steps) {
+                    kinds |= self.add_mana(io, made, p, ctx, steps)?;
+                }
+                if ctx.tapped_for_mana && kinds != 0 {
+                    self.tapped_for_mana(io, ctx, kinds)?;
                 }
             }
         }

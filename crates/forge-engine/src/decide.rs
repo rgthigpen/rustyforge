@@ -3,6 +3,10 @@
 //! Every choice in the game is a pick from a list, answered with indices into it. That keeps
 //! players, automatic players, recordings and replays all the same shape.
 
+use forge_cards::mana::ManaSymbol;
+
+use crate::mana::ManaUse;
+use crate::rules::Extra;
 use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +18,12 @@ pub enum Question {
     Bottom,
     Mode,
     X,
-    Kick,
+    /// Whether to pay this as well.
+    Extra(Extra),
+    /// How often to pay this as well.
+    Times(Extra),
+    /// Which one of several costs to pay in addition.
+    OneCost,
     /// Choose targets. `harmful` says whether the effect is bad for what it targets.
     Target {
         what: String,
@@ -36,6 +45,10 @@ pub enum Question {
     PayUnless(String),
     Discard,
     Sacrifice,
+    /// Which cards to pay part of a cost with.
+    Pay(Paying),
+    /// Which kind of counter to remove from this permanent.
+    CounterKind,
     Find(String),
     /// Cards to put on the bottom of the library; the rest stay on top in order.
     ScryBottom,
@@ -48,6 +61,24 @@ pub enum Question {
     ManaColor,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
+}
+
+/// What happens to cards a cost is paid with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paying {
+    Tap,
+    Untap,
+    Exile,
+    Return,
+    Reveal,
+    /// It loses counters.
+    Counters,
+    PutCounters,
+    ToLibrary,
+    /// From exile.
+    ToGraveyard,
+    /// Whose cards these will be.
+    Whose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,18 +163,18 @@ pub trait Agent {
         None
     }
 
-    /// The mana left in the pool after paying, if the player wants to spend particular mana.
-    fn mana_left(&mut self, _game: &Game, _player: PlayerId) -> Option<[i32; 6]> {
-        None
-    }
-
     /// Something this player controls went on top of the stack.
     fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
 
-    /// What to tap for the mana this player is about to pay, or `None` to leave it to the engine.
-    fn mana_sources(&mut self, _game: &Game, _player: PlayerId) -> Option<Vec<ManaSource>> {
+    /// How this player pays the mana for a card or one of its abilities, or `None` to leave it to the
+    /// engine.
+    fn payment(&mut self, _game: &Game, _player: PlayerId, _source: CardId) -> Option<Payment> {
         None
     }
+
+    /// Fills in the kinds of mana to choose when this player uses a mana ability on its own. What is
+    /// left out is asked.
+    fn mana_use(&mut self, _game: &Game, _player: PlayerId, _use: &mut ManaUse) {}
 
     /// `n` of these cards of this player in a random order, or `None` to leave it to the engine.
     fn random_cards(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
@@ -157,12 +188,15 @@ pub trait Agent {
     }
 }
 
-/// A permanent to tap for mana, and which of its abilities to use for that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ManaSource {
-    pub card: CardId,
-    /// 0 to 4 for WUBRG, 5 for colorless.
-    pub kind: usize,
-    /// Whether the ability sacrifices the permanent.
-    pub sacrificed: bool,
+/// How to pay for the mana part of a cost.
+#[derive(Clone, Debug, Default)]
+pub struct Payment {
+    /// Cards to tap or exile instead of paying, each for a symbol or else for generic mana.
+    pub helpers: Vec<(CardId, Option<ManaSymbol>)>,
+    /// Mana abilities to use, in this order.
+    pub uses: Vec<ManaUse>,
+    /// The mana to spend: its kind and what made it.
+    pub spent: Option<Vec<(usize, CardId)>>,
+    /// If that is not known: the mana left afterwards.
+    pub left: Option<[i32; 6]>,
 }
