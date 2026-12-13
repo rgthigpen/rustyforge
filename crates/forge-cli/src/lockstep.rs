@@ -1506,7 +1506,13 @@ impl Follower {
     fn paid_trigger(&mut self, d: &Decision) -> Option<bool> {
         let source = d.source.and_then(|id| self.java(id))?;
         let asked = format!("trigger {source}");
-        let wanted = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked)?.get(3) == "yes";
+        let Some(wanted) = self.next("confirm", |r| player(r.get(1)) == Some(d.player) && r.get(2) == asked) else {
+            // `PlayerControllerAi.playTrigger` asks nobody for one that does not use the stack. The only one with
+            // a cost puts cards from exile into a graveyard
+            let paid = |r: &Record| !r.used && r.kind() == "move" && (r.get(2), r.get(3)) == ("Exile", "Graveyard");
+            return Some(self.records[self.at..self.until].iter().any(paid));
+        };
+        let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         Some(wanted && self.next("cost", mine)?.get(3) == "yes")
     }
