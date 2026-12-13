@@ -10,7 +10,7 @@ use crate::events::{Arrival, By};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::replace::{self, Attempt, Outcome};
-use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, CardRules, Deed, Defined, Effect, Face, Op, Prop, Trigger, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -31,6 +31,7 @@ mod fight;
 mod gain_control;
 mod lessen;
 mod make_card;
+mod mana_change;
 mod manifest;
 pub(crate) mod named;
 mod phasing;
@@ -52,6 +53,7 @@ pub(crate) use choose::forget_chosen;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
+pub(crate) use named::Unattach;
 pub(crate) use replacing::shield_of;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -72,6 +74,16 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 
     /// For effects that change damage: how much of it at most.
     fn shield(&self) -> Option<Amount> {
+        None
+    }
+
+    /// For effects that change mana: how.
+    fn mana_change(&self) -> Option<&mana_change::ManaChange> {
+        None
+    }
+
+    /// For choosing a color: out of these, as kinds of mana.
+    fn colors(&self) -> Option<u8> {
         None
     }
 }
@@ -184,21 +196,8 @@ impl Game {
             if !self.all_hold(&t.conditions, &item.ctx) {
                 return Ok(false);
             }
-            if t.optional {
-                let decider = self.defined_players(&t.decider, &item.ctx, &item.steps).first().copied();
-                let question = Question::May(t.text.clone());
-                if !self.ask_yes(io, decider.unwrap_or(item.ctx.you), question, Some(item.ctx.source.obj.id))? {
-                    return Ok(false);
-                }
-            }
-            if let Some(cost) = &t.cost {
-                if cost.asks_x() {
-                    item.ctx.x = self.choose_x(io, item.ctx.you, cost, Of::Effect, &item.ctx)?;
-                }
-                let bill = Bill { ctx: &item.ctx, payer: item.ctx.you, of: Of::Effect, steps: Some(&item.steps) };
-                if self.pay(io, cost, &bill, None)?.is_none() {
-                    return Ok(false);
-                }
+            if !self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false)? {
+                return Ok(false);
             }
         }
 
@@ -236,6 +235,51 @@ impl Game {
         }
         self.run_steps(io, &mut item.ctx, &item.steps, &item.text)?;
         Ok(false)
+    }
+
+    /// Asks about an optional triggered ability and pays what it costs. False if nothing is to happen.
+    fn pay_for_trigger(
+        &mut self,
+        io: Io<'_, '_>,
+        t: &Trigger,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        at_once: bool,
+    ) -> Result<bool, Stop> {
+        if t.optional {
+            let decider = self.defined_players(&t.decider, ctx, steps).first().copied().unwrap_or(ctx.you);
+            let question = if at_once { Question::MayNow(t.text.clone()) } else { Question::May(t.text.clone()) };
+            if !self.ask_yes(io, decider, question, Some(ctx.source.obj.id))? {
+                return Ok(false);
+            }
+        }
+        let Some(cost) = &t.cost else { return Ok(true) };
+        if cost.asks_x() {
+            ctx.x = self.choose_x(io, ctx.you, cost, Of::Effect, ctx)?;
+        }
+        let own = ctx.clone();
+        let bill = Bill { ctx: &own, payer: ctx.you, of: Of::Effect, steps: Some(steps) };
+        let Some(receipt) = self.pay(io, cost, &bill, None)? else { return Ok(false) };
+        ctx.paid = receipt.cards;
+        ctx.spent = Arc::new(receipt.mana);
+        ctx.counters_paid = receipt.counters;
+        Ok(true)
+    }
+
+    /// A triggered ability that happens at once instead of using the stack. Returns its context as it is
+    /// afterwards.
+    pub(crate) fn trigger_now(&mut self, io: Io<'_, '_>, t: &Trigger, mut ctx: Ctx) -> Result<Ctx, Stop> {
+        // nobody is asked about what cannot be paid for
+        if let Some(cost) = &t.cost {
+            let bill = Bill { ctx: &ctx, payer: ctx.you, of: Of::Effect, steps: Some(&[]) };
+            if !self.can_pay(cost, &bill) {
+                return Ok(ctx);
+            }
+        }
+        if !self.pay_for_trigger(io, t, &mut ctx, &[], true)? {
+            return Ok(ctx);
+        }
+        self.run_now(io, &t.effect, ctx)
     }
 
     /// Carries out an effect right away, without the stack. Nothing is targeted. Returns its context
@@ -285,7 +329,7 @@ impl Game {
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
                     if !paid && self.can_pay(&unless.cost, &bill) {
                         let question = Question::PayUnless(text.to_owned());
-                        paid = self.ask_yes(io, p, question, Some(ctx.source.obj.id))?
+                        paid = (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
                             && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
                 }
@@ -478,6 +522,7 @@ impl Game {
                     let time = self.tick();
                     let card = self.card_mut(ctx.source.obj.id);
                     (card.attached_to, card.timestamp) = (Some(host), time);
+                    self.reconfigured(ctx);
                 }
             }
             Op::Energy { who, amount: n } => {
@@ -562,7 +607,10 @@ impl Game {
                 let you = how.controller.unwrap_or(self.card(id).owner);
                 let ctx = Ctx { you, ..self.ctx(id) };
                 // a copy can be a creature, and those are never attached
-                let creature = self.card(id).rules.is(forge_cards::CoreType::Creature);
+                let creature = match how.face {
+                    Some(face) => self.as_face(id, face).rules.is(CoreType::Creature),
+                    None => self.card(id).rules.is(CoreType::Creature),
+                };
                 let fits = |h: &CardId| {
                     *h != id
                         && !creature

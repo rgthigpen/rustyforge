@@ -186,13 +186,14 @@ fn one_stress_game(
         let mut rng = JavaRandom::new(seed);
         let decks = (0..2).map(|i| (format!("Player {}", i + 1), random_deck(pool, &[], basics, &mut rng))).collect();
         let mut game = Game::new(decks, seed, show);
+        // decks run out long before 600 turns, so a game that gets there has found some loop
         // random play reaches odd states, simple play reaches long games
         let mut agents: [Box<dyn Agent>; 2] = match seed.rem_euclid(3) {
             0 => [Box::new(Random::new(seed)), Box::new(Random::new(seed + 1))],
             1 => [Box::new(Simple::default()), Box::new(Random::new(seed))],
             _ => [Box::new(Simple::default()), Box::new(Simple::default())],
         };
-        let result = game.play(&mut agents, 60);
+        let result = game.play(&mut agents, 600);
         game.log.iter().flatten().for_each(|l| println!("{l}"));
         result
     };

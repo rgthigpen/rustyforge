@@ -9,11 +9,14 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Question};
+use crate::events::Happened;
 use crate::rules::{
-    Activated, COLORLESS_MANA, Cost, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay, Produced, What, Zone,
+    ANY_COLOR, Activated, Amount, COLORLESS_MANA, Cost, Defined, Effect, Event, Kinds, Like, ManaSpec, Op, Part, Pay,
+    Produced, Valid, What, Zone,
 };
 use crate::state::{AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, PlayerId, Snap, Step};
 use crate::turn::Stop;
+use forge_cards::mana::{Colors, ManaSymbol};
 
 /// Kinds of mana, and a seventh that only pays for generic costs: tapped or exiled helpers.
 const KINDS: usize = 7;
@@ -87,9 +90,18 @@ struct Source {
 #[derive(Clone, Copy)]
 struct Need {
     stage: usize,
+    /// The kinds of mana that pay for it, and those that the symbol itself names.
     kinds: u8,
+    named: u8,
     snow: bool,
     or: Or,
+}
+
+impl Need {
+    /// Which of these kinds pay for it. What helps without being mana cannot be spent as another kind.
+    fn paid_by(&self, kinds: u8) -> u8 {
+        kinds & if kinds & GENERIC_ONLY != 0 { self.named } else { self.kinds }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -439,32 +451,56 @@ impl Game {
         let mut out = Vec::new();
         let most = if a.cost.asks_x() { 12 } else { 0 };
         for x in 0..=most {
-            let ctx = Ctx { you: bill.payer, x, ..self.ctx(id) };
+            let mut ctx = Ctx { you: bill.payer, x, ..self.ctx(id) };
             let own = Bill { ctx: &ctx, payer: bill.payer, of: Of::Ability(a), steps: Some(&[]) };
             if !a.cost.parts.iter().all(|p| self.can_pay_part(p, &own)) {
                 break;
             }
+            let mana = &a.cost.mana;
+            let owed = (mana.generic > 0 || !mana.symbols.is_empty()).then(|| self.owed(&a.cost, x, &own));
+            let owed = owed.filter(|o| !o.is_nothing());
+            // an ability that begins with choosing a color can make something else for each
+            let picks = a.effect.chain().find_map(|e| if let Op::Act(act) = &e.op { act.colors() } else { None });
+            let taps = a.cost.has(&Pay::Tap);
+            let replaced = taps && self.mana_is_replaced(id);
             let made = a.effect.chain().filter(|e| self.all_hold(&e.conditions, &ctx)).filter_map(|e| match &e.op {
                 Op::Mana(m) => Some(m),
                 _ => None,
             });
-            let mut outputs: Vec<Output> = vec![Vec::new()];
+            let made: Vec<_> = made.collect();
             let (mut different, mut flags) = (false, if is_snow(self, id) { SNOW } else { 0 });
             let mut usable = true;
-            for m in made {
+            for m in &made {
                 if let Some(spec) = &m.spec {
                     usable &= self.spec_allows(spec, &ctx.source, bill);
                     flags |= LAST_ONLY;
                 }
                 different |= matches!(m.kinds, Kinds::Different(_));
-                let mut more = self.outputs(m, &ctx);
-                if more.is_empty() {
-                    more.push(Vec::new());
+            }
+            let mut outputs: Vec<Output> = Vec::new();
+            let colors: Vec<_> = match picks {
+                None => vec![None],
+                Some(set) => (0..5).filter(|k| set & (1 << k) != 0).map(|k| Some(Colors(1 << k))).collect(),
+            };
+            for color in colors {
+                ctx.if_chosen = color;
+                let mut these: Vec<Output> = vec![Vec::new()];
+                for m in &made {
+                    let mut more = self.outputs(m, &ctx);
+                    if replaced {
+                        let players = (bill.payer, bill.payer);
+                        more = more.iter().flat_map(|o| self.replaced_mana(id, o, players)).collect();
+                        different = false;
+                    }
+                    if more.is_empty() {
+                        more.push(Vec::new());
+                    }
+                    these = these.iter().flat_map(|o| more.iter().map(move |m| [&o[..], &m[..]].concat())).collect();
                 }
-                outputs = outputs.iter().flat_map(|o| more.iter().map(move |m| [&o[..], &m[..]].concat())).collect();
+                outputs.extend(these);
             }
             outputs.retain(|o| !o.is_empty());
-            if a.cost.has(&Pay::Tap) {
+            if taps {
                 for o in &mut outputs {
                     o.extend(self.bonus_mana(id, bill.payer, o));
                 }
@@ -472,9 +508,6 @@ impl Game {
             if !usable || outputs.is_empty() {
                 continue;
             }
-            let mana = &a.cost.mana;
-            let owed = (mana.generic > 0 || !mana.symbols.is_empty()).then(|| self.owed(&a.cost, x, &own));
-            let owed = owed.filter(|o| !o.is_nothing());
             out.push(Way { ability: index, x, outputs, different, flags, owed, price: price(a) });
         }
         out
@@ -501,33 +534,79 @@ impl Game {
             Kinds::Identity => Vec::new(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
+            Kinds::Chosen { or, each } => {
+                let set = or | self.chosen(ctx).colors.0;
+                if !*each || set.count_ones() < 2 { one(set) } else { vec![vec![set; n]] }
+            }
+            Kinds::ColorsOf(cards) => {
+                let colors = self.colors_among(cards, ctx);
+                vec![(0..5).map(|k| 1 << k).filter(|k| colors & k != 0).collect()]
+            }
+            // how much there will be by then is not known
+            Kinds::Again => Vec::new(),
+            Kinds::Symbols { of, generic } => {
+                let (symbols, more) = self.symbols_of(of, ctx);
+                let more = if *generic { more } else { 0 };
+                let sets = symbols.iter().map(|s| s.kinds() & ANY_COLOR);
+                vec![sets.chain(std::iter::repeat_n(COLORLESS_MANA, more)).collect()]
+            }
         }
+    }
+
+    fn colors_among(&self, cards: &Valid, ctx: &Ctx) -> u8 {
+        self.valid_cards(cards, ctx).iter().fold(0, |set, id| set | self.card(*id).rules.colors.0)
+    }
+
+    fn valid_cards(&self, v: &Valid, ctx: &Ctx) -> Vec<CardId> {
+        match v {
+            Valid::Cards(zone, f) => self.find(*zone, f, ctx),
+            Valid::Defined(d) => self.defined_cards(d, ctx, &[]).iter().map(|o| o.id).collect(),
+        }
+    }
+
+    /// The colored symbols in the mana costs of these cards, and how much generic mana there is.
+    fn symbols_of(&self, of: &Defined, ctx: &Ctx) -> (Vec<ManaSymbol>, usize) {
+        let (mut symbols, mut generic) = (Vec::new(), 0);
+        for o in self.defined_cards(of, ctx, &[]) {
+            let Some(cost) = &self.card(o.id).rules.mana_cost else { continue };
+            symbols.extend(cost.symbols.iter().filter(|s| s.kinds() & ANY_COLOR != 0));
+            generic += usize::try_from(cost.generic).unwrap_or(0);
+        }
+        (symbols, generic)
     }
 
     /// The kinds of mana to choose from (Java: `CardUtil.getReflectableManaColors`).
     pub(crate) fn like(&self, like: &Like, ctx: &Ctx) -> u8 {
-        use crate::rules::Valid;
-        let cards = |v: &Valid| match v {
-            Valid::Cards(zone, f) => self.find(*zone, f, ctx),
-            Valid::Defined(d) => self.defined_cards(d, ctx, &[]).iter().map(|o| o.id).collect(),
-        };
         match like {
-            Like::ColorOf(v) => cards(v).iter().fold(0, |set, id| set | self.card(*id).rules.colors.0),
+            Like::ColorOf(v) => self.colors_among(v, ctx),
             Like::MadeBy { cards: v, colorless } => {
                 let mut set = 0;
-                for id in cards(v) {
+                for id in self.valid_cards(v, ctx) {
                     for a in self.card(id).rules.activated.iter().filter(|a| a.is_mana) {
                         let ctx = self.ctx(id);
+                        let color = |e: &Effect| if let Op::Act(act) = &e.op { act.colors() } else { None };
+                        let picks = a.effect.chain().find_map(color);
                         for e in a.effect.chain() {
                             let Op::Mana(m) = &e.op else { continue };
-                            set |= match &m.kinds {
-                                Kinds::One(k) | Kinds::Each(k) | Kinds::Different(k) => *k,
-                                Kinds::Identity => 0,
-                                Kinds::Fixed(list) => list.iter().fold(0, |s, k| s | 1 << k),
-                                // two such lands would ask each other forever
-                                Kinds::Like(Like::MadeBy { .. }) => 0,
-                                Kinds::Like(l) => self.like(l, &ctx),
+                            // two such lands would ask each other forever
+                            if matches!(&m.kinds, Kinds::Like(Like::MadeBy { .. })) {
+                                continue;
+                            }
+                            let n = usize::try_from(self.amount(&m.amount, &ctx, &[])).unwrap_or(0).max(1);
+                            let one = Produced { amount: Amount::Fixed(1), ..m.clone() };
+                            let kinds = match &m.kinds {
+                                Kinds::Chosen { or: 0, .. } if picks.is_some() => picks.unwrap_or(0),
+                                _ => self.outputs(&one, &ctx).iter().flatten().fold(0, |s, k| s | k),
                             };
+                            if !a.cost.has(&Pay::Tap) || !self.mana_is_replaced(id) {
+                                set |= kinds;
+                                continue;
+                            }
+                            let p = self.card(id).controller;
+                            for kind in (0..6).map(|k| 1 << k).filter(|k| kinds & k != 0) {
+                                let made = self.replaced_mana(id, &vec![kind; n], (p, p));
+                                set |= made.iter().flatten().fold(0, |s, k| s | k);
+                            }
                         }
                     }
                 }
@@ -551,7 +630,10 @@ impl Game {
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
                     ctx.cause = Some(Arc::new(self.tapped_for_mana_cause(&card, p, made)));
-                    for e in t.effect.chain() {
+                    let event =
+                        Happened::TappedForMana { card: Arc::clone(&card), player: p, made, attached: Vec::new() };
+                    let times = 1 + self.trigger_counts(t, &self.snap(id), &event, &[]).1;
+                    for e in (0..times).flat_map(|_| t.effect.chain()) {
                         if let Op::Mana(m) = &e.op
                             && self.defined_players(&m.who, &ctx, &[]).contains(&p)
                         {
@@ -583,6 +665,7 @@ impl Game {
             return Ok(0);
         }
         let id = ctx.source.obj.id;
+        let planned = ctx.choose.clone();
         let mut kinds = Vec::new();
         match &made.kinds {
             Kinds::Identity => return Ok(0),
@@ -590,18 +673,45 @@ impl Game {
                 kinds.extend(list.iter().cycle().take(n * list.len()).map(|k| usize::from(*k)));
                 ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
             }
-            Kinds::One(_) | Kinds::Like(_) => {
+            Kinds::ColorsOf(_) | Kinds::Again => {
+                if let Kinds::ColorsOf(cards) = &made.kinds {
+                    let colors = self.colors_among(cards, ctx);
+                    kinds.extend((0..5).filter(|k| colors & (1 << k) != 0));
+                } else {
+                    kinds.extend(self.player(p).pool.iter().map(|m| m.kind));
+                    kinds.sort_unstable();
+                }
+                ctx.choose.drain(..kinds.len().min(ctx.choose.len()));
+            }
+            Kinds::Symbols { of, generic } => {
+                let (symbols, mut more) = self.symbols_of(of, ctx);
+                for s in symbols {
+                    // CR 106.8: one that is also two generic mana can be that
+                    let two = if *generic && s.mana_value() == 2 { COLORLESS_MANA } else { 0 };
+                    match self.choose_kind(io, p, s.kinds() & ANY_COLOR | two, id, ctx)? {
+                        Some(5) => more += 2,
+                        kind => kinds.extend(kind),
+                    }
+                }
+                kinds.extend(std::iter::repeat_n(5, if *generic { more } else { 0 }));
+            }
+            Kinds::One(_) | Kinds::Like(_) | Kinds::Chosen { each: false, .. } => {
                 let set = match &made.kinds {
                     Kinds::Like(like) => self.like(like, ctx),
                     Kinds::One(set) => *set,
+                    Kinds::Chosen { or, .. } => or | self.chosen(ctx).colors.0,
                     _ => 0,
                 };
                 let chosen = self.choose_kind(io, p, set, id, ctx)?;
                 ctx.choose.drain(..(n - 1).min(ctx.choose.len()));
                 kinds.extend(chosen.iter().cycle().take(if chosen.is_some() { n } else { 0 }));
             }
-            Kinds::Each(set) | Kinds::Different(set) => {
-                let mut set = *set;
+            Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } => {
+                let mut set = match &made.kinds {
+                    Kinds::Each(set) | Kinds::Different(set) => *set,
+                    Kinds::Chosen { or, .. } => or | self.chosen(ctx).colors.0,
+                    _ => 0,
+                };
                 for _ in 0..n {
                     let Some(kind) = self.choose_kind(io, p, set, id, ctx)? else { break };
                     kinds.push(kind);
@@ -610,6 +720,11 @@ impl Game {
                     }
                 }
             }
+        }
+        if ctx.tapped_for_mana && self.mana_is_replaced(id) {
+            // what was planned is what there is in the end
+            kinds = self.replace_mana(io, id, kinds, (p, ctx.you), planned.first().copied())?;
+            ctx.choose = planned.get(kinds.len()..).unwrap_or_default().to_vec();
         }
         let source = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let snow = source.types().supertypes.contains(&Supertype::Snow);
@@ -633,7 +748,21 @@ impl Game {
             if set & (1 << kind) != 0 {
                 return Ok(Some(kind));
             }
+            // it will become that
+            if ctx.tapped_for_mana && set != 0 && self.mana_is_replaced(source) {
+                return Ok(Some(set.trailing_zeros() as usize));
+            }
         }
+        self.ask_kind(io, p, set, source)
+    }
+
+    pub(crate) fn ask_kind(
+        &self,
+        io: &mut [Box<dyn Agent + '_>],
+        p: PlayerId,
+        set: u8,
+        source: CardId,
+    ) -> Result<Option<usize>, Stop> {
         let kinds: Vec<_> = (0..6).filter(|k| set & (1 << k) != 0).collect();
         let names = ["white", "blue", "black", "red", "green", "colorless"];
         let choices = kinds.iter().map(|k| Choice::Text(names[*k].to_owned())).collect();
@@ -685,7 +814,7 @@ fn could_pay(pool: &Slots, sources: &[Source], owed: &Owed, filters: bool) -> bo
         .symbols
         .iter()
         .filter(|s| !s.is_phyrexian() && s.mana_value() == 1 && !s.is_snow())
-        .map(|s| s.kinds())
+        .map(|s| s.kinds() | owed.paid_by(s.kinds()))
         .collect();
     let fewest = owed.generic + owed.symbols.iter().filter(|s| !s.is_phyrexian()).count() as i32;
     if total < fewest {
@@ -749,8 +878,8 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
             (_, 2) => Or::TwoGeneric,
             _ => Or::Nothing,
         };
-        let kinds = if s.is_snow() { 63 } else { s.kinds() };
-        needs.push(Need { stage, kinds, snow: s.is_snow(), or });
+        let named = if s.is_snow() { 63 } else { s.kinds() };
+        needs.push(Need { stage, kinds: owed.paid_by(named), named, snow: s.is_snow(), or });
     }
 }
 
@@ -885,7 +1014,7 @@ impl Search<'_> {
         let mut seen: Vec<(u8, usize, usize, usize)> = Vec::new();
         for i in 0..state.open.len() {
             let (kinds, flags, stage, pick, nth) = state.open[i];
-            let both = kinds & need.kinds;
+            let both = need.paid_by(kinds);
             if both == 0
                 || stage > need.stage
                 || !self.usable(flags, need.stage)
@@ -922,12 +1051,12 @@ impl Search<'_> {
                     continue;
                 }
                 for (o, output) in way.outputs.iter().enumerate() {
-                    if !output.iter().any(|k| k & need.kinds != 0) {
+                    if !output.iter().any(|k| need.paid_by(*k) != 0) {
                         continue;
                     }
                     let mut seen = 0;
                     for (nth, kinds) in output.iter().enumerate() {
-                        for kind in (0..6).filter(|k| kinds & need.kinds & (1 << k) != 0) {
+                        for kind in (0..6).filter(|k| need.paid_by(*kinds) & (1 << k) != 0) {
                             if seen & (1 << kind) != 0 {
                                 continue;
                             }

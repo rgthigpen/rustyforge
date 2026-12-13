@@ -16,15 +16,16 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nSnake\nHydra\nDruid\nWurm\nMonk\nScout\nGod\nHippogriff\nEldrazi\nProcessor\nArtificer\nAdvisor\nImp\nSiren\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 6] = [
+const CARDS: [&str; 7] = [
     include_str!("cards.txt"),
     include_str!("costs.txt"),
     include_str!("crew.txt"),
     include_str!("lasting.txt"),
     include_str!("layers.txt"),
+    include_str!("mana.txt"),
     include_str!("mechanics.txt"),
 ];
 

@@ -784,7 +784,7 @@ impl Game {
         let event = Happened::TappedForMana { card, player: ctx.you, made, attached: ctx.attached.clone() };
         for mut t in self.triggers_at_once(&event, &cause) {
             t.ctx.choose = std::mem::take(&mut ctx.choose);
-            let after = self.run_now(io, &t.trigger.effect, t.ctx)?;
+            let after = self.trigger_now(io, &t.trigger, t.ctx)?;
             ctx.choose = after.choose;
         }
         self.happen(event, cause);

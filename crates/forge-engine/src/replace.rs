@@ -106,6 +106,18 @@ pub enum Occasion {
     WinsGame {
         player: Option<Filter>,
     },
+    /// Mana from something that was tapped for it.
+    ManaMade {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        /// Who used the ability.
+        by: Option<Filter>,
+        amount: Option<(Cmp, Amount)>,
+    },
+    /// Mana that nobody spent is about to be lost.
+    ManaLost {
+        player: Option<Filter>,
+    },
     /// As it is turned face up. It already has been, unless this says that it can't be.
     TurnsUp {
         card: Option<Filter>,
@@ -253,6 +265,15 @@ pub enum What {
     LoseGame(Loss),
     WinGame,
     TurnUp,
+    /// The kinds of mana made for a player by the ability of another. `planned` is the color to pick
+    /// if there is a choice.
+    Mana {
+        made: Vec<usize>,
+        player: PlayerId,
+        by: PlayerId,
+        planned: Option<usize>,
+    },
+    LoseMana,
 }
 
 /// An event that has not happened yet.
@@ -543,6 +564,15 @@ impl Game {
             }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
+            (Occasion::ManaMade { card: f, player: to, by: who, amount }, What::Mana { made, player: p, by, .. }) => {
+                let fits = |f: &Option<Filter>, p| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
+                let n = made.len() as i32;
+                card(f)
+                    && fits(to, *p)
+                    && fits(who, *by)
+                    && amount.as_ref().is_none_or(|(cmp, to)| cmp.test(n, self.amount(to, ctx, &[])))
+            }
+            (Occasion::ManaLost { player: f }, What::LoseMana) => player(f),
             _ => false,
         }
     }
@@ -609,6 +639,8 @@ impl Occasion {
                 | (Self::LosesGame { .. }, What::LoseGame(_))
                 | (Self::WinsGame { .. }, What::WinGame)
                 | (Self::TurnsUp { .. }, What::TurnUp)
+                | (Self::ManaMade { .. }, What::Mana { .. })
+                | (Self::ManaLost { .. }, What::LoseMana)
         )
     }
 }
@@ -721,6 +753,14 @@ impl Lower<'_> {
                 Occasion::PhaseBegins { player: filter("ValidPlayer")?, phases }
             }
             T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
+            // which abilities are meant is always left to what `ValidSA` is by default
+            T::ProduceMana => Occasion::ManaMade {
+                card: filter("ValidCard")?,
+                player: filter("ValidPlayer")?,
+                by: filter("ValidActivator")?,
+                amount: compare("ManaAmount")?,
+            },
+            T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
             T::GameLoss => Occasion::LosesGame {
@@ -745,6 +785,12 @@ impl Lower<'_> {
             };
         }
         let effect = r.get("ReplaceWith").map(|name| cx.sub(name)).transpose()?;
+        let mana = effect.as_ref().is_some_and(|e| {
+            e.next.is_none() && matches!(&e.op, crate::rules::Op::Act(a) if a.mana_change().is_some())
+        });
+        if matches!(script.event, T::ProduceMana | T::LoseMana) && (!mana || layer != Layer::Other) {
+            return Err(format!("replacement {} with another effect", script.event));
+        }
         if matches!(script.event, T::Untap | T::Counter) && (effect.is_some() || layer != Layer::CantHappen) {
             return Err(format!("replacement {} with an effect", script.event));
         }

@@ -19,6 +19,7 @@ use crate::rules::{
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
 };
+use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -182,7 +183,7 @@ impl Game {
         let rules = &source.rules;
         let permit = self.may_play(way.permit);
         let flash = permit.as_ref().is_some_and(|m| m.flash)
-            || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Sneak));
+            || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Offering | Alt::Sneak));
         let instant =
             rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.with_flash(p, &source);
         // CR 205.4e
@@ -219,7 +220,7 @@ impl Game {
                 return false;
             }
         }
-        let rules = Arc::clone(&ctx.source.rules);
+        let rules = self.with_offers(Arc::clone(&ctx.source.rules), &ctx.source, p);
         // an extra payment or a promise can change how many targets are needed, and X which
         let mut promised = ctx.clone();
         Arc::make_mut(&mut promised.source).marks.gift = rules.gift.as_ref().and(self.opponents(p).first().copied());
@@ -393,6 +394,7 @@ impl Game {
         let cast = Cast { way, alt, from, by: p };
         let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(Arc::clone(&source)) };
         Arc::make_mut(&mut ctx.source).cast = Some(cast);
+        let rules = self.with_offers(rules, &ctx.source, p);
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
         };
@@ -414,6 +416,8 @@ impl Game {
         card.cast = Some(cast);
         card.exile_after = terms.is_some_and(|t| t.exile);
         card.marks.gift = gift;
+        // what something gives to spells can change the cost
+        self.refresh();
         ctx.source = self.snap(id);
 
         let spell = spell_of(&listed, &rules, way);
@@ -444,6 +448,7 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
+        ctx.counters_paid = receipt.counters;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem {
@@ -490,6 +495,7 @@ impl Game {
         let Some(receipt) = self.pay(io, &ability.cost, &bill, None)? else { return Ok(false) };
         ctx.spent = Arc::new(receipt.mana);
         ctx.paid = receipt.cards;
+        ctx.counters_paid = receipt.counters;
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
@@ -534,6 +540,12 @@ impl Game {
             {
                 let n = self.amount(n, &ctx, &[]);
                 self.card_mut(id).enters_with.push((kind.clone(), n));
+            }
+            if let Some(trigger) = &spec.trigger {
+                let from = Ctx { recalled: vec![Target::Card(self.obj(id))], ..ctx.clone() };
+                let number = self.tick();
+                let trigger = Arc::clone(trigger);
+                self.delayed.push(Delayed { trigger, from, this_turn: true, starts: Starts::Now, number });
             }
             if spec.no_counter.as_ref().is_some_and(|f| self.matches(f, &card, &ctx)) {
                 self.card_mut(id).cant_be_countered = true;

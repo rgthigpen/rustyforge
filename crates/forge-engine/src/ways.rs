@@ -13,11 +13,12 @@ use crate::decide::Agent;
 use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
-    ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Mummy, Op, Pay, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, What,
-    Zone,
+    ALL_MODES, ANY_COLOR, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind,
+    Defined, Effect, Event, Face, Kw, MayPlay, Mummy, Offer, Op, Pay, Pays, Permit, Phase, Prop, Special, Static,
+    TargetSpec, Trigger, What, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
+use crate::statics::SpentAs;
 use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
@@ -114,6 +115,16 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Miracle => {
             rules.miracle = Some(cost()?);
             return Ok(true);
+        }
+        Keyword::Offering => {
+            let offer = Some(Offer { what: l.filter(&k.details)?, mana: true });
+            way(Alt::Offering, Cost { offer, ..Cost::default() }, Pays::Adds, Zone::Hand)
+        }
+        Keyword::Emerge => {
+            let (mana, what) = k.details.split_once(':').unwrap_or((&k.details, "Creature"));
+            let mana = ManaCost::parse(mana).map_err(|e| format!("keyword Emerge {e}"))?;
+            let offer = Some(Offer { what: l.filter(what)?, mana: false });
+            way(Alt::Emerge, Cost { mana, offer, ..Cost::default() }, Pays::Only, Zone::Hand)
         }
         Keyword::Buyback | Keyword::Entwine | Keyword::Mayflashcost => {
             let alt = match keyword {
@@ -272,6 +283,7 @@ pub(crate) fn cost_for_others(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Cond
         exile: false,
         look: None,
         instead_of_mana: true,
+        spent_as: None,
     })))
 }
 
@@ -345,6 +357,11 @@ pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>)
         exile,
         look,
         instead_of_mana: false,
+        spent_as: match (r.flag("MayPlayIgnoreType")?, r.flag("MayPlayIgnoreColor")?) {
+            (true, _) => Some(SpentAs { from: 63, to: 63, only: false }),
+            (_, true) => Some(SpentAs { from: 63, to: ANY_COLOR, only: false }),
+            _ => None,
+        },
     })))
 }
 

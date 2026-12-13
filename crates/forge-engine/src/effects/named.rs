@@ -482,3 +482,18 @@ impl Game {
         Ok(())
     }
 }
+
+/// Java: `UnattachEffect`.
+#[derive(Debug)]
+pub(crate) struct Unattach(pub Defined);
+
+impl Act for Unattach {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.0, ctx, steps) {
+            if g.on_battlefield(o) {
+                g.detach(o.id);
+            }
+        }
+        Ok(())
+    }
+}

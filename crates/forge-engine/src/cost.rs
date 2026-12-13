@@ -8,8 +8,8 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
-    Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter,
+    SaProp, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 
@@ -55,11 +55,22 @@ impl<'a> Bill<'a> {
     }
 }
 
+/// Extra costs that make a spell cost one mana of a color less (Java: `OptionalCost.ReduceW` and so on).
+pub(crate) const LESS_COLOR: [(Extra, &str); 5] = [
+    (Extra::LessWhite, "W"),
+    (Extra::LessBlue, "U"),
+    (Extra::LessBlack, "B"),
+    (Extra::LessRed, "R"),
+    (Extra::LessGreen, "G"),
+];
+
 /// Mana that still has to be paid. Symbols keep Forge's order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Owed {
     pub generic: i32,
     pub symbols: Vec<ManaSymbol>,
+    /// The kinds that each kind of mana can be spent as, if it is not just itself.
+    pub as_kinds: Option<[u8; 6]>,
 }
 
 impl Owed {
@@ -67,7 +78,13 @@ impl Owed {
         let xs = mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
         let mut symbols: Vec<_> = mana.symbols.iter().copied().filter(|s| *s != ManaSymbol::X).collect();
         symbols.sort_by_key(|s| s.rank());
-        Self { generic: mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0), symbols }
+        Self { generic: mana.generic.max(0) + x * i32::try_from(xs).unwrap_or(0), symbols, as_kinds: None }
+    }
+
+    /// The kinds of mana that can be spent where these are asked for.
+    pub fn paid_by(&self, kinds: u8) -> u8 {
+        let Some(uses) = &self.as_kinds else { return kinds };
+        (0..6).filter(|k| uses[*k] & kinds != 0).fold(0, |set, k| set | 1 << k)
     }
 
     pub fn mana_value(&self) -> i32 {
@@ -136,8 +153,11 @@ impl Game {
             cards.push(source);
         }
         let mut out = Vec::new();
+        // before it is cast, this is about what it would have as a spell
+        let ahead = if bill.is_spell() { self.rules_on_stack(source, &bill.ctx.source) } else { None };
         for id in cards {
-            for s in &self.card(id).rules.statics {
+            let rules = ahead.as_ref().filter(|_| id == source).unwrap_or(&self.card(id).rules);
+            for s in &rules.statics {
                 if matches!(&**s, Static::Price(_)) {
                     out.push((id, std::sync::Arc::clone(s)));
                 }
@@ -195,7 +215,21 @@ impl Game {
         };
         // Forge's AI pays at least one for such an X
         let x = if cost.x_min > 0 { x.max(1) } else { x };
-        let mut owed = Owed::new(&cost.mana, x);
+        let mut owed = match cost.x_kind {
+            None => Owed::new(&cost.mana, x),
+            Some(kind) => {
+                let mut owed = Owed::new(&cost.mana, 0);
+                let xs = cost.mana.symbols.iter().filter(|s| **s == ManaSymbol::X).count();
+                owed.symbols.extend(std::iter::repeat_n(kind, xs * usize::try_from(x).unwrap_or(0)));
+                owed
+            }
+        };
+        if let Some(more) = &cost.times_x {
+            owed.generic += more.generic * x;
+            (0..x).for_each(|_| owed.symbols.extend(&more.symbols));
+            owed.symbols.sort_by_key(|s| s.rank());
+        }
+        owed.as_kinds = self.mana_spent_as(bill);
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return owed;
         }
@@ -235,6 +269,19 @@ impl Game {
             }
         }
         owed.less_generic(generic);
+        for (extra, color) in LESS_COLOR {
+            if bill.is_spell() && bill.ctx.extras.get(extra) > 0 {
+                let symbol = ManaSymbol::parse(color);
+                symbol.iter().for_each(|s| owed.less_symbol(*s, 1));
+            }
+        }
+        if let (Some(offer), Some(id)) = (&cost.offer, bill.ctx.offered) {
+            match (&self.card(id).rules.mana_cost, offer.mana) {
+                (Some(mana), true) => owed.less(mana),
+                (_, true) => {}
+                (_, false) => owed.less_generic(crate::chars::mana_value(&self.snap(id))),
+            }
+        }
         for (id, s) in &changes {
             if let Static::Price(p) = &**s
                 && let Change::AtLeast(n) = p.change
@@ -275,6 +322,16 @@ impl Game {
     }
 
     /// Java: `checkRequirement`. `hopeful` says what to assume about targets not chosen yet.
+    /// Whether a player has cast a spell that this is about in this turn.
+    fn cast_before(&self, p: &PriceChange, player: PlayerId, ctx: &Ctx) -> bool {
+        self.cast_this_turn.iter().filter(|s| s.controller == player).any(|spell| {
+            let own = Ctx { extras: spell.extras, ..self.ctx_of(Arc::clone(spell)) };
+            let bill = Bill { ctx: &own, payer: player, of: Of::Spell, steps: Some(&[]) };
+            p.card.as_ref().is_none_or(|f| self.matches(f, spell, ctx))
+                && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, &bill, ctx)))
+        })
+    }
+
     fn price_applies(&self, id: CardId, p: &PriceChange, bill: &Bill<'_>, hopeful: bool) -> bool {
         if !p.zones.is_empty() && !p.zones.contains(&self.card(id).zone) {
             return false;
@@ -289,6 +346,7 @@ impl Game {
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
+            && (!p.first || !self.cast_before(p, bill.payer, &ctx))
             && self.all_hold(&p.conditions, &ctx);
         if !holds {
             return false;

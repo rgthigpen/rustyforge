@@ -233,6 +233,7 @@ impl Agent for Simple {
             | Question::PayAttack(_)
             | Question::Enlist(_)
             | Question::May(_)
+            | Question::MayNow(_)
             | Question::PayUnless(_)
             | Question::PayTrigger(_)
             | Question::Untap

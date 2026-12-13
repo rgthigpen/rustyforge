@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::script::Layout;
-use forge_cards::types::TypeLine;
+use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
 use crate::crew::Ridden;
@@ -18,7 +18,7 @@ pub use crate::layers::{
 use crate::protection::Guard;
 use crate::replace::Replacement;
 use crate::state::{CardId, Paid};
-use crate::statics::Law;
+use crate::statics::{Law, SpentAs};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -64,6 +64,7 @@ evergreen! {
     StartYourEngines = "Start your engines",
     Infect = "Infect",
     Banding = "Banding",
+    Reconfigure = "Reconfigure",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
@@ -381,6 +382,8 @@ pub enum Amount {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Count {
+    /// Counters that were removed to pay for this.
+    CountersPaid,
     /// X as chosen when the spell or ability was put on the stack.
     XPaid,
     Cards(Zone, Filter),
@@ -572,6 +575,8 @@ pub enum Trait {
     /// The mana spent to cast it.
     ManaSpent,
     /// Symbols of any of these colors in its mana cost.
+    /// Such symbols of the color that was chosen.
+    ChosenSymbols,
     Symbols(Colors),
 }
 
@@ -618,6 +623,12 @@ pub enum Extra {
     Offspring,
     Conspire,
     Casualty,
+    /// Offered by other cards: these make it cost one mana of a color less.
+    LessWhite,
+    LessBlue,
+    LessBlack,
+    LessRed,
+    LessGreen,
 }
 
 impl Extra {
@@ -634,6 +645,11 @@ impl Extra {
             Self::Offspring => "OFFSPRING",
             Self::Conspire => "CONSPIRE",
             Self::Casualty => "CASUALTY",
+            Self::LessWhite => "ReduceW",
+            Self::LessBlue => "ReduceU",
+            Self::LessBlack => "ReduceB",
+            Self::LessRed => "ReduceR",
+            Self::LessGreen => "ReduceG",
         }
     }
 
@@ -645,7 +661,7 @@ impl Extra {
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 12]);
+pub struct Extras([u8; 17]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -891,6 +907,14 @@ pub enum Kinds {
     Identity,
     /// All of it one kind that other cards have or could make.
     Like(Like),
+    /// The chosen color, or one of these kinds. `each` is chosen separately.
+    Chosen { or: u8, each: bool },
+    /// One of each color among these cards.
+    ColorsOf(Valid),
+    /// As much of each kind as the player has already.
+    Again,
+    /// What the colored symbols in the mana costs of these cards ask for, and maybe the generic mana.
+    Symbols { of: Defined, generic: bool },
 }
 
 /// Java: `ManaReflected`.
@@ -923,6 +947,8 @@ pub struct ManaSpec {
     pub counters: Option<(Filter, CounterKind, Amount)>,
     /// What a matching spell it is spent on gains.
     pub keywords: Option<(SaFilter, KwSet, Duration)>,
+    /// Triggers on the spell it is spent on being cast.
+    pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
 }
@@ -1101,6 +1127,23 @@ pub struct Cost {
     pub more: Vec<More>,
     /// Everything that is not mana, in the order it is paid.
     pub parts: Vec<Part>,
+    /// Nobody is asked whether to pay it.
+    pub mandatory: bool,
+    /// More mana, as many times as the player chooses. That number is X.
+    pub times_x: Option<ManaCost>,
+    /// The largest X, if there is one, and the kind of mana that X has to be paid with.
+    pub x_max: Option<Amount>,
+    pub x_kind: Option<ManaSymbol>,
+    /// Something has to be sacrificed that makes it cost less.
+    pub offer: Option<Offer>,
+}
+
+/// Java: `CostAdjustment.adjustCostByOffering` and `adjustCostByEmerge`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub what: Filter,
+    /// Takes off the mana cost of what is sacrificed, and not just its mana value as generic mana.
+    pub mana: bool,
 }
 
 /// Java: the parameter `RaiseCost$`.
@@ -1269,11 +1312,17 @@ impl Cost {
     /// Whether a player has to choose X for this.
     pub fn asks_x(&self) -> bool {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
-        self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X) || self.parts.iter().any(|p| chosen(&p.amount))
+        self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
+            || self.times_x.is_some()
+            || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
     pub fn is_free(&self) -> bool {
-        self.parts.is_empty() && self.mana.generic <= 0 && self.mana.symbols.is_empty()
+        self.parts.is_empty()
+            && self.mana.generic <= 0
+            && self.mana.symbols.is_empty()
+            && self.times_x.is_none()
+            && self.offer.is_none()
     }
 
     /// Both costs together (Java: `Cost.add`). Only parts with a fixed amount can be merged into one.
@@ -1289,6 +1338,11 @@ impl Cost {
         if self.x.is_none() {
             self.x.clone_from(&other.x);
         }
+        self.mandatory |= other.mandatory;
+        self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
+        self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
+        self.x_kind = self.x_kind.or(other.x_kind);
+        self.offer = self.offer.take().or_else(|| other.offer.clone());
         for part in &other.parts {
             let merges = match part.pay {
                 Pay::PutCounters(..) => true,
@@ -1627,6 +1681,8 @@ pub struct PriceChange {
     pub card: Option<Filter>,
     pub sa: Vec<SaFilter>,
     pub activator: Option<Filter>,
+    /// Only for the first such spell that a player casts each turn.
+    pub first: bool,
     /// Only spells, or only activated abilities.
     pub base: SaBase,
     /// Where the card has to be. A spell is judged by where it is cast from.
@@ -1641,7 +1697,7 @@ pub struct PriceChange {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// Pay this as well, this many times.
-    More(Cost, Times),
+    More(Box<Cost>, Times),
     Less {
         by: Times,
         /// The mana taken off each time. Generic if there is none.
@@ -1731,6 +1787,8 @@ pub enum Alt {
     MTMtE,
     /// As if it had flash, for more.
     MayFlash,
+    Offering,
+    Emerge,
     Overload,
     Plotted,
     Prototype,
@@ -1833,6 +1891,8 @@ pub struct MayPlay {
     pub look: Option<bool>,
     /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
     pub instead_of_mana: bool,
+    /// What the mana spent on it can be spent as.
+    pub spent_as: Option<SpentAs>,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -1873,6 +1933,8 @@ pub struct CardRules {
     /// Whether it has a power and toughness at all.
     pub sized: bool,
     pub kws: KwSet,
+    /// With reconfigure: how it stops being a creature while it is attached.
+    pub no_creature: Option<Arc<TypeChange>>,
     /// Keywords that are more than a yes or no, such as those for abilities in the lists below.
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.

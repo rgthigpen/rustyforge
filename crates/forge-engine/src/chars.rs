@@ -39,6 +39,9 @@ impl Game {
             recalled: Vec::new(),
             recalled_amount: 0,
             attempt: None,
+            counters_paid: 0,
+            offered: None,
+            if_chosen: None,
             before_event: false,
             root: None,
             item: 0,
@@ -423,6 +426,7 @@ impl Game {
                 i32::from(bigger)
             }
             Count::CombatsOver => self.combats_over,
+            Count::CountersPaid => ctx.counters_paid,
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
             Count::TimesKicked => ctx.extras.times_kicked(),
@@ -604,11 +608,8 @@ impl Game {
             Trait::Counters(kind) => c.counters(kind),
             Trait::AllCounters => c.counters.iter().map(|(_, n)| n).sum(),
             Trait::X => c.x_paid,
-            Trait::Symbols(colors) => c
-                .rules
-                .mana_cost
-                .as_ref()
-                .map_or(0, |m| m.symbols.iter().filter(|s| s.colors().intersects(*colors)).count() as i32),
+            Trait::Symbols(colors) => symbols(c, *colors),
+            Trait::ChosenSymbols => symbols(c, self.chosen(ctx).colors),
         };
         match measure {
             Measure::Count => len(&cards) + len(&players),
@@ -670,6 +671,9 @@ impl Game {
 
     /// What was chosen for the source, also while it is still on its way to the battlefield.
     pub(crate) fn chosen(&self, ctx: &Ctx) -> Chosen {
+        if let Some(colors) = ctx.if_chosen {
+            return Chosen { colors, ..ctx.source.chosen.clone() };
+        }
         let o = ctx.source.obj;
         if let Some(Attempt { what: What::Move { how, .. }, affected, .. }) = ctx.attempt.as_deref()
             && *affected == Target::Card(o)
@@ -965,6 +969,12 @@ const OTHER_SUBTYPES: &[&str] = &[
     "Fortification", "Gold", "Heartwood", "Incubator", "Infinity", "Junk", "Lander", "Map", "Mutagen", "Powerstone",
     "Spacecraft", "Stone", "Treasure", "Vehicle", "Vibranium",
 ];
+
+/// How many symbols in its mana cost have one of these colors.
+fn symbols(c: &Snap, colors: Colors) -> i32 {
+    let cost = c.rules.mana_cost.as_ref();
+    cost.map_or(0, |m| len(&m.symbols.iter().filter(|s| s.colors().intersects(colors)).collect::<Vec<_>>()))
+}
 
 pub(crate) fn creature_types(card: &Snap) -> Vec<&str> {
     let types = card.types();

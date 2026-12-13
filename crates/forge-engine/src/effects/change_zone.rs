@@ -280,13 +280,16 @@ impl Landing {
         }
         let (mut how, mut entering) = (how, Vec::new());
         for id in ids {
-            let types = &g.card(*id).rules.types;
+            // what counts is what it will be there
+            let there = how.face.map(|face| g.as_face(*id, face));
+            let rules = there.as_ref().map_or(&g.card(*id).rules, |there| &there.rules);
+            let (types, enchants) = (&rules.types, rules.enchant.is_some());
             if self.attach_to.is_some()
                 && to == Zone::Battlefield
                 && (types.has_subtype("Aura") || types.has_subtype("Equipment"))
             {
                 let hosts = self.hosts(g, ctx, steps, *id, control);
-                if hosts.is_empty() && g.card(*id).rules.enchant.is_some() {
+                if hosts.is_empty() && enchants {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();
@@ -321,7 +324,8 @@ impl Landing {
             Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
         };
         let you = control.unwrap_or(g.card(id).owner);
-        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, *h, false));
+        let face = self.transformed.then_some(Face::Backside);
+        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach_for(you, id, face, *h, false));
         hosts
     }
 

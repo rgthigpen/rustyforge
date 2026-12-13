@@ -59,7 +59,6 @@ const COMPUTED: &[&str] = &[
     "ShieldAmount",
     "Revealed",
     "Sunburst",
-    "CostCountersRemoved",
     "CasualtyPaid",
     "EnergyToPay",
     "ModsThisTurn",
@@ -209,6 +208,8 @@ pub(crate) struct Lower<'a> {
     /// How many abilities give the one that is being translated. With any, it is for other cards,
     /// so its text is not about this one.
     pub(crate) giving: u8,
+    /// Numbers that are announced as a cost is paid, which are its X.
+    pub(crate) x_names: &'a [&'a str],
 }
 
 impl<'a> Lower<'a> {
@@ -223,6 +224,7 @@ impl<'a> Lower<'a> {
             in_effect: false,
             recalls: false,
             giving: 0,
+            x_names: &[],
         }
     }
 
@@ -277,6 +279,7 @@ impl<'a> Lower<'a> {
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
             sized: f.power.is_some() || f.toughness.is_some(),
             kws: KwSet::EMPTY,
+            no_creature: None,
             named: Vec::new(),
             spell: None,
             cast_only: Vec::new(),
@@ -330,7 +333,7 @@ impl<'a> Lower<'a> {
             note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
         }
         for s in &f.statics {
-            if s.modes[..] == [StaticMode::OptionalCost] {
+            if s.modes[..] == [StaticMode::OptionalCost] && !s.params.contains("ReduceColor") {
                 note(self.optional_cost(s, &mut rules));
             } else if s.modes == [StaticMode::AlternativeCost] && crate::ways::is_own_cost(s) {
                 note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
@@ -397,6 +400,12 @@ impl<'a> Lower<'a> {
         let text = text.strip_prefix('+').unwrap_or(text);
         if let Ok(n) = text.parse() {
             return Ok(Amount::Fixed(n));
+        }
+        if self.x_names.contains(&text) {
+            return Ok(Amount::Count(Box::new(Count::XPaid)));
+        }
+        if text == "CostCountersRemoved" {
+            return Ok(Amount::Count(Box::new(Count::CountersPaid)));
         }
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
@@ -698,7 +707,10 @@ impl<'a> Lower<'a> {
             "Devotion" | "DevotionDual" => (|| {
                 let mut colors = rest.split('.').map(|c| Colors::from_name(c).filter(|c| c.count() == 1));
                 let colors = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
-                let symbols = Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?);
+                let symbols = match colors {
+                    _ if rest == "Chosen" => Trait::ChosenSymbols,
+                    colors => Trait::Symbols(colors.ok_or_else(|| format!("count Count$Devotion {rest}"))?),
+                };
                 let cards = Group::Cards(vec![Zone::Battlefield], self.filter("Card.YouCtrl")?);
                 count(Count::Of(cards, Measure::Each(Fold::Sum, symbols)))
             })(),
@@ -1280,11 +1292,16 @@ impl<'a> Lower<'a> {
         }
         let r = Reader::new(a.api.name(), &a.params);
         r.get("Cost");
-        let cost = a.cost.as_ref().map(|c| self.cost(c)).transpose()?;
-        if cost.as_ref().is_some_and(|c| c.mana.symbols.contains(&ManaSymbol::X)) {
-            return Err("cost with X in a trigger".to_owned());
+        let announced = r.get("Announce");
+        let l = Lower { x_names: announced.as_slice(), ..self };
+        let mut cost = a.cost.as_ref().map(|c| l.cost(c)).transpose()?;
+        if announced.is_some() && cost.as_ref().is_none_or(|c| c.times_x.is_none()) {
+            return Err(format!("param {} Announce", a.api));
         }
-        let effect = self.effect_from(a, &r)?;
+        if let Some(cost) = &mut cost {
+            l.own_changes(&r, cost)?;
+        }
+        let effect = l.effect_from(a, &r)?;
         r.finish()?;
         Ok((effect, cost))
     }
@@ -1416,8 +1433,9 @@ impl<'a> Lower<'a> {
             }
             ApiType::Cleanup => {
                 let remembered = r.get("ClearRemembered").is_some();
-                if r.get("ClearChosenCard").is_some() {
-                    Op::Act(crate::effects::forget_chosen(remembered))
+                let (cards, colors) = (r.get("ClearChosenCard").is_some(), r.get("ClearChosenColor").is_some());
+                if cards || colors {
+                    Op::Act(crate::effects::forget_chosen(remembered, cards, colors))
                 } else {
                     Op::ForgetRemembered
                 }
@@ -1469,6 +1487,7 @@ impl<'a> Lower<'a> {
                 aim.mark();
                 Op::AttachSource
             }
+            ApiType::Unattach => Op::Act(Arc::new(crate::effects::Unattach(who("Self")?))),
             ApiType::Sacrifice if r.get("Echo").or_else(|| r.get("CumulativeUpkeep")).is_some() => {
                 r.get("SacValid");
                 let cumulative = r.get("Echo").is_none();
@@ -1964,7 +1983,7 @@ impl<'a> Lower<'a> {
         let trigger = Trigger {
             event,
             effect,
-            optional: decider.is_some() || cost.is_some(),
+            optional: decider.is_some() || cost.as_ref().is_some_and(|c| !c.mandatory),
             controller,
             decider: decider.unwrap_or(Defined::You),
             cost,

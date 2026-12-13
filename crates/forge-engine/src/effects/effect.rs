@@ -178,7 +178,11 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         l.delayed_trigger(r)?
     } else {
         let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
-        Trigger { optional: cost.is_some(), cost, ..Trigger::new(Event::Reflexive, effect, String::new()) }
+        Trigger {
+            optional: cost.as_ref().is_some_and(|c| !c.mandatory),
+            cost,
+            ..Trigger::new(Event::Reflexive, effect, String::new())
+        }
     };
     let turn_of = r.get("DelayedTriggerDefinedPlayer").map(|d| l.defined(d)).transpose()?;
     Ok(Later {

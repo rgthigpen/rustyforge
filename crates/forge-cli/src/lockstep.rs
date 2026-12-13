@@ -50,6 +50,9 @@ impl Record {
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
+/// Java: `Record.MAX_TURNS`.
+const LONGEST_GAME: i32 = 40;
+
 const OTHER_X: &str = "it chose a target for another X than it paid";
 
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
@@ -229,6 +232,11 @@ impl Follower {
         if let Some(odd) = self.suspect.take().filter(|_| !differences.is_empty()) {
             self.fail(odd);
             return;
+        }
+        let stack = self.records[start..end].iter().filter(|r| r.kind() == "onstack");
+        if stack.zip(g.stack.iter().rev()).any(|(r, s)| divides_less(r.get(4), s)) {
+            // it only shows once that resolves
+            self.suspect = Some(format!("{AI_ODDITY}it divided less among its targets than there is"));
         }
         if differences.is_empty() {
             self.states += 1;
@@ -752,6 +760,13 @@ impl Follower {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
                 yes_no(r.get(3) == "yes")
             }
+            // Forge's AI only says so by paying for it
+            Question::MayNow(_) => {
+                if let Some(r) = self.next("confirm", |r| !r.get(2).starts_with("unless")) {
+                    return yes_no(r.get(3) == "yes");
+                }
+                yes_no(self.find("costs", |r| Some(r.id(1)) == source).is_some())
+            }
             Question::PayUnless(_) => {
                 let r =
                     self.next("confirm", |r| r.get(2).starts_with("unless") && player(r.get(1)) == Some(d.player))?;
@@ -873,7 +888,11 @@ impl Follower {
                 }
                 Paying::Exile | Paying::Return | Paying::ToLibrary | Paying::ToGraveyard => self.moved(g, d),
                 // without a line about it nobody can tell, and it does not matter
-                Paying::Reveal => self.paid_with(d, "Revealed").or_else(|| Some((0..d.min).collect())),
+                Paying::Reveal => self
+                    .paid_with(d, "Revealed")
+                    .filter(|picked| picked.len() >= d.min)
+                    .or_else(|| self.shown(d))
+                    .or_else(|| Some((0..d.min).collect())),
                 Paying::Exert => self.paid_with(d, "Exerted"),
                 Paying::Forage => {
                     let for_mana = self.paid_with.iter().find(|(card, _)| Some(*card) == d.source);
@@ -1002,7 +1021,7 @@ impl Follower {
         // recordings from before ways to cast were written down have optional costs among what was paid
         let extra = self.find("costs", |l| l.id(1) == r.id(3)).and_then(|i| {
             let mut options = self.records[i].get(3).split(',');
-            options.find(|o| matches!(*o, "Buyback" | "Entwine")).map(str::to_owned)
+            options.find(|o| matches!(*o, "Buyback" | "Entwine" | "Offering")).map(str::to_owned)
         });
         let picked = d.choices.iter().position(|c| match (r.get(2), c) {
             ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => {
@@ -1049,6 +1068,10 @@ impl Follower {
         // stack; `AiController.canPlaySa` sets it before it asks, other places that ask do not
         if answer.is_none() && r.get(2) == "cast" && g.barred_from_zone(d.player, card) {
             self.fail(format!("{AI_ODDITY}it cast a spell from a zone that nothing can be cast from"));
+            return None;
+        }
+        if self.borrowed_permission(g, d.player, i) {
+            self.fail(format!("{AI_ODDITY}it cast a spell for free as another effect allows, without using that up"));
             return None;
         }
         if answer.is_none() && r.get(2) == "use" && self.chose_for_other_x(g, card) {
@@ -1232,6 +1255,17 @@ impl Follower {
     }
 
     /// The cards a part of a cost was paid with, out of those that were not used for another part.
+    /// The cards among these that were revealed to pay for turning something face up, which has no line
+    /// of its own about what it was paid with.
+    fn shown(&self, d: &Decision) -> Option<Vec<usize>> {
+        let reveals = self.records[self.at..self.until].iter().filter(|r| r.kind() == "reveal");
+        let at = |r: &Record| -> Option<Vec<usize>> {
+            let of = |id| d.choices.iter().position(|c| matches!(c, Choice::Card(x) if self.ids.get(&id) == Some(x)));
+            list(r.get(2)).map(of).collect()
+        };
+        reveals.filter_map(at).find(|picked| picked.len() >= d.min && picked.len() <= d.max)
+    }
+
     fn paid_with(&mut self, d: &Decision, what: &str) -> Option<Vec<usize>> {
         let source = d.source?;
         let java = self.java(source)?;
@@ -1300,6 +1334,30 @@ impl Follower {
                 (self.records[i].get(4).parse::<i32>().ok()? + left - left.signum()).to_string();
         }
         Some(i)
+    }
+
+    /// `Card.getAllPossibleAbilities` already lists every other way to pay for a spell, and then
+    /// `ComputerUtilAbility.getOriginalAndAltCostAbilities` lets each permission change those once more. So a
+    /// permission that says nothing about the cost also goes with the cost that another one offers, and
+    /// the limit of that one is not counted.
+    fn borrowed_permission(&self, g: &Game, p: PlayerId, act: usize) -> bool {
+        let r = &self.records[act];
+        let java = r.id(3);
+        if r.get(2) != "cast" || r.get(9) == "-" || r.get(10) != "-" {
+            return false;
+        }
+        let Some(card) = self.ids.get(&java).copied() else { return false };
+        let paying = self.records[act..self.until].iter().find(|r| r.kind() == "paying" && r.id(2) == java);
+        let free = paying.is_some_and(|r| r.get(3) == "{0}");
+        let offers = |c: &forge_engine::state::Card| {
+            c.controller == p
+                && c.rules
+                    .statics
+                    .iter()
+                    .any(|s| matches!(&**s, forge_engine::rules::Static::MayPlay(m) if m.free || m.cost.is_some()))
+        };
+        let costs = g.card(card).whole.mana_cost.as_ref().is_some_and(|m| m.mana_value() > 0);
+        free && costs && g.cards.iter().any(offers)
     }
 
     /// Whether X is less than the `XMin` of what is cast or used here, which `Cost` does not allow.
@@ -1803,6 +1861,8 @@ fn makes(a: &Activated, kind: usize) -> bool {
             Kinds::Fixed(list) => list.iter().any(|k| usize::from(*k) == kind),
             Kinds::Like(_) => true,
             Kinds::Identity => false,
+            // whether it can be this one depends on the game
+            Kinds::Chosen { .. } | Kinds::ColorsOf(_) | Kinds::Again | Kinds::Symbols { .. } => true,
         },
         _ => false,
     })
@@ -1870,6 +1930,13 @@ fn java_face(face: Face) -> Face {
     if matches!(face, Face::Bestowed | Face::Prototype) { Face::Original } else { face }
 }
 
+/// Whether the shares in the targets of an `onstack` line are less than what is divided here.
+fn divides_less(targets: &str, s: &StackItem) -> bool {
+    let share = |t: &str| t.split_once('*').and_then(|(_, n)| n.parse::<i32>().ok());
+    let java: i32 = targets.split([',', ';']).filter_map(share).sum();
+    java > 0 && java < s.steps.iter().flat_map(|s| &s.shares).sum()
+}
+
 /// Whether an `act` line plays the card this way. Older recordings only have cards that can be played
 /// in one way.
 fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&str>, card: CardId, way: Way) -> bool {
@@ -1901,7 +1968,10 @@ fn way_fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, extra: Option<&
         Face::FaceDown => Face::Original,
         face => java_face(face),
     };
-    r.get(7) == format!("{face:?}") && r.get(8) == alt && (r.get(9) != "-") == way.permit.is_some() && permitted
+    // a spell that always costs one of several things in addition is not a basic one in Java
+    let one_of = || !g.as_face(card, g.face_cast(card, way)).rules.one_of.is_empty();
+    let alt_fits = r.get(8) == alt || alt == "-" && r.get(8) == "OtherCost" && one_of();
+    r.get(7) == format!("{face:?}") && alt_fits && (r.get(9) != "-") == way.permit.is_some() && permitted
 }
 
 /// Only who and what, not which stay in a zone.
@@ -2149,7 +2219,7 @@ impl Agent for Seat {
             Question::PayTrigger(_) => {
                 f.paid_trigger(d);
             }
-            Question::May(_) => {
+            Question::May(_) | Question::MayNow(_) => {
                 f.next("confirm", |r| !r.get(2).starts_with("unless"));
             }
             Question::AttachTo => {
@@ -2265,7 +2335,10 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         }
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
+    // the recorder also stops games that go on for too long, whatever is happening then
+    let turn = records.iter().rev().find(|r| r.kind() == "state").and_then(|r| r.get(1).parse::<i32>().ok());
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
+    let stopped = cut_short || turn.is_some_and(|n| n > LONGEST_GAME);
     let follower = Follower {
         records,
         at: first,
@@ -2293,8 +2366,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     });
     // Java stopping in the middle is not a difference
     let unfinished = |p: &String| {
-        let stopped = ["question", "only passing is possible here, but Java did None"];
-        p.starts_with("Java's game was already over") || cut_short && stopped.iter().any(|s| p.starts_with(s))
+        let asked = ["question", "only passing is possible here, but Java did None"];
+        p.starts_with("Java's game was already over") || stopped && asked.iter().any(|s| p.starts_with(s))
     };
     let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {

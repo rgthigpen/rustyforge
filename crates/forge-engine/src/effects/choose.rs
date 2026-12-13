@@ -64,6 +64,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 }
 
 impl Act for Choose {
+    fn colors(&self) -> Option<u8> {
+        let Kind::Color(colors) = &self.what else { return None };
+        Some(COLORS.iter().enumerate().filter(|(_, c)| colors.contains(c)).fold(0, |set, (k, _)| set | 1 << k))
+    }
+
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = Some(ctx.source.obj.id);
         for p in g.defined_players(&self.who, ctx, steps) {
@@ -74,7 +79,11 @@ impl Act for Choose {
             let choose: Box<dyn Fn(&mut Chosen)> = match &self.what {
                 Kind::Color(colors) => {
                     let names = colors.iter().map(|c| (*c).to_owned()).collect();
-                    let Some(i) = pick(Question::Color, texts(names))? else { continue };
+                    // for mana it can be settled already
+                    let kind = ctx.choose.first().copied();
+                    let settled = kind.and_then(|k| colors.iter().position(|c| COLORS.get(k) == Some(c)));
+                    let picked = if settled.is_some() { settled } else { pick(Question::Color, texts(names))? };
+                    let Some(i) = picked else { continue };
                     let name = colors[i][..1].to_uppercase() + &colors[i][1..];
                     let color = Colors::from_name(&name).unwrap_or_default();
                     Box::new(move |c| c.colors = color)
@@ -145,18 +154,28 @@ impl Game {
 #[derive(Debug)]
 struct ForgetChosen {
     remembered: bool,
+    cards: bool,
+    colors: bool,
 }
 
-pub(crate) fn forget_chosen(remembered: bool) -> Arc<dyn Act> {
-    Arc::new(ForgetChosen { remembered })
+pub(crate) fn forget_chosen(remembered: bool, cards: bool, colors: bool) -> Arc<dyn Act> {
+    Arc::new(ForgetChosen { remembered, cards, colors })
 }
 
 impl Act for ForgetChosen {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let forget = |chosen: &mut Chosen| {
+            if self.cards {
+                chosen.cards.clear();
+            }
+            if self.colors {
+                chosen.colors = Colors::NONE;
+            }
+        };
         if g.is_current(ctx.source.obj) {
-            g.card_mut(ctx.source.obj.id).chosen.cards.clear();
+            forget(&mut g.card_mut(ctx.source.obj.id).chosen);
         }
-        Arc::make_mut(&mut ctx.source).chosen.cards.clear();
+        forget(&mut Arc::make_mut(&mut ctx.source).chosen);
         if self.remembered {
             g.forget_all(ctx);
         }

@@ -102,7 +102,7 @@ impl Game {
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
             for t in immediate {
                 if self.use_trigger(&t) {
-                    self.run_now(io, &t.trigger.effect, t.ctx)?;
+                    self.trigger_now(io, &t.trigger, t.ctx)?;
                     changed = true;
                 }
             }
@@ -138,7 +138,7 @@ impl Game {
             if fires && self.all_hold(&d.trigger.conditions, &ctx) {
                 self.delayed.retain(|x| x.number != d.number);
                 if d.trigger.immediate {
-                    self.run_now(io, &d.trigger.effect, ctx)?;
+                    self.trigger_now(io, &d.trigger, ctx)?;
                 } else {
                     self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
                 }
@@ -218,9 +218,14 @@ impl Game {
                 && self.all_hold(&trigger.conditions, &ctx)
                 && !used_up()
             {
-                // what happens at once is not a triggered ability
-                let more =
-                    if trigger.immediate { Some(0) } else { self.trigger_count(trigger, source, &w.event, &w.before) };
+                // what happens at once is not a triggered ability, except for mana
+                let more = match (trigger.immediate, &w.event) {
+                    (true, Happened::TappedForMana { .. }) => {
+                        Some(self.trigger_counts(trigger, source, &w.event, &w.before).1)
+                    }
+                    (true, _) => Some(0),
+                    _ => self.trigger_count(trigger, source, &w.event, &w.before),
+                };
                 let Some(more) = more else { continue };
                 if let Some(who) = &trigger.controller {
                     let Some(p) = self.defined_players(who, &ctx, &[]).first().copied() else { continue };

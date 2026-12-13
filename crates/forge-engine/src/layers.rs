@@ -18,7 +18,7 @@ use crate::rules::{
     Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Face, Filter, Kinds, Kw,
     KwSet, Op, Produced, Prop, Static, Trigger, Zone,
 };
-use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorChange {
@@ -276,7 +276,8 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
     ]
     .map(|(name, color)| {
         let made = Produced { kinds: Kinds::One(color.0), amount: Amount::Fixed(1), who: Defined::You, spec: None };
-        let ability = activated(Cost::tap(), simple(Op::Mana(made)), String::new());
+        let symbol = ["W", "U", "B", "R", "G"][color.0.trailing_zeros() as usize];
+        let ability = activated(Cost::tap(), simple(Op::Mana(made)), format!("Add {{{symbol}}}."));
         (name, Arc::new(Activated { is_mana: true, ..ability }))
     })
 });
@@ -1020,6 +1021,30 @@ impl Game {
             }
         }
         self.lasting.extend(rest);
+    }
+
+    /// What a card that is about to be cast would be on the stack, if something gives spells abilities.
+    /// `spell` is how it would look otherwise.
+    pub(crate) fn rules_on_stack(&self, id: CardId, spell: &Snap) -> Option<Arc<CardRules>> {
+        let gives = |s: &Arc<Static>| match &**s {
+            Static::Continuous { affected_zones, .. } => affected_zones.contains(&Zone::Stack),
+            _ => false,
+        };
+        if self.card(id).zone == Zone::Stack || !self.cards.iter().any(|c| c.rules.statics.iter().any(gives)) {
+            return None;
+        }
+        let mut ahead = self.clone();
+        ahead.combat = None;
+        let time = ahead.tick();
+        let face = spell.rules.face;
+        ahead.show_face(id, face);
+        let card = ahead.card_mut(id);
+        (card.zone, card.timestamp, card.cast, card.controller) = (Zone::Stack, time, spell.cast, spell.controller);
+        if let Some(cast) = spell.cast {
+            card.controller = cast.by;
+        }
+        ahead.refresh();
+        Some(Arc::clone(&ahead.card(id).rules))
     }
 
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).

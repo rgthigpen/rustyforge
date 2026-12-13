@@ -69,6 +69,7 @@ anything is tapped.
 |---|---|---|
 | With a blocker that is about to die, it uses any ability the blocker has: although its conditions are not met ("activate only during your turn"), it was used already this turn or ever (the exhaust ability of Trackhand Trainer), or it cannot be paid | `AiController.choosePostBlockValueAbility` never calls `canPlay`, as every other way to play something does | Read in Java |
 | Casts a spell from a zone that nothing can be cast from, because of a card like Grafdigger's Cage | `StaticAbilityCantBeCast` asks `Card.getCastFrom`, which `AiController.canPlaySa` sets for it. Other places in the AI ask without setting it | Read in Java |
+| Casts a spell for free because one effect lets it, with the permission of another one that says nothing about the cost. The first allows that once a turn, but this is not counted: Dragon's Smile | `Card.getAllPossibleAbilities` lists every other cost already, and `ComputerUtilAbility.getOriginalAndAltCostAbilities` then applies every permission to those again | Read in Java |
 
 **In Rust:** only ever choose from what the engine offers. Cashing in a dying blocker is a good idea
 and worth keeping.
@@ -84,6 +85,7 @@ and worth keeping.
 | Chooses one target for several modes that each need a different one | the check is `SpellAbility.canTarget` | Traced |
 | Keeps the target that a mode had the last time the ability was used | `CharmEffect` copies the mode but not its targets; seen with `CountersMultiplyAi` | Traced |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
+| Divides less damage among its targets than the spell deals, if it finds no other target for the rest: Mythos of Vadrok deals 4 of its 5 damage | `DamageDealAi.damageChoosingTargets` gives each target just enough to kill it, and nothing hands out what is left | Read in Java |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
 it afterwards.

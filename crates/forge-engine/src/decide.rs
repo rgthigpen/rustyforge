@@ -64,6 +64,8 @@ pub enum Question {
     OrderTriggers,
     /// Whether to use a "may" ability.
     May(String),
+    /// The same for one that happens at once instead of using the stack.
+    MayNow(String),
     /// Whether to reveal a card that was just drawn, for its miracle cost.
     Miracle,
     PayUnless(String),

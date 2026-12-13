@@ -174,7 +174,7 @@ fn question(game: &Game, d: &Decision) -> String {
             format!("How much damage does {} deal to {}?", game.name(*a), game.name(*b))
         }
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
-        Question::May(text) => format!("Use this? {text}"),
+        Question::May(text) | Question::MayNow(text) => format!("Use this? {text}"),
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
         Question::PayTrigger(text) => format!("Pay for this? {text}"),
         Question::Keyword => "Which keyword?".to_owned(),

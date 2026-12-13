@@ -445,6 +445,12 @@ pub struct Ctx {
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
     pub before_event: bool,
+    /// Counters that were removed to pay for it.
+    pub counters_paid: i32,
+    /// What is sacrificed so that it costs less.
+    pub offered: Option<CardId>,
+    /// A color that might still be chosen, to find out what would happen then.
+    pub if_chosen: Option<Colors>,
     /// The ability itself, which a copy of something else can keep.
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
