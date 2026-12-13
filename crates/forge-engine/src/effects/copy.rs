@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use forge_cards::script::Layout;
 use forge_cards::types::{Kinds, TypeLine, TypeLists};
 use forge_cards::{ApiType, CoreType, Supertype};
 
@@ -14,7 +15,7 @@ use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Gained, KwSet, Op, Static, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Gained, KwSet, Op, Static, Zone,
 };
 use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -87,6 +88,12 @@ impl Except {
         })
     }
 
+    /// The same for every face.
+    fn copy_all(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32 + Copy) -> CardRules {
+        let faces = original.faces.iter().map(|f| Arc::new(self.copy(f, amount))).collect();
+        CardRules { faces, ..self.copy(original, amount) }
+    }
+
     /// What the copy says, if `original` is what it copies.
     fn copy(&self, original: &CardRules, amount: impl Fn(&Amount) -> i32) -> CardRules {
         let mut rules = original.clone();
@@ -157,16 +164,35 @@ impl Except {
     }
 }
 
-/// What a copy of this would be. Java keeps the size and colours that something had when it left as
-/// if they were printed on it.
-fn copied(g: &Game, s: &Snap) -> Arc<CardRules> {
-    if g.is_current(s.obj) {
-        return Arc::clone(&s.base);
+/// What a copy of this would be, and the face it shows. Java keeps the size and colours that
+/// something had when it left as if they were printed on it.
+///
+/// Java: `CardFactory.getCloneStates`. Only tokens that are copies have both sides of what transforms.
+fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
+    let shown = s.base.face;
+    let all = match s.original.layout {
+        _ if shown == Face::FaceDown => false,
+        Layout::Flip | Layout::Adventure | Layout::Omen | Layout::Prepare | Layout::Split => true,
+        Layout::Transform | Layout::Modal => token,
+        _ => false,
+    };
+    let mut rules = CardRules::clone(if all || shown == Face::Bestowed { &s.original } else { &s.base });
+    if !all {
+        rules =
+            CardRules { face: Face::Original, faces: Vec::new(), layout: Layout::Single, mana_value: None, ..rules };
     }
-    let mut rules = CardRules::clone(&s.base);
-    (rules.power, rules.toughness) = s.now.own_size;
-    rules.colors = s.rules.colors;
-    Arc::new(rules)
+    if !g.is_current(s.obj) {
+        let change = |rules: &mut CardRules| {
+            (rules.power, rules.toughness) = s.now.own_size;
+            rules.colors = s.rules.colors;
+        };
+        match rules.faces.iter_mut().find(|f| f.face == shown) {
+            Some(face) => change(Arc::make_mut(face)),
+            None => change(&mut rules),
+        }
+    }
+    let back = all && shown == Face::Backside;
+    (rules, if back { Face::Backside } else { Face::Original })
 }
 
 /// Java: `CopyPermanentEffect`.
@@ -277,9 +303,14 @@ impl Act for CopyTokens {
                 .collect();
             let mut made = Vec::new();
             for s in of {
-                let rules = Arc::new(self.except.copy(&copied(g, &s), |a| g.amount(a, ctx, steps)));
+                let (rules, face) = copied(g, &s, true);
+                let rules = Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps)));
                 g.say(|g| format!("{} creates {n} copies of {}", g.player(p).name, rules.name));
-                made.extend((0..n).map(|_| g.create(Arc::clone(&rules), p, Zone::Nowhere, true)));
+                for _ in 0..n {
+                    let id = g.create(Arc::clone(&rules), p, Zone::Nowhere, true);
+                    g.show_face(id, face);
+                    made.push(id);
+                }
             }
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
@@ -312,12 +343,14 @@ impl Act for Become {
         if self.optional && !g.ask_yes(io, host, question, Some(ctx.source.obj.id))? {
             return Ok(());
         }
-        let mut rules = self.except.copy(&copied(g, &of), |a| g.amount(a, ctx, steps));
-        match &ctx.root {
+        let mut rules = self.except.copy_all(&copied(g, &of, false).0, |a| g.amount(a, ctx, steps));
+        let keep = |rules: &mut CardRules| match &ctx.root {
             Some(Root::Activated(a)) if self.keeps_ability => rules.activated.push(Arc::clone(a)),
             Some(Root::Trigger(t)) if self.keeps_ability => rules.triggers.push(Arc::clone(t)),
             _ => {}
-        }
+        };
+        keep(&mut rules);
+        rules.faces.iter_mut().for_each(|f| keep(Arc::make_mut(f)));
         let rules = Arc::new(rules);
         let time = g.tick();
         let cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
@@ -342,6 +375,12 @@ impl Act for Become {
                 g.card_mut(o.id).remembered.push(Target::Card(of.obj));
             }
             g.refresh();
+            let room = |rules: &CardRules| rules.types.has_subtype("Room");
+            if room(&rules) && !room(&g.card(o.id).whole) && g.card(o.id).face == Face::Original {
+                // none of its doors has been unlocked. Java: `Card.updateRooms`
+                g.show_face(o.id, Face::EmptyRoom);
+                g.refresh();
+            }
             g.note_worlds(&[o.id]);
         }
         Ok(())

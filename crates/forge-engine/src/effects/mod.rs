@@ -9,12 +9,14 @@ use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Amount, Deed, Defined, Effect, Extra, Op, Zone};
+use crate::rules::{AbilityChange, Alt, Amount, Deed, Defined, Effect, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod animate;
+pub(crate) mod attributes;
 mod cards;
+mod cascade;
 mod change_zone;
 mod copy;
 mod dig;
@@ -23,13 +25,16 @@ mod fight;
 mod gain_control;
 mod lessen;
 mod make_card;
+mod manifest;
 pub(crate) mod named;
 mod phasing;
+pub(crate) mod play;
 mod poison;
 mod protect;
 mod pump;
 mod retarget;
 mod reveal;
+pub(crate) mod set_state;
 pub(crate) mod upkeep;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -50,15 +55,20 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
     animate::lower,
+    attributes::lower,
     cards::lower,
+    cascade::lower,
     change_zone::lower,
     copy::lower,
     dig::lower,
     fight::lower,
     gain_control::lower,
     make_card::lower,
+    manifest::lower,
+    play::lower,
     pump::lower,
     reveal::lower,
+    set_state::lower,
     poison::lower,
     named::lower,
     phasing::lower,
@@ -98,10 +108,16 @@ impl Game {
                 step.shares.retain(|_| *keep.next().unwrap_or(&false));
             }
         }
-        if chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty()) {
+        let lost = chosen > 0 && item.steps.iter().all(|s| s.targets.is_empty());
+        let bestowed = item.spell.filter(|id| self.card(*id).face == Face::Bestowed);
+        if let (true, Some(id)) = (lost, bestowed) {
+            // CR 702.103e: without anything to enchant it is a creature after all
+            self.show_face(id, Face::Original);
+            item.steps.clear();
+        } else if lost {
             self.say(|_| format!("{} has no legal target left", item.text));
             if let Some(id) = item.spell {
-                self.move_cards(&[id], Zone::Graveyard);
+                self.leave_stack(io, id, Zone::Graveyard, true)?;
             }
             return Ok(());
         }
@@ -122,11 +138,20 @@ impl Game {
         {
             let attach_to = item.steps.first().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
-            let mut how = Arrival { attach_to, ..Arrival::default() };
+            let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
+            let mut how = Arrival { attach_to, tapped: sneaks, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(&[id], Zone::Battlefield, how);
+            if sneaks {
+                self.join_attack(id, item.ctx.source.obj);
+            }
+            self.settle_in(id, item.ctx.you);
+            let door = self.card(id).face;
+            if matches!(door, Face::LeftSplit | Face::RightSplit) && self.card(id).zone == Zone::Battlefield {
+                self.unlocked_event(id, item.ctx.you, door);
+            }
             return Ok(());
         }
 
@@ -143,8 +168,7 @@ impl Game {
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
         {
-            let back = item.ctx.extras.get(Extra::Buyback) > 0;
-            self.move_cards(&[id], if back { Zone::Hand } else { Zone::Graveyard });
+            self.leave_stack(io, id, Zone::Graveyard, false)?;
         }
         Ok(())
     }
@@ -158,7 +182,7 @@ impl Game {
             shares: Vec::new(),
         };
         let steps = effect.chain().map(step).collect();
-        let mut item = StackItem { spell: None, ctx, steps, trigger: None, text: String::new() };
+        let mut item = StackItem { spell: None, lost_card: false, ctx, steps, trigger: None, text: String::new() };
         self.run_steps(io, &mut item)
     }
 
@@ -346,7 +370,7 @@ impl Game {
                     if self.can_be_countered(o.id) {
                         self.say(|g| format!("{} is countered", g.name(o.id)));
                         self.stack.retain(|s| s.spell != Some(o.id));
-                        self.move_cards(&[o.id], Zone::Graveyard);
+                        self.leave_stack(io, o.id, Zone::Graveyard, true)?;
                     }
                 }
             }
@@ -385,9 +409,13 @@ impl Game {
     /// chooses. If there is nothing it could be attached to, not even in a graveyard, it stays where
     /// it is. With only something in a graveyard it enters, and then does not stay.
     pub(crate) fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
-        let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to)).collect();
+        let enchants = |g: &Self, id: CardId, how: &Arrival| match how.face {
+            Some(face) => g.as_face(id, face).rules.enchant.clone(),
+            None => g.card(id).rules.enchant.clone(),
+        };
+        let here: Vec<_> = ids.iter().copied().filter(|id| self.can_move(*id, to, how.face)).collect();
         let mut how = how;
-        if to != Zone::Battlefield || here.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
+        if to != Zone::Battlefield || here.iter().all(|id| enchants(self, *id, &how).is_none()) {
             if to == Zone::Battlefield {
                 self.choose_entry(io, &here, &mut how)?;
             }
@@ -398,7 +426,7 @@ impl Game {
         let mut entering = Vec::new();
         for id in here {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
-            if let Some(enchant) = self.card(id).rules.enchant.clone().filter(|_| !attached) {
+            if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
                 let you = how.controller.unwrap_or(self.card(id).owner);
                 let ctx = Ctx { you, ..self.ctx(id) };
                 // a copy can be a creature, and those are never attached
@@ -434,9 +462,12 @@ impl Game {
     }
 
     /// Instants and sorceries cannot enter the battlefield, and tokens that have left it stay gone.
-    fn can_move(&self, id: CardId, to: Zone) -> bool {
+    /// What counts is the face that would be there.
+    fn can_move(&self, id: CardId, to: Zone, face: Option<Face>) -> bool {
         let c = self.card(id);
-        let spell = c.rules.is(CoreType::Instant) || c.rules.is(CoreType::Sorcery);
+        let there = face.map(|f| self.as_face(id, f));
+        let rules = there.as_ref().map_or(&c.rules, |s| &s.rules);
+        let spell = rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery);
         !(to == Zone::Battlefield && spell)
             && !(c.token && !matches!(c.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere))
     }

@@ -11,7 +11,7 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use super::{Lower, Lowered, Reader, activated, counter_kind, list, milestone, reached, zone};
 use crate::cost::is_plain;
 use crate::rules::{
-    ANY_COLOR, Activated, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
+    ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Extra, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced, SaBase, SaFilter,
     SaProp, Spent, Tag, Times, Valid, What, Zone,
 };
@@ -453,7 +453,7 @@ impl Lower<'_> {
                 "Crew" => SaProp::Tag(Tag::Crew),
                 "Outlast" => SaProp::Tag(Tag::Outlast),
                 "Kicked" => SaProp::Kicked,
-                "Buyback" => SaProp::Paid(Extra::Buyback),
+                "Buyback" => SaProp::CastFor(Alt::Buyback),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,

@@ -71,6 +71,10 @@ impl Game {
             }
         }
         for id in able {
+            if let Some(whom) = self.card(id).must_attack.filter(|p| defenders.contains(p)) {
+                attacks.retain(|(a, _)| *a != id);
+                attacks.push((id, whom));
+            }
             let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
             let defender = options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d);
             if must && self.attack_cost(id, defender).is_none() && attacks.iter().all(|(a, _)| *a != id) {
@@ -92,7 +96,7 @@ impl Game {
         let mut then = Vec::new();
         for (id, effect) in exerting.into_iter().filter(|(id, _)| attacks.iter().any(|(a, _)| a == id)) {
             self.exert(id, p);
-            then.extend(effect.map(|trigger| PendingTrigger { trigger, ctx: self.ctx(id) }));
+            then.extend(effect.map(|trigger| PendingTrigger { trigger, ctx: self.ctx(id), ask_first: false }));
         }
         self.pending.extend(then);
         let alone = attacks.len() == 1;
@@ -108,7 +112,7 @@ impl Game {
             blocked: false,
             blockers: Vec::new(),
         });
-        self.combat = Some(Combat { attacks: made.collect(), dealt_first_strike: Vec::new() });
+        self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
         for (id, _) in &attacks {
             if !self.has(*id, Kw::Vigilance) {
                 self.tap(*id);

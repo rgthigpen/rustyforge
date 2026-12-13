@@ -42,6 +42,9 @@ else reads them.
 - A keyword that Forge turns into ordinary abilities in `CardFactoryUtil` can be read from the same
   lines with `made_up` in `lower/extras.rs`.
 - Filters are `Prop`, amounts are `Count`, references are `Defined`: `rules.rs`, `lower.rs`, `chars.rs`.
+- `Card::whole` is a card with all its faces and `Card::printed` the face that counts now; `faces.rs`
+  turns them over. Other ways to cast a card are `AltCast`, read and offered in `ways.rs`. An effect
+  that lets a player cast something while it resolves goes through `effects/play.rs`.
 - If a group of keywords or statics needs more than a few lines, give it a file too.
 - `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever
   changes that is a `What` in `layers.rs`, where `Game::refresh` applies all of them in Java's order.
@@ -74,6 +77,8 @@ target/release/forge playable --names > target/known.txt     # before you start
    not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
    write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI
    breaking Forge's own rules, shown in the Java source. Never use it to hide a difference.
+   Every one needs a line in [AI_BUGS.md](AI_BUGS.md) in the same commit: our own AI will be written
+   from that list. Other mistakes of Forge's AI that you notice go there too.
 5. The last lines say how many new cards were used in games that match. Cards that never came up are
    untested. Record more games with new seeds until new games show nothing new, and say what is left.
    Forge's AI never plays some cards; write a test in `crates/forge-engine/tests/rules.rs` for

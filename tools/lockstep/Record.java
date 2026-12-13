@@ -61,7 +61,9 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
+import forge.game.spellability.AbilityStatic;
 import forge.game.spellability.AbilitySub;
+import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.trigger.WrappedAbility;
@@ -286,7 +288,8 @@ public final class Record {
 
         void state() {
             var ph = game.getPhaseHandler();
-            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()));
+            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()),
+                    game.isDay() ? "day" : game.isNight() ? "night" : "-");
             for (Player p : game.getRegisteredPlayers()) {
                 int[] pool = new int[6];
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
@@ -306,7 +309,15 @@ public final class Record {
                         c.isCreature() ? c.getNetPower() + "/" + c.getNetToughness() : "-",
                         counters.isEmpty() ? "-" : counters.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).collect(Collectors.joining(",")),
                         host instanceof Card h ? h.getId() : "-",
-                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
+                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")),
+                        c.getCurrentStateName());
+            }
+            for (Player p : game.getRegisteredPlayers()) {
+                for (Card c : p.getCardsIn(ZoneType.Exile)) {
+                    if (c.isToken()) {
+                        line("waiting", c.getId(), c.getName(), who(p));
+                    }
+                }
             }
             for (Card c : game.getCardsIn(ZoneType.Command)) {
                 if (c.isImmutable()) {
@@ -329,10 +340,53 @@ public final class Record {
             SpellAbilityStackInstance si = game.getStack().peek();
             SpellAbility sa = si.getSpellAbility();
             Integer x = sa.getXManaCostPaid();
+            if (sa.isSpell() && sa.isGiftPromised()) {
+                line("gift", si.getSourceCard().getId(), who(sa.getHostCard().getPromisedGift()));
+            }
             line("costs", si.getSourceCard().getId(), paidCards(sa), options(sa), costParts(sa));
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
-                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa),
-                    sa.isSpell() && sa.isGiftPromised() ? who(sa.getHostCard().getPromisedGift()) : "-");
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa), modes(sa));
+        }
+
+        /** The modes of a spell that were chosen before it was cast, tab-separated. */
+        static String modes(SpellAbility sa) {
+            List<String> modes = new ArrayList<>();
+            for (SpellAbility s = sa.getApi() == ApiType.Charm ? sa.getSubAbility() : null; s != null; s = s.getSubAbility()) {
+                modes.add(s.getParamOrDefault("SpellDescription", "").replace('\t', ' '));
+            }
+            return String.join("\t", modes);
+        }
+
+        /** The alternative cost a spell is cast for. */
+        static String way(SpellAbility sa) {
+            if (sa.isCastFaceDown()) {
+                return "FaceDown";
+            } else if (sa.getAlternativeCost() != null) {
+                return sa.getAlternativeCost().toString();
+            } else if (sa.isOptionalCostPaid(OptionalCost.AltCost)) {
+                return "AltCost";
+            } else if (sa.isBuyback()) {
+                return "Buyback";
+            } else if (sa.isEntwine()) {
+                return "Entwine";
+            } else if (sa.isJumpstart()) {
+                return "JumpStart";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Flash)) {
+                return "MayFlash";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Retrace)) {
+                return "Retrace";
+            } else if (sa.hasParam("Prototype")) {
+                return "Prototype";
+            } else if (sa.isTurnFaceUp()) {
+                return sa.isManifestUp() ? "Unmanifest" : "TurnUp";
+            }
+            if (sa.getApi() == ApiType.UnlockDoor) {
+                return sa.getCardStateName() == forge.card.CardStateName.LeftSplit ? "UnlockLeft" : "UnlockRight";
+            }
+            if (sa.isSpell() && !sa.isBasicSpell() && sa.getMayPlay() == null && !sa.getOptionalCosts().iterator().hasNext()) {
+                return "OtherCost";
+            }
+            return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
 
         /** What a cost was paid with: {@code Sacrificed=12,13;Tapped=7}. */
@@ -473,9 +527,10 @@ public final class Record {
 
         @Override
         public boolean playChosenSpellAbility(SpellAbility sa) {
-            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : "use";
+            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""));
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
+                    sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-");
             return super.playChosenSpellAbility(sa);
         }
 

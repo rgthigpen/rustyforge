@@ -87,12 +87,12 @@ fn multikicker_is_paid_as_often_as_chosen() {
 
 #[test]
 fn buyback_returns_the_spell() {
-    for (answer, zone) in [("yes", Zone::Hand), ("no", Zone::Graveyard)] {
+    for (how, zone) in [(" with Buyback", Zone::Hand), ("", Zone::Graveyard)] {
         let mut p = with(&["Island"; 6]);
         let muse = p.hand(ME, &["Whispers of the Muse"])[0];
-        p.moves(ME, &["cast Whispers of the Muse", answer]);
+        p.moves(ME, &[&format!("cast Whispers of the Muse{how}")]);
         p.run(1);
-        assert_eq!(p.zone(muse), zone, "{answer}\n{}", p.log());
+        assert_eq!(p.zone(muse), zone, "{how}\n{}", p.log());
     }
 }
 
@@ -101,7 +101,7 @@ fn entwine_does_everything() {
     let mut p = with(&["Mountain"; 5]);
     let bear = p.field(YOU, &["Grizzly Bears"])[0];
     p.hand(ME, &["Barbed Lightning"]);
-    p.moves(ME, &["cast Barbed Lightning", "yes", "you"]);
+    p.moves(ME, &["cast Barbed Lightning with Entwine", "you"]);
     p.run(1);
     assert_eq!((p.zone(bear), p.life(YOU)), (Zone::Graveyard, 17), "{}", p.log());
 }
@@ -448,4 +448,25 @@ fn ward_does_not_counter_what_special_mana_protects() {
         p.run(1);
         assert_eq!(p.zone(giant) == Zone::Graveyard, dies, "{}", p.log());
     }
+}
+
+#[test]
+fn some_abilities_are_for_anyone() {
+    let mut p = with(&["Forest", "Forest", "Forest"]);
+    let hydra = p.field(YOU, &["Feral Hydra"])[0];
+    p.game.card_mut(hydra).counters.push((CounterKind::P1P1, 1));
+    p.moves(ME, &["use Feral Hydra"]);
+    p.run(1);
+    assert_eq!((p.game.snap(hydra).counters(&CounterKind::P1P1), tapped(&p, ME)), (2, 3), "{}", p.log());
+}
+
+#[test]
+fn other_ways_to_cast_cost_less_or_more_too() {
+    // flashback for {4}{R}, less {1} from the Electromancer
+    let mut p = with(&["Mountain"; 4]);
+    p.field(ME, &["Goblin Electromancer"]);
+    let bolt = p.put(ME, Zone::Graveyard, &["Firebolt"])[0];
+    p.moves(ME, &["cast Firebolt with Flashback", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(bolt), p.life(YOU)), (Zone::Exile, 18), "{}", p.log());
 }

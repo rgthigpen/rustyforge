@@ -205,7 +205,7 @@ impl Game {
                 if !alike || !self.usable_now(bill.payer, u.card, i, a) {
                     continue;
                 }
-                for w in self.ways(u.card, i, a, bill) {
+                for w in self.mana_ways(u.card, i, a, bill) {
                     let own = w.owed.as_ref().map_or(0, Owed::mana_value);
                     let fits = |o: &&Output| kind.is_none_or(|k| o.first().is_some_and(|set| set & (1 << k) != 0));
                     list.extend(w.outputs.iter().find(fits).map(|o| (i, o.len() as i32 - own)));
@@ -375,7 +375,7 @@ impl Game {
             {
                 continue;
             }
-            let ways = self.ways(id, i, a, bill);
+            let ways = self.mana_ways(id, i, a, bill);
             if ways.is_empty() {
                 continue;
             }
@@ -458,7 +458,7 @@ impl Game {
         })
     }
 
-    fn ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
+    fn mana_ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
         let mut out = Vec::new();
         let most = if a.cost.asks_x() { 12 } else { 0 };
         for x in 0..=most {

@@ -59,6 +59,12 @@ impl Human {
         }
         let hand: Vec<_> = game.player(me).hand.iter().map(|id| in_hand(game, *id)).collect();
         println!("\nYour hand: {}", if hand.is_empty() { "empty".to_owned() } else { hand.join(", ") });
+        for id in game.shown_to(me) {
+            let card = game.card(id);
+            if !(card.zone == Zone::Hand && card.owner == me) {
+                println!("You can see {} in {}'s {:?}", card.whole.name, game.player(card.owner).name, card.zone);
+            }
+        }
     }
 
     fn show_graveyards(game: &Game, me: PlayerId) {
@@ -114,6 +120,9 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Pass => "Pass".to_owned(),
         Choice::PlayLand(id) => format!("Play {}", game.name(*id)),
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
+        Choice::PlayLandAs(id, way) => format!("Play {}", game.way_text(*id, *way)),
+        Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
+        Choice::Special(id, kind) => format!("{kind:?} {}", game.card(*id).whole.name),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
@@ -186,11 +195,15 @@ fn question(game: &Game, d: &Decision) -> String {
         }
         .to_owned(),
         Question::CounterKind => "Remove which counter?".to_owned(),
+        Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
+        Question::PlayAs => "Play it how?".to_owned(),
+
         Question::Find(text) => format!("Choose {text}:"),
         Question::Reveal => "Reveal:".to_owned(),
         Question::CardName => "Make which card?".to_owned(),
         Question::DrawUpTo => "Draw how many cards?".to_owned(),
         Question::DiscardInstead => "Discard a single card of the right kind instead?".to_owned(),
+        Question::ExileInstead => "Exile it, instead of what its own text does with it?".to_owned(),
         Question::Who => "Choose a player:".to_owned(),
         Question::Surveil => "Surveil. Put into your graveyard (the rest stay on top):".to_owned(),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
@@ -272,6 +285,9 @@ impl Agent for Human {
                         Some(
                             Choice::PlayLand(id)
                             | Choice::Cast(id)
+                            | Choice::PlayLandAs(id, _)
+                            | Choice::CastAs(id, _)
+                            | Choice::Special(id, _)
                             | Choice::Activate(id, _)
                             | Choice::Card(id)
                             | Choice::Attack(id, _),

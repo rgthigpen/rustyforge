@@ -71,8 +71,6 @@ impl Lower<'_> {
                 _ => return Ok(false),
             },
             K::Multikicker => rules.optional.push((Extra::Multikicker, self.extra(field())?)),
-            K::Buyback => rules.optional.push((Extra::Buyback, self.extra(&k.details)?)),
-            K::Entwine => rules.optional.push((Extra::Entwine, self.extra(field())?)),
             K::Bargain => {
                 rules.optional.push((Extra::Bargain, self.extra("Sac<1/Artifact;Enchantment;Card.token>")?));
             }
@@ -196,14 +194,6 @@ impl Lower<'_> {
                 );
                 let x = [("X", "Count$xPaid")];
                 self.made_up(&text, if n == "X" { &x } else { &[] }, Tag::Plain, rules)?;
-            }
-            K::Scavenge => {
-                let text = format!(
-                    "AB$ PutCounter | Cost$ {} ExileFromGrave<1/CARDNAME> | ActivationZone$ Graveyard \
-                     | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ ScavengeX | SorcerySpeed$ True",
-                    field()
-                );
-                self.made_up(&text, &[("ScavengeX", "Exiled$CardPower")], Tag::Plain, rules)?;
             }
             K::Equip => {
                 let (cost, valid, _, more) = (field().to_owned(), field().to_owned(), field(), field());

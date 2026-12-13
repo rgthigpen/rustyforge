@@ -13,6 +13,7 @@ pub mod decide;
 pub mod designations;
 pub mod effects;
 mod events;
+mod faces;
 mod keywords;
 pub mod layers;
 pub mod library;
@@ -27,6 +28,7 @@ pub mod rules;
 pub mod state;
 mod turn;
 mod ward;
+mod ways;
 
 pub use decide::{Agent, Choice, Decision, Payment, Question};
 pub use library::Library;

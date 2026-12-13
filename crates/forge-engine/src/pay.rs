@@ -9,7 +9,7 @@ use crate::cost::{Bill, Of, Owed};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
-use crate::rules::{Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, What, Zone};
+use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, What, Zone};
 use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
@@ -41,6 +41,7 @@ fn use_of(pay: &Pay) -> Option<Use> {
         | Pay::Return(_)
         | Pay::Exile { .. }
         | Pay::ToLibrary { .. }
+        | Pay::ExiledToGraveyard(_)
         | Pay::Discard(_) => Some(Use::Gone),
         _ => None,
     }
@@ -68,7 +69,26 @@ impl Game {
 
     pub(crate) fn can_pay(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
         let cost = self.raised(cost, bill);
-        cost.parts.iter().all(|p| self.can_pay_part(p, bill)) && self.plan_cost(&cost, bill).is_some()
+        cost.parts.iter().all(|p| self.can_pay_part(p, bill))
+            && self.adds_up(&cost, bill)
+            && self.plan_cost(&cost, bill).is_some()
+    }
+
+    /// Whether there is enough for every part that takes life, energy or counters from the source.
+    fn adds_up(&self, cost: &Cost, bill: &Bill<'_>) -> bool {
+        let same = |a: &Pay, b: &Pay| match (a, b) {
+            (Pay::Life, Pay::Life) | (Pay::Energy, Pay::Energy) => true,
+            (Pay::Counters(a, What::Source), Pay::Counters(b, What::Source)) => a == b,
+            _ => false,
+        };
+        cost.parts.iter().all(|p| {
+            let alike: Vec<_> = cost.parts.iter().filter(|q| same(&p.pay, &q.pay)).collect();
+            alike.len() < 2 || {
+                let of = |q: &&Part| self.amount(&q.amount, bill.ctx, bill.steps.unwrap_or_default()).max(0);
+                let all = Part { pay: p.pay.clone(), amount: Amount::Fixed(alike.iter().map(of).sum()) };
+                self.can_pay_part(&all, bill)
+            }
+        })
     }
 
     /// Whether X may be so large that only the mana for it is missing. Larger ones need not be tried.
@@ -151,7 +171,9 @@ impl Game {
         let field = || self.battlefield.iter().copied().filter(|id| self.card(*id).controller == p);
         let here = |zone| if self.card(source).zone == zone { vec![source] } else { Vec::new() };
         let fit = |cards: &mut dyn Iterator<Item = CardId>, f| -> Vec<CardId> {
-            cards.filter(|id| self.matches(f, &self.snap(*id), &ctx)).collect()
+            // what is being cast is as good as gone from where it was
+            let other = |id: &CardId| !bill.is_spell() || *id != source;
+            cards.filter(|id| other(id) && self.matches(f, &self.snap(*id), &ctx)).collect()
         };
         match &part.pay {
             Pay::TapOthers { what, source_too, .. } => {
@@ -325,7 +347,7 @@ impl Game {
         spend: Option<&Spend>,
     ) -> Result<Option<Receipt>, Stop> {
         let cost = self.raised(cost, bill).into_owned();
-        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) {
+        if !cost.parts.iter().all(|p| self.can_pay_part(p, bill)) || !self.adds_up(&cost, bill) {
             return Ok(None);
         }
         let mut receipt = Receipt::default();
@@ -490,7 +512,8 @@ impl Game {
         ctx.tapped_for_mana = ability.cost.has(&Pay::Tap);
         self.count_use(u.card, AbilityRef::activated(&rules, u.ability));
         let Some(steps) = self.choose_steps(io, p, &ability.effect, &ctx)? else { return Ok(false) };
-        let mut item = StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() };
+        let mut item =
+            StackItem { spell: None, lost_card: false, ctx, steps, trigger: None, text: ability.text.clone() };
         self.run_steps(io, &mut item)?;
         Ok(true)
     }
@@ -628,6 +651,12 @@ impl Game {
                     cards = self.pick(io, bill, Question::Pay(Paying::Return), cards, n, None)?;
                 }
                 note(self, Paid::Returned, &cards);
+                // a creature put in place of one that was attacking attacks the same player
+                if let Some(combat) = &mut self.combat {
+                    let returned = combat.attacks.iter().filter(|a| cards.contains(&a.attacker.id));
+                    let returned: Vec<_> = returned.map(|a| (bill.ctx.source.obj, a.defender)).collect();
+                    combat.stand_ins.extend(returned);
+                }
                 for id in cards {
                     self.move_cards(&[id], Zone::Hand);
                 }

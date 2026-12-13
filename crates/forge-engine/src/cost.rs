@@ -2,6 +2,7 @@
 //! Java: `CostAdjustment` and `ManaCostBeingPaid`.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
@@ -10,7 +11,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter, SaProp,
     Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 
 /// What is being paid for.
 #[derive(Clone, Copy, Debug)]
@@ -21,6 +22,9 @@ pub(crate) enum Of<'a> {
     Effect,
     /// Cumulative upkeep.
     Upkeep,
+    /// Something that neither uses the stack nor casts anything, such as turning a card face up. Java:
+    /// `AbilityStatic`, which is no activated ability.
+    Special,
 }
 
 /// A cost together with who pays it, and for what.
@@ -144,7 +148,7 @@ impl Game {
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
-        if matches!(bill.of, Of::Effect | Of::Upkeep) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return out;
         }
         for more in &cost.more {
@@ -191,7 +195,7 @@ impl Game {
         // Forge's AI pays at least one for such an X
         let x = if cost.x_min > 0 { x.max(1) } else { x };
         let mut owed = Owed::new(&cost.mana, x);
-        if matches!(bill.of, Of::Effect | Of::Upkeep) {
+        if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return owed;
         }
         let changes = self.price_changes(bill);
@@ -258,8 +262,9 @@ impl Game {
             Times::Targets => i32::try_from(steps.iter().map(|s| s.targets.len()).sum::<usize>()).unwrap_or(0) - 1,
             Times::Modes => i32::try_from(chosen_modes(steps).len()).unwrap_or(0) - 1,
             Times::Symbols(colors) => {
+                let card = self.card_of(bill);
                 let mana = match bill.of {
-                    Of::Spell => self.card(bill.source()).rules.mana_cost.as_ref(),
+                    Of::Spell => card.rules.mana_cost.as_ref(),
                     _ => Some(&cost.mana),
                 };
                 let of = |s: &&ManaSymbol| s.colors().0 & colors != 0;
@@ -278,11 +283,11 @@ impl Game {
             _ => return false,
         }
         let ctx = self.ctx(id);
-        let card = self.snap(bill.source());
+        let card = self.card_of(bill);
         let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
-            && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill.source())))
+            && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
         if !holds {
             return false;
@@ -296,13 +301,15 @@ impl Game {
         hit == *wanted
     }
 
-    /// Where a card is, or where it was cast from if it is on its way.
-    fn cast_from(&self, id: CardId) -> Zone {
-        let card = self.card(id);
-        match (card.zone, &card.last) {
-            (Zone::Stack, Some(last)) => last.zone,
-            (zone, _) => zone,
-        }
+    /// The card that a bill is about. One that is being cast can show another face than where it is.
+    pub(crate) fn card_of(&self, bill: &Bill<'_>) -> Arc<Snap> {
+        if bill.is_spell() { Arc::clone(&bill.ctx.source) } else { self.snap(bill.source()) }
+    }
+
+    /// Where a spell is cast from, or where the card with an ability is.
+    fn cast_from(&self, bill: &Bill<'_>) -> Zone {
+        let card = self.card_of(bill);
+        card.cast.filter(|_| bill.is_spell()).map_or(card.zone, |c| c.from)
     }
 
     /// Java: `SpellAbility.isValid`, for something about to be paid for.
@@ -328,18 +335,20 @@ impl Game {
             SaProp::YouControl => bill.payer == ctx.you,
             SaProp::OpponentControls => bill.payer != ctx.you,
             SaProp::ManaValue(cmp, to) => {
-                let card = self.snap(bill.source());
+                let card = self.card_of(bill);
                 cmp.test(crate::chars::mana_value(&card), self.amount(to, ctx, &[]))
             }
             SaProp::CostHas(symbol) => {
+                let card = self.card_of(bill);
                 let mana = match bill.of {
                     Of::Ability(a) => Some(&a.cost.mana),
-                    _ => self.card(bill.source()).rules.mana_cost.as_ref(),
+                    _ => card.rules.mana_cost.as_ref(),
                 };
                 mana.is_some_and(|m| m.symbols.contains(symbol))
             }
-            SaProp::CastFrom(zone) => self.cast_from(bill.source()) == *zone,
-            SaProp::Card(p) => self.prop_holds(p, &self.snap(bill.source()), ctx),
+            SaProp::CastFrom(zone) => self.cast_from(bill) == *zone,
+            SaProp::CastFor(alt) => bill.is_spell() && self.card_of(bill).cast.is_some_and(|c| c.alt == Some(*alt)),
+            SaProp::Card(p) => self.prop_holds(p, &self.card_of(bill), ctx),
         };
         (base && f.props.iter().all(|(negated, p)| holds(p) != *negated)) != f.negated
     }
@@ -363,7 +372,7 @@ impl Game {
         if !bill.is_spell() {
             return out;
         }
-        let pays = self.card(bill.source()).rules.pays_with;
+        let pays = self.card_of(bill).rules.pays_with;
         let untapped = |t: CoreType| {
             let own = self.battlefield.iter().copied();
             own.filter(move |id| {
