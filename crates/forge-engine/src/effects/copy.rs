@@ -10,10 +10,11 @@ use super::pump::On;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, lost_keywords};
-use crate::decide::{Choice, Question};
+use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::mechanics::Marks;
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
     Op, Static, Trigger, Zone,
@@ -67,8 +68,8 @@ impl Except {
             return Err(format!("sub-ability {name}"));
         }
         let colors = match (r.get("SetColor"), r.get("AddColors")) {
-            (Some(c), _) => Some(ColorChange { colors: colors(c, ",")?, add: false }),
-            (None, Some(c)) => Some(ColorChange { colors: colors(c, ",")?, add: true }),
+            (Some(c), _) => Some(ColorChange { colors: colors(c, ",")?, add: false, chosen: false }),
+            (None, Some(c)) => Some(ColorChange { colors: colors(c, ",")?, add: true, chosen: false }),
             (None, None) => None,
         };
         let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeywords"))?;
@@ -116,8 +117,8 @@ impl Except {
             rules.name.clone_from(name);
         }
         match self.colors {
-            Some(ColorChange { colors, add: true }) => rules.colors = rules.colors.union(colors),
-            Some(ColorChange { colors, add: false }) => rules.colors = colors,
+            Some(ColorChange { colors, add: true, .. }) => rules.colors = rules.colors.union(colors),
+            Some(ColorChange { colors, add: false, .. }) => rules.colors = colors,
             None => {}
         }
         let mut types = TypeLine::clone(&rules.types);
@@ -137,6 +138,8 @@ impl Except {
             types.add(t.name());
         }
         self.types.subtypes.iter().for_each(|t| types.add(t));
+        // Java: `CardState.addType` does this even if there is nothing to add
+        types.drop_unfit_subtypes(&self.lists);
         types.core.sort();
         types.supertypes.sort();
         if let Some(list) = &self.creature_types
@@ -254,6 +257,8 @@ struct Become {
     of: Original,
     /// Only what is there becomes one.
     zone: Option<Zone>,
+    /// It enters tapped.
+    tapped: bool,
     what: On,
     except: Except,
     pump: Arc<AbilityChange>,
@@ -321,6 +326,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Arc::new(Become {
             of,
             zone: r.get("CloneZone").map(zone).transpose()?,
+            tapped: r.get("IntoPlayTapped").is_some(),
             what: match r.get("CloneTarget").map(|t| (t.strip_prefix("Valid "), t)) {
                 None if aimed => On::These(Defined::Targets),
                 None => On::These(Defined::Source),
@@ -371,7 +377,7 @@ impl Original {
             }
             let found = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                 Target::Card(o) => g.known(o),
-                Target::Player(_) => None,
+                Target::Player(_) | Target::Ability(_) => None,
             });
             found.collect::<Vec<_>>()
         };
@@ -381,12 +387,19 @@ impl Original {
             Self::Chosen { among, zone, filter, by, optional } => {
                 let mut open = match among {
                     Some(d) => known(d),
+                    // something that enters: what it can copy is decided by how that looked before
+                    None if !token => {
+                        g.clone_choices(*zone, filter, ctx).into_iter().filter_map(|o| g.known(o)).collect()
+                    }
                     None => g.cards_in(*zone).into_iter().map(|id| g.snap(id)).collect(),
                 };
-                open.retain(|s| g.matches(filter, s, ctx));
+                if token || among.is_some() {
+                    open.retain(|s| g.matches(filter, s, ctx));
+                }
                 let Some(&p) = g.defined_players(by, ctx, steps).first() else { return Ok(Vec::new()) };
                 let choices = open.iter().map(|s| Choice::Card(s.obj.id)).collect();
-                let question = Question::Find("what to copy".to_owned());
+                let question =
+                    if token { Question::Find("what to copy".to_owned()) } else { Question::Choose(Wanted::Objects) };
                 let min = usize::from(!optional && !open.is_empty());
                 let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, min, 1)?;
                 picked.into_iter().map(|i| Arc::clone(&open[i])).collect()
@@ -466,6 +479,7 @@ impl Act for CopyTokens {
                         let theirs = |t: &Target| match t {
                             Target::Player(p) => Some(*p) == made_for,
                             Target::Card(o) => Some(g.card(o.id).controller) == made_for,
+                            Target::Ability(_) => false,
                         };
                         Some(g.defenders(g.active).into_iter().filter(theirs).collect())
                     }
@@ -515,7 +529,15 @@ impl Act for Become {
         rules.faces.iter_mut().for_each(|f| keep(Arc::make_mut(f)));
         let rules = Arc::new(rules);
         let time = g.tick();
-        let mut cards: Vec<Obj> = self.what.cards(&[Zone::Battlefield], g, ctx, steps);
+        // while it is entering, it is not there yet
+        let entering = ctx.attempt.as_deref().and_then(|a| match (&a.what, a.affected) {
+            (crate::replace::What::Move { to: Zone::Battlefield, .. }, Target::Card(o)) => Some(o),
+            _ => None,
+        });
+        let mut cards: Vec<Obj> = match entering {
+            Some(o) => vec![o],
+            None => self.what.cards(&[Zone::Battlefield], g, ctx, steps),
+        };
         cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
         for o in cards {
             g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
@@ -538,6 +560,13 @@ impl Act for Become {
                 g.card_mut(o.id).remembered.extend(of.map(Target::Card));
             }
             g.refresh();
+            if entering == Some(o) {
+                self.arrives(g, io, ctx, o, &rules)?;
+                continue;
+            }
+            if self.tapped {
+                g.card_mut(o.id).tapped = true;
+            }
             let room = |rules: &CardRules| rules.types.has_subtype("Room");
             if room(&rules) && !room(&g.card(o.id).whole) && g.card(o.id).face == Face::Original {
                 // none of its doors has been unlocked. Java: `Card.updateRooms`
@@ -547,5 +576,60 @@ impl Act for Become {
             g.note_worlds(&[o.id]);
         }
         Ok(())
+    }
+}
+
+impl Become {
+    /// From here on it is judged as what it will be, so that what it copies can enter in its own way.
+    fn arrives(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, o: Obj, rules: &Arc<CardRules>) -> Result<(), Stop> {
+        let Some(event) = ctx.attempt.as_deref_mut() else { return Ok(()) };
+        let Some(card) = &mut event.card else { return Ok(()) };
+        let rules = g.rules_as_it_arrives(o.id, card.controller, rules, None);
+        let card = Arc::make_mut(card);
+        card.now = crate::state::Chars::of(&rules);
+        card.rules = Arc::clone(&rules);
+        let you = card.controller;
+        let crate::replace::What::Move { how, .. } = &mut event.what else { return Ok(()) };
+        how.tapped |= self.tapped;
+        how.prepared |= rules.enters.contains(&Enters::Prepared);
+        // CR 107.3i: what it copies has no X and no kicker that was paid for the spell. Java:
+        // `AbilityUtils.isUnlinkedFromCastSA`
+        let entering = g.card_mut(o.id);
+        (entering.x_paid, entering.extras) = (0, crate::rules::Extras::default());
+        // Java has replacement effects for these, which it finds now
+        let marks = how.marks.iter().position(|(id, _)| *id == o.id).map(|i| how.marks.remove(i).1);
+        g.choose_entry_of(io, &[o.id], o.id, &rules, marks.unwrap_or_default(), you, how)?;
+        let hosted = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == o.id);
+        if let Some(enchant) = &rules.enchant
+            && !hosted
+            && !rules.is(CoreType::Creature)
+        {
+            g.choose_host(io, o.id, you, enchant, how)?;
+            if let Some((id, p)) = how.enchants.pop() {
+                match how.marks.iter_mut().find(|(c, _)| *c == id) {
+                    Some((_, marks)) => marks.enchants = Some(p),
+                    None => how.marks.push((id, Marks { enchants: Some(p), ..Marks::default() })),
+                }
+            }
+        }
+        let own = std::mem::take(&mut how.own_counters);
+        how.counters.extend(own.into_iter().map(|(_, kind, n)| (kind, n)));
+        Ok(())
+    }
+}
+
+impl Game {
+    /// CR 614.12a: something that enters cannot copy what enters together with it, and what it can copy
+    /// is decided by how that looked before.
+    fn clone_choices(&self, zone: Zone, filter: &Filter, ctx: &Ctx) -> Vec<Obj> {
+        let batch = self.open_batch.as_ref().filter(|_| ctx.attempt.is_some() && zone == Zone::Battlefield);
+        let then = |o: Obj| match batch {
+            Some(b) if !b.there.contains(&o) => None,
+            Some(b) => b.field.iter().find(|s| s.obj == o).cloned().or_else(|| self.known(o)),
+            None => self.known(o),
+        };
+        let all = self.cards_in(zone).into_iter().map(|id| self.obj(id));
+        let fits = |o: &Obj| then(*o).is_some_and(|s| self.matches(filter, &s, ctx));
+        all.filter(fits).collect()
     }
 }

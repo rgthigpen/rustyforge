@@ -45,6 +45,8 @@ struct Later {
     trigger: Arc<Trigger>,
     remember: Vec<Defined>,
     amount: Option<Amount>,
+    /// The numbers that the source remembers as well.
+    numbers: bool,
     times: Amount,
     this_turn: bool,
     next_turn: bool,
@@ -140,7 +142,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<MakeEffec
         duration: l.duration(r)?,
         unique: r.get("Unique").is_some(),
         number: r.get("SetChosenNumber").map(|n| l.amount(n)).transpose()?,
-        imprint: r.get("ImprintCards").map(|d| l.defined(d)).transpose()?,
+        imprint: r.get("ImprintCards").map(|d| l.defined_with(d, targets)).transpose()?,
     })
 }
 
@@ -185,16 +187,15 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
 }
 
 fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<Later> {
-    for key in ["RememberNumber", "RememberEach"] {
-        if r.get(key).is_some() {
-            return Err(format!("param {api} {key}"));
-        }
+    if r.get("RememberEach").is_some() {
+        return Err(format!("param {api} RememberEach"));
     }
     let text = r.get("TriggerDescription").or_else(|| r.get("SpellDescription")).unwrap_or_default();
     let trigger = if api == ApiType::DelayedTrigger {
         l.delayed_trigger(r)?
     } else {
-        let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
+        let inside = Lower { reflexive: true, ..l.recalling() };
+        let (effect, cost) = inside.executed(r.need("Execute")?)?;
         Trigger {
             optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
             cost,
@@ -206,6 +207,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),
         remember: remembered(l, r, targets)?,
         amount: r.get("RememberSVarAmount").map(|n| l.amount(n)).transpose()?,
+        numbers: r.flag("RememberNumber")?,
         times: l.amount(r.get("TriggerAmount").unwrap_or("1"))?,
         this_turn: r.get("ThisTurn").is_some() || turn_of.is_none() && r.get("NextTurn").is_some(),
         next_turn: r.get("NextTurn").is_some() || r.get("UpcomingTurn").is_some(),
@@ -259,7 +261,7 @@ impl Act for Forget {
         let effect = ctx.source.obj.id;
         let is_gone = |t: &Target| match t {
             Target::Card(o) => gone.iter().any(|t| matches!(t, Target::Card(g) if g.id == o.id)),
-            Target::Player(_) => false,
+            Target::Player(_) | Target::Ability(_) => false,
         };
         let card = g.card_mut(effect);
         card.remembered.retain(|t| !is_gone(t));
@@ -293,7 +295,10 @@ impl Act for Later {
             None if self.next_turn => Starts::NextTurn,
             None => Starts::Now,
         };
-        let amount = self.amount.as_ref().map_or(0, |n| g.amount(n, ctx, steps));
+        let mut amount = self.amount.as_ref().map_or(0, |n| g.amount(n, ctx, steps));
+        if self.numbers {
+            amount += g.chosen(ctx).numbers.iter().sum::<i32>();
+        }
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts

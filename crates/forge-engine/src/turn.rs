@@ -159,12 +159,17 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.first = self.first.or(Some(p));
+        let ended = self.last_active;
+        // Java: `ControlPlayerEffect`, around the cleanup steps
+        self.players.iter_mut().for_each(|q| q.reigns.retain(|r| r.combat || !r.begun));
+        self.player_mut(p).reigns.iter_mut().filter(|r| !r.combat).for_each(|r| r.begun = true);
         self.player_mut(p).turns += 1;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
-            (p.drawn, p.drawn_in_step, p.crimes) = (0, 0, 0);
+            (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
+            p.scried = 0;
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
         }
@@ -173,7 +178,11 @@ impl Game {
         self.attacked_this_turn.clear();
         self.combats = 0;
         self.blocked_this_turn.clear();
+        self.blocks_this_turn.clear();
+        self.activated_this_turn.clear();
         self.damage_this_turn.clear();
+        self.excess_this_turn.clear();
+        self.combat_damage_this_turn.clear();
         self.counters_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();
@@ -195,6 +204,8 @@ impl Game {
             card.targeted_by.clear();
             card.got_counters.clear();
             card.damaged_by.clear();
+            card.attacked_last_turn_of.retain(|q| Some(*q) != ended);
+            card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
             card.taps_this_turn = 0;
         }
@@ -202,6 +213,7 @@ impl Game {
         self.extra_phases.clear();
         let casts = std::mem::take(&mut self.casts);
         let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
+        self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
@@ -485,7 +497,7 @@ impl Game {
                 player = self.next_player(player);
                 continue;
             }
-            let seat = usize::from(player.0);
+            let seat = self.who_decides(player);
             let mut choices = self.actions(player, io[seat].offer_mana());
             if io[seat].has_priority(self, player, &choices) {
                 passes = 0;
@@ -624,7 +636,7 @@ impl Game {
 
     /// One round of state-based actions (CR 704).
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
-        let mut changed = false;
+        let mut changed = self.complete_dungeons();
         let (mut dying, mut destroyed) = (Vec::new(), Vec::new());
         let (mut walkers, mut sagas) = (Vec::new(), Vec::new());
         for id in self.cards_in(Zone::Battlefield) {
@@ -772,6 +784,7 @@ impl Game {
         }
         self.say(|g| format!("{} loses the game", g.player(p).name));
         self.player_mut(p).lost = true;
+        self.player_event(forge_cards::TriggerType::LosesGame, p, 0, None);
         Ok(true)
     }
 
@@ -801,10 +814,10 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
-            io[usize::from(player.0)].settled(self, &decision, &answer);
+            io[self.who_decides(player)].settled(self, &decision, &answer);
             return Ok(answer);
         }
-        let answer = io[usize::from(player.0)].decide(self, &decision);
+        let answer = io[self.who_decides(player)].decide(self, &decision);
         if decision.allows(&answer) {
             Ok(answer)
         } else {

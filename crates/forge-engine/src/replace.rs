@@ -14,7 +14,7 @@ use crate::effects::Io;
 use crate::events::{Arrival, By};
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
-use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
+use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
 /// In the order they are applied.
@@ -363,7 +363,8 @@ impl Game {
         };
         let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
         let leaves = matches!(what, What::Move { from: Zone::Stack, .. }) && !self.exits.is_empty();
-        leaves || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+        let safe = matches!(what, What::Damage(_)) && self.players.iter().any(|p| p.untouchable);
+        leaves || safe || self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -391,7 +392,15 @@ impl Game {
         };
         let (host, r) = possible.remove(chosen);
         self.applying.push((host.obj.id, Arc::clone(&r)));
+        let chosen = |event: &Attempt| match &event.what {
+            What::Move { to: Zone::Battlefield, how, .. } => (how.chosen.types.clone(), how.chosen.colors),
+            _ => (None, None),
+        };
+        let before = chosen(event);
         let mut outcome = self.apply(io, event, &host, &r, decider)?;
+        if chosen(event) != before {
+            self.enters_as_chosen(event);
+        }
         if outcome.is_none() && !possible.is_empty() {
             outcome = self.replace(io, event)?;
         } else if outcome == Some(Outcome::Updated) {
@@ -406,12 +415,22 @@ impl Game {
         Ok(outcome)
     }
 
+    /// What was chosen for a card can make it something that other effects are about. Java looks at a copy
+    /// of it on the battlefield every time: `ReplacementHandler.getReplacementList`.
+    fn enters_as_chosen(&self, event: &mut Attempt) {
+        let (What::Move { how, .. }, Some(card)) = (&event.what, &mut event.card) else { return };
+        let rules = self.rules_as_it_arrives(card.obj.id, card.controller, &card.rules, Some(&how.chosen));
+        let card = Arc::make_mut(card);
+        (card.now, card.rules) = (Chars::of(&rules), rules);
+    }
+
     /// The affected player, or who controls the affected card.
     fn decider(&self, event: &Attempt) -> PlayerId {
         match (event.affected, &event.card) {
             (Target::Player(p), _) => p,
             (Target::Card(_), Some(card)) => card.controller,
             (Target::Card(o), None) => self.card(o.id).controller,
+            (Target::Ability(a), _) => a.you,
         }
     }
 
@@ -479,6 +498,13 @@ impl Game {
     /// Keywords that prevent damage to or by the permanent that has them.
     fn shields(&self, d: &Damage, event: &Attempt, out: &mut Vec<Replacer>) {
         let source = &d.sources[0];
+        // a player has no card for that, so the source stands for it
+        if let Target::Player(p) = event.affected
+            && self.player(p).untouchable
+            && !self.applying.iter().any(|(id, a)| *id == source.obj.id && Arc::ptr_eq(a, &PREVENTION[1]))
+        {
+            out.push((Arc::clone(source), Arc::clone(&PREVENTION[1])));
+        }
         let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
         for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
             let Some(host) = host.filter(|h| self.prevents(h, by, source, d.combat)) else { continue };
@@ -507,7 +533,7 @@ impl Game {
         let player = |f: &Option<Filter>| match (f, event.affected) {
             (None, _) => true,
             (Some(f), Target::Player(p)) => self.player_matches(f, p, ctx),
-            (Some(_), Target::Card(_)) => false,
+            (Some(_), Target::Card(_) | Target::Ability(_)) => false,
         };
         let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
         match (&r.on, &event.what) {
@@ -698,9 +724,11 @@ impl Lower<'_> {
             trigger: None,
             ..self
         };
-        if layer != "Other" {
-            return Err(format!("keyword line ETBReplacement:{layer}"));
-        }
+        let layer = match layer {
+            "Copy" => Layer::Copy,
+            "Other" => Layer::Other,
+            _ => return Err(format!("keyword line ETBReplacement:{layer}")),
+        };
         let effect = cx.sub(name)?;
         if effect.chain().any(|e| e.target.is_some()) {
             return Err("replacement Moved with targets".to_owned());
@@ -709,6 +737,7 @@ impl Lower<'_> {
         Ok(Replacement {
             optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
             zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,
+            layer,
             ..Replacement::entering(cx.filter(valid)?, effect, Vec::new(), text)
         })
     }
@@ -888,7 +917,13 @@ impl Lower<'_> {
             split,
             layer,
             zones: zones("ActiveZones")?,
-            conditions: cx.conditions(&r, "")?,
+            conditions: {
+                let mut conditions = cx.conditions(&r, "")?;
+                if let Some(yours) = only("PlayerTurn") {
+                    conditions.push(crate::lower::your_turn(yours));
+                }
+                conditions
+            },
             optional,
             effect: now,
             outcome,

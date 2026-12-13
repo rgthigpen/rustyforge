@@ -231,7 +231,8 @@ impl Act for Regeneration {
         for o in g.defined_cards(&self.what, ctx, steps) {
             let card = g.card_mut(o.id);
             (card.damage, card.deathtouched) = (0, false);
-            if g.tap(o.id) {
+            let controller = g.card(o.id).controller;
+            if g.tap_by(o.id, Some(controller)) {
                 tapped.push(o.id);
             }
             g.remove_from_combat(o);
