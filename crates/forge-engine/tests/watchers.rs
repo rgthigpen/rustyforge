@@ -929,3 +929,57 @@ fn a_token_does_not_come_back_and_is_still_remembered() {
         assert_eq!((p.life(ME), p.board(ME).contains(&name)), (20 + life, life == 0), "{}", p.log());
     }
 }
+
+/// Java: `SpellAbilityEffect.addUntilCommand` with `UntilTargetedUntaps`.
+#[test]
+fn a_copy_for_as_long_as_the_target_is_tapped() {
+    let mut p = watched("Fights", &["Body Print"], &[], &["use Body Print"]);
+    let giant = p.field(YOU, &["Hill Giant"])[0];
+    let copy = find(&p, "Body Print");
+    p.run(1);
+    assert_eq!((p.game.name(copy), p.game.card(giant).tapped), ("Hill Giant", true), "{}", p.log());
+    // it untaps in the next turn
+    p.run(1);
+    assert_eq!(p.game.name(copy), "Body Print", "{}", p.log());
+}
+
+/// Java: `HumanCostDecision.exileFromTopGraveType`: the last ones that fit, without a choice.
+#[test]
+fn the_top_cards_of_a_graveyard_pay() {
+    let mut p = watched("Fights", &[], &["Spinning Dark"], &["cast Spinning Dark with AltCost"]);
+    let dark = p.put(ME, Zone::Graveyard, &["Grudge Keeper", "Shock", "Grudge Keeper", "Grudge Keeper"]);
+    p.run(1);
+    let there: Vec<_> = dark.iter().map(|id| p.zone(*id)).collect();
+    assert_eq!(p.life(ME), 23, "{}", p.log());
+    assert_eq!(there, [Zone::Graveyard, Zone::Graveyard, Zone::Exile, Zone::Exile], "{}", p.log());
+}
+
+/// Java: a chapter that is `AB$` with a cost is optional, like other triggers of that kind.
+#[test]
+fn a_chapter_with_a_cost() {
+    for (answer, life) in [("yes", 5), ("no", 0)] {
+        gains(
+            watched("Fights", &["Ornithopter"], &["Moonlit Saga"], &["cast Moonlit Saga", &format!("then {answer}")]),
+            life,
+        );
+    }
+}
+
+/// Java: `TriggerType.Adapt` of `CountersPutEffect`.
+#[test]
+fn it_triggers_when_it_adapts() {
+    let moves = &["use Adapt Watcher", "main2", "use Adapt Watcher"];
+    // the second time it already has counters
+    gains(watched("Fights", &["Adapt Watcher"], &[], moves), 1);
+}
+
+/// Java: `CostPutCounter.getHashForCardList`.
+#[test]
+fn what_got_counters_as_a_cost_is_known() {
+    let mut p = Position::new();
+    p.field(ME, &["Blighted Copy", "Hill Giant"]);
+    p.moves(ME, &["attack Blighted Copy", "then yes", "then Hill Giant"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.card(**id).token).map(|id| p.game.name(*id));
+    assert_eq!(token, Some("Hill Giant"), "{}", p.log());
+}

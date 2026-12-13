@@ -318,7 +318,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
+        T::Adapt | T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
         T::LosesGame | T::TurnBegin => &[Key::Player],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
@@ -448,6 +448,7 @@ impl Lower<'_> {
             | T::Untaps
             | T::LandPlayed
             | T::BecomeMonstrous
+            | T::Adapt
             | T::BecomeRenowned
             | T::Connives
             | T::Specializes => {

@@ -75,6 +75,15 @@ impl Game {
             Duration::WhileControlled if there && yours => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::ControlOf(o)]
             }
+            Duration::WhileTargetTapped => {
+                // Java: only leaving and untapping end it, but it does not begin while that is phased out
+                let target = ctx.targets.iter().find_map(|t| if let Target::Card(o) = t { Some(*o) } else { None })?;
+                let card = self.card(target.id);
+                if !self.is_current(target) || card.zone != Zone::Battlefield || !card.tapped {
+                    return None;
+                }
+                vec![Until::Leaves(target), Until::Untaps(target)]
+            }
             Duration::WhileTapped if there && host.tapped => {
                 vec![Until::Leaves(o), Until::PhasesOut(o), Until::Untaps(o)]
             }

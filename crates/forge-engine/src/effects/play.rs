@@ -106,7 +106,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         Some(f) => {
             aim.mark();
             r.get("Defined");
-            let zones = r.get("ValidZone").map_or(Ok(vec![Zone::Hand]), crate::lower::zones)?;
+            let zones = match r.get("ValidZone") {
+                None => vec![Zone::Hand],
+                // cards that were only made to be copied
+                Some("None") => vec![Zone::Nowhere],
+                Some(names) => crate::lower::zones(names)?,
+            };
             Cards::Valid(zones, l.filter(f)?)
         }
         None => {

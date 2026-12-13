@@ -747,3 +747,37 @@ SVar:DBReturn:DB$ ChangeZone | Defined$ Remembered | Origin$ All | Optional$ Tru
 SVar:DBDelayedTrigger:DB$ DelayedTrigger | RememberObjects$ Remembered | ConditionDefined$ Remembered | ConditionPresent$ Card | Mode$ Phase | Phase$ End Of Turn | Execute$ TrigGain | SubAbility$ DBCleanup
 SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Body Print
+ManaCost:1
+Types:Creature Shapeshifter
+PT:1/5
+A:AB$ Tap | Cost$ 1 | ValidTgts$ Creature.Other | SubAbility$ DBCopy | SpellDescription$ Tap another target creature. CARDNAME becomes a copy of that creature for as long as that creature remains tapped.
+SVar:DBCopy:DB$ Clone | Defined$ Targeted | Duration$ UntilTargetedUntaps
+
+Name:Spinning Dark
+ManaCost:9
+Types:Sorcery
+S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromGrave<2/Card.Black+FromTopGrave> | Description$ You may exile the top two black cards of your graveyard rather than pay this spell's mana cost.
+A:SP$ GainLife | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+
+Name:Moonlit Saga
+ManaCost:1
+Types:Enchantment Saga
+K:Chapter:2:ABGain,ABGain
+SVar:ABGain:AB$ GainLife | Cost$ Sac<1/Artifact> | LifeAmount$ 5 | SpellDescription$ You may sacrifice an artifact. If you do, you gain 5 life.
+
+Name:Adapt Watcher
+ManaCost:1
+Types:Creature Mutant
+PT:1/1
+A:AB$ PutCounter | Cost$ 1 | Adapt$ 2 | SpellDescription$ Adapt 2.
+T:Mode$ Adapt | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME adapts, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Blighted Copy
+ManaCost:1
+Types:Creature Goblin
+PT:1/1
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigCopy | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME attacks, you may blight 1. If you do, create a token that's a copy of that creature.
+SVar:TrigCopy:AB$ CopyPermanent | Cost$ Blight<1> | Defined$ CounterPutCards

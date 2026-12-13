@@ -410,6 +410,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost") => Duration::ControlLost,
             Some("AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
+            Some("UntilTargetedUntaps") => Duration::WhileTargetTapped,
             Some("UntilUnattached") => Duration::WhileAttached,
             Some(d) => return Err(r.bad(key, d)),
         })

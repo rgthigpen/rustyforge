@@ -102,6 +102,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("Token", "Destination"),
     ("Token", "EffectZone"),
     ("ImmediateTrigger", "Defined"),
+    ("Play", "Mandatory"),
     // only for the text that people see
     ("ChooseCard", "ChoiceTitleAppend"),
     ("ChooseCard", "OrString"),
@@ -3462,7 +3463,7 @@ impl<'a> Lower<'a> {
                         continue;
                     }
                     // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
-                    let effect = Self { trigger: Some(TriggerType::CounterAdded), ..self }.sub(name)?;
+                    let (effect, cost) = Self { trigger: Some(TriggerType::CounterAdded), ..self }.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
@@ -3475,6 +3476,9 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            // "you may ..., and if you do"
+                            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+                            cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };
                         rules.triggers.push(Arc::new(trigger));
@@ -3748,6 +3752,7 @@ fn paid(name: &str) -> Option<Paid> {
         "Revealed" | "RevealedCards" => Paid::Revealed,
         "Tapped" | "TappedCards" => Paid::Tapped,
         "Untapped" | "UntappedCards" => Paid::Untapped,
+        "CounterPutCards" => Paid::Countered,
         _ => return None,
     })
 }

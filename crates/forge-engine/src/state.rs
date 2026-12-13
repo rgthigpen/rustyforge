@@ -683,6 +683,8 @@ pub enum Paid {
     Revealed,
     Tapped,
     Untapped,
+    /// Counters were put on them.
+    Countered,
 }
 
 #[derive(Clone, Debug)]

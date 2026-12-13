@@ -590,6 +590,7 @@ impl Act for Put {
         let objects = g.counter_objects(io, &self.to, ctx, steps, |_| true)?;
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
+        let mut adapted = Vec::new();
         // without targets they are divided now
         let on_targets = steps.last().is_some_and(|s| s.effect.target.is_some());
         let mut left = n;
@@ -619,6 +620,7 @@ impl Act for Put {
             }
             match (self.once, t) {
                 (Some(Once::Adapt), t) if g.count_on(*t, &CounterKind::P1P1) > 0 && !adapts(g, *t) => continue,
+                (Some(Once::Adapt), Target::Card(o)) => adapted.push(*o),
                 (Some(Once::Monstrosity), Target::Card(o)) => {
                     if g.card(o.id).monstrous {
                         continue;
@@ -646,6 +648,11 @@ impl Act for Put {
                     puts.extend(like.flat_map(|s| s.counters.clone()).map(|(k, n)| (*t, k, n)));
                 }
             }
+        }
+        // the same for adapt
+        for o in adapted {
+            let card = g.snap(o.id);
+            g.card_event(TriggerType::Adapt, card, None);
         }
         for o in monstrous {
             g.card_mut(o.id).monstrous = true;

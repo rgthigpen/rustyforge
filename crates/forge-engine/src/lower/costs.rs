@@ -272,6 +272,11 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                // the filter is what is left without that
+                _ if text.contains("FromTopGrave") && part.kind == CostKind::ExileFromGrave => {
+                    let rest = text.replace("+FromTopGrave", "").replace("FromTopGrave+", "");
+                    What::OnTop(self.filter(&list(&rest))?)
+                }
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };

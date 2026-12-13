@@ -272,7 +272,7 @@ impl Game {
                     What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
                         hand.filter(|id| *id != source).collect()
                     }
-                    What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
+                    What::Cards(f) | What::OnTop(f) => fit(&mut hand.filter(|id| *id != source), f),
                 }
             }
             Pay::Reveal(from, what) => match what {
@@ -293,6 +293,12 @@ impl Game {
                     What::Source => all.filter(|id| *id == source).collect(),
                     // only ever the top cards, whatever they are
                     What::Cards(_) if from[..] == [Zone::Library] => all.collect(),
+                    // the last ones that were put there come first. Java: `exileFromTopGraveType`
+                    What::OnTop(f) => {
+                        let mut all = fit(&mut all.filter(|_| true), f);
+                        all.reverse();
+                        all
+                    }
                     What::Cards(f) => fit(&mut all.filter(|id| from[..] != [Zone::Hand] || *id != source), f),
                     _ => all.collect(),
                 }
@@ -812,14 +818,16 @@ impl Game {
                             }
                         }
                     }
-                    What::Cards(_) => cards = self.pick(io, bill, Question::Discard, cards, n, None)?,
+                    What::Cards(_) | What::OnTop(_) => {
+                        cards = self.pick(io, bill, Question::Discard, cards, n, None)?;
+                    }
                 }
                 note(self, Paid::Discarded, &cards);
                 self.discard(io, &cards)?;
             }
             Pay::Exile { from, whose, what } => {
                 let mut cards = self.payable_with(part, bill);
-                if from[..] == [Zone::Library] {
+                if from[..] == [Zone::Library] || matches!(what, What::OnTop(_)) {
                     cards.truncate(count);
                 } else if !matches!(what, What::Source | What::This(_) | What::All) {
                     let question = Question::Pay(Paying::Exile);
@@ -904,6 +912,7 @@ impl Game {
                 if *what != What::Source {
                     to = self.pick(io, bill, Question::Pay(Paying::PutCounters), to, 1, None)?;
                 }
+                note(self, Paid::Countered, &to);
                 for id in to {
                     let puts = vec![(Target::Card(self.obj(id)), kind.clone(), n)];
                     self.put_counters_by(io, puts, (p, matches!(bill.of, Of::Effect)))?;

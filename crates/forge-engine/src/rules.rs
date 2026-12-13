@@ -1182,6 +1182,8 @@ pub enum Duration {
     WhileControlled,
     /// As long as the source is tapped.
     WhileTapped,
+    /// As long as what is targeted is tapped.
+    WhileTargetTapped,
     /// As long as the source is attached to what it is attached to now.
     WhileAttached,
 }
@@ -1576,6 +1578,8 @@ pub enum What {
     /// Every card there.
     All,
     Cards(Filter),
+    /// Only those on top of where they are.
+    OnTop(Filter),
 }
 
 /// Owners cards a part of a cost can be paid with.
