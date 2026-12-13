@@ -384,7 +384,7 @@ impl Act for AssignGroup {
         let mut groups: Vec<Vec<Target>> = vec![Vec::new(); self.choices.len()];
         let mut affected = g.defined(&self.who, ctx, steps);
         // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
-        affected.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+        affected.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
         for t in affected {
             let choices = self.choices.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
             let source = Some(ctx.source.obj.id);
@@ -659,7 +659,7 @@ impl Act for Vote {
             Options::Objects(d) => g.defined(d, ctx, steps),
         };
         // players are offered as they sit (`Game.getPlayersInTurnOrder`), whoever's turn it is
-        objects.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+        objects.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
         let choices: Vec<_> = match &self.options {
             Options::Effects(list) => list.iter().map(|(_, text)| Choice::Mode(text.clone())).collect(),
             Options::Objects(_) => {

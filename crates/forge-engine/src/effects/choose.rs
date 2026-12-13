@@ -621,7 +621,7 @@ impl Act for ChoosePlayer {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut choices = g.defined_players(&self.choices, ctx, steps);
         // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
-        choices.sort_unstable_by_key(|p| p.0);
+        choices.sort_unstable_by_key(|p| g.place_of(*p));
         let choices: Vec<_> = choices.into_iter().map(Target::Player).collect();
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
             let min = usize::from(!self.optional);

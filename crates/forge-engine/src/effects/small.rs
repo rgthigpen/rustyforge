@@ -150,7 +150,7 @@ impl Act for Balance {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         // Java: `Game.getPlayersInTurnOrder` does not begin with whose turn it is
         let mut players = g.alive();
-        players.sort_by_key(|p| p.0);
+        players.sort_by_key(|p| g.place_of(*p));
         let fits = |g: &Game, p: PlayerId| -> Vec<CardId> {
             let cards = g.cards_of_player(p, self.zone).into_iter();
             cards.filter(|id| g.matches(&self.valid, &g.snap(*id), ctx)).collect()

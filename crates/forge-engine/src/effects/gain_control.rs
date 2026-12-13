@@ -138,6 +138,11 @@ impl Act for Shuffle {
         // they are the source's controller's, whoever uses the ability
         let you = g.known(ctx.source.obj).map_or(ctx.you, |s| s.controller);
         let these = g.find(Zone::Battlefield, &self.these, &Ctx { you, ..ctx.clone() });
+        // `ControlGainVariantEffect` rotates the list of players itself, so that this stays
+        g.first_seat = ctx.you;
+        // Java goes through the cards player by player
+        let mut these = these;
+        these.sort_by_key(|id| g.place_of(g.card(*id).controller));
         let left = g.chosen(ctx).left;
         let players = g.in_turn_order(g.alive(), Some(ctx.you));
         let source = Some(ctx.source.obj.id);

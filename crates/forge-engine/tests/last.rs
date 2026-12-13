@@ -620,3 +620,28 @@ fn a_beast_notices_creatures_that_turn_on_their_owner() {
     p.run(1);
     assert_eq!((p.life(YOU), p.game.player(ME).hand.len(), counters(&p, beast)), (12, 1, 5), "{}", p.log());
 }
+
+/// Every use remembers what earlier ones sent away as well. Nobody is sent away again when all come back.
+#[test]
+fn a_moment_gives_everybody_back() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Grizzly Bears", "Craw Wurm", "The Moment"]);
+    p.moves(ME, &["use The Moment", "Grizzly Bears"]);
+    p.run(2);
+    p.moves(ME, &["use The Moment"]);
+    p.run(1);
+    assert_eq!([p.zone(ids[0]), p.zone(ids[1])], [Zone::PhasedOut; 2], "{}", p.log());
+    p.hand(YOU, &["Naturalize"]);
+    p.moves(YOU, &["cast Naturalize", "The Moment"]);
+    p.run(1);
+    assert_eq!([p.zone(ids[0]), p.zone(ids[1])], [Zone::Battlefield; 2], "{}", p.log());
+}
+
+#[test]
+fn an_aeon_engine_turns_the_order_around() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Aeon Engine"]);
+    p.moves(ME, &["use Aeon Engine"]);
+    p.run(2);
+    assert!(p.log().contains("Turn 2: third"), "{}", p.log());
+}

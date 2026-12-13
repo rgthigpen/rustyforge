@@ -844,6 +844,8 @@ pub struct Game {
     pub just_attached: Vec<(Obj, Obj)>,
     /// Whether turns go around to the right.
     pub reversed: bool,
+    /// Who comes first in Java's list of players (`Game.ingamePlayers`).
+    pub first_seat: PlayerId,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -968,6 +970,7 @@ impl Game {
             exits: Vec::new(),
             just_attached: Vec::new(),
             reversed: false,
+            first_seat: PlayerId(0),
             resolving_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1217,6 +1220,14 @@ impl Game {
         let step = if self.reversed { n - 1 } else { 1 };
         let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i * step) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
+    }
+
+    /// The place of a player in the order in which Java goes through them (`Game.getPlayersInTurnOrder`). It does
+    /// not begin with whose turn it is.
+    pub(crate) fn place_of(&self, p: PlayerId) -> usize {
+        let n = self.players.len();
+        let seat = (usize::from(p.0) + n - usize::from(self.first_seat.0)) % n;
+        if self.reversed { n - 1 - seat } else { seat }
     }
 
     /// Who decides for a player.

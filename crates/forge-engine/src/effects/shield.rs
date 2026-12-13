@@ -195,7 +195,7 @@ impl Act for Prevent {
         // Java: `getDefinedEntities` has the players in the order they sit in, whoever's turn it is
         if !self.divided && whom.len() > 1 {
             let mut players: Vec<_> = whom.iter().copied().filter(|t| matches!(t, Target::Player(_))).collect();
-            players.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
+            players.sort_by_key(|t| if let Target::Player(p) = t { g.place_of(*p) } else { 0 });
             let places = whom.iter_mut().filter(|t| matches!(t, Target::Player(_)));
             places.zip(players).for_each(|(place, p)| *place = p);
         }

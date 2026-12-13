@@ -138,6 +138,16 @@ impl Game {
         Ok(())
     }
 
+    /// What triggers because something phased in, before anything else goes on.
+    pub(crate) fn run_phased_in(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        let came = |w: &Waiting| matches!(w.event, Happened::PhasedIn { .. });
+        let (now, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(came);
+        self.waiting = now;
+        self.run_waiting(io)?;
+        self.waiting.splice(0..0, held);
+        Ok(())
+    }
+
     /// Puts what triggered in line for the stack. True if anything might have to be checked again.
     pub(crate) fn run_waiting(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;

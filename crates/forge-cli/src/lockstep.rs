@@ -998,6 +998,12 @@ impl Follower {
             }
             // something turned face up for X. Only what was paid says how much
             Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
+            // life that is paid as something enters is only to be seen in what is left
+            Question::X if self.find("stack", |r| Some(r.id(2)) == source).is_none() => {
+                let next = self.records.get(self.until..)?.iter();
+                let mut lives = next.filter(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
+                number(g.player(d.player).life - lives.next()?.get(2).parse::<i32>().ok()?)
+            }
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
