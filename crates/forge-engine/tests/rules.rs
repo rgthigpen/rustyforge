@@ -2557,4 +2557,16 @@ fn cards_can_be_exiled_from_hand_instead_of_paying_mana() {
     p.moves(ME, &["cast Cave-In with AltCost"]);
     p.run(1);
     assert_eq!([cave, shock].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
+
+    // this one only in somebody else's turn
+    let mut p = with_lands();
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    let [force, major] = p.hand(ME, &["Force of Negation", "Double Major"])[..] else { panic!() };
+    p.run(1);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.moves(ME, &["respond", "cast Force of Negation with AltCost", "Shock"]);
+    p.run(1);
+    assert_eq!([force, major].map(|c| p.zone(c)), [Zone::Graveyard, Zone::Exile], "{}", p.log());
+    assert_eq!(p.life(ME), 20);
 }
