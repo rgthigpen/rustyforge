@@ -699,7 +699,10 @@ impl Game {
         if let Some(alt) = way.alt.map(|i| &listed.ways[i]) {
             let has = |n: &&crate::layers::Named| n.gain.casting.ways.iter().any(|w| Arc::ptr_eq(w, alt));
             let given = listed.named.iter().find(has);
-            let given = given.filter(|n| !self.card(id).printed.named.iter().any(|own| own.name == n.name));
+            // what it got for good is still there
+            let now = &self.card(id).rules.named;
+            let own = now.iter().chain(&self.card(id).printed.named);
+            let given = given.filter(|n| !own.clone().any(|own| own.name == n.name));
             if let Some(n) = given.cloned() {
                 let gain = crate::rules::Gained { named: vec![n], ..Default::default() };
                 let change = crate::rules::AbilityChange { gain, ..Default::default() };

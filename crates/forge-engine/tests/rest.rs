@@ -776,3 +776,12 @@ fn the_game_begins_again() {
     let cards = |q: &forge_engine::state::Player| q.library.len() + q.hand.len();
     assert_eq!(p.game.players.iter().map(cards).collect::<Vec<_>>(), [17, 11], "{}", p.log());
 }
+
+#[test]
+fn blitz_that_was_given_for_good_draws_once() {
+    let mut p = with("Forest", 4, &["Swamp", "Mountain"]);
+    p.hand(ME, &["Riveteers Provocateur", "Grizzly Bears"]);
+    p.moves(ME, &["cast Riveteers Provocateur", "cast Grizzly Bears with Blitz"]);
+    p.run(1);
+    assert_eq!(p.log().matches("Grizzly Bears triggers: When this creature dies").count(), 1, "{}", p.log());
+}
