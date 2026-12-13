@@ -903,6 +903,13 @@ impl<'a> Lower<'a> {
         };
         match e.operators.first() {
             None => Ok(value),
+            // Java: `AbilityUtils.playerXCount`, which is nothing at all without any players, whatever is added to it
+            Some(op) if e.source.starts_with("PlayerCountRemembered") => {
+                let players = self.expr(&Expr { body: "Amount".to_owned(), operators: Vec::new(), ..e.clone() })?;
+                let yes = Amount::Math(Box::new(value), vec![self.math(op)?]);
+                let (no, b) = (Amount::Fixed(0), Amount::Fixed(1));
+                Ok(Amount::Count(Box::new(Count::Compare { a: players, cmp: Cmp::Ge, b, yes, no })))
+            }
             Some(op) => Ok(Amount::Math(Box::new(value), vec![self.math(op)?])),
         }
     }

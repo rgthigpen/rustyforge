@@ -430,7 +430,8 @@ impl Follower {
             // there was no card to look at
             "scry" => r.get(2).is_empty() && r.get(3).is_empty(),
             // there was nothing to sacrifice, or Forge's AI only thought about emerge and nothing has moved, or it
-            // was a cost, which is read from what the cost was paid with
+            // was a cost, which is read from what the cost was paid with. A random player tries a cost out before it
+            // decides to cast something, so the same is there twice
             "sacrifice" => {
                 let paid = |c: &Record| {
                     let with = c.get(2).split(';').filter_map(|l| l.strip_prefix("Sacrificed="));
@@ -438,7 +439,25 @@ impl Follower {
                 };
                 let here = &self.records[self.at.min(start)..start];
                 let moved = |id: JavaId| here.iter().any(|m| m.kind() == "move" && m.id(1) == id);
-                !list(r.get(3)).any(moved) || here.iter().any(paid)
+                let again =
+                    |s: &Record| s.used && s.kind() == "sacrifice" && (s.get(1), s.id(2)) == (r.get(1), r.id(2));
+                !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
+            }
+            // Java asks first and only then finds out whether it is possible at all. Whoever wanted to play a card
+            // that cannot be played still has it where it was, and whoever did not want to pay has paid nothing
+            "confirm" => {
+                let (what, id) = r.get(2).split_once(' ').unwrap_or_default();
+                let here = &self.records[self.at.min(start)..start];
+                let card = id.parse::<JavaId>().ok();
+                let picked = |p: &Record| p.kind() == "picks" && Some(p.id(2)) == card && p.get(4) == id;
+                let moved = |m: &Record| m.kind() == "move" && Some(m.id(1)) == card;
+                let own = card.and_then(|c| self.ids.get(&c)).map(|c| &g.card(*c).rules.triggers);
+                let costs = own.is_some_and(|all| all.iter().any(|t| t.immediate && t.cost.is_some()));
+                match (what, r.get(3)) {
+                    ("action", "yes") => here.iter().any(picked) && !here.iter().any(moved),
+                    ("trigger", "no") => costs,
+                    _ => false,
+                }
             }
             // `AiController` returns every way to play a land at once: the other side, or what another effect
             // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
@@ -1182,6 +1201,8 @@ impl Follower {
                 number(i32::try_from(made).ok()? - cost)
             }
             Question::X if self.given_for_trigger(source).is_some() => number(self.given_for_trigger(source)?),
+            // something turned face up for X. Only what was paid says how much
+            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
                 // a triggered ability that wants X life as it resolves; only the life says how much
                 let next = self.records[self.until..].iter();
@@ -1193,8 +1214,6 @@ impl Follower {
                 };
                 number(g.player(d.player).life - next.get(2).parse::<i32>().ok()?)
             }
-            // something turned face up for X. Only what was paid says how much
-            Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
             // life that is paid as something enters is only to be seen in what is left
             Question::X if self.find("stack", |r| Some(r.id(2)) == source).is_none() => {
                 let next = self.records.get(self.until..)?.iter();
@@ -1610,7 +1629,19 @@ impl Follower {
             }
             Question::ManaColor => self.one_color(d),
             Question::Choose(wanted) => {
-                let Some(i) = self.find("choose", |r| self.chose(r, *wanted, d)) else {
+                // Java asks about each kind of counter in the order in which it finds them, which is another one each
+                // time. So the answer to a kind or +1/+1 is the one that names that kind, if there is one
+                let kind = match &d.choices[..] {
+                    [Choice::Text(one), Choice::Text(kind)] if *wanted == Wanted::Counter && one == "P1P1" => {
+                        Some(kind)
+                    }
+                    _ => None,
+                };
+                let named = kind.and_then(|kind| {
+                    self.find("choose", |r| self.chose(r, *wanted, d) && r.get(4) == kind)
+                        .or_else(|| self.find("choose", |r| self.chose(r, *wanted, d) && r.get(4) == "P1P1"))
+                });
+                let Some(i) = named.or_else(|| self.find("choose", |r| self.chose(r, *wanted, d))) else {
                     return match wanted {
                         Wanted::Type => self.entering_type(d),
                         Wanted::Colors => self.one_color(d),

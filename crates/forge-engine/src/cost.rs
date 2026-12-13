@@ -585,6 +585,7 @@ fn about_targets(a: &Amount) -> bool {
         Amount::Count(c) => match &**c {
             Count::Of(group, _) => targets_in(group),
             Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
+            Count::Compare { a, .. } => about_targets(a),
             _ => false,
         },
         Amount::Math(a, _) => about_targets(a),

@@ -1986,3 +1986,158 @@ ManaCost:R W
 Types:Instant
 A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SubAbility$ DBGainLife | SpellDescription$ CARDNAME deals 3 damage to any target and you gain 3 life.
 SVar:DBGainLife:DB$ GainLife | LifeAmount$ 3
+
+Name:Protean War Engine
+ManaCost:R W
+Types:Artifact Vehicle
+PT:0/4
+K:ETBReplacement:Other:DBDraft
+SVar:DBDraft:DB$ Draft | TriggerZones$ Battlefield | Spellbook$ Serra Angel,Resplendent Angel,Steel-Plume Marshal,Duelcraft Trainer,Falconer Adept,Seraph of Dawn,Star-Crowned Stag,Benalish Marshal,Blade Historian,Captivating Crew,Manaform Hellkite,Serra Paragon,Moonveil Regent,Skyship Stalker,Ogre Battledriver | RememberDrafted$ True | SubAbility$ DBExile | SpellDescription$ As CARDNAME enters, draft a card from CARDNAME's spellbook and exile it.
+SVar:DBExile:DB$ ChangeZone | Origin$ Hand | Destination$ Exile | Defined$ Remembered | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+T:Mode$ BecomesCrewed | ValidCard$ Card.Self | Execute$ TrigClone | TriggerDescription$ Whenever CARDNAME becomes crewed, until end of turn, it becomes a copy of the exiled card, except it's a Vehicle artifact in addition to its other types.
+SVar:TrigClone:DB$ Clone | Defined$ ExiledWith | CloneTarget$ Self | AddTypes$ Vehicle & Artifact | Duration$ UntilEndOfTurn
+K:Crew:3
+
+Name:The Mimeoplasm
+ManaCost:2 B G U
+Types:Legendary Creature Ooze
+PT:0/0
+K:ETBReplacement:Copy:MimeoChooseTwo:Optional
+SVar:MimeoChooseTwo:DB$ ChooseCard | ConditionCheckSVar$ MimeoInYard | ConditionSVarCompare$ GE2 | Defined$ You | Amount$ 2 | AILogic$ Clone | ChoiceTitle$ Choose creature to exile | Choices$ Creature | ChoiceZone$ Graveyard | RememberChosen$ True | SubAbility$ MimeoExile | SpellDescription$ As CARDNAME enters, you may exile two creature cards from graveyards. If you do, it enters as a copy of one of those cards with a number of additional +1/+1 counters on it equal to the power of the other card.
+SVar:MimeoExile:DB$ ChangeZoneAll | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card.IsRemembered | RememberChanged$ True | ForgetOtherRemembered$ True | SubAbility$ MimeoChooseCopy
+SVar:MimeoChooseCopy:DB$ ChooseCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Defined$ You | Amount$ 1 | Mandatory$ True | AILogic$ Clone | ChoiceTitle$ Choose creature to copy | Choices$ Creature.IsRemembered | ChoiceZone$ Exile | ForgetChosen$ True | SubAbility$ MimeoAddCounters
+SVar:MimeoAddCounters:DB$ PutCounter | ETB$ True | Defined$ Self | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | CounterType$ P1P1 | CounterNum$ MimeoX | SubAbility$ MimeoCopyChosen
+SVar:MimeoCopyChosen:DB$ Clone | Defined$ ChosenCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | ClearChosenCard$ True
+SVar:MimeoInYard:Count$ValidGraveyard Creature
+SVar:MimeoNumRemembered:Remembered$Amount
+SVar:MimeoX:Remembered$CardPower
+
+Name:Tempt with Mayhem
+ManaCost:1 R R
+Types:Instant
+A:SP$ RepeatEach | ValidTgts$ Instant,Sorcery | TgtZone$ Stack | TgtPrompt$ Select target instant or sorcery spell | RepeatSubAbility$ DBCopy | RepeatPlayers$ Player.Opponent | SubAbility$ DBCopySelf | RepeatOptionalForEachPlayer$ True | RepeatOptionalMessage$ Do you want to copy the targeted spell? | SpellDescription$ Tempting offer — Choose target instant or sorcery spell. Each opponent may copy that spell and may choose new targets for the copy they control. You copy that spell once plus an additional time for each opponent who copied the spell this way. You may choose new targets for the copies you control.
+SVar:DBCopy:DB$ CopySpellAbility | Defined$ Targeted | Controller$ Remembered | MayChooseTarget$ True | RememberCopies$ True
+SVar:DBCopySelf:DB$ CopySpellAbility | Defined$ Targeted | Amount$ X | MayChooseTarget$ True | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:X:PlayerCountRememberedController$Amount/Plus.1
+
+Name:Resplendent Angel
+ManaCost:1 W W
+Types:Creature Angel
+PT:3/3
+K:Flying
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | CheckSVar$ YouLifeGained | SVarCompare$ GE5 | Execute$ TrigToken | TriggerDescription$ At the beginning of each end step, if you gained 5 or more life this turn, create a 4/4 white Angel creature token with flying and vigilance.
+SVar:TrigToken:DB$ Token | TokenScript$ w_4_4_angel_flying_vigilance | TokenOwner$ You
+SVar:YouLifeGained:Count$LifeYouGainedThisTurn
+A:AB$ Pump | Cost$ 3 W W W | Defined$ Self | NumAtt$ +2 | NumDef$ +2 | KW$ Lifelink | SpellDescription$ Until end of turn, CARDNAME gets +2/+2 and gains lifelink.
+
+Name:w_4_4_angel_flying_vigilance
+ManaCost:no cost
+Colors:white
+Types:Creature Angel
+PT:4/4
+K:Flying
+K:Vigilance
+
+Name:Steel-Plume Marshal
+ManaCost:3 W W
+Types:Creature Bird Soldier
+PT:3/3
+K:Flying
+T:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigPump | TriggerDescription$ When CARDNAME attacks, other attacking creatures you control with flying get +2/+2 until end of turn.
+SVar:TrigPump:DB$ PumpAll | ValidCards$ Creature.attacking+withFlying+Other+YouCtrl | NumAtt$ +2 | NumDef$ +2
+
+Name:Duelcraft Trainer
+ManaCost:3 W
+Types:Creature Human Soldier
+PT:3/3
+K:First Strike
+T:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ You | TriggerZones$ Battlefield | CheckSVar$ X | SVarCompare$ GE3 | Execute$ TrigPump | TriggerDescription$ Coven — At the beginning of combat on your turn, if you control three or more creatures with different powers, target creature you control gains double strike until end of turn.
+SVar:TrigPump:DB$ Pump | ValidTgts$ Creature.YouCtrl | TgtPrompt$ Select target creature you control | KW$ Double Strike
+SVar:X:Count$Valid Creature.YouCtrl$DifferentCardPower
+
+Name:Falconer Adept
+ManaCost:3 W
+Types:Creature Human Soldier
+PT:2/3
+T:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever CARDNAME attacks, create a 1/1 white Bird creature token with flying that's tapped and attacking.
+SVar:TrigToken:DB$ Token | TokenOwner$ You | TokenScript$ w_1_1_bird_flying | TokenTapped$ True | TokenAttacking$ True
+
+Name:Seraph of Dawn
+ManaCost:2 W W
+Types:Creature Angel
+PT:2/4
+K:Flying
+K:Lifelink
+
+Name:Star-Crowned Stag
+ManaCost:3 W
+Types:Creature Elk
+PT:3/3
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigTap | TriggerDescription$ Whenever CARDNAME attacks, tap target creature defending player controls.
+SVar:TrigTap:DB$ Tap | ValidTgts$ Creature.ControlledBy TriggeredDefendingPlayer | TgtPrompt$ Select target creature defending player controls.
+
+Name:Benalish Marshal
+ManaCost:W W W
+Types:Creature Human Knight
+PT:3/3
+S:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddPower$ 1 | AddToughness$ 1 | Description$ Other creatures you control get +1/+1.
+
+Name:Blade Historian
+ManaCost:RW RW RW RW
+Types:Creature Human Cleric
+PT:2/3
+S:Mode$ Continuous | Affected$ Creature.attacking+YouCtrl | AddKeyword$ Double Strike | Description$ Attacking creatures you control have double strike.
+
+Name:Captivating Crew
+ManaCost:3 R
+Types:Creature Human Pirate
+PT:4/3
+A:AB$ GainControl | Cost$ 3 R | ValidTgts$ Creature.OppCtrl | TgtPrompt$ Select target creature an opponent controls. | LoseControl$ EOT | Untap$ True | AddKWs$ Haste | SorcerySpeed$ True | SpellDescription$ Gain control of target creature an opponent controls until end of turn. Untap that creature. It gains haste until end of turn. Activate only as a sorcery.
+
+Name:Manaform Hellkite
+ManaCost:2 R R
+Types:Creature Dragon
+PT:4/4
+K:Flying
+T:Mode$ SpellCast | ValidCard$ Card.nonCreature | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever you cast a noncreature spell, create an X/X red Dragon Illusion creature token with flying and haste, where X is the amount of mana spent to cast that spell. Exile that token at the beginning of the next end step.
+SVar:TrigToken:DB$ Token | TokenScript$ r_x_x_dragon_illusion_flying_haste | TokenPower$ X | TokenToughness$ X | AtEOT$ Exile
+SVar:X:TriggeredCard$CastTotalManaSpent
+
+Name:r_x_x_dragon_illusion_flying_haste
+ManaCost:no cost
+Colors:red
+Types:Creature Dragon Illusion
+PT:*/*
+K:Flying
+K:Haste
+
+Name:Moonveil Regent
+ManaCost:3 R
+Types:Creature Dragon
+PT:4/4
+K:Flying
+T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | Execute$ TrigDraw | TriggerZones$ Battlefield | OptionalDecider$ You | TriggerDescription$ Whenever you cast a spell, you may discard your hand. If you do, draw a card for each of that spell's colors.
+SVar:TrigDraw:AB$ Draw | Cost$ Discard<0/Hand> | NumCards$ X
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigDealDamage | TriggerDescription$ When CARDNAME dies, it deals X damage to any target, where X is the number of colors among permanents you control.
+SVar:TrigDealDamage:DB$ DealDamage | ValidTgts$ Any | NumDmg$ Y
+SVar:X:TriggeredCard$CardNumColors
+SVar:Y:Count$Valid Permanent.YouCtrl$Colors
+
+Name:Skyship Stalker
+ManaCost:2 R R
+Types:Creature Cat Dragon
+PT:3/3
+K:Flying
+A:AB$ Pump | Cost$ R | NumAtt$ +1 | SpellDescription$ CARDNAME gets +1/+0 until end of turn.
+A:AB$ Pump | Cost$ R | KW$ First Strike | Defined$ Self | SpellDescription$ CARDNAME gains first strike until end of turn.
+A:AB$ Pump | Cost$ R | KW$ Haste | Defined$ Self | SpellDescription$ CARDNAME gains haste until end of turn.
+
+Name:Ogre Battledriver
+ManaCost:2 R R
+Types:Creature Ogre Warrior
+PT:3/3
+T:Mode$ ChangesZone | ValidCard$ Creature.Other+YouCtrl | Origin$ Any | Destination$ Battlefield | Execute$ TrigPump | TriggerZones$ Battlefield | TriggerDescription$ Whenever another creature you control enters, that creature gets +2/+0 and haste until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ TriggeredCardLKICopy | NumAtt$ +2 | KW$ Haste

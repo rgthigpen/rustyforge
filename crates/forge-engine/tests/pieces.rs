@@ -1782,3 +1782,57 @@ fn paliano_makes_no_mana_outside_a_draft() {
     p.moves(ME, &["cast Llanowar Elves"]);
     p.run(1);
 }
+
+// --- what recorded games showed ---
+
+#[test]
+fn what_left_does_not_become_a_copy_where_it_is_now() {
+    let mut p = Position::new();
+    p.field(ME, &["Grizzly Bears", "Grizzly Bears", "Plains", "Plains", "Plains", "Plains"]);
+    p.field(ME, &["Plains", "Mountain"]);
+    let engine = p.hand(ME, &["Protean War Engine"])[0];
+    p.moves(ME, &["cast Protean War Engine", "use Protean War Engine", "Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Semester's End"]);
+    p.moves(ME, &["respond", "cast Semester's End", "Protean War Engine"]);
+    p.run(1);
+    assert_eq!((p.zone(engine), p.game.name(engine)), (Zone::Battlefield, "Protean War Engine"), "{}", p.log());
+    assert_eq!(counters(&p, engine, &CounterKind::P1P1), 0, "{}", p.log());
+}
+
+#[test]
+fn a_copy_of_a_card_like_itself_enters_in_its_own_way() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Forest", "Island", "Island", "Island"]);
+    p.put(ME, Zone::Graveyard, &["The Mimeoplasm", "Grizzly Bears", "Craw Wurm", "Serra Angel"]);
+    let ooze = p.hand(ME, &["The Mimeoplasm"])[0];
+    p.moves(ME, &["cast The Mimeoplasm", "yes", "The Mimeoplasm", "Grizzly Bears", "The Mimeoplasm"]);
+    p.moves(ME, &["then yes", "Craw Wurm", "Serra Angel", "Craw Wurm"]);
+    p.run(1);
+    // two counters for the Bears, and four for the Angel on a copy of the Wurm
+    assert_eq!((p.game.name(ooze), size(&p, ooze)), ("Craw Wurm", (12, 10)), "{}", p.log());
+}
+
+#[test]
+fn what_is_gone_still_gives_away_a_counter() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Forest", "Forest", "Island"]);
+    let kit = p.field(ME, &["Agent's Toolkit"])[0];
+    p.game.card_mut(kit).counters = vec![(CounterKind::P1P1, 1)];
+    let bear = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears", "respond", "respond", "use Agent's Toolkit", "then yes"]);
+    p.run(1);
+    assert_eq!((p.zone(kit), counters(&p, bear, &CounterKind::P1P1)), (Zone::Graveyard, 1), "{}", p.log());
+}
+
+#[test]
+fn nobody_copies_it_if_the_offer_is_declined() {
+    for (answer, copies) in [("then yes", 3), ("then no", 0)] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain"; 4]);
+        p.hand(ME, &["Shock", "Tempt with Mayhem"]);
+        p.moves(ME, &["cast Shock", "you", "cast Tempt with Mayhem"]);
+        p.moves(YOU, &[answer]);
+        p.run(1);
+        assert_eq!(p.log().matches("copies Shock").count(), copies, "{}", p.log());
+    }
+}

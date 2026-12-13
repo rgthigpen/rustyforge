@@ -234,6 +234,10 @@ impl Game {
             let c = c.with_face(face);
             Arc::new(Snap { base: Arc::clone(c.base()), rules: c.rules, now: c.now, ..Snap::clone(&snap) })
         };
+        // Java: `GameActionUtil.getAdditionalCostSpell` asks the card while it is still face down, which has no keywords
+        if c.face == Face::FaceDown && snap.zone == Zone::Exile && !snap.rules.one_of.is_empty() {
+            Arc::make_mut(&mut Arc::make_mut(&mut snap).rules).one_of.clear();
+        }
         if !matches!(snap.zone, Zone::Battlefield | Zone::Stack) {
             let offered = self.offered_extras(&snap);
             if !offered.is_empty() {
