@@ -585,7 +585,7 @@ impl Card {
     }
 
     /// The card with all its faces that this is, or is a copy of.
-    pub(crate) fn original(&self) -> &Arc<CardRules> {
+    pub fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
             What::Copy(rules, _) => Some(rules),
             _ => None,

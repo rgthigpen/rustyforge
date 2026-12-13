@@ -130,9 +130,14 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
-"Matches Java completely" only speaks for what is compared. Types, colours, what a card remembers, phased-out
-cards and what is attached to a player are not in the recordings. Corrupt a line of a matching recording and
-replay it to see whether something is compared.
+"Matches Java completely" only speaks for what is compared. Corrupt a line of a matching recording and replay it
+to see whether something is. Recordings have a `version` line since version 2. Only those have types and colours,
+counters outside the battlefield, phased-out cards, what is attached to a player, the state after somebody has won,
+what each trigger is about, and out of how many something was chosen. Older ones match without any of that. What
+cards remember is written down (`keeps`) but not compared yet.
+
+The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
+version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
 
 Some rules rest on the Java source alone, because no recording can show them yet:
 

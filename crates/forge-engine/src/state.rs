@@ -716,19 +716,33 @@ impl StackItem {
     }
 }
 
-impl PendingTrigger {
-    pub(crate) fn as_choice(&self) -> crate::Choice {
-        let cause = self.ctx.cause.as_deref();
+impl StackItem {
+    /// What triggered it, to tell it from others of the same kind.
+    pub fn about(&self) -> Vec<Target> {
+        self.ctx.about()
+    }
+}
+
+impl Ctx {
+    fn about(&self) -> Vec<Target> {
+        let cause = self.cause.as_deref();
         let card = cause.and_then(|c| c.card.as_ref()).map(|s| Target::Card(s.obj));
         let others = cause.into_iter().flat_map(|c| c.singles());
         let mut about: Vec<_> = card.into_iter().chain(cause.and_then(|c| c.target)).chain(others).collect();
         if about.is_empty() {
-            about.extend(self.ctx.recalled.iter().copied());
+            about.extend(self.recalled.iter().copied());
         }
         if about.is_empty() {
             about.extend(cause.and_then(|c| c.player).map(Target::Player));
         }
-        crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
+        about
+    }
+}
+
+impl PendingTrigger {
+    pub(crate) fn as_choice(&self) -> crate::Choice {
+        let (source, about) = (self.ctx.source.obj.id, self.ctx.about());
+        crate::Choice::Trigger { source, about, text: self.trigger.text.clone() }
     }
 }
 
