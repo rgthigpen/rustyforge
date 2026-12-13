@@ -400,3 +400,16 @@ fn cards_exiled_to_pay_for_a_spell_stay_with_the_permanent() {
     p.run(3);
     assert_eq!((p.zone(grave[0]), p.zone(grave[1])), (Zone::Hand, Zone::Exile), "{}", p.log());
 }
+
+#[test]
+fn mana_for_abilities_pays_for_mana_abilities_too() {
+    // {C}{C} twice from the Trilobite: one for the Egg's {B}, two for the rest
+    let mut p = with(&["Cryptic Trilobite", "Golden Egg", "Forsworn Paladin"]);
+    let (trilobite, paladin) = (p.game.battlefield[0], p.game.battlefield[2]);
+    p.game.card_mut(trilobite).counters.push((CounterKind::P1P1, 2));
+    p.moves(ME, &["use Forsworn Paladin", "Forsworn Paladin"]);
+    p.run(1);
+    assert!(p.log().contains("activates Forsworn Paladin"), "{}", p.log());
+    assert!(!p.board(ME).contains(&"Golden Egg"), "{}", p.log());
+    assert_eq!(p.zone(paladin), Zone::Battlefield);
+}

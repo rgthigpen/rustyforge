@@ -721,6 +721,8 @@ impl Follower {
             self.paid_with.clear();
         }
         let (mut out, mut depth) = (Payment::default(), 0);
+        // what was tapped or exiled; Java also writes down who could help when it only wonders
+        let mut given_up = Vec::new();
         for i in start + 1..self.until {
             // an ability that was paid for, and then something else comes before it made any mana
             if depth == 1 && self.records[i].kind() == "paid" && self.records[i].get(3) == "yes" {
@@ -755,8 +757,12 @@ impl Follower {
                 "mana" => r.used = true,
                 "help" if depth == 0 => {
                     let help: Vec<_> = helpers(r.get(2)).collect();
-                    out.helpers.extend(help.into_iter().filter_map(|(id, s)| Some((*self.ids.get(&id)?, s))));
+                    for (id, s) in help.into_iter().filter_map(|(id, s)| Some((*self.ids.get(&id)?, s))) {
+                        out.helpers.retain(|(known, _)| *known != id);
+                        out.helpers.push((id, s));
+                    }
                 }
+                "tap" | "move" if depth == 0 => given_up.extend(self.ids.get(&r.id(1)).copied()),
                 "made" => {
                     r.used = true;
                     if depth == 0 {
@@ -766,6 +772,8 @@ impl Follower {
                 _ => {}
             }
         }
+        let (helpers, uses) = (&mut out.helpers, &out.uses);
+        helpers.retain(|(id, _)| given_up.contains(id) && uses.iter().all(|u| u.card != *id));
         Some(out)
     }
 

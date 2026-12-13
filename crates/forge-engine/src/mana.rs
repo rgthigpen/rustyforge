@@ -124,6 +124,8 @@ struct Search<'a> {
     picks: Vec<Pick>,
     /// The stage of what is being paid for in the end.
     last: usize,
+    /// Whether special mana can also pay for the mana abilities before that.
+    early: bool,
     most_life: i32,
     /// Gives up after this many steps.
     left: &'a mut u32,
@@ -180,7 +182,7 @@ impl Game {
     /// What in the pool pays for all of this, or `None` if it does not. Helps when a recording says
     /// what was made but not what was spent.
     pub(crate) fn spend_from_pool(&self, owed: &Owed, bill: &Bill<'_>, life: i32) -> Option<(Spend, i32)> {
-        let plan = search(self.usable_pool(bill), &[], &[], owed, life, &mut { SIMPLE_STEPS })?;
+        let plan = search(self.usable_pool(bill), &[], &[], false, owed, life, &mut { SIMPLE_STEPS })?;
         Some((plan.spend?, plan.life))
     }
 
@@ -203,7 +205,7 @@ impl Game {
         let sources = self.sources(cost, bill, avoid);
         let mut budget = SIMPLE_STEPS;
         if could_pay(&pool, &sources, owed, false)
-            && let Some(plan) = search(pool, &sources, &[], owed, life, &mut budget)
+            && let Some(plan) = search(pool, &sources, &[], false, owed, life, &mut budget)
         {
             return Some(plan);
         }
@@ -219,16 +221,45 @@ impl Game {
                 }
             }
         }
+        let early = self.special_pays_early(&sources, &filters, bill);
         // as few filters as possible
         budget = FILTER_STEPS;
         for n in 1..=MOST_STAGES.min(filters.len()) {
             let mut chain = Vec::new();
-            let mut attempt = |c: &[Filter]| search(pool, &sources, c, owed, life, &mut budget);
+            let mut attempt = |c: &[Filter]| search(pool, &sources, c, early, owed, life, &mut budget);
             if let Some(plan) = chains(&filters, n, &mut chain, &mut attempt) {
                 return Some(plan);
             }
         }
         None
+    }
+
+    /// Whether all mana with restrictions that could be used here may be spent on all of these mana
+    /// abilities as well. What helps to pay without being mana never can.
+    fn special_pays_early(&self, sources: &[Source], filters: &[Filter], bill: &Bill<'_>) -> bool {
+        if sources.iter().any(|s| s.helper) {
+            return false;
+        }
+        let ability = |s: &Source, w: &Way| Arc::clone(&self.card(s.card).rules.activated[w.ability]);
+        let mut specs: Vec<(Arc<ManaSpec>, Arc<Snap>)> = Vec::new();
+        for m in self.player(bill.payer).pool.iter().filter(|m| self.may_spend(m, bill)) {
+            specs.extend(m.spec.iter().map(|spec| (Arc::clone(spec), Arc::clone(&m.source))));
+        }
+        for s in sources {
+            for w in s.ways.iter().filter(|w| w.flags & LAST_ONLY != 0) {
+                specs.extend(ability(s, w).effect.chain().filter_map(|e| match &e.op {
+                    Op::Mana(m) => Some((Arc::clone(m.spec.as_ref()?), self.snap(s.card))),
+                    _ => None,
+                }));
+            }
+        }
+        !specs.is_empty()
+            && filters.iter().all(|(i, j, _)| {
+                let a = ability(&sources[*i], &sources[*i].ways[*j]);
+                let ctx = Ctx { you: bill.payer, ..self.ctx(sources[*i].card) };
+                let own = Bill { ctx: &ctx, payer: bill.payer, of: Of::Ability(&a), steps: Some(&[]) };
+                specs.iter().all(|(spec, source)| self.spec_allows(spec, source, &own))
+            })
     }
 
     fn sources(&self, cost: &Cost, bill: &Bill<'_>, avoid: &[(CardId, bool)]) -> Vec<Source> {
@@ -698,7 +729,15 @@ fn add_needs(owed: &Owed, stage: usize, needs: &mut Vec<Need>) {
 }
 
 /// Looks for a way to pay `owed`, using these filters in this order on the way.
-fn search(pool: Slots, sources: &[Source], chain: &[Filter], owed: &Owed, life: i32, left: &mut u32) -> Option<Plan> {
+fn search(
+    pool: Slots,
+    sources: &[Source],
+    chain: &[Filter],
+    early: bool,
+    owed: &Owed,
+    life: i32,
+    left: &mut u32,
+) -> Option<Plan> {
     let last = chain.len();
     let mut state = State {
         pools: [[0; SLOTS]; MOST_STAGES + 1],
@@ -709,7 +748,7 @@ fn search(pool: Slots, sources: &[Source], chain: &[Filter], owed: &Owed, life: 
     };
     state.pools[0] = pool;
     let mut search =
-        Search { sources, used: vec![false; sources.len()], picks: Vec::new(), last, most_life: life, left };
+        Search { sources, used: vec![false; sources.len()], picks: Vec::new(), last, early, most_life: life, left };
     let mut needs = Vec::new();
     for (stage, (i, j, o)) in chain.iter().enumerate() {
         let way = &sources[*i].ways[*j];
@@ -795,7 +834,7 @@ impl Search<'_> {
     }
 
     fn usable(&self, flags: usize, stage: usize) -> bool {
-        flags & LAST_ONLY == 0 || stage == self.last
+        flags & LAST_ONLY == 0 || stage == self.last || self.early
     }
 
     fn solve(&mut self, needs: &[Need], state: State) -> Option<State> {
