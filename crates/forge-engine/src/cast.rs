@@ -25,13 +25,15 @@ impl Game {
     pub(crate) fn actions(&self, p: PlayerId, offer_mana: bool) -> Vec<Choice> {
         let mut out = vec![Choice::Pass];
         let player = self.player(p);
+        let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
+        let split_second = self.stack.iter().any(split);
         for &id in &player.hand {
             let rules = &self.card(id).rules;
             if rules.is(CoreType::Land) {
                 if self.sorcery_time(p) && player.lands_played == 0 {
                     out.push(Choice::PlayLand(id));
                 }
-            } else if self.can_cast(p, id) {
+            } else if !split_second && self.can_cast(p, id) {
                 out.push(Choice::Cast(id));
             }
         }
@@ -47,7 +49,11 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate() {
                     let mana = matches!(a.effect.op, Op::Mana(_));
                     // these are normally used while paying
-                    if a.zone == zone && (!mana || offer_mana) && self.can_activate(p, id, i, a) {
+                    if a.zone == zone
+                        && (!mana || offer_mana)
+                        && (mana || !split_second)
+                        && self.can_activate(p, id, i, a)
+                    {
                         out.push(if mana { Choice::MakeMana(id, i) } else { Choice::Activate(id, i) });
                     }
                 }

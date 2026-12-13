@@ -48,6 +48,9 @@ evergreen! {
     Skulk = "Skulk",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
+    Ascend = "Ascend",
+    Phasing = "Phasing",
+    SplitSecond = "Split second",
     Infect = "Infect",
     Wither = "Wither",
     Toxic = "Toxic",
@@ -71,6 +74,10 @@ impl KwSet {
         Self(self.0 | 1 << k as u64)
     }
 
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -88,6 +95,9 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
+    /// Objects that are no cards, such as the monarch.
+    Command,
+    PhasedOut,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -211,6 +221,9 @@ pub enum Prop {
     /// A player who had a permanent card put into their graveyard this turn.
     Descended,
     Tributed,
+    RingBearer,
+    Monarch,
+    Blessed,
     /// A player with at least so many poison counters.
     HasPoison(i32),
     ExiledWithSource,
@@ -335,6 +348,8 @@ pub enum PlayerTrait {
     TopManaValue,
     Descended,
     Counters(CounterKind),
+    /// How often the Ring tempted them.
+    Tempted,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -344,6 +359,8 @@ pub enum Milestone {
     Metalcraft,
     Delirium,
     Hellbent,
+    Monarch,
+    Blessing,
     /// A land entered under your control this turn.
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
@@ -762,6 +779,9 @@ pub enum Deed {
     /// Discarded or milled everything that had to be.
     DiscardAll,
     MillAll,
+    BecomeMonarch,
+    /// The Ring tempts a player, who may have chosen a bearer.
+    Tempt,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -848,6 +868,8 @@ pub struct CardRules {
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub enters: Vec<Enters>,
+    /// What it may do from an opening hand, and whether only for a player who does not go first.
+    pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
     pub cant_be_countered: bool,
     pub oracle: String,

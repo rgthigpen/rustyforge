@@ -43,7 +43,7 @@ impl Record {
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
 /// Lines that make up one state.
-const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
+const STATE: [&str; 6] = ["state", "player", "permanent", "effect", "onstack", "fight"];
 
 struct Follower {
     records: Vec<Record>,
@@ -134,6 +134,7 @@ impl Follower {
         }
         self.match_made(g);
         self.match_tokens(g, start, end);
+        self.match_effects(g, start, end);
         let mut differences = Vec::new();
         for r in &self.records[start..end] {
             match r.kind() {
@@ -150,6 +151,19 @@ impl Follower {
             .collect();
         for id in g.battlefield.iter().filter(|id| !named.contains(id)) {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
+        }
+        if self.records.iter().take(500).any(|r| r.kind() == "writes") {
+            // Forge keeps the keywords of a player on a card there
+            let own = |r: &&Record| r.kind() == "effect" && r.get(2) != "Keyword Effects";
+            let java = self.records[start..end].iter().filter(own);
+            let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
+            let here = g.cards_in(Zone::Command).into_iter();
+            let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
+            java.sort_unstable();
+            here.sort_unstable();
+            if java != here {
+                differences.push(format!("effects: Java {java:?}, here {here:?}"));
+            }
         }
         self.compare_stack(g, start, end, &mut differences);
         if differences.is_empty() {
@@ -178,6 +192,22 @@ impl Follower {
             });
             if let Some(id) = new {
                 let java = r.id(1);
+                self.ids.insert(java, id);
+            }
+        }
+    }
+
+    /// Pairs objects in the command zone by name and owner.
+    fn match_effects(&mut self, g: &Game, start: usize, end: usize) {
+        for i in start..end {
+            let r = &self.records[i];
+            if !matches!(r.kind(), "effect" | "named") || self.ids.contains_key(&r.id(1)) {
+                continue;
+            }
+            let fits = |id: &CardId| g.name(*id) == r.get(2) && Some(g.card(*id).controller) == player(r.get(3));
+            let taken: BTreeSet<_> = self.ids.values().copied().collect();
+            let java = r.id(1);
+            if let Some(id) = g.cards_in(Zone::Command).into_iter().find(|id| fits(id) && !taken.contains(id)) {
                 self.ids.insert(java, id);
             }
         }
@@ -265,7 +295,18 @@ impl Follower {
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them
-        let own = |k: &Kw| !matches!(k, Kw::CantBlock | Kw::CantAttack | Kw::MustAttack | Kw::Unblockable);
+        let own = |k: &Kw| {
+            !matches!(
+                k,
+                Kw::CantBlock
+                    | Kw::CantAttack
+                    | Kw::MustAttack
+                    | Kw::Unblockable
+                    | Kw::Ascend
+                    | Kw::Phasing
+                    | Kw::SplitSecond
+            )
+        };
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
@@ -676,6 +717,7 @@ impl Follower {
     /// Tokens made since the last state, in the order both sides made them.
     fn match_new_tokens(&mut self, g: &Game) {
         self.match_made(g);
+        self.match_effects(g, self.at, self.until);
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
         let mut new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
         for i in self.at..self.until {
@@ -856,6 +898,8 @@ impl Agent for Seat {
 
     fn stacked(&mut self, g: &Game, p: PlayerId) {
         let mut f = self.0.borrow_mut();
+        let (at, until) = (f.at, f.until);
+        f.match_effects(g, at, until);
         let Some(top) = g.stack.last() else { return };
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));

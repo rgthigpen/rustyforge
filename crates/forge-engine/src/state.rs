@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use forge_cards::types::TypeLine;
 
+use crate::designations::Standing;
 use crate::mechanics::Marks;
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
@@ -140,6 +141,9 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
+    /// Objects in the command zone.
+    pub command: Vec<CardId>,
+    pub standing: Standing,
     pub counters: Vec<(CounterKind, i32)>,
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
@@ -227,7 +231,21 @@ pub struct Lasting {
     pub power: i32,
     pub toughness: i32,
     pub kws: KwSet,
+    /// Abilities it takes away.
+    pub lost: KwSet,
+    pub time: u64,
     pub until_end_of_turn: bool,
+}
+
+/// A permanent that is treated as though it does not exist.
+#[derive(Clone, Debug)]
+pub struct PhasedOut {
+    pub card: CardId,
+    /// It phases in as this player's turn begins, or with what it is attached to.
+    pub by: PlayerId,
+    pub direct: bool,
+    /// The permanents that entered after it.
+    pub after: Vec<CardId>,
 }
 
 /// A card that changed zones this turn.
@@ -270,6 +288,7 @@ pub struct Game {
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
     pub battlefield: Vec<CardId>,
+    pub phased: Vec<PhasedOut>,
     pub stack: Vec<StackItem>,
     pub turn: u32,
     pub active: PlayerId,
@@ -277,6 +296,8 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    pub at_end_of_combat: Vec<PendingTrigger>,
+    pub monarch: Option<PlayerId>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
@@ -301,6 +322,7 @@ impl Game {
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),
+            phased: Vec::new(),
             stack: Vec::new(),
             turn: 0,
             active: PlayerId(0),
@@ -308,6 +330,8 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            at_end_of_combat: Vec::new(),
+            monarch: None,
             departed: Vec::new(),
             creature_died: false,
             moves: Vec::new(),
@@ -499,8 +523,9 @@ impl Game {
             Zone::Hand => &mut self.player_mut(owner).hand,
             Zone::Graveyard => &mut self.player_mut(owner).graveyard,
             Zone::Exile => &mut self.player_mut(owner).exile,
+            Zone::Command => &mut self.player_mut(owner).command,
             Zone::Battlefield => &mut self.battlefield,
-            Zone::Stack | Zone::Nowhere => return None,
+            Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
     }
 
@@ -511,7 +536,9 @@ impl Game {
             Zone::Hand => from(|p| &p.hand),
             Zone::Graveyard => from(|p| &p.graveyard),
             Zone::Exile => from(|p| &p.exile),
+            Zone::Command => from(|p| &p.command),
             Zone::Battlefield => self.battlefield.clone(),
+            Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),
             // a spell stays there while it resolves
             Zone::Stack => {
                 let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
@@ -549,7 +576,16 @@ impl Game {
     /// Checks that the state makes sense. Tests run this constantly.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = vec![0u32; self.cards.len()];
-        let zones = [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Battlefield, Zone::Stack];
+        let zones = [
+            Zone::Library,
+            Zone::Hand,
+            Zone::Graveyard,
+            Zone::Exile,
+            Zone::Command,
+            Zone::Battlefield,
+            Zone::PhasedOut,
+            Zone::Stack,
+        ];
         for zone in zones {
             for id in self.cards_in(zone) {
                 seen[id.0 as usize] += 1;

@@ -88,3 +88,84 @@ T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ 
 SVar:TrigToken:DB$ Token | TokenScript$ g_1_1_tyranid | TokenAmount$ Y
 SVar:X:Count$xPaid
 SVar:Y:TriggeredCard$CardPower
+
+Name:Palace Sentinels
+ManaCost:3 W
+Types:Creature Human Soldier
+PT:2/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMonarch | TriggerDescription$ When CARDNAME enters, you become the monarch.
+SVar:TrigMonarch:DB$ BecomeMonarch
+
+Name:Claim the Precious
+ManaCost:1 B B
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Creature | SubAbility$ TrigTempt | SpellDescription$ Destroy target creature. The Ring tempts you.
+SVar:TrigTempt:DB$ RingTemptsYou
+
+Name:Snubhorn Sentry
+ManaCost:W
+Types:Creature Dinosaur
+PT:0/3
+K:Ascend
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 3 | Condition$ Blessing | Description$ CARDNAME gets +3/+0 as long as you have the city's blessing.
+
+Name:Radjan Spirit
+ManaCost:3 G
+Types:Creature Spirit
+PT:3/2
+A:AB$ Debuff | Cost$ T | ValidTgts$ Creature | Keywords$ Flying | SpellDescription$ Target creature loses flying until end of turn.
+
+Name:Blink Dog
+ManaCost:2 W
+Types:Creature Dog
+PT:1/1
+K:Double Strike
+A:AB$ Phases | Cost$ 3 W | Defined$ Self | PrecostDesc$ Teleport — | SpellDescription$ CARDNAME phases out.
+
+Name:Sandbar Crocodile
+ManaCost:4 U
+Types:Creature Crocodile
+PT:6/5
+K:Phasing
+
+Name:Rampant Elephant
+ManaCost:3 W
+Types:Creature Elephant
+PT:2/2
+A:AB$ MustBlock | Cost$ G | ValidTgts$ Creature | SpellDescription$ Target creature blocks CARDNAME this turn if able.
+
+Name:Sudden Shock
+ManaCost:1 R
+Types:Instant
+K:Split second
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Leyline of the Meek
+ManaCost:2 W W
+Types:Enchantment
+K:MayEffectFromOpeningHand:FromHand
+SVar:FromHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SpellDescription$ If CARDNAME is in your opening hand, you may begin the game with it on the battlefield.
+S:Mode$ Continuous | Affected$ Creature.token | AddPower$ 1 | AddToughness$ 1 | Description$ Creature tokens get +1/+1.
+
+Name:Robe of Stars
+ManaCost:1 W
+Types:Artifact Equipment
+K:Equip:1
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddToughness$ 3 | Description$ Equipped creature gets +0/+3.
+A:AB$ Phases | Cost$ 1 W | Defined$ Equipped | PrecostDesc$ Astral Projection — | SpellDescription$ Equipped creature phases out.
+
+Name:Enraged Huorn
+ManaCost:4 G
+Types:Creature Treefolk
+PT:4/5
+K:Trample
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigTempt | TriggerDescription$ When CARDNAME enters, the Ring tempts you.
+SVar:TrigTempt:DB$ RingTemptsYou
+
+Name:Eyetwitch
+ManaCost:B
+Types:Creature Eye Bat
+PT:1/1
+K:Flying
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigLearn | TriggerDescription$ When CARDNAME dies, learn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)
+SVar:TrigLearn:DB$ Learn

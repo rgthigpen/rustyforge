@@ -40,7 +40,7 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None }.face()
+    Lower { face, types, tokens, trigger: None, in_effect: false }.face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -181,6 +181,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) tokens: Tokens<'a>,
     /// The trigger whose effect is being translated; it decides what `Triggered...` means.
     pub(crate) trigger: Option<TriggerType>,
+    /// For an object in the command zone, whose abilities say that they work there.
+    pub(crate) in_effect: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -203,6 +205,7 @@ impl<'a> Lower<'a> {
             triggers: Vec::new(),
             statics: Vec::new(),
             enters: Vec::new(),
+            opening: Vec::new(),
             enchant: None,
             cant_be_countered: false,
             oracle: f.oracle.replace("\\n", "\n"),
@@ -468,6 +471,7 @@ impl<'a> Lower<'a> {
             "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
             "CardsDrawn" => of(PlayerTrait::Drawn),
+            "RingTemptedYou" => of(PlayerTrait::Tempted),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
             "Counters.POISON" => of(PlayerTrait::Counters(crate::poison::poison())),
             "CreaturesInPlay" => {
@@ -513,6 +517,8 @@ impl<'a> Lower<'a> {
             "Metalcraft" => either(Milestone::Metalcraft, rest),
             "Delirium" => either(Milestone::Delirium, rest),
             "Hellbent" => either(Milestone::Hellbent, rest),
+            "Monarch" => either(Milestone::Monarch, rest),
+            "Blessing" => either(Milestone::Blessing, rest),
             "Landfall" => either(Milestone::Landfall, rest),
             "Revolt" => either(Milestone::Revolt, rest),
             "TotalOppPoisonCounters" if rest.is_empty() => {
@@ -698,6 +704,8 @@ impl<'a> Lower<'a> {
             "IsRemembered" => Ok(Prop::Remembered),
             "Active" => Ok(Prop::ActivePlayer),
             "descended" => Ok(Prop::Descended),
+            "isMonarch" => Ok(Prop::Monarch),
+            "hasBlessing" => Ok(Prop::Blessed),
             "IsPoisoned" => Ok(Prop::HasPoison(1)),
             "IsCorrupted" => Ok(Prop::HasPoison(3)),
             "EnchantedController" => Ok(Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo))))),
@@ -731,6 +739,7 @@ impl<'a> Lower<'a> {
             "notattacking" => return no(Prop::Attacking),
             "blocking" => return yes(Prop::Blocking),
             "kicked" => return yes(Prop::Kicked),
+            "IsRingbearer" => return yes(Prop::RingBearer),
             "notTributed" => return no(Prop::Tributed),
             "Historic" => return yes(Prop::Historic),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => return yes(Prop::HasSourceAttached),
@@ -1300,7 +1309,7 @@ impl<'a> Lower<'a> {
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt"] {
+            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing"] {
                 if let Some(value) = r.get(name) {
                     let cmp = if value.eq_ignore_ascii_case("True") { Cmp::Ge } else { Cmp::Lt };
                     out.extend(milestone(name).map(|m| Condition { cmp, ..reached(m) }));
@@ -1440,6 +1449,15 @@ impl<'a> Lower<'a> {
                 first: r.get("FirstCardInDrawStep").map(|v| v == "True"),
             },
             T::Sacrificed => Event::Sacrificed { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
+            T::BecomeMonarch => {
+                Event::Did { deed: Deed::BecomeMonarch, player: filter("ValidPlayer")?, card: None, first: false }
+            }
+            T::RingTemptsYou => Event::Did {
+                deed: Deed::Tempt,
+                player: filter("ValidPlayer")?,
+                card: filter("ValidCard")?,
+                first: false,
+            },
             T::Scry | T::Surveil | T::Shuffled | T::SeekAll | T::DiscardedAll | T::MilledAll => {
                 // nothing shuffles a library but effects
                 r.get("ShuffleFromEffect");
@@ -1468,7 +1486,8 @@ impl<'a> Lower<'a> {
         // the turn cannot change before the ability resolves
         let turn = [("PlayerTurn", true), ("OpponentTurn", false)].into_iter();
         let turn: Vec<_> = turn.filter(|(key, _)| r.get(key).is_some()).map(|(_, yes)| your_turn(yes)).collect();
-        if r.get("TriggerZones").is_some_and(|z| z != "Battlefield") {
+        let here = if self.in_effect { "Command" } else { "Battlefield" };
+        if r.get("TriggerZones").is_some_and(|z| z != here) {
             return Err("param TriggerZones".to_owned());
         }
         if r.get("TriggerZones").is_some() && event.follows_card() {
@@ -1690,6 +1709,13 @@ impl<'a> Lower<'a> {
             "CARDNAME enters the battlefield tapped." | "CARDNAME enters tapped." => {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
+            "MayEffectFromOpeningHand" => {
+                let effect = self.sub(fields.next().unwrap_or_default())?;
+                if effect.chain().any(|e| e.target.is_some()) {
+                    return Err("keyword line MayEffectFromOpeningHand with targets".to_owned());
+                }
+                rules.opening.push((effect, fields.next().is_some_and(|f| f.eq_ignore_ascii_case("!PlayFirst"))));
+            }
             "CARDNAME attacks each combat if able." | "CARDNAME attacks each turn if able." => {
                 rules.kws = rules.kws.with(Kw::MustAttack);
             }
@@ -1834,6 +1860,8 @@ fn milestone(name: &str) -> Option<Milestone> {
         "Metalcraft" => Milestone::Metalcraft,
         "Delirium" => Milestone::Delirium,
         "Hellbent" => Milestone::Hellbent,
+        "Monarch" => Milestone::Monarch,
+        "Blessing" => Milestone::Blessing,
         "Revolt" => Milestone::Revolt,
         _ => return None,
     })

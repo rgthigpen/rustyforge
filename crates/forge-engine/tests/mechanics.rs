@@ -140,3 +140,144 @@ fn melee_counts_the_players_attacked() {
     p.run(1);
     assert_eq!(p.life(YOU), 18);
 }
+
+#[test]
+fn the_monarch_draws_until_hit() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Palace Sentinels"]);
+    p.moves(ME, &["cast Palace Sentinels"]);
+    p.run(1);
+    assert_eq!((p.game.monarch, p.game.player(ME).hand.len()), (Some(ME), 1));
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.monarch, Some(YOU), "{}", p.log());
+    // one for the turn and one for being the monarch
+    assert_eq!(p.game.player(YOU).hand.len(), 2);
+    assert_eq!(p.game.player(ME).command.len(), 0);
+}
+
+#[test]
+fn the_ring_makes_its_bearer_legendary_and_hard_to_block() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp", "Glistener Elf"]);
+    let bears = p.field(YOU, &["Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Claim the Precious"]);
+    p.moves(ME, &["cast Claim the Precious", "Grizzly Bears", "attack Glistener Elf"]);
+    p.run(1);
+    let elf = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Glistener Elf").unwrap();
+    assert!(p.game.card(elf).marks.ring_bearer);
+    let left = bears.into_iter().find(|b| p.zone(*b) == Zone::Battlefield).unwrap();
+    assert!(!p.game.can_block(left, elf));
+    assert_eq!(poison(&p, YOU), 1);
+}
+
+#[test]
+fn the_ring_gains_abilities_each_time_it_tempts() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 9]);
+    p.field(ME, &["Boggart Ram-Gang"]);
+    p.field(YOU, &["Gorger Wurm", "Gorger Wurm", "Gorger Wurm", "Aquastrand Spider", "Glistener Elf"]);
+    let wurm = p.field(YOU, &["Zhur-Taa Goblin"])[0];
+    p.hand(ME, &["Claim the Precious", "Claim the Precious", "Claim the Precious"]);
+    p.moves(ME, &["cast Claim the Precious", "Gorger Wurm"]);
+    p.moves(ME, &["cast Claim the Precious", "Gorger Wurm"]);
+    p.moves(ME, &["cast Claim the Precious", "Gorger Wurm", "attack Boggart Ram-Gang"]);
+    p.moves(YOU, &["Zhur-Taa Goblin blocks Boggart Ram-Gang"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard);
+    assert_eq!(p.game.player(ME).standing.tempted, 3);
+}
+
+#[test]
+fn ten_permanents_bring_the_citys_blessing() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 8]);
+    let sentry = p.field(ME, &["Snubhorn Sentry"])[0];
+    p.hand(ME, &["Plains"]);
+    p.run(1);
+    assert_eq!(p.game.card(sentry).now.power, 0);
+    p.run(1);
+    p.moves(ME, &["play Plains"]);
+    p.run(1);
+    assert!(p.game.player(ME).standing.blessed);
+    assert_eq!(p.game.card(sentry).now.power, 3);
+}
+
+#[test]
+fn a_creature_can_lose_flying() {
+    let mut p = Position::new();
+    p.field(ME, &["Radjan Spirit", "Glistener Elf"]);
+    let flyer = p.field(YOU, &["Pestilent Syphoner"])[0];
+    p.run(1);
+    // an elf cannot block something that still flies
+    p.moves(ME, &["main1", "use Radjan Spirit", "Pestilent Syphoner", "Glistener Elf blocks Pestilent Syphoner"]);
+    p.moves(YOU, &["attack Pestilent Syphoner"]);
+    p.run(1);
+    assert_eq!(p.zone(flyer), Zone::Graveyard);
+}
+
+#[test]
+fn what_is_attached_phases_out_too() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Plains", "Plains"]);
+    let [dog, robe] = p.field(ME, &["Blink Dog", "Robe of Stars"])[..] else { panic!() };
+    p.game.card_mut(robe).attached_to = Some(dog);
+    p.moves(ME, &["use Blink Dog"]);
+    p.run(1);
+    assert_eq!((p.zone(dog), p.zone(robe)), (Zone::PhasedOut, Zone::PhasedOut));
+    p.run(2);
+    assert_eq!((p.zone(dog), p.zone(robe)), (Zone::Battlefield, Zone::Battlefield));
+    assert_eq!(p.game.card(robe).attached_to, Some(dog));
+}
+
+#[test]
+fn phasing_goes_out_every_other_turn() {
+    let mut p = Position::new();
+    let crocodile = p.field(ME, &["Sandbar Crocodile"])[0];
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        p.run(1);
+        seen.push(p.zone(crocodile) == Zone::Battlefield);
+    }
+    assert_eq!(seen, [false, false, true, true, false]);
+}
+
+#[test]
+fn a_creature_that_must_block_does() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Rampant Elephant"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Rampant Elephant", "Grizzly Bears", "attack Rampant Elephant"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bears)), (20, Zone::Graveyard));
+}
+
+#[test]
+fn nothing_answers_split_second() {
+    for spell in ["Sudden Shock", "Shock"] {
+        let mut p = Position::new();
+        p.field(ME, &["Mountain", "Mountain"]);
+        p.field(YOU, &["Mountain"]);
+        p.hand(ME, &[spell]);
+        p.hand(YOU, &["Shock"]);
+        p.moves(ME, &[&format!("cast {spell}"), "you"]);
+        // after a split second spell the first chance is when it is gone
+        p.moves(YOU, &["cast Shock", "me"]);
+        p.run(1);
+        let log = p.log();
+        assert_eq!(log.find("you casts Shock") < log.find("deals 2 damage to you"), spell == "Shock", "{log}");
+    }
+}
+
+#[test]
+fn learning_swaps_a_card() {
+    let mut p = Position::new();
+    p.field(ME, &["Eyetwitch", "Mountain"]);
+    let [shock, other] = p.hand(ME, &["Shock", "Grizzly Bears"])[..] else { panic!() };
+    p.moves(ME, &["cast Shock", "Eyetwitch", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(shock), p.zone(other)), (Zone::Graveyard, Zone::Graveyard));
+    assert_eq!(p.game.player(ME).hand.len(), 1);
+}

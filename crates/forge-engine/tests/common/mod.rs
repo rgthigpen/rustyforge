@@ -14,7 +14,7 @@ use forge_engine::state::CardId;
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str =
-    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\n";
+    "[T]\nForest\nMountain\nIsland\nPlains\nSwamp\nAura\nEquipment\nGoblin\nElf\nBear\nBeast\nWall\nBird\nCat\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: &str = concat!(include_str!("cards.txt"), "\n\n", include_str!("mechanics.txt"));

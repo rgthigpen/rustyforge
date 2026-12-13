@@ -2,12 +2,16 @@
 
 use std::sync::Arc;
 
+use forge_cards::{ApiType, CoreType};
+
 use super::{Act, Io};
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
-use crate::lower::{Lower, Lowered};
-use crate::rules::{CardRules, CounterKind, Duration, Enters, Filter, KwSet, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::lower::{Aim, Lower, Lowered, Reader, simple};
+use crate::rules::{
+    CardRules, CounterKind, Deed, Defined, Duration, Enters, Event, Filter, KwSet, Op, Phase, Trigger, Zone,
+};
+use crate::state::{CardId, Ctx, Game, PendingTrigger, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `SacrificeEffect` for the keyword exploit.
@@ -121,6 +125,101 @@ impl Act for Melee {
         // how many players were attacked is part of the event
         let n = ctx.cause.as_ref().map_or(0, |c| c.amount);
         g.change(vec![ctx.source.obj], n, n, KwSet::EMPTY, Duration::EndOfTurn);
+        Ok(())
+    }
+}
+
+/// Java: the `DelayedTrigger` of the Ring's third ability: whatever blocked is sacrificed later.
+#[derive(Debug)]
+struct Doom;
+
+pub(crate) fn doom() -> Arc<dyn Act> {
+    Arc::new(Doom)
+}
+
+impl Act for Doom {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let trigger = Trigger {
+            event: Event::Phase { phase: Phase::EndCombat, player: Filter(Vec::new()) },
+            effect: simple(Op::Act(Arc::new(Doomed))),
+            optional: false,
+            conditions: Vec::new(),
+            per_turn: None,
+            text: "At end of combat, the controller of the creature that blocked CARDNAME sacrifices that creature."
+                .replace("CARDNAME", &ctx.source.rules.name),
+        };
+        g.at_end_of_combat.push(PendingTrigger { trigger: Arc::new(trigger), ctx: ctx.clone() });
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct Doomed;
+
+impl Act for Doomed {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let blocker = ctx.cause.as_ref().and_then(|c| c.card.as_ref()).map(|c| c.obj);
+        if let Some(o) = blocker.filter(|o| g.on_battlefield(*o)) {
+            g.sacrifice(&[o.id]);
+        }
+        Ok(())
+    }
+}
+
+/// Java: `BecomeMonarchEffect`, `RingTemptsYouEffect`, `LearnEffect`.
+#[derive(Debug)]
+enum Become {
+    Monarch(Defined),
+    Tempted,
+    Learned(Defined),
+}
+
+pub(super) fn lower(_: Lower<'_>, api: ApiType, _: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    Ok(Some(Op::Act(Arc::new(match api {
+        ApiType::BecomeMonarch => Become::Monarch(aim.targets_first("You")?),
+        ApiType::RingTemptsYou => Become::Tempted,
+        ApiType::Learn => Become::Learned(aim.targets_first("You")?),
+        _ => return Ok(None),
+    }))))
+}
+
+impl Act for Become {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        match self {
+            Self::Monarch(who) => {
+                for p in g.defined_players(who, ctx, steps) {
+                    g.become_monarch(p);
+                }
+            }
+            // nobody has a Lesson outside the game, so only discarding a card to draw one is left
+            Self::Learned(who) => {
+                for p in g.defined_players(who, ctx, steps) {
+                    let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
+                    let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
+                    if !g.discard(&card).is_empty() {
+                        g.draw(p, 1);
+                    }
+                }
+            }
+            Self::Tempted => {
+                let you = ctx.you;
+                g.raise_ring(you);
+                let own: Vec<_> = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == you).collect();
+                let creatures: Vec<_> =
+                    own.iter().copied().filter(|id| g.card(*id).rules.is(CoreType::Creature)).collect();
+                let choices: Vec<_> = creatures.into_iter().map(Choice::Card).collect();
+                let question = Question::Find("a Ring-bearer".to_owned());
+                let n = choices.len().min(1);
+                let bearer = g.ask_cards(io, you, question, Some(ctx.source.obj.id), choices, n, n)?;
+                for id in own {
+                    g.card_mut(id).marks.ring_bearer = bearer.contains(&id);
+                }
+                g.refresh();
+                let bearer: Vec<_> = bearer.into_iter().map(|id| g.snap(id)).collect();
+                g.say(|g| format!("the Ring tempts {}", g.player(you).name));
+                g.deed_event(Deed::Tempt, you, &bearer, 0);
+            }
+        }
         Ok(())
     }
 }

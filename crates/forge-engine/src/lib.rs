@@ -5,6 +5,7 @@ mod cast;
 mod chars;
 mod combat;
 pub mod decide;
+pub mod designations;
 pub mod effects;
 mod events;
 pub mod library;

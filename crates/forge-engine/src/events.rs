@@ -132,7 +132,8 @@ impl Game {
         }
         if old.zone == Zone::Battlefield {
             self.host_left(old.obj);
-            for other in self.battlefield.clone() {
+            let phased = self.cards_in(Zone::PhasedOut);
+            for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {
                     self.card_mut(other).attached_to = None;
                 }
@@ -219,7 +220,8 @@ impl Game {
     /// Everything whose abilities might trigger now, what has left included.
     fn watchers(&self) -> Vec<Arc<Snap>> {
         let here = self.battlefield.iter().filter(|id| !self.card(**id).rules.triggers.is_empty());
-        here.map(|id| self.snap(*id)).chain(self.departed.iter().cloned()).collect()
+        let command = self.cards_in(Zone::Command).into_iter().map(|id| self.snap(id));
+        here.map(|id| self.snap(*id)).chain(command).chain(self.departed.iter().cloned()).collect()
     }
 
     /// Puts every ability that triggers on this event in line for the stack.
@@ -230,7 +232,7 @@ impl Game {
     /// `before` is the battlefield as abilities that look back in time see it.
     fn happen_after(&mut self, happened: &Happened<'_>, cause: &Cause, before: &[Arc<Snap>]) {
         for now in &self.watchers() {
-            let left = !self.on_battlefield(now.obj);
+            let left = !self.on_battlefield(now.obj) && now.zone != Zone::Command;
             let then = before.iter().find(|s| s.obj == now.obj).unwrap_or(now);
             for (i, trigger) in now.rules.triggers.iter().enumerate() {
                 let source = if trigger.event.looks_back() { then } else { now };
@@ -342,6 +344,9 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::EndCombat {
+            self.combat_ends();
+        }
         self.happen(&Happened::Phase { phase, player }, &Cause { player: Some(player), ..Cause::default() });
     }
 

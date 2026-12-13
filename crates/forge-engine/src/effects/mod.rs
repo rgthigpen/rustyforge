@@ -7,7 +7,7 @@ use forge_cards::{ApiType, CoreType};
 use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Amount, Deed, Defined, Duration, KwSet, Op, Zone};
+use crate::rules::{Amount, Deed, Defined, Duration, Effect, KwSet, Op, Zone};
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
@@ -15,8 +15,10 @@ mod cards;
 mod change_zone;
 mod dig;
 mod fight;
+mod lessen;
 mod make_card;
 pub(crate) mod named;
+mod phasing;
 mod poison;
 mod reveal;
 
@@ -36,8 +38,18 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] =
-    &[fight::lower, change_zone::lower, dig::lower, reveal::lower, cards::lower, make_card::lower, poison::lower];
+const FAMILIES: &[Family] = &[
+    fight::lower,
+    change_zone::lower,
+    dig::lower,
+    reveal::lower,
+    cards::lower,
+    make_card::lower,
+    poison::lower,
+    named::lower,
+    phasing::lower,
+    lessen::lower,
+];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -100,6 +112,9 @@ impl Game {
         }
 
         item.ctx.targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
+        if item.spell.is_some() && item.ctx.source.now.kws.has(crate::rules::Kw::Ascend) {
+            self.try_bless(item.ctx.you);
+        }
         self.run_steps(io, &mut item)?;
         if let Some(id) = item.spell
             && self.card(id).zone == Zone::Stack
@@ -107,6 +122,19 @@ impl Game {
             self.move_cards(&[id], Zone::Graveyard);
         }
         Ok(())
+    }
+
+    /// Does something without the stack, such as from an opening hand.
+    pub(crate) fn run_now(&mut self, io: Io<'_, '_>, effect: &Arc<Effect>, ctx: Ctx) -> Result<(), Stop> {
+        let step = |e: &Effect| Step {
+            effect: Arc::new(e.clone()),
+            targets: Vec::new(),
+            controllers: Vec::new(),
+            shares: Vec::new(),
+        };
+        let steps = effect.chain().map(step).collect();
+        let mut item = StackItem { spell: None, ctx, steps, trigger: None, text: String::new() };
+        self.run_steps(io, &mut item)
     }
 
     fn run_steps(&mut self, io: Io<'_, '_>, item: &mut StackItem) -> Result<(), Stop> {
@@ -396,7 +424,9 @@ impl Game {
 
     pub(crate) fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
         let until_end_of_turn = duration == Duration::EndOfTurn;
-        self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
+        let time = self.tick();
+        let lost = KwSet::EMPTY;
+        self.lasting.push(Lasting { affected, power, toughness, kws, lost, time, until_end_of_turn });
     }
 
     pub(crate) fn shuffle(&mut self, io: Io<'_, '_>, p: PlayerId) {

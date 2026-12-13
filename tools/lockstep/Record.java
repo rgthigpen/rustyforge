@@ -241,6 +241,13 @@ public final class Record {
             return parts.isEmpty() ? "-" : String.join(";", parts);
         }
 
+        /** The monarch and the like get into the command zone without any event. */
+        void named(Card source) {
+            if (source.isImmutable()) {
+                line("named", source.getId(), source.getName(), who(source.getController()));
+            }
+        }
+
         static String kind(SpellAbilityStackInstance si) {
             return si.isSpell() ? "spell" : si.isTrigger() ? "trigger" : "ability";
         }
@@ -255,7 +262,12 @@ public final class Record {
                             line("card", c.getId(), who(p), c.getName());
                         }
                     }
+                    // what their opening hands already put there
+                    for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
+                        line("card", c.getId(), who(p), c.getName(), "Battlefield");
+                    }
                 }
+                line("writes", "effects");
             }
             if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
                 game.setGameOver(GameEndReason.Draw);
@@ -286,6 +298,11 @@ public final class Record {
                         counters.isEmpty() ? "-" : counters.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).collect(Collectors.joining(",")),
                         host instanceof Card h ? h.getId() : "-",
                         KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
+            }
+            for (Card c : game.getCardsIn(ZoneType.Command)) {
+                if (c.isImmutable()) {
+                    line("effect", c.getId(), c.getName(), who(c.getController()));
+                }
             }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
@@ -414,6 +431,7 @@ public final class Record {
         @Override
         public void orderAndPlaySimultaneousSa(List<SpellAbility> pending) {
             for (SpellAbility sa : pending) {
+                out.named(sa.getHostCard());
                 out.line("pending", Recorder.who(player), sa.getHostCard().getId(), Recorder.text(sa));
             }
             super.orderAndPlaySimultaneousSa(pending);

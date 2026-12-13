@@ -12,6 +12,7 @@ use forge_cards::{Keyword, TriggerType};
 use crate::effects::named;
 use crate::lower::{Lower, Lowered, simple};
 use crate::rules::{Amount, CardRules, Count, CounterKind, Enters, Op, Trigger};
+use crate::state::Obj;
 
 /// What named mechanics note on a card. Gone once it changes zones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +20,9 @@ pub struct Marks {
     /// Chosen instead of a counter by riot.
     pub haste: bool,
     pub tributed: bool,
+    pub ring_bearer: bool,
+    /// Attackers it has to block if able, and whether only in this combat.
+    pub must_block: Vec<(Obj, bool)>,
 }
 
 const ENTERS: &str = "Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self";

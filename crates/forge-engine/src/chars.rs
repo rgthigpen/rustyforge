@@ -10,7 +10,7 @@ use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Filter, Fold, Group, Kw, KwSet,
     MathOp, Measure, Milestone, PlayerFold, PlayerTrait, Prop, Shared, Static, Trait, Whose, Zone,
 };
-use crate::state::{CardId, Chars, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Chars, Ctx, Game, Lasting, Moved, Obj, PlayerId, Snap, Step, Target};
 
 impl Game {
     /// A context for rules text printed on a card, outside any spell or ability.
@@ -45,6 +45,7 @@ impl Game {
                 c.now.kws = c.now.kws.with(Kw::Haste);
             }
         }
+        self.mark_ring_bearers();
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
             let c = self.card(id);
@@ -52,8 +53,13 @@ impl Game {
         }
         statics.sort_by_key(|(time, ..)| *time);
 
-        // layer 6: abilities
-        for (_, id, s) in &statics {
+        // layer 6: abilities, in the order the effects began
+        let lasting = std::mem::take(&mut self.lasting);
+        let mut due = lasting.iter().filter(|l| l.kws != KwSet::EMPTY || l.lost != KwSet::EMPTY).peekable();
+        for (time, id, s) in &statics {
+            while let Some(l) = due.next_if(|l| l.time < *time) {
+                self.change_kws(l);
+            }
             if let Static::Continuous { affected, modifiers, conditions } = &**s
                 && modifiers.kws != KwSet::EMPTY
             {
@@ -63,14 +69,8 @@ impl Game {
                 }
             }
         }
-        let lasting = std::mem::take(&mut self.lasting);
-        for l in &lasting {
-            for o in &l.affected {
-                if self.on_battlefield(*o) {
-                    let now = &mut self.card_mut(o.id).now;
-                    now.kws = now.kws.union(l.kws);
-                }
-            }
+        for l in due {
+            self.change_kws(l);
         }
 
         // layers 7a and 7b: setting power and toughness
@@ -115,6 +115,15 @@ impl Game {
                     now.power += p.unwrap_or(0);
                     now.toughness += t.unwrap_or(0);
                 }
+            }
+        }
+    }
+
+    fn change_kws(&mut self, l: &Lasting) {
+        for o in &l.affected {
+            if self.on_battlefield(*o) {
+                let now = &mut self.card_mut(o.id).now;
+                now.kws = now.kws.without(l.lost).union(l.kws);
             }
         }
     }
@@ -229,7 +238,9 @@ impl Game {
             | Prop::HasCardsIn(_)
             | Prop::Descended
             | Prop::HasPoison(_) => false,
+            Prop::Monarch | Prop::Blessed => false,
             Prop::Tributed => card.marks.tributed,
+            Prop::RingBearer => card.marks.ring_bearer,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
@@ -328,6 +339,8 @@ impl Game {
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
+                    Prop::Monarch => self.monarch == Some(p),
+                    Prop::Blessed => self.player(p).standing.blessed,
                     Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
@@ -490,6 +503,7 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::Tempted => self.player(p).standing.tempted,
             PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerTrait::Descended => {
                 let permanent = |c: &Snap| c.owner == p && !c.token && c.rules.is_permanent();
@@ -523,6 +537,8 @@ impl Game {
                 let cards: Vec<_> = self.player(p).graveyard.iter().map(|id| self.snap(*id)).collect();
                 card_types(&cards, false) >= 4
             }
+            Milestone::Monarch => self.monarch == Some(p),
+            Milestone::Blessing => self.player(p).standing.blessed,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
