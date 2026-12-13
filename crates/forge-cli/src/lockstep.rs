@@ -42,6 +42,8 @@ impl Record {
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
+const REFUSED: &str = "it chose nothing although it was told that it had to";
+
 /// Lines that make up one state.
 const STATE: [&str; 6] = ["state", "player", "commander", "permanent", "onstack", "fight"];
 
@@ -163,18 +165,6 @@ impl Follower {
             differences.push(format!("{} has lost in Java, not here", g.player(p).name));
         }
         self.compare_stack(g, start, end, &mut differences);
-        // `AttachAi.chooseSingleCard` answers nothing at all if it no longer likes the target, although
-        // `AttachEffect.resolve` does not allow that
-        let unattached = |r: &Record| {
-            let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
-            r.kind() == "picks"
-                && r.get(3) == "refused"
-                && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
-        };
-        if self.records[self.at..start].iter().any(unattached) {
-            self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
-            return;
-        }
         if differences.len() == 1 && self.targeted_again(g, start, end) {
             self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
             return;
@@ -658,7 +648,7 @@ impl Follower {
             found = true;
             let (how, ids) = (r.get(3).to_owned(), r.get(4).to_owned());
             if how == "refused" && d.min > 0 {
-                self.fail(format!("{AI_ODDITY}it chose nothing although it was told that it had to"));
+                self.fail(format!("{AI_ODDITY}{REFUSED}"));
             }
             for id in ids.split(',').filter(|id| !id.is_empty()) {
                 let Some(target) = self.target(id) else { return Some(None) };
@@ -672,8 +662,17 @@ impl Follower {
         found.then_some(Some(out))
     }
 
-    /// What an Aura or Equipment was attached to.
+    /// What an Aura or Equipment was attached to. `AttachEffect.resolve` does not allow nothing, but
+    /// `AttachAi.chooseSingleCard` answers that if it no longer likes the only target.
     fn picked_host(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let source = d.source.and_then(|id| self.java(id));
+        let refused = |r: &Record| {
+            r.get(3) == "refused" && player(r.get(1)) == Some(d.player) && source.is_some_and(|id| r.id(2) == id)
+        };
+        if d.min > 0 && self.find("picks", refused).is_some() {
+            self.fail(format!("{AI_ODDITY}{REFUSED}"));
+            return None;
+        }
         let fits = |f: &Self, r: &Record| {
             let target = f.target(r.get(4))?;
             d.choices.iter().position(|c| is_choice(c, target))

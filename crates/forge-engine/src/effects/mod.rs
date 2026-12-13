@@ -308,6 +308,10 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                if let Some(host) = host {
+                    // the target is the only choice, and it has to be taken
+                    self.ask(io, ctx.you, Question::AttachTo, source, vec![Choice::Card(host)], 1, 1)?;
+                }
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
                     && self.can_attach(ctx.source.obj.id, host, false)
