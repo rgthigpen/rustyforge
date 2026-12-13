@@ -123,8 +123,11 @@ impl Dying {
         }
         let cards = g.defined_cards(&self.what, ctx, steps);
         if self.apart {
+            // these are there for as long as the permanent is
+            let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
             for o in cards {
-                g.shield_effect(&self.rules, ctx.you, ctx, vec![Target::Card(o)], 0);
+                let id = g.add_effect(Arc::clone(&self.rules), ctx.you, &source, Vec::new());
+                g.card_mut(id).remembered = vec![Target::Card(o)];
             }
         } else if !cards.is_empty() {
             g.shield_effect(&self.rules, ctx.you, ctx, cards.into_iter().map(Target::Card).collect(), 0);

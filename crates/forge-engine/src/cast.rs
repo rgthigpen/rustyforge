@@ -12,6 +12,7 @@ use crate::cost::{Bill, Of};
 use crate::decide::{Agent, Choice, Paying, Question};
 use crate::effects::play::{Price, Terms};
 use crate::events::{Arrival, By};
+use crate::filters::Fact;
 use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::quirks::Quirk;
@@ -1442,6 +1443,10 @@ fn depends_on_targets(spec: &TargetSpec) -> bool {
             Prop::ControlledBy(Whose::Defined(d)) | Prop::OwnedBy(Whose::Defined(d)) | Prop::In(d) => refers(d),
             Prop::Shares(_, Some(d)) => refers(d),
             Prop::AttachedTo(w) => matches!(&**w, Whose::Defined(d) if refers(d)),
+            Prop::Look(look) => look.about().is_some_and(refers),
+            Prop::Fact(Fact::Blocking(d) | Fact::SameController(d) | Fact::AttachedBy(d) | Fact::Attacking(d)) => {
+                refers(d)
+            }
             _ => false,
         })
 }

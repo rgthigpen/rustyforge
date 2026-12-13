@@ -381,7 +381,7 @@ impl Game {
                         }
                         continue;
                     }
-                    Pay::Discard(What::Hand) | Pay::SacrificeAll(_) => continue,
+                    Pay::Discard(What::Hand) | Pay::SacrificeAll(_) | Pay::Exile { what: What::All, .. } => continue,
                     Pay::Sacrifice(What::Source)
                     | Pay::Discard(What::Source)
                     | Pay::Return(What::Source)

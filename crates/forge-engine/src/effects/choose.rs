@@ -592,6 +592,8 @@ impl Act for Cleanup {
             g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
         }
         if self.imprinted {
+            // Java: `CleanUpEffect` clears the card that did this and what has become of it
+            g.card_mut(ctx.source.obj.id).imprinted.clear();
             g.change_memory(ctx, |_, imprinted| imprinted.clear());
         }
         let chosen = g.chosen_mut(ctx);

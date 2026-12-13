@@ -885,6 +885,9 @@ pub struct Game {
     pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
+    /// What has been drawn since an effect began to draw that also wants to know what is drawn because a
+    /// replacement effect took the place of a draw. Java: `AllReplaced` in `Player.doDraw`.
+    pub drawn_anyway: Option<Vec<Obj>>,
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
     /// The same for all damage in this turn.
@@ -979,6 +982,7 @@ impl Game {
             damage_this_turn: Vec::new(),
             combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
+            drawn_anyway: None,
             last_excess: Vec::new(),
             excess_this_turn: Vec::new(),
             blocked_this_turn: Vec::new(),
@@ -1267,7 +1271,8 @@ impl Game {
             attacking: attacks().any(|a| a.attacker == obj),
             unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
                 && attacks().any(|a| a.attacker == obj && !a.blocked),
-            blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            // also what had its attacker taken out of combat
+            blocking: attacks().chain(self.combat.iter().flat_map(|c| &c.removed)).any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
             intensity: c.intensity,
             new: !c.settled,

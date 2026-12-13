@@ -52,7 +52,7 @@ impl Act for ChangeTargets {
             if self.optional && !g.ask_yes(io, ctx.you, question, source)? {
                 continue;
             }
-            let spell = g.stack[at].spell.or(source);
+            let spell = g.stack[at].spell.or(Some(g.stack[at].ctx.source.obj.id));
             let mut new_ones = Vec::new();
             for part in 0..g.stack[at].steps.len() {
                 let Some(spec) = g.stack[at].steps[part].effect.target.clone() else { continue };

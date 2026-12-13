@@ -133,7 +133,9 @@ impl Game {
             }
             PlayerIs::Defending => {
                 // the player themselves, and not a planeswalker of theirs
-                self.combat.iter().flat_map(|c| &c.attacks).any(|a| a.defender == Target::Player(p))
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                let mut here = attacks.filter(|a| self.on_battlefield(a.attacker));
+                here.any(|a| a.defender == Target::Player(p))
             }
             PlayerIs::MostLife => self.alive().iter().all(|q| self.player(*q).life <= self.player(p).life),
             PlayerIs::LeastLife => self.alive().iter().all(|q| self.player(*q).life >= self.player(p).life),

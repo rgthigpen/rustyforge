@@ -158,6 +158,22 @@ pub enum Met {
     Such(Filter),
 }
 
+impl Look {
+    /// What else this refers to, if it does.
+    pub(crate) fn about(&self) -> Option<&Defined> {
+        match self {
+            Self::BlockedBy(d)
+            | Self::WasBlocked(Met::One(d))
+            | Self::HasBlocked(Met::One(d))
+            | Self::AttacksOneOf(d)
+            | Self::WornBy(d)
+            | Self::FitsOn(d)
+            | Self::Shares { with: Some(d), .. } => Some(d),
+            _ => None,
+        }
+    }
+}
+
 impl Lower<'_> {
     /// `None` if it is not one of these.
     pub(crate) fn look(self, name: &str) -> Lowered<Option<Look>> {

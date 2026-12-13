@@ -69,6 +69,7 @@ const OTHER_X: &str = "it chose a target for another X than it paid";
 const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
 /// `CountersMultiplyAi.setTargets` never forgets what it chose the last time that it thought about it.
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
+const NEGATIVE_DAMAGE: &str = "it assigned less than no damage to a blocker, and the player got the rest";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 /// `PlayerControllerAi.playSaFromPlayEffect` goes on with what has to be cast even if no targets were found.
@@ -310,6 +311,8 @@ impl Follower {
                 (end..self.records.len()).find(|i| self.records[*i].kind() == "state").unwrap_or(self.records.len());
             let drawn = self.records[self.at..self.until].iter().filter(|r| r.kind() == "draw");
             g.drawn.set(drawn.filter_map(|r| Some((r.get(1).to_owned(), r.get(2).parse().ok()?))));
+        } else if self.assigned_less_than_nothing(start) {
+            self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
         } else if g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) && self.assigned_too_little(start) {
             self.fail(UNDERASSIGNED.to_owned());
         } else if self.paid_twice(self.at, start) {
@@ -395,6 +398,13 @@ impl Follower {
             let lethal = toughness.unwrap_or(0) - last(blocker, 7).parse().unwrap_or(0);
             n.parse().is_ok_and(|n: i32| n < lethal) && !last(r.get(1), 11).contains("Deathtouch")
         })
+    }
+
+    /// `ComputerUtilCombat.distributeAIDamage` gives a blocker that it cannot kill `Card.getLethalDamage`, and
+    /// that is negative if others have assigned more than enough to it. So there is more left than there was.
+    fn assigned_less_than_nothing(&self, until: usize) -> bool {
+        let mut assigned = self.records[self.at..until].iter().filter(|r| r.kind() == "damage");
+        assigned.any(|r| r.get(2).split(',').any(|share| share.contains("=-")))
     }
 
     /// Forge's AI chooses the cards for every part of a cost before it pays any, and can choose the
@@ -772,7 +782,9 @@ impl Follower {
     fn compare_stacked(&mut self, g: &Game, r: &[String], top: &StackItem) {
         let mut differences = Vec::new();
         self.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
-        if !differences.is_empty() {
+        if !differences.is_empty() && self.assigned_less_than_nothing(self.until) {
+            self.fail(format!("{AI_ODDITY}{NEGATIVE_DAMAGE}"));
+        } else if !differences.is_empty() {
             self.fail(differences.join("\n"));
         }
     }

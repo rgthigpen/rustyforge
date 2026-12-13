@@ -1540,7 +1540,9 @@ impl Game {
             let player = self.player_mut(p);
             (player.drawn, player.drawn_in_step) = (player.drawn + 1, player.drawn_in_step + step);
             let number = player.drawn;
-            self.annals.drawn.push(self.obj(id));
+            let new = self.obj(id);
+            self.annals.drawn.push(new);
+            self.drawn_anyway.iter_mut().for_each(|all| all.push(new));
             self.past_mut(p).last_drawn = Some(id);
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);

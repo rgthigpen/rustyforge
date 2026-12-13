@@ -12,7 +12,7 @@ use crate::replace::{Occasion, Outcome, Replacement, Split};
 use crate::rules::{
     Amount, CardRules, Condition, Count, Defined, Effect, Event, Filter, Group, Measure, Op, Trigger, Zone,
 };
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `DamagePreventEffect`. Each target gets a shield of its own.
@@ -236,7 +236,9 @@ impl Act for Regeneration {
                 tapped.push(o.id);
             }
             g.annals.regenerated.push(o);
-            g.remove_from_combat(o);
+            if let Some(combat) = &mut g.combat {
+                combat.withdraw(o);
+            }
             if g.card(ctx.source.obj.id).effect_of.is_some() {
                 let effect = g.card_mut(ctx.source.obj.id);
                 effect.remembered.retain(|t| !matches!(t, Target::Card(r) if r.id == o.id));
@@ -244,14 +246,5 @@ impl Act for Regeneration {
         }
         g.tapped_together(&tapped);
         Ok(())
-    }
-}
-
-impl Game {
-    pub(crate) fn remove_from_combat(&mut self, o: Obj) {
-        if let Some(c) = &mut self.combat {
-            c.attacks.retain(|a| a.attacker != o);
-            c.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
-        }
     }
 }

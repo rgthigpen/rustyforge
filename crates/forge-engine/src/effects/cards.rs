@@ -20,6 +20,8 @@ struct Draw {
     amount: Amount,
     up_to: bool,
     remember: bool,
+    /// Also what a replacement effect lets somebody draw instead.
+    replaced: bool,
 }
 
 /// Java: `DiscardEffect`.
@@ -103,14 +105,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             // whoever draws is asked, whatever this says
             let optional = r.get("OptionalDecider").is_some();
             let up_to = r.flag("Upto")?;
-            let remember = match r.get("RememberDrawn") {
-                None => false,
-                // nothing replaces draws
-                Some("True" | "AllReplaced") => true,
+            let (remember, replaced) = match r.get("RememberDrawn") {
+                None => (false, false),
+                Some("True") => (true, false),
+                Some("AllReplaced") => (true, true),
                 Some(v) => return Err(r.bad("RememberDrawn", v)),
             };
             if optional || up_to || remember {
-                let draw = Draw { who, amount, up_to, remember };
+                let draw = Draw { who, amount, up_to, remember, replaced };
                 if optional || up_to { Op::Act(Arc::new(Optional(draw))) } else { Op::Act(Arc::new(draw)) }
             } else {
                 Op::Draw { who, amount }
@@ -233,7 +235,11 @@ impl Draw {
                 let choices = (0..=n).map(Choice::Number).collect();
                 n = g.ask(io, p, Question::DrawUpTo, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);
             }
-            let drawn = g.draw(io, p, n)?;
+            let before = if self.replaced { g.drawn_anyway.replace(Vec::new()) } else { None };
+            let mut drawn = g.draw(io, p, n)?;
+            if self.replaced {
+                drawn = std::mem::replace(&mut g.drawn_anyway, before).unwrap_or_default();
+            }
             if self.remember {
                 g.remember(ctx, drawn.into_iter().map(Target::Card));
             }

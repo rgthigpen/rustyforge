@@ -785,3 +785,27 @@ fn an_ability_can_cost_less_for_some_targets() {
         assert_eq!(lands.filter(|c| c.tapped).count(), tapped, "{}", p.log());
     }
 }
+
+#[test]
+fn what_a_wall_has_blocked_can_be_targeted() {
+    let mut p = with(&["Grizzly Bears"]);
+    p.field(YOU, &["Island", "Wall of Wood"]);
+    p.hand(YOU, &["Glyph of Delusion"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.moves(YOU, &["Wall of Wood blocks Grizzly Bears", "cast Glyph of Delusion", "Wall of Wood", "Grizzly Bears"]);
+    p.run(1);
+    let bears = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Grizzly Bears").copied().unwrap();
+    assert_eq!(p.game.snap(bears).counters(&CounterKind::Named("GLYPH".into())), 2, "{}", p.log());
+}
+
+#[test]
+fn an_empty_graveyard_can_be_the_price_as_well() {
+    let mut p = with(&["Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.field(YOU, &["Island", "Island"]);
+    p.hand(YOU, &["Grip of Amnesia"]);
+    p.moves(ME, &["cast Shock", "you", "yes"]);
+    p.moves(YOU, &["respond", "cast Grip of Amnesia"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}

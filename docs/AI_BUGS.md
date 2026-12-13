@@ -123,6 +123,7 @@ bad choice has to be made.
 |---|---|---|
 | Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker | `AiBlockController.makeRequiredBlocks`, `removeIllegalBlocks` | Read in Java |
 | Assigns less than lethal damage to a blocker and the rest past it, when something makes its damage larger. Lethal damage does not depend on that | `ComputerUtilCombat.getEnoughDamageToKill` counts the increase | Read in Java |
+| Assigns a negative amount to a blocker that others have already assigned more than enough damage to, and that much more to the player: Urza's Engine with 1 power, banded with a creature that has trample, dealt 3 damage past two blockers | `ComputerUtilCombat.distributeAIDamage` takes `Card.getLethalDamage` for a blocker that it cannot kill with what is left, and that is less than 0 then | Read in Java |
 | Does the same with a blocker that any damage would destroy, because of Mortal Wound, Hot Soup or Death Pits of Rath | `ComputerUtilCombat.getDamageToKill` takes 1 for whatever has the SVar `DestroyWhenDamaged` | Read in Java |
 
 ## 7. Legal, but bad play
