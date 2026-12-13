@@ -339,12 +339,17 @@ impl Game {
                     None
                 }
                 Target::Card(o) => {
-                    if !self.on_battlefield(*o) {
+                    // CR 120.1a: nothing else can be dealt damage
+                    if !self.on_battlefield(*o) || !self.card(o.id).rules.is(forge_cards::CoreType::Creature) {
                         continue;
                     }
                     let snap = self.snap(o.id);
+                    let wither = source.now.kws.has(Kw::Wither);
+                    if wither {
+                        self.add_counters(o.id, &CounterKind::M1M1, *n);
+                    }
                     let card = self.card_mut(o.id);
-                    card.damage += n;
+                    card.damage += if wither { 0 } else { *n };
                     card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
                     Some(snap)
                 }

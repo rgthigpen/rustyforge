@@ -10,7 +10,7 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
-    Cost, Count, Duration, Gained, Kw, KwSet, Losing, MaxHand, Modifiers, Named, Static, Zone,
+    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, Zone,
 };
 
 /// Keywords that an effect gives, as it has them.
@@ -87,6 +87,12 @@ impl<'a> Lower<'a> {
                 Some(Blocks::Any)
             } else {
                 r.get("CanBlockAmount").map(|n| self.amount(n)).transpose()?.map(Blocks::More)
+            },
+            goad: r.flag("Goad")?,
+            land_plays: match r.get("AdjustLandPlays") {
+                None => None,
+                Some("Unlimited") => Some(LandPlays::Any),
+                Some(n) => Some(LandPlays::More(self.amount(n)?)),
             },
             max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
                 (None, None) => None,
@@ -312,7 +318,8 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         _ => false,
     };
     if !players {
-        return if m.max_hand.is_some() { Err("maximum hand size of a card".to_owned()) } else { Ok(()) };
+        let for_player = m.max_hand.is_some() || m.land_plays.is_some();
+        return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
     if let Some(a) = &m.abilities {
         let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
@@ -321,7 +328,7 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
             return Err("granted keyword to a player".to_owned());
         }
     }
-    let rest = Modifiers { abilities: None, max_hand: None, ..m.clone() };
+    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, ..m.clone() };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
 }
 

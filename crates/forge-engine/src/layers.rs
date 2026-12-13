@@ -94,7 +94,17 @@ pub struct Modifiers {
     pub toughness: Option<Amount>,
     pub hidden: KwSet,
     pub blocks: Option<Blocks>,
+    /// The controller of the source goads it.
+    pub goad: bool,
     pub max_hand: Option<MaxHand>,
+    /// More lands that affected players can play each turn.
+    pub land_plays: Option<LandPlays>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LandPlays {
+    More(Amount),
+    Any,
 }
 
 /// Cards whose activated or triggered abilities something has too.
@@ -156,7 +166,13 @@ impl Modifiers {
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
-            Layer::Rules => self.hidden != KwSet::EMPTY || self.blocks.is_some() || self.max_hand.is_some(),
+            Layer::Rules => {
+                self.hidden != KwSet::EMPTY
+                    || self.blocks.is_some()
+                    || self.goad
+                    || self.max_hand.is_some()
+                    || self.land_plays.is_some()
+            }
         }
     }
 }
@@ -180,6 +196,7 @@ pub enum What {
     /// Can block this many more creatures.
     Blocks(i32),
     BlocksAny,
+    Goad(PlayerId),
 }
 
 /// A change together with its place in the order of changes.
@@ -420,7 +437,7 @@ impl Card {
         if self.changes.iter().any(|a| !a.cda && matches!(&a.what, What::Types(t) if t.clear.lands)) {
             kws = KwSet::EMPTY;
         }
-        (self.now.more_blocks, self.now.blocks_any) = (0, false);
+        (self.now.more_blocks, self.now.blocks_any, self.now.goaded_by) = (0, false, 0);
         let changes = std::mem::take(&mut self.changes);
         for a in &changes {
             match &a.what {
@@ -434,6 +451,7 @@ impl Card {
                 What::Hidden(more) => hidden = hidden.union(*more),
                 What::Blocks(n) => self.now.more_blocks += n,
                 What::BlocksAny => self.now.blocks_any = true,
+                What::Goad(p) => self.now.goaded_by |= 1 << p.0,
                 _ => {}
             }
         }
@@ -526,7 +544,7 @@ impl Game {
             }
         }
         for p in &mut self.players {
-            (p.kws, p.max_hand) = (KwSet::EMPTY, Some(HAND_SIZE));
+            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
         }
     }
 
@@ -664,7 +682,17 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
-            } else if let Some(max) = &m.max_hand {
+                continue;
+            }
+            match &m.land_plays {
+                Some(LandPlays::Any) => self.player_mut(p).land_plays = None,
+                Some(LandPlays::More(n)) => {
+                    let n = self.amount(n, &ctx, &[]);
+                    self.player_mut(p).land_plays = self.player(p).land_plays.map(|now| now + n);
+                }
+                None => {}
+            }
+            if let Some(max) = &m.max_hand {
                 let now = self.player(p).max_hand;
                 self.player_mut(p).max_hand = match max {
                     MaxHand::Unlimited => None,
@@ -751,6 +779,9 @@ impl Game {
                     }
                     if let Some(blocks) = &blocks {
                         self.card_mut(id).put(new(blocks.clone()));
+                    }
+                    if m.goad {
+                        self.card_mut(id).put(new(What::Goad(ctx.you)));
                     }
                     self.card_mut(id).apply_keywords();
                 }
@@ -1057,7 +1088,7 @@ impl What {
             Self::SetSize(..) if cda => Layer::Characteristic,
             Self::SetSize(..) => Layer::SetSize,
             Self::Size(..) => Layer::ChangeSize,
-            Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny => Layer::Rules,
+            Self::Hidden(_) | Self::Switch | Self::Blocks(_) | Self::BlocksAny | Self::Goad(_) => Layer::Rules,
         }
     }
 }

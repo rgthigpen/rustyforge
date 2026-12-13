@@ -161,7 +161,7 @@ fn a_giant_with_two_heads_blocks_twice() {
 fn protection_stops_targets_damage_and_blocks() {
     let mut p = with_lands();
     let both = p.field(YOU, &["Grizzly Bears", "Silver Knight"]);
-    p.hand(ME, &["Murder", "Shock"]);
+    p.hand(ME, &["Shock"]);
     // Shock cannot be aimed at the knight, so it goes to the only other target, a player
     p.moves(ME, &["cast Shock", "Silver Knight", "me"]);
     p.run(1);
@@ -235,4 +235,60 @@ fn a_book_keeps_the_whole_hand() {
         p.run(1);
         assert_eq!(p.game.player(ME).hand.len(), left, "{}", p.log());
     }
+}
+
+#[test]
+fn a_band_is_blocked_together_and_its_side_divides_the_damage() {
+    let mut p = with_lands();
+    let [hero, wurm] = p.field(ME, &["Benalish Hero", "Craw Wurm"])[..] else { unreachable!() };
+    let giant = p.field(YOU, &["Giant Spider"])[0];
+    p.moves(ME, &["attack Benalish Hero", "attack Craw Wurm", "Craw Wurm"]);
+    // all of it goes to the one that survives
+    p.moves(ME, &["0"]);
+    p.moves(YOU, &["Giant Spider blocks Benalish Hero"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(hero), p.zone(wurm)), (20, Zone::Battlefield, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.zone(giant), Zone::Graveyard);
+}
+
+#[test]
+fn wither_leaves_counters() {
+    let mut p = with_lands();
+    p.field(ME, &["Sickle Ripper"]);
+    let spider = p.field(YOU, &["Giant Spider"])[0];
+    p.moves(ME, &["attack Sickle Ripper"]);
+    p.moves(YOU, &["Giant Spider blocks Sickle Ripper"]);
+    p.run(1);
+    assert_eq!(size(&p, spider), (0, 2), "{}", p.log());
+}
+
+#[test]
+fn exploration_allows_another_land() {
+    let mut p = Position::new();
+    p.field(ME, &["Exploration"]);
+    p.hand(ME, &["Island", "Forest"]);
+    p.moves(ME, &["play Island", "play Forest"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).lands_played, 2);
+}
+
+#[test]
+fn a_goaded_creature_attacks() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(ME, &["Psychic Impetus"]);
+    p.moves(ME, &["cast Psychic Impetus", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 16, "{}", p.log());
+}
+
+#[test]
+fn everything_that_can_has_to_block_a_lure() {
+    let mut p = with_lands();
+    p.field(ME, &["Taunting Elf", "Craw Wurm"]);
+    p.field(YOU, &["Grizzly Bears", "Grizzly Bears"]);
+    p.moves(ME, &["attack Taunting Elf", "attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    assert!(p.log().contains("Grizzly Bears blocks Taunting Elf"), "{}", p.log());
 }

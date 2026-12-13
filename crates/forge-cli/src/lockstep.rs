@@ -261,7 +261,7 @@ impl Follower {
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
         // the engine keeps some rules that are not keywords with them, described in lower case
-        let own = |k: &Kw| k.name().starts_with(char::is_uppercase);
+        let own = |k: &Kw| k.name().starts_with(char::is_uppercase) && !matches!(k, Kw::Banding | Kw::Wither);
         let mut here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         // Forge calls it that even if it is only hexproof from something
         here.extend(c.rules.named.iter().filter(|n| n.name.starts_with("Hexproof")).map(|_| "hexproof".to_owned()));
@@ -398,6 +398,15 @@ impl Follower {
                 });
                 picked.collect()
             }
+            Question::Band(attacker) => {
+                let attacker = self.java(*attacker)?.to_string();
+                let attack = self.records[..self.until].iter().rev().find(|r| r.kind() == "attack")?;
+                let mut bands = attack.get(3).split(',').map(|b| b.split('+').collect::<Vec<_>>());
+                let Some(band) = bands.find(|b| b.contains(&attacker.as_str())) else { return Some(Vec::new()) };
+                let others = band.iter().filter_map(|id| self.ids.get(&id.parse().ok()?));
+                let others: Vec<_> = others.map(|id| Choice::Card(*id)).collect();
+                Some(d.choices.iter().position(|c| others.contains(c)).into_iter().collect())
+            }
             Question::Block(blocker) => {
                 let Some(i) = self.find("block", |r| player(r.get(1)) == Some(d.player)) else {
                     return Some(Vec::new());
@@ -408,6 +417,10 @@ impl Follower {
                     let attacker = self.ids.get(&attacker.parse().ok()?)?;
                     blockers.split('+').any(|b| b == blocker).then_some(*attacker)
                 });
+                // who blocks one of a band blocks all of it
+                let mut bands = BTreeSet::new();
+                let band = |id: CardId| g.combat.iter().flat_map(|c| &c.attacks).find(|a| a.attacker.id == id);
+                let blocks = blocks.filter(|id| bands.insert(band(*id).map(|a| a.band)));
                 blocks.map(|a| d.choices.iter().position(|c| *c == Choice::Card(a))).collect()
             }
             Question::CombatDamage(a, b) => {

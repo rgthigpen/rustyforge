@@ -27,7 +27,9 @@ impl Game {
         for &id in &player.hand {
             let rules = &self.card(id).rules;
             if rules.is(CoreType::Land) {
-                if self.sorcery_time(p) && player.lands_played == 0 {
+                if self.sorcery_time(p)
+                    && player.land_plays.is_none_or(|n| i64::from(player.lands_played) < i64::from(n))
+                {
                     out.push(Choice::PlayLand(id));
                 }
             } else if self.can_cast(p, id) {

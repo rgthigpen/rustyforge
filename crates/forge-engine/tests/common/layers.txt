@@ -154,3 +154,40 @@ SVar:TrigDraw:DB$ Draw
 S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Artifact | SetPower$ 4 | SetToughness$ 4 | AddType$ Creature | Description$ Enchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
 DeckNeeds:Type$Artifact
 Oracle:Enchant artifact\nWhen Mightstone's Animation enters, draw a card.\nEnchanted artifact is a creature with base power and toughness 4/4 in addition to its other types.
+
+Name:Benalish Hero
+ManaCost:W
+Types:Creature Human Soldier
+PT:1/1
+K:Banding
+Oracle:Banding (Any creatures with banding, and up to one without, can attack in a band. Bands are blocked as a group. If any creatures with banding you control are blocking or being blocked by a creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)
+
+Name:Sickle Ripper
+ManaCost:1 B
+Types:Creature Elemental Warrior
+PT:2/1
+K:Wither
+Oracle:Wither (This deals damage to creatures in the form of -1/-1 counters.)
+
+Name:Exploration
+ManaCost:G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ You | AdjustLandPlays$ 1 | Description$ You may play an additional land on each of your turns.
+Oracle:You may play an additional land on each of your turns.
+
+Name:Taunting Elf
+ManaCost:G
+Types:Creature Elf
+PT:0/1
+K:All creatures able to block CARDNAME do so.
+Oracle:All creatures able to block Taunting Elf do so.
+
+Name:Psychic Impetus
+ManaCost:2 U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | AddPower$ 2 | AddToughness$ 2 | Goad$ True | Description$ Enchanted creature gets +2/+2 and is goaded. (It attacks each combat if able and attacks a player other than you if able.)
+T:Mode$ Attacks | ValidCard$ Card.AttachedBy | Execute$ DBScry | TriggerZones$ Battlefield | TriggerDescription$ Whenever enchanted creature attacks, you scry 2.
+SVar:DBScry:DB$ Scry | ScryNum$ 2
+Oracle:Enchant creature\nEnchanted creature gets +2/+2 and is goaded. (It attacks each combat if able and attacks a player other than you if able.)\nWhenever enchanted creature attacks, you scry 2.

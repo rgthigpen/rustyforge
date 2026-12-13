@@ -11,7 +11,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
 pub use crate::layers::{
-    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, Losing, MaxHand, Modifiers, Named,
+    AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
 };
 use crate::protection::Guard;
 
@@ -52,6 +52,8 @@ evergreen! {
     Skulk = "Skulk",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
+    Banding = "Banding",
+    Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
     MustAttack = "attacks if able",

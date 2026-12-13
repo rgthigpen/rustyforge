@@ -41,6 +41,8 @@ pub struct Chars {
     /// How many creatures it can block in addition to the usual one.
     pub more_blocks: i32,
     pub blocks_any: bool,
+    /// The players who goaded it, as bits.
+    pub goaded_by: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +164,8 @@ pub struct Player {
     pub kws: KwSet,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
+    /// Lands the player can play each turn. `None` if any number.
+    pub land_plays: Option<i32>,
 }
 
 /// What an ability remembers about the event that triggered it.
@@ -232,6 +236,8 @@ impl PendingTrigger {
 pub struct Attack {
     pub attacker: Obj,
     pub defender: PlayerId,
+    /// Attackers with the same number are a band and get blocked together.
+    pub band: usize,
     pub blocked: bool,
     /// In the order damage is assigned.
     pub blockers: Vec<Obj>,
@@ -297,7 +303,7 @@ impl Game {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
             let max_hand = Some(crate::layers::HAND_SIZE);
-            game.players.push(Player { name, life: 20, library, max_hand, ..Player::default() });
+            game.players.push(Player { name, life: 20, library, max_hand, land_plays: Some(1), ..Player::default() });
         }
         game
     }

@@ -54,7 +54,11 @@ impl Game {
             .collect();
         let defenders = self.opponents(p);
         let Some(&first) = defenders.first() else { return Ok(()) };
-        let options: Vec<_> = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d))).collect();
+        // a goaded creature attacks somebody else if there is anybody else
+        let goaded = |id: CardId, d: PlayerId| self.card(id).now.goaded_by & 1 << d.0 != 0;
+        let allowed = |id: CardId, d: PlayerId| !goaded(id, d) || defenders.iter().all(|d| goaded(id, *d));
+        let all = able.iter().flat_map(|id| defenders.iter().map(move |d| (*id, *d)));
+        let options: Vec<_> = all.filter(|(id, d)| allowed(*id, *d)).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
         let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
@@ -66,14 +70,21 @@ impl Game {
             }
         }
         for id in able {
-            if self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
-                attacks.push((id, first));
+            let must = self.is_under(id, Kw::MustAttack) || self.card(id).now.goaded_by != 0;
+            if must && attacks.iter().all(|(a, _)| *a != id) {
+                attacks.push((id, options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d)));
             }
         }
         let alone = attacks.len() == 1;
-        let made = attacks.iter().map(|(id, defender)| Attack {
+        let bands = self.form_bands(io, p, &attacks)?;
+        // those in a band follow the first of them
+        let mut order: Vec<_> = (0..attacks.len()).collect();
+        order.sort_by_key(|i| bands[*i]);
+        let attacks: Vec<_> = order.iter().map(|i| attacks[*i]).collect();
+        let made = attacks.iter().zip(&order).map(|((id, defender), i)| Attack {
             attacker: self.obj(*id),
             defender: *defender,
+            band: bands[*i],
             blocked: false,
             blockers: Vec::new(),
         });
@@ -88,6 +99,32 @@ impl Game {
             self.attack_event(id, defender, alone);
         }
         Ok(())
+    }
+
+    /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
+    fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, PlayerId)]) -> Result<Vec<usize>, Stop> {
+        let mut bands: Vec<_> = (0..attacks.len()).collect();
+        let members = |bands: &[usize], band: usize| (0..bands.len()).filter(|i| bands[*i] == band).collect::<Vec<_>>();
+        for i in 0..attacks.len() {
+            if members(&bands, bands[i]).len() > 1 {
+                continue;
+            }
+            // only one of them can be without banding
+            let fits = |j: &usize| {
+                let mut all = members(&bands, *j);
+                all.push(i);
+                let banding = all.iter().filter(|m| self.has(attacks[**m].0, Kw::Banding)).count();
+                *j != i && bands[*j] == *j && attacks[*j].1 == attacks[i].1 && banding + 1 >= all.len()
+            };
+            let open: Vec<_> = (0..attacks.len()).filter(fits).collect();
+            let choices = open.iter().map(|j| Choice::Card(attacks[*j].0)).collect();
+            let picked = self.ask(io, p, Question::Band(attacks[i].0), None, choices, 0, 1)?;
+            if let Some(band) = picked.first().map(|k| open[*k]) {
+                bands[i] = band;
+            }
+        }
+        // a band is named after its first member, which can have joined later
+        Ok(bands.iter().map(|b| members(&bands, *b)[0]).collect())
     }
 
     pub(crate) fn declare_blockers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -109,7 +146,11 @@ impl Game {
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
                 let most = self.most_blocks(id).min(open.len());
                 for i in self.ask(io, p, Question::Block(id), None, choices, 0, most)? {
-                    combat.attacks[open[i]].blockers.push(self.obj(id));
+                    let band = combat.attacks[open[i]].band;
+                    let o = self.obj(id);
+                    for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {
+                        a.blockers.push(o);
+                    }
                 }
                 // let the next decision see this block
                 self.combat = Some(combat.clone());
@@ -195,7 +236,8 @@ impl Game {
         if now >= self.most_blocks(blocker) {
             combat.attacks.iter_mut().for_each(|a| a.blockers.retain(|b| *b != o));
         }
-        combat.attacks[first].blockers.push(o);
+        let band = combat.attacks[first].band;
+        combat.attacks.iter_mut().filter(|a| a.band == band).for_each(|a| a.blockers.push(o));
     }
 
     /// Creatures in combat that are still there.
@@ -261,6 +303,7 @@ impl Game {
     }
 
     /// Divides a creature's damage among others, and gives what is more than lethal to `rest`.
+    /// Its controller does that, or the other side if one of them has banding.
     fn divide_damage(
         &self,
         io: Io<'_, '_>,
@@ -274,6 +317,8 @@ impl Game {
         if left <= 0 {
             return Ok(Vec::new());
         }
+        let banding = blockers.iter().find(|b| self.has(b.id, Kw::Banding));
+        let player = self.card(banding.map_or(source.obj.id, |b| b.id)).controller;
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {
@@ -298,7 +343,7 @@ impl Game {
             let amounts: Vec<_> = std::iter::once(usual).chain((least..=left).filter(|n| *n != usual)).collect();
             let choices = amounts.iter().copied().map(Choice::Number).collect();
             let question = Question::CombatDamage(source.obj.id, b.id);
-            let picked = self.ask(io, source.controller, question, None, choices, 1, 1)?;
+            let picked = self.ask(io, player, question, None, choices, 1, 1)?;
             let share = amounts[picked[0]];
             all_lethal &= share >= lethal;
             left -= share;

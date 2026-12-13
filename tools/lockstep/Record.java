@@ -382,8 +382,11 @@ public final class Record {
         @Override
         public void declareAttackers(Player attacker, Combat combat) {
             super.declareAttackers(attacker, combat);
+            // the second list has the bands of more than one
             out.line("attack", Recorder.who(player), combat.getAttackers().stream()
-                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")));
+                    .map(a -> a.getId() + ">" + Recorder.target(combat.getDefenderByAttacker(a))).collect(Collectors.joining(",")),
+                    combat.getAttackingBands().stream().filter(b -> b.getAttackers().size() > 1)
+                    .map(b -> Recorder.ids(b.getAttackers()).replace(',', '+')).collect(Collectors.joining(",")));
         }
 
         @Override
