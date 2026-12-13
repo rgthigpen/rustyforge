@@ -442,7 +442,9 @@ impl Follower {
             }
             Question::Mode => {
                 let modes = self.next("modes", |r| Some(r.id(1)) == source)?.fields.get(2..)?.to_vec();
-                let picked = modes.iter().map(|m| d.choices.iter().position(|c| *c == Choice::Mode(m.clone())));
+                // choosing none is written as one without a name
+                let modes = modes.iter().filter(|m| !m.is_empty());
+                let picked = modes.map(|m| d.choices.iter().position(|c| *c == Choice::Mode(m.clone())));
                 picked.collect()
             }
             Question::Target { part, chosen, .. } => {

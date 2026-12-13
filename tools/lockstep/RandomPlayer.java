@@ -509,10 +509,18 @@ class RandomPlayer extends PlayerControllerAi {
             return left.size() < n ? null : PaymentDecision.card(new CardCollection(some(left, n)));
         }
 
-        /** Asked before the first part is paid: nobody gets back what they discarded for half a cost. */
+        /** Whether the whole cost was looked at. */
+        private boolean checked;
+
+        /** Looks before the first part is paid: nobody gets back what they discarded for half a cost. */
         private boolean possible() {
+            if (checked) {
+                return true;
+            }
+            checked = true;
             // one of its own, as the AI's part of it remembers what it has given away
             RandomCosts trial = new RandomCosts(player, ability, isEffect());
+            trial.checked = true;
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 if ((part instanceof CostSacrifice || part instanceof CostDiscard || part instanceof CostReturn) && part.accept(trial) == null) {
                     return false;
@@ -533,6 +541,9 @@ class RandomPlayer extends PlayerControllerAi {
 
         @Override
         public PaymentDecision visit(CostSacrifice cost) {
+            if (!possible()) {
+                return null;
+            }
             if (cost.payCostFromSource() || "All".equals(cost.getAmount()) || cost.getType().contains("+With")) {
                 return super.visit(cost);
             }
@@ -542,6 +553,9 @@ class RandomPlayer extends PlayerControllerAi {
 
         @Override
         public PaymentDecision visit(CostDiscard cost) {
+            if (!possible()) {
+                return null;
+            }
             String type = cost.getType();
             if (cost.payCostFromSource() || type.equals("LastDrawn") || type.equals("Hand") || type.equals("Random") || type.contains("+")
                     || type.contains("DifferentNames")) {
@@ -556,6 +570,9 @@ class RandomPlayer extends PlayerControllerAi {
 
         @Override
         public PaymentDecision visit(CostReturn cost) {
+            if (!possible()) {
+                return null;
+            }
             if (cost.payCostFromSource()) {
                 return super.visit(cost);
             }
