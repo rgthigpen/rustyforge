@@ -1282,7 +1282,7 @@ public final class Record {
 
         @Override
         public boolean confirmBidAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, int bid, Player winner) {
-            return yes("action " + sa.getHostCard().getId(), super.confirmBidAction(sa, mode, message, bid, winner));
+            return yes("action " + sa.getHostCard().getId(), sa.getHostCard(), super.confirmBidAction(sa, mode, message, bid, winner));
         }
 
         @Override
