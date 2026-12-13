@@ -4266,10 +4266,9 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
             println!("  {}: {what}, as in game {}", games.len(), games[0]);
         }
     }
-    if !not_here.is_empty() {
-        println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
-        not_here.iter().filter(|_| verbose).for_each(|(name, why)| println!("  game {name}: {why}"));
-    }
+    // always there, so that everybody sees it shrink
+    println!("{} more match until Java made a card that cannot be played here yet", not_here.len());
+    not_here.iter().filter(|_| verbose).for_each(|(name, why)| println!("  game {name}: {why}"));
     if let Some(known) = known {
         let library = Library::load(res)?;
         let known = fs::read_to_string(known)?;
