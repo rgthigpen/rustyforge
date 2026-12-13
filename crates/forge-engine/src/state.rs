@@ -17,7 +17,8 @@ use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::{Given, JavaRandom};
 use crate::rules::{
-    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, Way, Zone,
+    Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Way,
+    Zone,
 };
 use crate::triggers::{Delayed, ExtraTurn, Waiting};
 use crate::watched::{Flag, Key, Thing};
@@ -123,6 +124,13 @@ pub struct Card {
     /// Who controlled it as it entered.
     pub entered_under: PlayerId,
     pub timestamp: u64,
+    /// Whether it is its owner's commander, and how often it was cast from the command zone.
+    pub commander: bool,
+    pub commander_casts: i32,
+    /// It has changed zones since its owner was last asked about the command zone.
+    pub just_moved: bool,
+    /// How much more intense it has become. That stays wherever it goes.
+    pub intensity: i32,
     /// Since when it is a world permanent.
     pub world_since: Option<u64>,
     pub x_paid: i32,
@@ -177,6 +185,8 @@ pub struct Card {
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
+    /// What it has specialized into, and what it was before.
+    pub specialized: Option<(u8, Arc<CardRules>)>,
     /// When it last transformed.
     pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
@@ -331,6 +341,8 @@ pub struct Snap {
     pub unblocked: bool,
     pub entered_this_turn: bool,
     pub entered_under: PlayerId,
+    pub intensity: i32,
+    pub commander: bool,
     pub x_paid: i32,
     pub extras: Extras,
     pub new_since_upkeep: bool,
@@ -397,6 +409,8 @@ impl Snap {
             transformed: 0,
             prepared: false,
             foretold: false,
+            intensity: rules.intensity,
+            commander: false,
             marks: Marks::default(),
             remembered: Vec::new(),
             chosen: Chosen::default(),
@@ -445,8 +459,11 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
-    /// Objects in the command zone.
+    /// Commanders, and objects that are no cards.
     pub command: Vec<CardId>,
+    pub commanders: Vec<CardId>,
+    /// Combat damage from each commander.
+    pub commander_damage: Vec<(CardId, i32)>,
     pub standing: Standing,
     /// Who makes the decisions of this player now, the last one. See [`Reign`].
     pub reigns: Vec<Reign>,
@@ -476,6 +493,8 @@ pub struct Player {
     pub damage_taken: i32,
     pub life_lost: i32,
     pub lost: bool,
+    /// Whether everything of a player who lost has been taken out of the game.
+    pub gone: bool,
     /// An effect said so. The rules look at it the next time they check.
     pub wins: bool,
     pub loses: bool,
@@ -492,6 +511,7 @@ pub struct Player {
     pub max_hand: Option<i32>,
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
+    pub untap_limits: Vec<UntapLimit>,
 }
 
 impl Player {
@@ -780,6 +800,8 @@ pub struct Game {
     pub battlefield: Vec<CardId>,
     pub phased: Vec<PhasedOut>,
     pub stack: Vec<StackItem>,
+    /// What the spell that is leaving the stack can do instead of that.
+    pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
     pub turn: u32,
@@ -895,6 +917,7 @@ impl Game {
             battlefield: Vec::new(),
             phased: Vec::new(),
             stack: Vec::new(),
+            exits: Vec::new(),
             resolving_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -996,6 +1019,10 @@ impl Game {
             entered_turn: 0,
             entered_under: owner,
             timestamp: 0,
+            commander: false,
+            commander_casts: 0,
+            just_moved: false,
+            intensity: 0,
             world_since: None,
             x_paid: 0,
             extras: Extras::default(),
@@ -1025,6 +1052,7 @@ impl Game {
             own_token: false,
             prepared: None,
             prepared_by: None,
+            specialized: None,
             transformed: 0,
             remembered: Vec::new(),
             chosen: Chosen::default(),
@@ -1180,6 +1208,8 @@ impl Game {
             unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
                 && attacks().any(|a| a.attacker == obj && !a.blocked),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            commander: c.commander,
+            intensity: c.intensity,
             new: !c.settled,
             monstrous: c.monstrous,
             renowned: c.renowned,

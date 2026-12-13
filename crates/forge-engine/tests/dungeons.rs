@@ -591,7 +591,7 @@ fn the_top_card_of_another_library_can_be_played_if_something_allows_it() {
 #[test]
 fn its_controller_chooses_why_an_adventure_is_exiled() {
     let silent = "If a card or token would be put into a graveyard from anywhere, exile it instead.";
-    for (choice, again) in [("Boulder Rush", true), (silent, false)] {
+    for (choice, again) in [("Adventure", true), (silent, false)] {
         let mut p = with_lands();
         p.field(ME, &["Silent Grave", "Grizzly Bears", "Mountain", "Mountain", "Mountain"]);
         let knight = p.hand(ME, &["Rimrock Knight"])[0];
@@ -875,4 +875,17 @@ fn a_delayed_trigger_can_wait_for_a_remembered_player() {
     assert_eq!(p.zone(seed), Zone::Graveyard, "{}", p.log());
     p.run(1);
     assert_eq!(p.zone(seed), Zone::Battlefield, "{}", p.log());
+}
+
+/// The only opponent is the defending player, even if nothing attacks any more.
+#[test]
+fn myriad_knows_whom_a_creature_attacked_that_was_removed_from_combat() {
+    let mut p = with_lands();
+    p.field(ME, &["Many Faces"]);
+    p.field(YOU, &["Still Maze"]);
+    p.moves(ME, &["attack Many Faces"]);
+    p.moves(YOU, &["respond", "use Still Maze"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Many Faces").count(), 1, "{}", p.log());
 }

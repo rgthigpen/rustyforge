@@ -227,7 +227,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::CounterAddedAll => &[Key::Objects],
         T::CounterTypeAddedAll => &[Key::Object],
         T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
+        T::BecomeMonstrous | T::BecomeRenowned | T::Connives | T::Specializes => &[Key::Card],
         T::LosesGame | T::TurnBegin => &[Key::Player],
         T::ExcessDamage => &[Key::Target],
         T::ExcessDamageAll => &[Key::Targets],
@@ -329,7 +329,13 @@ impl Lower<'_> {
                 tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
             }
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
-            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
+            T::Cycled
+            | T::Untaps
+            | T::LandPlayed
+            | T::BecomeMonstrous
+            | T::BecomeRenowned
+            | T::Connives
+            | T::Specializes => {
                 any(&mut tests, "ValidCard", Key::Card)?;
                 if let Some(from) = r.get("Origin").filter(|from| mode == T::LandPlayed && *from != "Any") {
                     tests.push(Test::CameFrom(from.split(',').map(zone).collect::<Lowered<_>>()?));

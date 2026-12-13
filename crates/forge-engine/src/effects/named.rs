@@ -513,7 +513,9 @@ impl Game {
                 Enters::Devour(filter, n) => {
                     let gone = self.may_sacrifice(io, you, filter, usize::MAX, &ctx)?;
                     marks.devoured.extend(gone.iter().map(|s| s.obj));
-                    counters(CounterKind::P1P1, gone.len() as i32 * n);
+                    // Java counts whom a token was made for as well
+                    let known = self.card(id).remembered.len();
+                    counters(CounterKind::P1P1, (gone.len() + known) as i32 * n);
                 }
             }
         }

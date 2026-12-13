@@ -539,3 +539,14 @@ PT:7/2
 T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ DelTrig | TriggerDescription$ When CARDNAME dies, return it to the battlefield under its owner's control at the beginning of their next upkeep.
 SVar:DelTrig:DB$ DelayedTrigger | ValidPlayer$ Player.IsTriggerRemembered | Mode$ Phase | Phase$ Upkeep | Execute$ TrigChange | RememberObjects$ TriggeredNewCardLKICopy & TriggeredCardOwner | TriggerDescription$ Return CARDNAME to the battlefield under its owner's control at the beginning of their next upkeep.
 SVar:TrigChange:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Graveyard | Destination$ Battlefield
+
+Name:Many Faces
+ManaCost:1
+Types:Creature Angel
+PT:4/4
+K:Myriad
+
+Name:Still Maze
+ManaCost:1
+Types:Artifact
+A:AB$ RemoveFromCombat | Cost$ T | ValidTgts$ Creature.attacking | SpellDescription$ Remove target attacking creature from combat.

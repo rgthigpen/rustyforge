@@ -169,6 +169,10 @@ impl Game {
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return out;
         }
+        if bill.is_spell() && self.cast_from(bill) == Zone::Command {
+            let generic = self.commander_tax(bill.source());
+            out.to_mut().mana.generic += generic;
+        }
         for more in &cost.more {
             let extra = match more {
                 More::Generic(n) => {

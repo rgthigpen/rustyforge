@@ -538,8 +538,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
-            if api == ApiType::Bookkeeping {
-                // Java does not look at that
+            // only says for whom something is noted
+            if ["NoteCardsFor", "ClearNotedCardsFor", "NoteNumber"].iter().all(|key| r.peek(key).is_none()) {
                 r.get("Defined");
             }
             let with = |key: &str| {

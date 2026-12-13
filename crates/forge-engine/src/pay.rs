@@ -3,14 +3,16 @@
 use std::sync::Arc;
 
 use forge_cards::CoreType;
-use forge_cards::mana::{ManaCost, ManaSymbol};
+use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
-use crate::decide::{Agent, Choice, Paying, Question};
+use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
-use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
+use crate::rules::{
+    Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone,
+};
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
 };
@@ -51,6 +53,11 @@ fn use_of(pay: &Pay) -> Option<Use> {
         | Pay::Discard(_) => Some(Use::Gone),
         _ => None,
     }
+}
+
+/// Whether a filter is about the colour that was chosen.
+fn asks_color(f: &Filter) -> bool {
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| matches!(p, Prop::ChosenColor(_))))
 }
 
 impl Game {
@@ -137,7 +144,7 @@ impl Game {
                     self.payable_with(part, bill).iter().map(|id| self.tap_power(&self.snap(*id), bill)).sum::<i32>();
                 power >= n
             }
-            Pay::SacrificeAll(_) | Pay::Exert(What::Source) => true,
+            Pay::SacrificeAll(_) | Pay::Exert(What::Source) | Pay::ChooseColor => true,
             Pay::Forage => payer.graveyard.len() >= 3 || !self.foods(bill.payer).is_empty(),
             Pay::Evidence => self.payable_with(part, bill).iter().map(|id| self.value_of(*id)).sum::<i32>() >= n,
             Pay::Counters(kind, what) => {
@@ -239,6 +246,10 @@ impl Game {
                     What::Source | What::This(_) => here(Zone::Hand),
                     What::Hand => hand.collect(),
                     What::Random => hand.filter(|id| *id != source).collect(),
+                    // Java: `CostDiscard.canPay` takes any card while no colour is chosen
+                    What::Cards(f) if asks_color(f) && self.card(source).chosen.colors.is_none() => {
+                        hand.filter(|id| *id != source).collect()
+                    }
                     What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
                 }
             }
@@ -710,6 +721,13 @@ impl Game {
                 let cards = self.in_graveyard_order(io, &self.payable_with(part, bill));
                 note(self, Paid::Sacrificed, &cards);
                 self.sacrifice(io, &cards)?;
+            }
+            Pay::ChooseColor => {
+                let colors = ["white", "blue", "black", "red", "green"];
+                let choices = colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+                let picked = self.ask(io, p, Question::Choose(Wanted::Colors), Some(id), choices, count, count)?;
+                let mask = picked.iter().fold(0, |mask, i| mask | 1 << i);
+                self.card_mut(id).chosen.colors = (mask != 0).then_some(Colors(mask));
             }
             Pay::Forage => {
                 let (foods, grave) = (self.foods(p), self.player(p).graveyard.clone());

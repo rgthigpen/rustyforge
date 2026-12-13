@@ -16,6 +16,9 @@ type Hit = (Arc<Snap>, Target, i32);
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
+/// Java asks until it gets an attack that is allowed.
+const DECLARATIONS: usize = 20;
+
 impl Game {
     /// Whether it can attack at all. Rules can still forbid it to attack certain players.
     pub(crate) fn can_attack(&self, id: CardId) -> bool {
@@ -50,6 +53,7 @@ impl Game {
             && !b.types().is(CoreType::Battle)
             && !b.tapped
             && !self.cant_block(&b)
+            && (!self.has(blocker, Kw::NotBlockingAlone) || self.creatures_of(b.controller) > 1)
             && self.card(blocker).detained.is_empty()
             && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
             && (has(Kw::Shadow) == can(Kw::Shadow) || has(Kw::Shadow) && self.blocks_shadow(&a, &b))
@@ -59,6 +63,11 @@ impl Game {
             && !(a.marks.ring_bearer && b.now.power > a.now.power)
             && (!has(Kw::Skulk) || b.now.power <= a.now.power)
             && !self.cant_block_by(&a, &b)
+    }
+
+    fn creatures_of(&self, p: PlayerId) -> usize {
+        let creature = |id: &&CardId| self.card(**id).controller == p && self.card(**id).rules.is(CoreType::Creature);
+        self.battlefield.iter().filter(creature).count()
     }
 
     pub(crate) fn declare_attackers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -77,66 +86,36 @@ impl Game {
         let options: Vec<_> = able.iter().flat_map(|id| of(id).into_iter().map(move |d| (*id, d))).collect();
         let choices: Vec<_> = options.iter().map(|(id, d)| Choice::Attack(*id, *d)).collect();
         let max = choices.len();
-        let picked = self.ask(io, p, Question::Attack, None, choices, 0, max)?;
-
         let mut attacks: Vec<(CardId, Target)> = Vec::new();
-        for i in picked {
-            if attacks.iter().all(|(id, _)| *id != options[i].0) {
-                attacks.push(options[i]);
-            }
-        }
-        let mut forced = Vec::new();
-        for id in able.iter().copied() {
-            let whom: Vec<_> = options.iter().filter(|(o, _)| *o == id).map(|(_, d)| *d).collect();
-            let wanted = self.attack_requirements(id, &whom);
-            if wanted.iter().all(|n| *n == 0) {
-                continue;
-            }
-            forced.push(id);
-            // as many of them as possible have to be met, but nobody has to pay for that
-            let chosen = attacks.iter().find(|(a, _)| *a == id).and_then(|(_, d)| whom.iter().position(|o| o == d));
-            let met = chosen.map_or(0, |i| wanted[i]);
-            let free = (0..whom.len()).filter(|i| wanted[*i] > met && self.attack_cost(id, whom[*i]).is_none());
-            if let Some(best) = free.rev().max_by_key(|i| wanted[*i]) {
-                attacks.retain(|(a, _)| *a != id);
-                attacks.push((id, whom[best]));
-            }
-        }
-        let first_free =
-            |id: CardId| options.iter().copied().find(|(o, d)| *o == id && self.attack_cost(id, *d).is_none());
-        for whom in self.player_must_attack(p, &defenders) {
-            if attacks.iter().all(|(_, d)| !whom.contains(d)) {
-                let free = |(id, d): &&(CardId, Target)| {
-                    whom.contains(d) && self.attack_cost(*id, *d).is_none() && attacks.iter().all(|(a, _)| a != id)
-                };
-                let found = options.iter().find(free).copied();
-                forced.extend(found.map(|(id, _)| id));
-                attacks.extend(found);
-            }
-        }
-        loop {
-            let now: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
-            let more: BTreeSet<_> = self.attack_along(&now, &able).into_iter().collect();
-            let more: Vec<_> = more.into_iter().filter_map(first_free).collect();
-            if more.is_empty() {
-                break;
-            }
-            attacks.extend(more);
-        }
-        self.keep_to_attack_limits(&mut attacks, &forced);
-        // chosen before anything is paid for the attack
         let mut exerting = Vec::new();
-        for (id, _) in &attacks {
-            let statics = self.card(*id).rules.statics.clone();
-            for s in &statics {
-                let Static::ExertToAttack { then, conditions } = &**s else { continue };
-                if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
-                    crate::seen::worked(&**s);
-                    exerting.push((*id, then.clone()));
+        // if not everything is paid for and the rest cannot attack without it, all is declared again
+        for _ in 0..DECLARATIONS {
+            let picked = self.ask(io, p, Question::Attack, None, choices.clone(), 0, max)?;
+            attacks.clear();
+            for i in picked {
+                if attacks.iter().all(|(id, _)| *id != options[i].0) {
+                    attacks.push(options[i]);
                 }
             }
+            self.add_forced_attacks(p, &able, &defenders, &options, &mut attacks);
+            self.keep_attackers_with_company(&mut attacks);
+            // chosen before anything is paid for the attack
+            exerting.clear();
+            for (id, _) in &attacks {
+                let statics = self.card(*id).rules.statics.clone();
+                for s in &statics {
+                    let Static::ExertToAttack { then, conditions } = &**s else { continue };
+                    if self.all_hold(conditions, &self.ctx(*id)) && self.ask_yes(io, p, Question::Exert, Some(*id))? {
+                        crate::seen::worked(&**s);
+                        exerting.push((*id, then.clone()));
+                    }
+                }
+            }
+            if self.pay_for_attacks(io, p, &mut attacks)? {
+                break;
+            }
+            attacks.clear();
         }
-        self.pay_for_attacks(io, p, &mut attacks)?;
         let mut then = Vec::new();
         for (id, effect) in exerting.into_iter().filter(|(id, _)| attacks.iter().any(|(a, _)| a == id)) {
             self.exert(id, p);
@@ -178,6 +157,70 @@ impl Game {
             self.attacked_this_turn.push((self.snap(*id), *defender));
         }
         Ok(())
+    }
+
+    /// Adds what has to attack, and takes away what is more than may attack.
+    fn add_forced_attacks(
+        &self,
+        p: PlayerId,
+        able: &[CardId],
+        defenders: &[Target],
+        options: &[(CardId, Target)],
+        attacks: &mut Vec<(CardId, Target)>,
+    ) {
+        let mut forced = Vec::new();
+        for id in able.iter().copied() {
+            let whom: Vec<_> = options.iter().filter(|(o, _)| *o == id).map(|(_, d)| *d).collect();
+            let wanted = self.attack_requirements(id, &whom);
+            if wanted.iter().all(|n| *n == 0) {
+                continue;
+            }
+            forced.push(id);
+            // as many of them as possible have to be met, but nobody has to pay for that
+            let chosen = attacks.iter().find(|(a, _)| *a == id).and_then(|(_, d)| whom.iter().position(|o| o == d));
+            let met = chosen.map_or(0, |i| wanted[i]);
+            let free = (0..whom.len()).filter(|i| wanted[*i] > met && self.attack_cost(id, whom[*i]).is_none());
+            if let Some(best) = free.rev().max_by_key(|i| wanted[*i]) {
+                attacks.retain(|(a, _)| *a != id);
+                attacks.push((id, whom[best]));
+            }
+        }
+        let first_free =
+            |id: CardId| options.iter().copied().find(|(o, d)| *o == id && self.attack_cost(id, *d).is_none());
+        for whom in self.player_must_attack(p, defenders) {
+            if attacks.iter().all(|(_, d)| !whom.contains(d)) {
+                let free = |(id, d): &&(CardId, Target)| {
+                    whom.contains(d) && self.attack_cost(*id, *d).is_none() && attacks.iter().all(|(a, _)| a != id)
+                };
+                let found = options.iter().find(free).copied();
+                forced.extend(found.map(|(id, _)| id));
+                attacks.extend(found);
+            }
+        }
+        loop {
+            let now: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
+            let more: BTreeSet<_> = self.attack_along(&now, able).into_iter().collect();
+            let more: Vec<_> = more.into_iter().filter_map(first_free).collect();
+            if more.is_empty() {
+                break;
+            }
+            attacks.extend(more);
+        }
+        self.keep_to_attack_limits(attacks, &forced);
+    }
+
+    /// Whether these can be a band, or share damage like one, if at least `banding` of them need that
+    /// keyword. Java: `AttackingBand.isValidBand`.
+    fn is_band(&self, all: &[CardId], banding: usize) -> bool {
+        let with_other = |id: &CardId| {
+            let ctx = || self.ctx(*id);
+            self.card(*id).rules.statics.iter().any(|s| match &**s {
+                Static::BandsWith(f) => all.iter().all(|o| self.matches(f, &self.snap(*o), &ctx())),
+                _ => false,
+            })
+        };
+        !all.is_empty()
+            && (all.iter().filter(|id| self.has(**id, Kw::Banding)).count() >= banding || all.iter().any(with_other))
     }
 
     /// Java: `GlobalAttackRestrictions`. Those that have to attack come before the others.
@@ -245,8 +288,11 @@ impl Game {
             let fits = |j: &usize| {
                 let mut all = members(&bands, *j);
                 all.push(i);
-                let banding = all.iter().filter(|m| self.has(attacks[**m].0, Kw::Banding)).count();
-                *j != i && bands[*j] == *j && attacks[*j].1 == attacks[i].1 && banding + 1 >= all.len()
+                let all: Vec<_> = all.iter().map(|m| attacks[*m].0).collect();
+                *j != i
+                    && bands[*j] == *j
+                    && attacks[*j].1 == attacks[i].1
+                    && self.is_band(&all, all.len().saturating_sub(1))
             };
             let open: Vec<_> = (0..attacks.len()).filter(fits).collect();
             let choices = open.iter().map(|j| Choice::Card(attacks[*j].0)).collect();
@@ -306,6 +352,13 @@ impl Game {
                 }
             }
         }
+        for a in &mut combat.attacks {
+            // such as a lone block on a creature with menace, unless the others were not paid for
+            let (min, max) = self.blocker_limits(a.attacker.id);
+            if !a.blockers.is_empty() && !(min..=max).contains(&a.blockers.len()) {
+                a.blockers.clear();
+            }
+        }
         for i in 0..combat.attacks.len() {
             for b in combat.attacks[i].blockers.clone() {
                 if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
@@ -315,12 +368,10 @@ impl Game {
                 }
             }
         }
+        for p in self.opponents(self.active) {
+            self.keep_blockers_with_company(p, &mut combat);
+        }
         for a in &mut combat.attacks {
-            // such as a lone block on a creature with menace
-            let (min, max) = self.blocker_limits(a.attacker.id);
-            if !a.blockers.is_empty() && !(min..=max).contains(&a.blockers.len()) {
-                a.blockers.clear();
-            }
             a.blocked = !a.blockers.is_empty();
         }
         combat.blocks_declared = true;
@@ -378,6 +429,15 @@ impl Game {
                 && self.can_block(blocker, a.attacker.id)
                 && enough
         };
+        // one that cannot block alone does not have to if nothing can block with it
+        let helps = |id: &CardId| {
+            *id != blocker
+                && self.card(*id).controller == player
+                && combat.attacks.iter().any(|a| self.can_block(*id, a.attacker.id))
+        };
+        if self.has(blocker, Kw::NotBlockingAlone) && !self.battlefield.iter().any(helps) {
+            return;
+        }
         let wanted: Vec<_> = combat
             .attacks
             .iter()
@@ -512,8 +572,9 @@ impl Game {
         if left <= 0 {
             return Ok(Vec::new());
         }
-        let banding = blockers.iter().find(|b| self.has(b.id, Kw::Banding));
-        let player = self.card(banding.map_or(source.obj.id, |b| b.id)).controller;
+        let ids: Vec<_> = blockers.iter().map(|b| b.id).collect();
+        let band = blockers.first().filter(|_| self.is_band(&ids, 1));
+        let player = self.card(band.map_or(source.obj.id, |b| b.id)).controller;
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {

@@ -10,16 +10,16 @@ use super::pump::On;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::{colors, lost_keywords};
-use crate::decide::Question;
+use crate::decide::{Choice, Question, Wanted};
 use crate::events::Arrival;
 use crate::layers::{Memory, What};
-use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::mechanics::Marks;
 use crate::rules::{
     AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
     Op, Static, Trigger, Zone,
 };
-use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
+use crate::state::{Ctx, Game, Obj, PlayerId, Root, Snap, Step, Target};
 use crate::turn::Stop;
 
 /// How a copy differs from what it copies. Java: `CardFactory.getCloneStates`.
@@ -205,10 +205,41 @@ fn copied(g: &Game, s: &Snap, token: bool) -> (CardRules, Face) {
     (rules, if back { Face::Backside } else { Face::Original })
 }
 
+/// What is copied.
+#[derive(Debug)]
+enum Original {
+    These(Defined),
+    /// One of these, which somebody chooses. From a zone if they are not among certain cards.
+    Chosen {
+        among: Option<Defined>,
+        zone: Zone,
+        filter: Filter,
+        by: Defined,
+        optional: bool,
+    },
+    /// A card that does not have to be in the game.
+    Named(Arc<CardRules>),
+}
+
+/// Whom a new creature attacks if there is an attack going on.
+#[derive(Debug)]
+enum Attacks {
+    Anybody,
+    These(Defined),
+    /// The player it was made for.
+    Each,
+}
+
 /// Java: `CopyPermanentEffect`.
 #[derive(Debug)]
 struct CopyTokens {
-    of: Defined,
+    of: Original,
+    /// One for each opponent that the source is not attacking, if wanted.
+    for_others: bool,
+    attacks: Option<Attacks>,
+    /// What they do to themselves at the end of every turn.
+    end: Option<Arc<Trigger>>,
+    imprint: bool,
     who: Defined,
     amount: Amount,
     except: Except,
@@ -223,10 +254,9 @@ struct CopyTokens {
 /// Java: `CloneEffect`.
 #[derive(Debug)]
 struct Become {
-    of: Defined,
-    /// One of these is chosen instead.
-    choices: Option<(Zone, Filter)>,
-    may_choose_none: bool,
+    of: Original,
+    /// Only what is there becomes one.
+    zone: Option<Zone>,
     /// It enters tapped.
     tapped: bool,
     what: On,
@@ -244,24 +274,38 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     if !matches!(api, ApiType::CopyPermanent | ApiType::Clone) {
         return Ok(None);
     }
-    for missing in ["Choices", "Populate"] {
-        if api == ApiType::CopyPermanent && r.get(missing).is_some() {
-            return Err(format!("param {api} {missing}"));
-        }
-    }
     let pump =
         AbilityChange { gain: l.granted(r.get("PumpKeywords").unwrap_or_default())?.gain, ..AbilityChange::default() };
     let pump_until = match r.get("PumpDuration") {
         None => Duration::Permanent,
+        Some("EOT") => Duration::EndOfTurn,
         Some(_) => l.duration_of(r, "PumpDuration")?,
     };
     let except = Except::lower(l, r)?;
     Ok(Some(Op::Act(if api == ApiType::CopyPermanent {
-        if r.get("DefinedName").is_some() {
-            return Err("param CopyPermanent DefinedName".to_owned());
+        let for_others = match r.get("ForEach") {
+            None => false,
+            Some("OppNonDefendingPlayer") => true,
+            Some(p) => return Err(r.bad("ForEach", p)),
+        };
+        if for_others && !(r.flag("OptionalForEach")? && r.flag("CleanupForEach")?) {
+            return Err("param CopyPermanent ForEach that is not optional".to_owned());
         }
         Arc::new(CopyTokens {
-            of: aim.defined_or_targets("Self")?,
+            of: original(l, r, aim)?,
+            for_others,
+            attacks: match r.get("TokenAttacking") {
+                None => None,
+                Some("True") => Some(Attacks::Anybody),
+                // there are no planeswalkers yet
+                Some("RememberedPlayer & Valid Planeswalker.ControlledBy Remembered") if for_others => {
+                    Some(Attacks::Each)
+                }
+                Some(d) if !d.contains('&') => Some(Attacks::These(l.defined_with(d, aim.targets)?)),
+                Some(d) => return Err(r.bad("TokenAttacking", d)),
+            },
+            end: at_end::own_trigger(r)?.map(Arc::new),
+            imprint: r.flag("ImprintTokens")?,
             who: l.defined_with(r.get("Controller").unwrap_or("You"), aim.targets)?,
             amount: l.amount(r.get("NumCopies").unwrap_or("1"))?,
             except,
@@ -273,18 +317,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             at_end: at_end::lower(r)?,
         })
     } else {
+        let of = original(l, r, aim)?;
+        // the targets are then what becomes a copy
+        let aimed = matches!(of, Original::Chosen { .. }) && r.get("ValidTgts").is_some();
+        if aimed || r.get("CloneTarget") == Some("Targeted") {
+            aim.mark();
+        }
         Arc::new(Become {
-            of: aim.defined_or_targets("Self")?,
-            choices: match r.get("Choices") {
-                None => None,
-                Some(f) => {
-                    let from = r.get("ChoiceZone").map_or(Ok(Zone::Battlefield), crate::lower::zone)?;
-                    Some((from, l.filter(f)?))
-                }
-            },
-            may_choose_none: r.get("ChoiceOptional").is_some(),
+            of,
+            zone: r.get("CloneZone").map(zone).transpose()?,
             tapped: r.get("IntoPlayTapped").is_some(),
             what: match r.get("CloneTarget").map(|t| (t.strip_prefix("Valid "), t)) {
+                None if aimed => On::These(Defined::Targets),
                 None => On::These(Defined::Source),
                 Some((Some(filter), _)) => On::All(None, l.filter(filter)?),
                 Some((None, t)) => On::These(l.defined_with(t, aim.targets)?),
@@ -303,6 +347,72 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     })))
 }
 
+fn original(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Original> {
+    let populate = r.flag("Populate")?;
+    if let Some(name) = r.get("DefinedName") {
+        return Ok(Original::Named(l.card(name)?));
+    }
+    let Some(filter) = r.get("Choices").or(populate.then_some("Creature.token+YouCtrl")) else {
+        return Ok(Original::These(aim.defined_or_targets("Self")?));
+    };
+    Ok(Original::Chosen {
+        among: r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+        zone: r.get("ChoiceZone").map_or(Ok(Zone::Battlefield), zone)?,
+        filter: l.filter(filter)?,
+        by: r.get("Chooser").map_or(Ok(Defined::You), |d| l.defined_with(d, aim.targets))?,
+        optional: r.flag("ChoiceOptional")?,
+    })
+}
+
+/// Something to copy: which it is, if it is in the game, what it says, and the face it shows.
+type Found = (Option<Obj>, CardRules, Face);
+
+impl Original {
+    /// `token` if the copies are going to be tokens.
+    fn find(&self, g: &Game, io: Io<'_, '_>, ctx: &Ctx, steps: &[Step], token: bool) -> Result<Vec<Found>, Stop> {
+        let known = |d: &Defined| {
+            if *d == Defined::Source {
+                // as it was when it had the ability, even if it has died since
+                return g.known(ctx.source.obj).into_iter().collect();
+            }
+            let found = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
+                Target::Card(o) => g.known(o),
+                Target::Player(_) | Target::Ability(_) => None,
+            });
+            found.collect::<Vec<_>>()
+        };
+        let found = match self {
+            Self::Named(rules) => return Ok(vec![(None, CardRules::clone(rules), Face::Original)]),
+            Self::These(d) => known(d),
+            Self::Chosen { among, zone, filter, by, optional } => {
+                let mut open = match among {
+                    Some(d) => known(d),
+                    // something that enters: what it can copy is decided by how that looked before
+                    None if !token => {
+                        g.clone_choices(*zone, filter, ctx).into_iter().filter_map(|o| g.known(o)).collect()
+                    }
+                    None => g.cards_in(*zone).into_iter().map(|id| g.snap(id)).collect(),
+                };
+                if token || among.is_some() {
+                    open.retain(|s| g.matches(filter, s, ctx));
+                }
+                let Some(&p) = g.defined_players(by, ctx, steps).first() else { return Ok(Vec::new()) };
+                let choices = open.iter().map(|s| Choice::Card(s.obj.id)).collect();
+                let question =
+                    if token { Question::Find("what to copy".to_owned()) } else { Question::Choose(Wanted::Objects) };
+                let min = usize::from(!optional && !open.is_empty());
+                let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, min, 1)?;
+                picked.into_iter().map(|i| Arc::clone(&open[i])).collect()
+            }
+        };
+        let one = |s: Arc<Snap>| {
+            let (rules, face) = copied(g, &s, token);
+            (Some(s.obj), rules, face)
+        };
+        Ok(found.into_iter().map(one).collect())
+    }
+}
+
 impl Act for CopyTokens {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let question = Question::May("create a copy".to_owned());
@@ -316,24 +426,39 @@ impl Act for CopyTokens {
         }
         let mut tokens = Vec::new();
         for p in who {
-            let of: Vec<_> = g
-                .defined(&self.of, ctx, steps)
-                .into_iter()
-                .filter_map(|t| match t {
-                    Target::Card(o) => g.known(o),
-                    Target::Player(_) | Target::Ability(_) => None,
-                })
-                .filter(|s| !s.types().is(CoreType::Instant) && !s.types().is(CoreType::Sorcery))
-                .collect();
-            let copies = of.iter().map(|s| {
-                let (rules, face) = copied(g, s, true);
-                (Arc::new(self.except.copy_all(&rules, |a| g.amount(a, ctx, steps))), face)
-            });
-            let copies: Vec<_> = copies.collect();
-            let made = g.make_tokens(io, p, copies.iter().map(|(rules, _)| (Arc::clone(rules), p, n)).collect())?;
+            let mut copies: Vec<(Arc<CardRules>, Face, Option<PlayerId>)> = Vec::new();
+            for (_, rules, face) in self.of.find(g, io, ctx, steps, true)? {
+                if rules.is(CoreType::Instant) || rules.is(CoreType::Sorcery) {
+                    continue;
+                }
+                let others = if self.for_others {
+                    let attacked = g.defender_of(&ctx.source);
+                    let mut wanted = Vec::new();
+                    for o in g.opponents(ctx.you).into_iter().filter(|o| Some(*o) != attacked) {
+                        let question = Question::May(format!("create a copy for {}", g.player(o).name));
+                        if g.ask_yes(io, ctx.you, question, Some(ctx.source.obj.id))? {
+                            wanted.push(Some(o));
+                        }
+                    }
+                    wanted
+                } else {
+                    vec![None]
+                };
+                let mut rules = self.except.copy_all(&rules, |a| g.amount(a, ctx, steps));
+                rules.triggers.extend(self.end.clone());
+                // every one is an original of its own, so that the tokens made of it can be told apart
+                copies.extend(others.into_iter().map(|other| (Arc::new(rules.clone()), face, other)));
+            }
+            let made = g.make_tokens(io, p, copies.iter().map(|(rules, ..)| (Arc::clone(rules), p, n)).collect())?;
+            // whom each of them was made for
+            let mut made_for = Vec::new();
             for id in &made {
-                let face = copies.iter().find(|(rules, _)| Arc::ptr_eq(rules, &g.card(*id).whole)).map(|(_, f)| *f);
-                face.map(|face| g.show_face(*id, face));
+                let original = copies.iter().find(|(rules, ..)| Arc::ptr_eq(rules, &g.card(*id).whole));
+                let (face, other) = original.map_or((Face::default(), None), |(_, face, other)| (*face, *other));
+                g.show_face(*id, face);
+                // Java has each remember its player until it is there, which devour counts
+                g.card_mut(*id).remembered.extend(other.map(Target::Player));
+                made_for.push(other);
             }
             let how = Arrival { tapped: self.tapped, ..Arrival::default() };
             let moved = g.arrive(io, &made, Zone::Battlefield, how)?;
@@ -342,7 +467,37 @@ impl Act for CopyTokens {
             {
                 g.alter(moved.clone(), vec![What::Abilities(Arc::clone(&self.pump))], until);
             }
+            for (o, made_for) in moved.iter().zip(made_for) {
+                // when it has devoured it has forgotten whom to attack
+                let devours = g.card(o.id).rules.enters.iter().any(|e| matches!(e, Enters::Devour(..)));
+                let made_for = made_for.filter(|_| !devours);
+                let whom = match &self.attacks {
+                    None => continue,
+                    Some(Attacks::Anybody) => None,
+                    // the player or a planeswalker of that player
+                    Some(Attacks::Each) => {
+                        let theirs = |t: &Target| match t {
+                            Target::Player(p) => Some(*p) == made_for,
+                            Target::Card(o) => Some(g.card(o.id).controller) == made_for,
+                            Target::Ability(_) => false,
+                        };
+                        Some(g.defenders(g.active).into_iter().filter(theirs).collect())
+                    }
+                    Some(Attacks::These(d)) => Some(g.defined(d, ctx, steps)),
+                };
+                if !g.on_battlefield(*o) {
+                    continue;
+                }
+                let (rules, controller) = (Arc::clone(&g.card(o.id).rules), g.card(o.id).controller);
+                if let Some(defender) = g.attack_on_arrival(io, ctx, &rules, controller, whom)? {
+                    g.enter_attacking(&[(o.id, defender)]);
+                }
+            }
             tokens.extend(&moved);
+            if self.imprint {
+                let new: Vec<_> = moved.iter().copied().map(Target::Card).collect();
+                g.change_memory(ctx, |_, imprinted| imprinted.extend(&new));
+            }
             if self.remember {
                 g.remember(ctx, moved.into_iter().map(Target::Card));
             }
@@ -356,23 +511,15 @@ impl Act for CopyTokens {
 impl Act for Become {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
-        let first = match &self.choices {
-            Some((zone, filter)) => {
-                let all = g.clone_choices(*zone, filter, ctx);
-                let least = usize::from(!self.may_choose_none && !all.is_empty());
-                let source = ctx.source.obj.id;
-                g.choose_objects(io, ctx.you, source, &all, (least, 1))?.first().copied()
-            }
-            None => g.defined(&self.of, ctx, steps).into_iter().find(|t| matches!(t, Target::Card(_))),
+        let Some((of, original, _)) = self.of.find(g, io, ctx, steps, false)?.into_iter().next() else {
+            return Ok(());
         };
-        let Some(Target::Card(o)) = first else { return Ok(()) };
-        let Some(of) = g.known(o) else { return Ok(()) };
         let host = g.card(ctx.source.obj.id).controller;
-        let question = Question::May(format!("copy {}", of.rules.name));
+        let question = Question::May(format!("copy {}", original.name));
         if self.optional && !g.ask_yes(io, host, question, Some(ctx.source.obj.id))? {
             return Ok(());
         }
-        let mut rules = self.except.copy_all(&copied(g, &of, false).0, |a| g.amount(a, ctx, steps));
+        let mut rules = self.except.copy_all(&original, |a| g.amount(a, ctx, steps));
         let keep = |rules: &mut CardRules| match &ctx.root {
             Some(Root::Activated(a)) if self.keeps_ability => rules.activated.push(Arc::clone(a)),
             Some(Root::Trigger(t)) if self.keeps_ability => rules.triggers.push(Arc::clone(t)),
@@ -387,10 +534,11 @@ impl Act for Become {
             (crate::replace::What::Move { to: Zone::Battlefield, .. }, Target::Card(o)) => Some(o),
             _ => None,
         });
-        let cards: Vec<Obj> = match entering {
+        let mut cards: Vec<Obj> = match entering {
             Some(o) => vec![o],
             None => self.what.cards(&[Zone::Battlefield], g, ctx, steps),
         };
+        cards.retain(|o| self.zone.is_none_or(|z| g.card(o.id).zone == z));
         for o in cards {
             g.say(|g| format!("{} becomes a copy of {}", g.name(o.id), rules.name));
             let card = g.card_mut(o.id);
@@ -409,7 +557,7 @@ impl Act for Become {
                 g.alter_at(time, vec![o], vec![What::Abilities(Arc::clone(&self.pump))], until);
             }
             if self.remember {
-                g.card_mut(o.id).remembered.push(Target::Card(of.obj));
+                g.card_mut(o.id).remembered.extend(of.map(Target::Card));
             }
             g.refresh();
             if entering == Some(o) {
@@ -473,7 +621,7 @@ impl Become {
 impl Game {
     /// CR 614.12a: something that enters cannot copy what enters together with it, and what it can copy
     /// is decided by how that looked before.
-    fn clone_choices(&self, zone: Zone, filter: &Filter, ctx: &Ctx) -> Vec<Target> {
+    fn clone_choices(&self, zone: Zone, filter: &Filter, ctx: &Ctx) -> Vec<Obj> {
         let batch = self.open_batch.as_ref().filter(|_| ctx.attempt.is_some() && zone == Zone::Battlefield);
         let then = |o: Obj| match batch {
             Some(b) if !b.there.contains(&o) => None,
@@ -482,6 +630,6 @@ impl Game {
         };
         let all = self.cards_in(zone).into_iter().map(|id| self.obj(id));
         let fits = |o: &Obj| then(*o).is_some_and(|s| self.matches(filter, &s, ctx));
-        all.filter(fits).map(Target::Card).collect()
+        all.filter(fits).collect()
     }
 }

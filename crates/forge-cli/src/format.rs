@@ -1,0 +1,116 @@
+//! What kind of game is played: how many players there are, and whether they have commanders.
+
+use std::sync::Arc;
+
+use forge_cards::mana::Colors;
+use forge_cards::{CoreType, Supertype};
+use forge_engine::commander::identity;
+use forge_engine::rng::JavaRandom;
+use forge_engine::rules::CardRules;
+
+use crate::games::{Deck, Pool, random_deck};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Format {
+    pub players: usize,
+    pub commander: bool,
+}
+
+/// Cards for one player.
+#[derive(Clone, Debug, Default)]
+pub struct Cards {
+    pub commanders: Deck,
+    pub main: Deck,
+}
+
+impl Format {
+    /// Takes `--players N` and `--commander` out of the arguments.
+    pub fn take(args: &mut Vec<String>) -> Option<Self> {
+        let mut format = Self { players: 2, commander: false };
+        if let Some(i) = args.iter().position(|a| a == "--commander") {
+            args.remove(i);
+            format.commander = true;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--players") {
+            args.remove(i);
+            format.players = (i < args.len()).then(|| args.remove(i))?.parse().ok().filter(|n| (2..=8).contains(n))?;
+        }
+        Some(format)
+    }
+
+    pub fn random_cards(self, pool: &Pool, rng: &mut JavaRandom) -> Cards {
+        if self.commander {
+            commander_deck(pool, rng)
+        } else {
+            Cards { commanders: Deck::new(), main: random_deck(&pool.all, &pool.focus, &pool.basics, rng) }
+        }
+    }
+}
+
+/// Java: `CardRules.canBeCommander`, without what only becomes a creature.
+fn can_lead(c: &CardRules) -> bool {
+    let legend = c.types.supertypes.contains(&Supertype::Legendary);
+    legend && c.is(CoreType::Creature) || c.oracle.contains("can be your commander")
+}
+
+fn is_background(c: &CardRules) -> bool {
+    c.types.has_subtype("Background")
+}
+
+fn is_doctor(c: &CardRules) -> bool {
+    c.types.subtypes.len() == 2 && c.types.has_subtype("Time Lord") && c.types.has_subtype("Doctor")
+}
+
+/// Java: `CardRules.canBePartnerCommanders`.
+fn can_lead_together(a: &CardRules, b: &CardRules) -> bool {
+    let line = |c: &CardRules, text: &str| c.oracle.lines().any(|l| l == text || l.starts_with(&format!("{text} (")));
+    let both = |text: &str| line(a, text) && line(b, text);
+    let one = |text: &str, fits: fn(&CardRules) -> bool| line(a, text) && fits(b) || line(b, text) && fits(a);
+    a.name != b.name
+        && (both("Partner")
+            || line(a, &format!("Partner with {}", b.name)) && line(b, &format!("Partner with {}", a.name))
+            || one("Choose a Background", is_background)
+            || one("Doctor's companion", is_doctor))
+}
+
+/// A hundred different cards, with one or two commanders that decide the colours.
+fn commander_deck(pool: &Pool, rng: &mut JavaRandom) -> Cards {
+    let one = |from: &Deck, rng: &mut JavaRandom, fits: &dyn Fn(&CardRules) -> bool| {
+        let fit: Vec<_> = from.iter().filter(|c| fits(c)).collect();
+        (!fit.is_empty()).then(|| Arc::clone(fit[rng.below(fit.len())]))
+    };
+    let new = if rng.below(4) > 0 { one(&pool.focus, rng, &can_lead) } else { None };
+    let Some(first) = new.or_else(|| one(&pool.all, rng, &can_lead)) else { return Cards::default() };
+    let mut commanders = vec![Arc::clone(&first)];
+    if let Some(second) = one(&pool.all, rng, &|c| (can_lead(c) || is_background(c)) && can_lead_together(&first, c)) {
+        commanders.push(second);
+    }
+    let mut allowed = commanders.iter().fold(Colors::NONE, |all, c| all.union(identity(c)));
+    // Forge does not check the deck, and with only one colour few cards fit
+    while allowed.count() < 2 {
+        allowed = allowed.union(Colors(1 << rng.below(5)));
+    }
+    let outside = Colors(!allowed.0);
+    let mut main = Deck::new();
+    let mut lands = 0;
+    let focus: Deck = pool.focus.iter().filter(|c| !identity(c).intersects(outside)).cloned().collect();
+    for tries in 0..100_000 {
+        let from = if !focus.is_empty() && tries % 2 == 0 { &focus } else { &pool.all };
+        let card = &from[rng.below(from.len())];
+        let land = card.is(CoreType::Land);
+        let known = |c: &Arc<CardRules>| c.name == card.name;
+        let fits = (land || card.mana_cost.is_some()) && !identity(card).intersects(outside);
+        let room = if land { lands < 8 } else { main.len() - lands < 62 };
+        if fits && room && !main.iter().chain(&commanders).chain(&pool.basics).any(known) {
+            lands += usize::from(land);
+            main.push(Arc::clone(card));
+        }
+        if main.len() - lands == 62 {
+            break;
+        }
+    }
+    let colors: Vec<_> = (0..5).filter(|c| allowed.0 & (1 << c) != 0).collect();
+    let basics = 100 - commanders.len() - main.len();
+    main.extend((0..basics).map(|i| Arc::clone(&pool.basics[colors[i % colors.len()]])));
+    Cards { commanders, main }
+}

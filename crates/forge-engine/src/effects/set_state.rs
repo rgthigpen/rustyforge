@@ -19,6 +19,8 @@ enum Mode {
     Flip,
     Up,
     Down,
+    Specialize,
+    Unspecialize,
 }
 
 #[derive(Debug)]
@@ -42,6 +44,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         "Flip" => Mode::Flip,
         "TurnFaceUp" => Mode::Up,
         "TurnFaceDown" => Mode::Down,
+        "Specialize" => Mode::Specialize,
+        "Unspecialize" => Mode::Unspecialize,
         m => return Err(r.bad("Mode", m)),
     };
     let choices = match r.get("Choices") {
@@ -77,8 +81,13 @@ impl Act for SetState {
             }
         };
         for o in cards {
-            // cards in exile can be turned over as well
-            let anywhere = matches!(self.mode, Mode::Up | Mode::Down) && g.is_current(o);
+            let specializes = matches!(self.mode, Mode::Specialize | Mode::Unspecialize);
+            // in Java something that died only finds itself as the card that triggered, not as `Self`
+            if specializes && self.what == Defined::Source && !g.is_current(ctx.source.obj) {
+                continue;
+            }
+            // cards elsewhere can be turned over as well
+            let anywhere = (specializes || matches!(self.mode, Mode::Up | Mode::Down)) && g.is_current(o);
             let here = g.on_battlefield(o);
             if !here && !anywhere {
                 continue;
@@ -104,6 +113,11 @@ impl Act for SetState {
                     g.set_looks(o.id, &self.looks);
                     g.turn_down(o.id)
                 }
+                Mode::Specialize => {
+                    let color = g.chosen_mut(ctx).colors.take();
+                    color.is_some_and(|c| g.specialize(o.id, c))
+                }
+                Mode::Unspecialize => g.unspecialize(o.id),
             };
             if changed && self.remember {
                 g.remember(ctx, [Target::Card(o)]);

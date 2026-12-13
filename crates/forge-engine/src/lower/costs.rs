@@ -238,7 +238,6 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
-                _ if text.contains("ChosenColor") && part.kind == CostKind::Discard => return Err(missing()),
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };
@@ -311,6 +310,7 @@ impl Lower<'_> {
             }
             CostKind::Behold if part.arg(1).is_some_and(|t| t.contains("ChosenType")) => return Err(missing()),
             CostKind::Forage => Pay::Forage,
+            CostKind::ChooseColor => Pay::ChooseColor,
             CostKind::Exert => Pay::Exert(what()?),
             CostKind::Behold | CostKind::RevealOrChoose => Pay::Reveal(vec![Zone::Hand, Zone::Battlefield], what()?),
             CostKind::SubCounter if part.args.len() <= 4 => {
@@ -408,6 +408,7 @@ impl Lower<'_> {
         Ok(Activated {
             cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
             zone,
+            also: r.get("AdditionalActivationZone").map(super::zone).transpose()?,
             is_mana,
             loyalty,
             power_up,

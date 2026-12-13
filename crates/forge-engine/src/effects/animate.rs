@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use forge_cards::ApiType;
+use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::types::{TypeChange, TypeLine};
 
 use super::pump::On;
@@ -11,8 +12,8 @@ use crate::at_end::{self, AtEnd};
 use crate::continuous::{adds_chosen_type, color_change, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
-use crate::lower::{Aim, Lower, Lowered, Reader, zone};
-use crate::rules::{AbilityChange, Amount, ColorChange, Duration, KwSet, Losing, Op, Tag, Zone};
+use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
+use crate::rules::{AbilityChange, Activated, Amount, ColorChange, Cost, Duration, KwSet, Losing, Op, Tag, Zone};
 use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
 
@@ -32,6 +33,11 @@ struct Animate {
     duration: Duration,
     /// What to ask its controller first, if this is optional.
     ask: Option<String>,
+    name: Option<Arc<str>>,
+    /// It loses the ability that does this.
+    lose_this: bool,
+    /// Its controller can end it for this at any time.
+    revert: Option<Cost>,
     remember: bool,
     at_end: Option<AtEnd>,
 }
@@ -54,6 +60,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             (false, true) => Losing::NonMana,
             (false, false) => Losing::Nothing,
         },
+        lose_this: None,
         lose_kws,
         lose_named,
         cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
@@ -88,6 +95,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     {
         return Err(r.bad("Duration", "Perpetual"));
     }
+    let lose_this = r.flag("RemoveThisAbility")?;
+    let revert = match r.get("RevertCost") {
+        None => None,
+        Some(text) => Some(l.cost(&ScriptCost::parse(text).map_err(|_| r.bad("RevertCost", text))?)?),
+    };
+    if revert.is_some() && duration != Duration::Permanent {
+        return Err(r.bad("Duration", r.get("Duration").unwrap_or_default()));
+    }
     let ask = api == ApiType::Animate && r.flag("Optional")?;
     Ok(Some(Op::Act(Arc::new(Animate {
         on,
@@ -100,6 +115,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             None => None,
             Some(c) => Some(color_change(c, ",", !overwrite)?),
         },
+        name: r.get("Name").map(Arc::from),
+        lose_this,
+        revert,
         abilities: (change != AbilityChange::default()).then(|| Arc::new(change)),
         hidden: hidden.union(granted.hidden),
         duration,
@@ -107,6 +125,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         remember: r.flag("RememberAnimated")?,
         at_end: if api == ApiType::Animate { at_end::lower(r)? } else { None },
     }))))
+}
+
+/// Ends all changes that were made at some time.
+#[derive(Debug)]
+struct EndChanges(u64);
+
+impl Act for EndChanges {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        g.end_changes_of(self.0);
+        Ok(())
+    }
 }
 
 impl Act for Animate {
@@ -122,6 +151,7 @@ impl Act for Animate {
             return Ok(());
         }
         let mut what = Vec::new();
+        what.extend(self.name.clone().map(What::Name));
         if let Some(change) = &self.types {
             let mut change = Arc::clone(change);
             if self.chosen_type {
@@ -135,7 +165,24 @@ impl Act for Animate {
             let none = ColorChange { chosen: false, ..change };
             what.push(What::Colors(g.with_chosen_color(change, ctx).unwrap_or(none)));
         }
-        what.extend(self.abilities.clone().map(What::Abilities));
+        if self.lose_this || self.revert.is_some() {
+            // these depend on what is resolving
+            let mut change = self.abilities.as_deref().cloned().unwrap_or_default();
+            if let (true, Some(Root::Activated(this))) = (self.lose_this, &ctx.root) {
+                change.lose_this = Some(Arc::clone(this));
+            }
+            if let Some(cost) = &self.revert {
+                let end = simple(Op::Act(Arc::new(EndChanges(time))));
+                let text = "end this effect".to_owned();
+                change
+                    .gain
+                    .activated
+                    .push(Arc::new(Activated { immediate: true, ..activated(cost.clone(), end, text) }));
+            }
+            what.push(What::Abilities(Arc::new(change)));
+        } else {
+            what.extend(self.abilities.clone().map(What::Abilities));
+        }
         if size != (None, None) {
             what.push(What::SetSize(size.0, size.1));
         }
