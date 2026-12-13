@@ -308,8 +308,9 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                let cards = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
-                let puts = cards.into_iter().map(|id| (Target::Card(self.obj(id)), kind.clone(), n));
+                let objects = self.with_counters(what, ctx, steps).into_iter();
+                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
+                let puts = cards.map(|t| (t, kind.clone(), n));
                 self.put_counters(puts.collect(), ctx.you);
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {

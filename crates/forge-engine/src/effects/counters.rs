@@ -329,6 +329,22 @@ impl Game {
         Ok(picked.first().map(|i| kinds[*i].clone()))
     }
 
+    /// Players and cards in any zone, but not cards that have become something else. A source that
+    /// has left is one, even where other effects would still find it.
+    pub(super) fn with_counters(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Target> {
+        let mut all: Vec<Target> = Vec::new();
+        for t in self.defined(d, ctx, steps) {
+            let gone = match t {
+                Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
+                Target::Player(p) => self.player(p).lost,
+            };
+            if !gone && !all.contains(&t) {
+                all.push(t);
+            }
+        }
+        all
+    }
+
     /// What an effect about counters is about.
     fn counter_objects(
         &self,
@@ -339,15 +355,7 @@ impl Game {
         fits: impl Fn(&Obj) -> bool,
     ) -> Result<Vec<Target>, Stop> {
         match to {
-            To::Defined(d) => {
-                let mut all: Vec<Target> = Vec::new();
-                for t in self.defined(d, ctx, steps) {
-                    if !all.contains(&t) && !matches!(t, Target::Card(o) if !self.is_current(o)) {
-                        all.push(t);
-                    }
-                }
-                Ok(all)
-            }
+            To::Defined(d) => Ok(self.with_counters(d, ctx, steps)),
             To::Choose { from, filter, chooser, min, max, optional } => {
                 let Some(&p) = self.defined_players(chooser, ctx, steps).first() else { return Ok(Vec::new()) };
                 let open: Vec<_> = self.find(*from, filter, ctx).into_iter().map(|id| self.obj(id)).collect();
