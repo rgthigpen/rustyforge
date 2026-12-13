@@ -127,6 +127,26 @@ impl Lower<'_> {
         })))
     }
 
+    /// Whether three mana of one color was spent on the source.
+    pub(crate) fn adamant(self, color: &str) -> Lowered<Condition> {
+        let spent = |kind: u8| Amount::Count(Box::new(Count::SpentToCast(Spent::OfKind(kind))));
+        let colors = Colors::from_name(color).filter(|c| c.count() == 1);
+        let value = match (color, colors) {
+            ("Any", _) => {
+                let (one, none) = (Amount::Fixed(1), Amount::Fixed(0));
+                let enough = |kind| Amount::Count(Box::new(Count::AtLeast(spent(kind), 3, one.clone(), none.clone())));
+                let all: Vec<_> = (1..5).map(|kind| crate::rules::MathOp::Plus(enough(kind))).collect();
+                Amount::Math(Box::new(enough(0)), all)
+            }
+            (_, Some(c)) => {
+                let kind = c.0.trailing_zeros() as u8;
+                return Ok(Condition { value: spent(kind), cmp: Cmp::Ge, to: Amount::Fixed(3) });
+            }
+            _ => return Err(format!("value etbCounter Adamant$ {color}")),
+        };
+        Ok(Condition { value, cmp: Cmp::Ge, to: Amount::Fixed(1) })
+    }
+
     /// `Condition$` and `Activation$`.
     pub(crate) fn named_condition(self, name: &str) -> Lowered<Condition> {
         let at_least = |c, n| Condition { value: Amount::Count(Box::new(c)), cmp: Cmp::Ge, to: Amount::Fixed(n) };
@@ -373,8 +393,8 @@ impl Lower<'_> {
         if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
             return Err("param ActivationZone".to_owned());
         }
-        // CR 605.1a: any part of it that makes mana is enough, if it has no targets and paying for it
-        // does not touch a library
+        // CR 605.1a: any part of it that makes mana is enough, if it has no targets, paying for it does
+        // not touch a library, and it is not a loyalty ability
         let library = cost.parts.iter().any(|p| {
             matches!(&p.pay, Pay::Mill | Pay::Draw(_) | Pay::ToLibrary { .. })
                 || matches!(&p.pay, Pay::Exile { from, .. } if from.contains(&Zone::Library))
@@ -392,6 +412,7 @@ impl Lower<'_> {
             is_mana,
             loyalty,
             power_up,
+            exhaust: r.flag("Exhaust")?,
             sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
             your_turn: r.flag("PlayerTurn")? || forecast,
             opponents_turn: r.flag("OpponentTurn")?,
@@ -538,6 +559,7 @@ impl Lower<'_> {
             let (negated, name) = p.strip_prefix('!').map_or((false, p), |n| (true, n));
             let prop = match name {
                 "ManaAbility" => SaProp::ManaAbility,
+                "Loyalty" => SaProp::Loyalty,
                 "hasTapCost" => SaProp::Taps,
                 "Equip" => SaProp::Tag(Tag::Equip),
                 "Cycling" => SaProp::Tag(Tag::Cycling),

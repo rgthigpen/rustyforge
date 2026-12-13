@@ -134,6 +134,7 @@ impl Game {
         match t {
             Target::Card(o) => &self.card(o.id).counters,
             Target::Player(p) => &self.player(p).counters,
+            Target::Ability(_) => &[],
         }
     }
 
@@ -160,11 +161,17 @@ impl Game {
     }
 
     /// The same, where `by` also says whether that is an effect, and not a cost, a special action or a rule.
-    pub(crate) fn put_counters_by(
+    pub(crate) fn put_counters_by(&mut self, io: Io<'_, '_>, puts: Puts, by: (PlayerId, bool)) -> Result<(), Stop> {
+        self.put_counters_up_to(io, puts, by, None)
+    }
+
+    /// The same, but nothing ends up with more than `most` counters of a kind because of it.
+    pub(crate) fn put_counters_up_to(
         &mut self,
         io: Io<'_, '_>,
         puts: Puts,
         (by, effect): (PlayerId, bool),
+        most: Option<i32>,
     ) -> Result<(), Stop> {
         let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
         for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
@@ -182,13 +189,18 @@ impl Game {
             if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
                 && let replace::What::Counters { list, .. } = event.what
             {
-                together.extend(list.into_iter().filter(|(_, n)| *n > 0).map(|(kind, n)| (t, kind, n)));
+                let capped = list.into_iter().map(|(kind, n)| {
+                    let n = most.map_or(n, |most| n.min(most - self.count_on(t, &kind)));
+                    (t, kind, n)
+                });
+                together.extend(capped.filter(|(.., n)| *n > 0).collect::<Vec<_>>());
             }
         }
         for (t, kind, n) in &together {
             match t {
                 Target::Card(o) => self.raise_counters(o.id, kind, *n),
                 Target::Player(p) => change(&mut self.player_mut(*p).counters, kind, *n),
+                Target::Ability(_) => {}
             }
             self.say(|g| format!("{n} {} on {}", kind.name(), g.target_name(*t)));
             self.counters_added(*t, kind, *n, by);
@@ -219,7 +231,8 @@ impl Game {
             let cause = Cause::default().with(Key::Object, self.as_thing(*t));
             self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
-            let cause = Cause { amount, ..Cause::default() }
+            let counters = together.iter().filter(|(u, ..)| u == t).cloned().collect();
+            let cause = Cause { amount, counters, ..Cause::default() }
                 .with(Key::Source, [Thing::Player(by)])
                 .with(Key::Object, self.as_thing(*t));
             self.happen_watched(TriggerType::CounterPlayerAddedAll, cause);
@@ -233,10 +246,11 @@ impl Game {
         self.happen_watched(TriggerType::CounterAddedAll, cause);
     }
 
-    fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
+    pub(crate) fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
         match t {
             Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
             Target::Player(p) => !self.player(p).lost,
+            Target::Ability(_) => false,
         }
     }
 
@@ -262,7 +276,7 @@ impl Game {
                 card.got_counters.push(kind.clone());
                 first
             }
-            Target::Player(_) => false,
+            Target::Player(_) | Target::Ability(_) => false,
         };
         let once = cause(self, n).flag(Flag::FirstTime, first);
         self.happen_watched(TriggerType::CounterAddedOnce, once);

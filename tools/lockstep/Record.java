@@ -70,6 +70,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
+import forge.game.player.PlayerController;
 import forge.game.player.RegisteredPlayer;
 import forge.game.replacement.ReplacementEffect;
 import forge.game.spellability.AbilityStatic;
@@ -209,7 +210,14 @@ public final class Record {
     }
 
     private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed, String decides) {
-        MyRandom.setRandom(new Random(seed));
+        MyRandom.setRandom(new Random(seed) {
+            @Override
+            public int nextInt() {
+                int drawn = super.nextInt();
+                recorder.drew(drawn);
+                return drawn;
+            }
+        });
         GameRules rules = new GameRules(type);
         rules.setAppliedVariants(EnumSet.of(type));
         List<RegisteredPlayer> players = new ArrayList<>();
@@ -246,6 +254,11 @@ public final class Record {
             p.setFirstController(new RecordingController(game, p, this, recorder, dice));
             return p;
         }
+
+        @Override
+        public PlayerController createMindSlaveController(Player master, Player slave) {
+            return new RecordingController(slave.getGame(), slave, this, recorder, dice);
+        }
     }
 
     /** Receives events. Must be public for the event bus. */
@@ -260,6 +273,29 @@ public final class Record {
 
         void line(Object... fields) {
             lines.add(Arrays.stream(fields).map(String::valueOf).collect(Collectors.joining("\t")));
+        }
+
+        /** Writes down random numbers that effects use, but not those for what the AI thinks about. */
+        void drew(int number) {
+            String by = StackWalker.getInstance().walk(frames -> {
+                var names = frames.limit(40).map(StackWalker.StackFrame::getClassName)
+                        .filter(c -> c.startsWith("forge.") && !c.startsWith("forge.util.")).iterator();
+                if (!names.hasNext()) {
+                    return null;
+                }
+                String first = names.next();
+                if (first.equals("forge.game.ability.AbilityUtils")) {
+                    String caller = first;
+                    while (caller.equals(first) && names.hasNext()) {
+                        caller = names.next();
+                    }
+                    return caller.startsWith("forge.game.ability.effects.") ? "Count" : null;
+                }
+                return first.startsWith("forge.game.ability.effects.") ? first.substring(first.lastIndexOf('.') + 1) : null;
+            });
+            if (by != null) {
+                line("draw", by, number);
+            }
         }
 
         /** The lines of {@link #state}, without writing them down. */
@@ -311,9 +347,24 @@ public final class Record {
             } else if (o instanceof Player p) {
                 return who(p);
             } else if (o instanceof SpellAbility sa) {
-                return String.valueOf(sa.getHostCard().getId());
+                String host = String.valueOf(sa.getHostCard().getId());
+                return sa.isSpell() ? host : host + "@" + below(sa);
             }
             return "?" + o;
+        }
+
+        /** How many spells and abilities are below this one, or {@code -} if it has left the stack. */
+        static String below(SpellAbility sa) {
+            forge.game.zone.MagicStack stack = sa.getHostCard().getGame().getStack();
+            SpellAbilityStackInstance wanted = stack.getInstanceMatchingSpellAbilityID(sa);
+            int above = 0;
+            for (SpellAbilityStackInstance si : stack) {
+                if (si == wanted) {
+                    return String.valueOf(stack.size() - 1 - above);
+                }
+                above++;
+            }
+            return "-";
         }
 
         /** Targets of each targeting part in order: {@code 12,p1;7}, with {@code *n} for shares. */
@@ -439,6 +490,9 @@ public final class Record {
             for (Card c : game.getCardsIn(ZoneType.Command)) {
                 if (c.isImmutable()) {
                     line("effect", c.getId(), c.getName(), who(c.getController()));
+                }
+                if (c.getType().isDungeon()) {
+                    line("dungeon", c.getId(), c.getName(), who(c.getController()), c.getCurrentRoom());
                 }
             }
             for (SpellAbilityStackInstance si : game.getStack()) {
@@ -686,6 +740,16 @@ public final class Record {
         }
 
         @Override
+        public SpellAbility chooseSingleSpellForEffect(List<SpellAbility> spells, SpellAbility sa, String title, Map<String, Object> params) {
+            return chose(sa, "ability", () -> super.chooseSingleSpellForEffect(spells, sa, title, params), spells::indexOf);
+        }
+
+        @Override
+        public ICardFace chooseSingleCardFace(SpellAbility sa, List<ICardFace> faces, String message) {
+            return chose(sa, "name", () -> super.chooseSingleCardFace(sa, faces, message), ICardFace::getName);
+        }
+
+        @Override
         public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> valid, boolean optional) {
             return chose(sa, "type", () -> super.chooseSomeType(kind, sa, valid, optional), t -> t);
         }
@@ -731,6 +795,14 @@ public final class Record {
                 out.line("choose", Recorder.who(player), 0, "entity", targets(cranked));
             }
             return cranked;
+        }
+
+        @Override
+        public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
+            if (sa.getApi() != ApiType.ChooseNumber) {
+                return super.announceRequirements(sa, min, max, title);
+            }
+            return chose(sa, "number", () -> super.announceRequirements(sa, min, max, title), n -> n == null ? 0 : n);
         }
 
         @Override

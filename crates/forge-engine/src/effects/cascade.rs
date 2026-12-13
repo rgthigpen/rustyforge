@@ -102,7 +102,7 @@ impl Game {
     }
 
     fn bottom_at_random(&mut self, io: Io<'_, '_>, p: PlayerId, mut cards: Vec<CardId>) -> Result<(), Stop> {
-        let given = io[usize::from(p.0)].random_cards(self, p, &cards, cards.len());
+        let given = io[self.who_decides(p)].random_cards(self, p, &cards, cards.len());
         match given {
             Some(order) => cards = order,
             None => self.rng.shuffle(&mut cards),

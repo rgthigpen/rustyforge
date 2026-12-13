@@ -163,7 +163,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> i
     println!("{} playable cards", all.len());
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
-    // Library caches with a RefCell, so threads only share the translated cards
+    // every game shares the translated cards
     let pool = &Pool { all, focus: Deck::new(), basics };
     if verbose && n == 1 {
         println!("{:?}", one_stress_game(pool, seed, format, true).1);

@@ -109,7 +109,7 @@ impl MakeCard {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                     // a token has no card to make another one of
                     Target::Card(o) => Some(g.card(o.id)).filter(|c| !c.token),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 cards.map(|c| Arc::clone(&c.whole)).collect()
             }
@@ -122,7 +122,7 @@ impl MakeCard {
                     }
                     let i = if *random {
                         let names: Vec<_> = open.iter().map(|c| c.name.as_str()).collect();
-                        let given = io[usize::from(p.0)].random_name(g, p, &names);
+                        let given = io[g.who_decides(p)].random_name(g, p, &names);
                         given.unwrap_or_else(|| g.rng.below(open.len()))
                     } else {
                         let choices = open.iter().map(|c| Choice::Text(c.name.clone())).collect();

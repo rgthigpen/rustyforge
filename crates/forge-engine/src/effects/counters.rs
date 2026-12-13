@@ -9,8 +9,9 @@ use crate::counters::Puts;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
-use crate::state::{Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
+use crate::watched::{Key, Thing};
 
 /// Java: `CountersPutEffect`, for everything but the plainest cases.
 #[derive(Debug)]
@@ -27,6 +28,10 @@ struct Put {
     by: Defined,
     once: Option<Once>,
     remember: bool,
+    /// Remembers how many there are in all.
+    remember_amount: bool,
+    /// How many of a kind something can have because of this.
+    most: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -47,6 +52,8 @@ enum Kinds {
     OneExisting,
     /// As many as these have of each.
     LikeThese(Defined),
+    /// Those that were put on something in the event, as many or this many of each.
+    LikeEvent(Option<i32>),
 }
 
 /// Things a permanent only does if it has not yet.
@@ -144,6 +151,7 @@ struct Proliferate {
 
 /// Parameters of PutCounter that the plain effect does not know.
 const MORE: &[&str] = &[
+    "TriggeredCounterMap",
     "Choices",
     "CounterTypes",
     "EachExistingCounter",
@@ -160,6 +168,8 @@ const MORE: &[&str] = &[
     "Support",
     "RememberCards",
     "RememberPut",
+    "RememberAmount",
+    "MaxFromEffect",
 ];
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
@@ -167,7 +177,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::PutCounter => {
             let several = r.peek("CounterType").is_some_and(|t| t.contains(','));
             let kind = r.peek("CounterType").unwrap_or_default().to_uppercase();
-            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "TICKET" | "EXISTINGCOUNTER");
+            let player =
+                matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "POISON" | "RAD" | "TICKET" | "EXISTINGCOUNTER");
             if !several && !player && !MORE.iter().any(|key| r.peek(key).is_some()) {
                 return Ok(None);
             }
@@ -308,9 +319,9 @@ fn which(name: &str) -> Lowered<Which> {
 }
 
 /// Counters that only players get have no rules here beyond being counted.
-fn player_or_card(name: &str) -> Lowered<CounterKind> {
+pub(crate) fn player_or_card(name: &str) -> Lowered<CounterKind> {
     match name.to_uppercase().as_str() {
-        known @ ("ENERGY" | "EXPERIENCE" | "TICKET") => Ok(CounterKind::Named(known.into())),
+        known @ ("ENERGY" | "EXPERIENCE" | "POISON" | "RAD" | "TICKET") => Ok(CounterKind::Named(known.into())),
         _ => counter_kind(name),
     }
 }
@@ -358,6 +369,9 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
     };
     let kinds = if once.is_some() || bolster.is_some() || support.is_some() {
         Kinds::OneOf(one)
+    } else if r.get("TriggeredCounterMap").is_some() {
+        let each = r.get("CounterMapValues").map(|n| n.parse().map_err(|_| r.bad("CounterMapValues", n)));
+        Kinds::LikeEvent(each.transpose()?)
     } else if r.get("EachExistingCounter").is_some() {
         r.get("CounterType");
         Kinds::Existing
@@ -376,9 +390,6 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         Kinds::OneOf(r.need("CounterType")?.split(',').map(player_or_card).collect::<Lowered<_>>()?)
     };
     let divided = r.get("DividedAsYouChoose").is_some();
-    if divided && !aim.targets {
-        return Err("param PutCounter DividedAsYouChoose without targets".to_owned());
-    }
     let least = r.get("UpToMin").unwrap_or("0");
     // the keyword says so in what the engine makes of it
     let renown = r.flag("Renown")?;
@@ -394,6 +405,11 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         by: l.defined(r.get("Placer").unwrap_or("You"))?,
         once: once.map(|(_, once)| once),
         remember: r.get("RememberCards").is_some() || r.get("RememberPut").is_some(),
+        remember_amount: r.get("RememberAmount").is_some(),
+        most: match r.get("MaxFromEffect") {
+            None => None,
+            Some(n) => Some(n.parse().map_err(|_| r.bad("MaxFromEffect", n))?),
+        },
     })
 }
 
@@ -419,6 +435,7 @@ impl Game {
             let gone = match t {
                 Target::Card(o) => !self.is_current(o) || *d == Defined::Source && o != ctx.source.obj,
                 Target::Player(p) => self.player(p).lost,
+                Target::Ability(_) => true,
             };
             if !gone && !all.contains(&t) {
                 all.push(t);
@@ -469,9 +486,19 @@ impl Act for Put {
         let objects = g.counter_objects(io, &self.to, ctx, steps, |_| true)?;
         let mut puts: Puts = Vec::new();
         let mut monstrous = Vec::new();
-        for t in &objects {
+        // without targets they are divided now
+        let on_targets = steps.last().is_some_and(|s| s.effect.target.is_some());
+        let mut left = n;
+        for (i, t) in objects.iter().enumerate() {
             let mut n = n;
-            if self.divided {
+            if self.divided && !on_targets {
+                if i + 1 == objects.len() || left == 1 {
+                    n = left;
+                } else {
+                    n = g.choose_number(io, ctx.you, source, (1..=left).collect())?;
+                }
+                left -= n;
+            } else if self.divided {
                 let step = &steps[steps.len() - 1];
                 let at = step.targets.iter().position(|u| g.follow(*u) == *t);
                 let Some(share) = at.and_then(|i| step.shares.get(i)) else { continue };
@@ -501,6 +528,10 @@ impl Act for Put {
                         puts.extend(g.choose_counter(io, by, ctx, &has)?.map(|k| (*t, k, n)));
                     }
                 }
+                Kinds::LikeEvent(each) => {
+                    let put = ctx.cause.iter().flat_map(|c| &c.counters);
+                    puts.extend(put.map(|(_, k, n)| (*t, k.clone(), each.unwrap_or(*n))));
+                }
                 Kinds::LikeThese(d) => {
                     let like = g.as_they_were(d, ctx, steps).into_iter();
                     puts.extend(like.flat_map(|s| s.counters.clone()).map(|(k, n)| (*t, k, n)));
@@ -514,7 +545,8 @@ impl Act for Put {
         for o in monstrous {
             g.card_mut(o.id).monstrous = true;
             let card = g.snap(o.id);
-            g.card_event(TriggerType::BecomeMonstrous, card, Some(ctx.you));
+            let cause = Cause { amount: n, player: Some(ctx.you), ..Cause::default() };
+            g.happen_watched(TriggerType::BecomeMonstrous, cause.with(Key::Card, [Thing::Card(card)]));
         }
         let renowned: Vec<_> = objects.iter().filter(|_| self.renown).copied().collect();
         for t in renowned {
@@ -524,7 +556,14 @@ impl Act for Put {
                 g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
             }
         }
-        g.put_counters(io, puts, by)?;
+        if self.remember_amount {
+            let wanted = puts.iter().filter(|(t, kind, n)| *n > 0 && g.can_have_counters(*t, kind));
+            let all: i32 = wanted.map(|(.., n)| n).sum();
+            if all > 0 {
+                g.chosen_mut(ctx).numbers.push(all);
+            }
+        }
+        g.put_counters_up_to(io, puts, (by, true), self.most)?;
         Ok(())
     }
 
@@ -552,6 +591,7 @@ impl Act for Remove {
             let take = |g: &mut Game, kind: &CounterKind, n: i32| match t {
                 Target::Card(o) => g.remove_counters(o.id, kind, n, Some(you)),
                 Target::Player(p) => g.remove_player_counters(p, kind, n),
+                Target::Ability(_) => Default::default(),
             };
             let has = g.counters_on(t).to_vec();
             match &self.kind {

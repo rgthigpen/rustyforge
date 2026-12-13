@@ -26,6 +26,8 @@ pub struct ColorChange {
     pub colors: Colors,
     /// In addition to the colours it has.
     pub add: bool,
+    /// The color that the source has chosen, whatever `colors` says.
+    pub chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,6 +234,8 @@ pub struct Modifiers {
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
+    /// Also the type that the source has chosen.
+    pub chosen_type: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -818,12 +822,14 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
+            p.untouchable = false;
             p.untap_limits.clear();
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
+                    self.player_mut(p).untouchable |= crate::continuous::from_everything(change);
                 }
             }
         }
@@ -980,6 +986,8 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
+                self.player_mut(p).untouchable |=
+                    m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
                 continue;
             }
             if let Some(limit) = &m.untap_limit {
@@ -1032,15 +1040,19 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
+                let change =
+                    if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Types(Arc::clone(change))));
+                    self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();
                 }
             }
             Layer::Colors => {
-                let Some(change) = &m.colors else { return };
+                let Some(change) = m.colors else { return };
+                // before one is chosen this does nothing
+                let Some(change) = self.with_chosen_color(change, &self.ctx(l.host)) else { return };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Colors(*change)));
+                    self.card_mut(id).put(new(What::Colors(change)));
                     self.card_mut(id).rules = self.card(id).changed_rules();
                 }
             }
@@ -1364,9 +1376,37 @@ impl Game {
         Some(Arc::clone(&ahead.card(id).rules))
     }
 
+    /// With the color that was chosen, if it is about that. `None` if none was.
+    pub(crate) fn with_chosen_color(&self, change: ColorChange, ctx: &Ctx) -> Option<ColorChange> {
+        if !change.chosen {
+            return Some(change);
+        }
+        let colors = self.chosen_colors(ctx);
+        (colors != Colors::NONE).then_some(ColorChange { colors, chosen: false, ..change })
+    }
+
+    /// With the type that was chosen, if there is one.
+    pub(crate) fn with_chosen_type(&self, change: &Arc<TypeChange>, ctx: &Ctx) -> Arc<TypeChange> {
+        let mut change = Arc::clone(change);
+        if let Some(t) = &self.chosen(ctx).types {
+            Arc::make_mut(&mut change).add.add(t);
+        }
+        change
+    }
+
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
-        let rules = &self.card(id).rules;
+        self.rules_as_it_arrives(id, controller, &self.card(id).rules, None)
+    }
+
+    /// The same for a card that has these rules at the moment, and for which this has been chosen.
+    pub(crate) fn rules_as_it_arrives(
+        &self,
+        id: CardId,
+        controller: PlayerId,
+        rules: &Arc<CardRules>,
+        chosen: Option<&crate::state::Chosen>,
+    ) -> Arc<CardRules> {
         // only worth trying if something could make it another kind of card, and if something asks for that
         let changes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
@@ -1390,6 +1430,9 @@ impl Game {
         let card = ahead.card_mut(id);
         (card.zone, card.timestamp) = (Zone::Battlefield, time);
         (card.controller, card.own_controller, card.side) = (controller, controller, controller);
+        if let Some(chosen) = chosen {
+            card.chosen = chosen.clone();
+        }
         ahead.battlefield.push(id);
         ahead.refresh();
         Arc::clone(&ahead.card(id).rules)

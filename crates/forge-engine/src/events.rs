@@ -444,8 +444,14 @@ impl Game {
                 let after = Arc::clone(&after);
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
+            let created = old.zone == Zone::Nowhere && to == Zone::Battlefield && card.token;
+            let token = created.then(|| Arc::clone(&card));
             let event = Happened::Moved { from: old.zone, to, card, after };
             self.happen_together(event, cause, Arc::clone(&batch.field), Arc::clone(&newcomers));
+            if let Some(token) = token {
+                let creator = token.owner;
+                self.card_event(TriggerType::TokenCreated, token, Some(creator));
+            }
             // it went to its owner's side
             if left && old.controller != old.owner {
                 let (card, from) = (Arc::clone(&old), old.controller);
@@ -576,6 +582,10 @@ impl Game {
             let What::Move { how: changed, .. } = event.what else { return Ok(()) };
             how = *changed;
         }
+        // a copy of something prepared has a spell to copy only once it is that
+        let copies = |l: &crate::layers::Lasting| l.what.iter().any(|w| matches!(w, crate::layers::What::Copy(..)));
+        let is_copy = self.lasting.iter().any(|l| l.time > start && l.affected.contains(&old.obj) && copies(l));
+        let prepared = is_copy && std::mem::take(&mut how.prepared);
         if old.zone == Zone::Battlefield && to == Zone::Graveyard && self.card(id).merged.len() > 1 {
             let order = io[usize::from(old.owner.0)].graveyard_order(self, old.owner, &self.card(id).merged);
             if let Some(order) = order {
@@ -594,6 +604,10 @@ impl Game {
         let new = self.obj(id);
         for l in self.lasting.iter_mut().filter(|l| l.time > start) {
             l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
+        if prepared {
+            self.refresh();
+            self.prepare(id, self.card(id).controller);
         }
         Ok(())
     }
@@ -651,6 +665,7 @@ impl Game {
         card.chosen = *how.chosen;
         card.targeted_by.clear();
         (card.attacks_this_turn, card.taps_this_turn) = (0, 0);
+        card.attacked_last_turn_of.clear();
         (card.monstrous, card.renowned) = (false, false);
         card.counter_times.clear();
         card.detained.clear();
@@ -668,6 +683,7 @@ impl Game {
         if !(from_stack && (to == Zone::Battlefield || how.spell_goes_on)) {
             (card.x_paid, card.extras, card.cast) = (0, Extras::default(), None);
             card.spent = Arc::default();
+            (card.convoked, card.compleated) = (Vec::new(), 0);
         }
         (card.adventurer, card.transformed) = (None, 0);
         card.parts.clear();
@@ -695,6 +711,7 @@ impl Game {
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             (card.own_controller, card.side) = (card.controller, card.controller);
+            card.entered_under = card.controller;
             if how.controller.is_some_and(|p| p != owner) {
                 card.controlled_since = time;
             }
@@ -879,7 +896,7 @@ impl Game {
                     && f.as_ref().is_none_or(|f| match (target, snap) {
                         (Target::Player(p), _) => self.player_matches(f, *p, ctx),
                         (Target::Card(_), Some(snap)) => self.matches(f, snap, ctx),
-                        (Target::Card(_), None) => false,
+                        (Target::Card(_), None) | (Target::Ability(_), _) => false,
                     })
             }
             (Event::LifeGained { player: f }, Happened::LifeGained { player: p }) => player(f, *p),
@@ -965,7 +982,11 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::BeginCombat {
+            self.player_mut(player).reigns.iter_mut().filter(|r| r.combat).for_each(|r| r.begun = true);
+        }
         if phase == Phase::EndCombat {
+            self.player_mut(player).reigns.retain(|r| !r.combat || !r.begun);
             self.combat_ends();
         }
         if phase == Phase::Upkeep {
@@ -987,6 +1008,8 @@ impl Game {
         // how many spells that makes this turn, for storm
         let amount = i32::try_from(self.cast_this_turn.len()).unwrap_or(i32::MAX);
         let cause = Cause { x: Some(card.x_paid), amount, ..cause }.with(Key::SpellAbility, spell);
+        let both = cause.clone().with(Key::Activator, [Thing::Player(player)]);
+        self.happen_watched(TriggerType::SpellAbilityCast, both.with(Key::Card, [Thing::Card(Arc::clone(&card))]));
         self.cascade(id);
         for trigger in self.card(id).rules.when_cast.clone() {
             let ctx = self.ctx(id);
@@ -998,13 +1021,22 @@ impl Game {
 
     /// The activated ability on top of the stack was just put there by a player.
     pub(crate) fn activated_event(&mut self) {
-        let Some(item) = self.stack.last() else { return };
+        if let Some(item) = self.stack.last().cloned() {
+            self.activated_this(&item);
+        }
+    }
+
+    /// A player has paid for this ability, which need not be on the stack.
+    pub(crate) fn activated_this(&mut self, item: &crate::state::StackItem) {
         // what was sacrificed for it is as it last was
         let card = self.known(item.ctx.source.obj).unwrap_or(Arc::clone(&item.ctx.source));
+        let ability = Arc::new(Spell::of(item, Arc::clone(&card)));
         let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
-            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&card))))])
+            .with(Key::SpellAbility, [Thing::Spell(Arc::clone(&ability))])
             .with(Key::Activator, [Thing::Player(item.ctx.you)])
             .with(Key::Card, [Thing::Card(card)]);
+        self.activated_this_turn.push(ability);
+        self.happen_watched(TriggerType::SpellAbilityCast, cause.clone());
         self.happen_watched(TriggerType::AbilityCast, cause);
     }
 
@@ -1020,6 +1052,18 @@ impl Game {
         {
             t.ctx.source = self.snap(o.id);
         }
+    }
+
+    /// Java: the end of `CounterEffect.removeFromStack`.
+    pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
+        let by = self.resolving_item.clone();
+        let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
+        let spell = Spell::of(item, Arc::clone(&card));
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
+            .with(Key::Card, [Thing::Card(card)])
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
+            .with(Key::Cause, by);
+        self.happen_watched(TriggerType::Countered, cause);
     }
 
     /// Whatever is on top of the stack was just cast or copied. The copy of a card can be cast too.
@@ -1109,6 +1153,7 @@ impl Game {
     fn is_crime(&self, you: PlayerId, t: Target) -> bool {
         match t {
             Target::Player(p) => p != you,
+            Target::Ability(a) => a.you != you,
             Target::Card(o) => {
                 let c = self.card(o.id);
                 c.controller != you && matches!(c.zone, Zone::Battlefield | Zone::Graveyard | Zone::Stack)
@@ -1116,13 +1161,13 @@ impl Game {
         }
     }
 
-    pub(crate) fn tapped_event(&mut self, id: CardId) {
+    pub(crate) fn tapped_event(&mut self, id: CardId, by: Option<PlayerId>) {
         let card = self.snap(id);
         let taps = &mut self.card_mut(id).taps_this_turn;
         *taps += 1;
         let first = *taps == 1;
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
-        let cause = cause.flag(Flag::FirstTime, first);
+        let cause = cause.flag(Flag::FirstTime, first).with(Key::Player, by.map(Thing::Player));
         self.happen(Happened::Tapped { card }, cause);
     }
 
@@ -1318,11 +1363,12 @@ impl Game {
         self.happen(Happened::Blocks { blocker, attackers }, cause);
     }
 
-    /// Whom this card, or what it is attached to, is attacking.
+    /// Whom this card, or what it is attached to, is attacking, or was when it was removed from combat.
     ///
-    /// Java: `Combat.getDefendingPlayerRelatedTo`.
+    /// Java: `Combat.getDefendingPlayerRelatedTo`. `removeFromCombat` empties the band of an attacker, and the
+    /// band is still found with whom it attacks.
     pub(crate) fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
-        let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+        let attacks = self.combat.iter().flat_map(|c| c.attacks.iter().chain(&c.removed));
         let attacker = card.attached_to.unwrap_or(card.obj.id);
         attacks.into_iter().find(|a| a.attacker.id == attacker).and_then(|a| self.defending_player(a.defender))
     }
@@ -1372,6 +1418,7 @@ impl Game {
             Target::Card(o) => self
                 .known(o)
                 .and_then(|s| if s.types().is(CoreType::Battle) { s.marks.protector } else { Some(s.controller) }),
+            Target::Ability(_) => None,
         }
     }
 
@@ -1503,7 +1550,12 @@ impl Game {
     pub(crate) fn destroy(&mut self, io: Io<'_, '_>, ids: &[CardId], regenerate: bool) -> Result<(), Stop> {
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
         let (opened, n) = (self.open_batch(&ids), ids.len());
+        let there: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for id in ids {
+            // umbra armor may have been destroyed for something else before its turn
+            if !there.contains(&self.obj(id)) {
+                continue;
+            }
             let mut event = Attempt {
                 what: What::Destroy { regenerate },
                 affected: Target::Card(self.obj(id)),
@@ -1580,7 +1632,7 @@ impl Game {
                 mine.into_iter().partition(|t| self.has_targets(&t.trigger.effect, &t.ctx));
             mine = able;
             for t in hopeless {
-                io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
+                io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
             }
             let mut unwanted = Vec::new();
             for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
@@ -1589,7 +1641,7 @@ impl Game {
                 }
             }
             unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
-            mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
+            mine.retain(|t| !io[self.who_decides(p)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());
                 let order =
@@ -1608,6 +1660,9 @@ impl Game {
                         steps,
                         trigger: Some(t.trigger),
                         loyalty: false,
+                        tag: crate::rules::Tag::Plain,
+                        exhaust: false,
+                        power_up: false,
                         text,
                     });
                     self.show_stacked(io, p);

@@ -16,7 +16,7 @@ use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
-use crate::rng::JavaRandom;
+use crate::rng::{Given, JavaRandom};
 use crate::rules::{
     Activated, Alt, CardRules, CounterKind, Effect, Extras, Face, KwSet, ManaSpec, Phase, Trigger, UntapLimit, Way,
     Zone,
@@ -41,6 +41,17 @@ pub struct Obj {
 pub enum Target {
     Card(Obj),
     Player(PlayerId),
+    /// An activated or triggered ability on the stack. Spells are cards.
+    Ability(OnStack),
+}
+
+/// An ability on the stack, and what is still known about it once it has left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OnStack {
+    /// See [`Ctx::item`].
+    pub item: u64,
+    pub you: PlayerId,
+    pub source: Obj,
 }
 
 /// What a permanent currently is, after continuous effects.
@@ -112,6 +123,8 @@ pub struct Card {
     pub counter_times: Vec<(CounterKind, u64)>,
     pub attached_to: Option<CardId>,
     pub entered_turn: u32,
+    /// Who controlled it as it entered.
+    pub entered_under: PlayerId,
     pub timestamp: u64,
     /// Whether it is its owner's commander, and how often it was cast from the command zone.
     pub commander: bool,
@@ -184,7 +197,12 @@ pub struct Card {
     pub chosen: Chosen,
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
+    /// Creatures tapped to cast it, and how much life was paid for Phyrexian mana in its cost.
+    pub convoked: Vec<Obj>,
+    pub compleated: i32,
     pub attacks_this_turn: u32,
+    /// Players in whose last turn it attacked.
+    pub attacked_last_turn_of: Vec<PlayerId>,
     pub taps_this_turn: u32,
     pub monstrous: bool,
     pub renowned: bool,
@@ -210,6 +228,10 @@ pub struct Card {
     pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// What was on the battlefield just before it was cast, for cards that ask.
+    pub battlefield_when_cast: Arc<Vec<Arc<Snap>>>,
+    /// What was revealed to pay for it, for the same cards.
+    pub revealed_when_cast: Vec<Arc<Snap>>,
     /// The spell or ability that made the effect. Java: `getEffectSourceAbility`.
     pub made_by: Option<Arc<StackItem>>,
     /// What ends such an effect.
@@ -245,6 +267,8 @@ pub struct Chosen {
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.
     pub numbers: Vec<i32>,
+    /// Whether odd was chosen, or even.
+    pub odd: Option<bool>,
 }
 
 /// A special way of reaching a graveyard or exile, which some cards ask about.
@@ -318,6 +342,7 @@ pub struct Snap {
     pub attacks_this_turn: u32,
     pub unblocked: bool,
     pub entered_this_turn: bool,
+    pub entered_under: PlayerId,
     pub intensity: i32,
     pub commander: bool,
     pub x_paid: i32,
@@ -360,6 +385,7 @@ impl Snap {
             zone: Zone::Nowhere,
             token: true,
             effect: false,
+            entered_under: controller,
             now: Chars::of(rules),
             tapped: false,
             counters: Vec::new(),
@@ -453,9 +479,17 @@ pub struct Player {
     /// Combat damage from each commander.
     pub commander_damage: Vec<(CardId, i32)>,
     pub standing: Standing,
+    /// Who makes the decisions of this player now, the last one. See [`Reign`].
+    pub reigns: Vec<Reign>,
     pub counters: Vec<(CounterKind, i32)>,
     pub pool: Vec<Mana>,
     pub lands_played: u32,
+    /// Cards noted under some name.
+    pub notes: Vec<(String, CardId)>,
+    /// How often they ventured into a dungeon this turn.
+    pub ventured: u32,
+    /// Dungeons they have completed.
+    pub completed: Vec<Arc<Snap>>,
     /// Mana spent on spells this turn.
     pub expended: i32,
     /// Life lost this turn, damage included.
@@ -463,6 +497,7 @@ pub struct Player {
     pub drawn: i32,
     pub drawn_in_step: i32,
     pub surveilled: i32,
+    pub scried: i32,
     pub discarded: i32,
     pub drew_from_empty: bool,
     pub life_gained_this_turn: i32,
@@ -483,6 +518,8 @@ pub struct Player {
     /// Crimes committed this turn.
     pub crimes: i32,
     /// Keywords that the player has.
+    /// Protection from everything.
+    pub untouchable: bool,
     pub kws: KwSet,
     /// `None` if there is no maximum.
     pub max_hand: Option<i32>,
@@ -605,6 +642,8 @@ pub enum Paid {
     Sacrificed,
     Discarded,
     Exiled,
+    /// Exiled to collect evidence.
+    Collected,
     Returned,
     Revealed,
     Tapped,
@@ -640,6 +679,10 @@ pub struct StackItem {
     pub trigger: Option<Arc<Trigger>>,
     /// A loyalty ability of a planeswalker.
     pub loyalty: bool,
+    /// The keyword that the ability belongs to.
+    pub tag: crate::rules::Tag,
+    pub exhaust: bool,
+    pub power_up: bool,
     pub text: String,
 }
 
@@ -651,6 +694,16 @@ pub struct PendingTrigger {
     pub ability: Option<AbilityRef>,
     /// Only goes on the stack if its controller wants that.
     pub ask_first: bool,
+}
+
+impl StackItem {
+    /// This as a target.
+    pub(crate) fn as_target(&self, g: &Game) -> Target {
+        match self.spell {
+            Some(id) => Target::Card(g.obj(id)),
+            None => Target::Ability(OnStack { item: self.ctx.item, you: self.ctx.you, source: self.ctx.source.obj }),
+        }
+    }
 }
 
 impl PendingTrigger {
@@ -721,10 +774,23 @@ pub struct Combat {
     pub attacks: Vec<Attack>,
     pub blocks_declared: bool,
     pub dealt_first_strike: Vec<Obj>,
+    /// Players whom creatures were declared to attack.
+    pub attacked: Vec<PlayerId>,
+    /// Creatures that were declared as attackers, and those that blocked.
+    pub declared: Vec<Obj>,
+    pub blocking: Vec<Obj>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.
     pub stand_ins: Vec<(Obj, Target)>,
+}
+
+/// CR 723: a player who makes the decisions of another, in their next turn or their next combat phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reign {
+    pub by: PlayerId,
+    pub combat: bool,
+    pub begun: bool,
 }
 
 impl Combat {
@@ -766,6 +832,7 @@ pub struct Game {
     pub at_end_of_combat: Vec<PendingTrigger>,
     pub leave_watches: Vec<LeaveWatch>,
     pub monarch: Option<PlayerId>,
+    pub initiative: Option<PlayerId>,
     /// `None` while it is neither day nor night.
     pub night: Option<bool>,
     /// Who cast each spell this turn, and whose turn the last one was.
@@ -806,11 +873,19 @@ pub struct Game {
     pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
     /// Damage dealt this turn: by what, to what, and how much.
     pub damage_this_turn: Vec<(Obj, Target, i32)>,
+    /// The combat damage among that, by sources as they were.
+    pub combat_damage_this_turn: Vec<(Arc<Snap>, Target, i32)>,
     /// Counters put on cards this turn: by whom, on what, which, and how many.
     pub counters_this_turn: Vec<(PlayerId, Arc<Snap>, CounterKind, i32)>,
     /// How much more the last damage did to each permanent than it took to destroy it.
     pub last_excess: Vec<(Obj, i32)>,
+    /// The same for all damage in this turn.
+    pub excess_this_turn: Vec<(Obj, i32)>,
     pub blocked_this_turn: Vec<Obj>,
+    /// Every block of this turn, the blocker first.
+    pub blocks_this_turn: Vec<[Arc<Snap>; 2]>,
+    /// The abilities that players activated this turn, except for mana.
+    pub activated_this_turn: Vec<Arc<crate::watched::Spell>>,
     /// Combat phases begun this turn.
     pub combats: u32,
     /// Who took the first turn.
@@ -841,6 +916,8 @@ pub struct Game {
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
+    /// What a recording says about chance.
+    pub drawn: Given,
     pub timestamp: u64,
     pub winner: Option<Winner>,
     /// What happened, for people. Off in automatic games.
@@ -868,6 +945,7 @@ impl Game {
             at_end_of_combat: Vec::new(),
             leave_watches: Vec::new(),
             monarch: None,
+            initiative: None,
             night: None,
             casts: Vec::new(),
             last_active: None,
@@ -890,9 +968,13 @@ impl Game {
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             damage_this_turn: Vec::new(),
+            combat_damage_this_turn: Vec::new(),
             counters_this_turn: Vec::new(),
             last_excess: Vec::new(),
+            excess_this_turn: Vec::new(),
             blocked_this_turn: Vec::new(),
+            blocks_this_turn: Vec::new(),
+            activated_this_turn: Vec::new(),
             combats: 0,
             first: None,
             table: Table::default(),
@@ -907,6 +989,7 @@ impl Game {
             returning: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
+            drawn: Given::default(),
             timestamp: 0,
             winner: None,
             log: keep_log.then(Vec::new),
@@ -981,6 +1064,7 @@ impl Game {
             counter_times: Vec::new(),
             attached_to: None,
             entered_turn: 0,
+            entered_under: owner,
             timestamp: 0,
             commander: false,
             commander_casts: 0,
@@ -1021,6 +1105,9 @@ impl Game {
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
+            convoked: Vec::new(),
+            compleated: 0,
+            attacked_last_turn_of: Vec::new(),
             taps_this_turn: 0,
             monstrous: false,
             renowned: false,
@@ -1035,6 +1122,8 @@ impl Game {
             uses_ever: Vec::new(),
             last: None,
             effect_of: None,
+            battlefield_when_cast: Arc::default(),
+            revealed_when_cast: Vec::new(),
             made_by: None,
             until: Vec::new(),
             made_during: None,
@@ -1086,6 +1175,12 @@ impl Game {
         let n = self.players.len();
         let order = (0..n).map(|i| PlayerId(((usize::from(self.active.0) + i) % n) as u8));
         order.filter(|p| !self.player(*p).lost).collect()
+    }
+
+    /// Who decides for a player.
+    pub fn who_decides(&self, p: PlayerId) -> usize {
+        let now = self.player(p).reigns.iter().rev().find(|r| r.begun && !self.player(r.by).lost);
+        usize::from(now.map_or(p, |r| r.by).0)
     }
 
     pub fn opponents(&self, of: PlayerId) -> Vec<PlayerId> {
@@ -1176,6 +1271,7 @@ impl Game {
             },
             damaged_by: c.damaged_by.clone(),
             attacks_this_turn: c.attacks_this_turn,
+            entered_under: c.entered_under,
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             extras: c.extras,
@@ -1275,6 +1371,7 @@ impl Game {
         match t {
             Target::Card(o) => self.name(o.id).to_owned(),
             Target::Player(p) => self.player(p).name.clone(),
+            Target::Ability(a) => format!("an ability of {}", self.name(a.source.id)),
         }
     }
 

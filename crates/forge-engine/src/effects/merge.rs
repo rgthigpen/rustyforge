@@ -199,7 +199,7 @@ impl Game {
     pub(crate) fn with_parts(&self, list: Vec<Target>) -> Vec<Target> {
         let parts = |t: Target| match t {
             Target::Card(o) => self.other_parts(o),
-            Target::Player(_) => Vec::new(),
+            Target::Player(_) | Target::Ability(_) => Vec::new(),
         };
         list.into_iter().flat_map(|t| std::iter::once(t).chain(parts(t).into_iter().map(Target::Card))).collect()
     }

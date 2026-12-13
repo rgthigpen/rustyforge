@@ -21,11 +21,10 @@ use forge_engine::lower::is_cosmetic;
 type Found = BTreeMap<String, (usize, Vec<String>)>;
 
 pub fn run(res: &Path, verbose: bool) -> io::Result<ExitCode> {
-    let count = Library::load(res)?.cards.entries.len();
+    let library = &Library::load(res)?;
+    let count = library.cards.entries.len();
     let next = AtomicUsize::new(0);
     let work = || -> io::Result<Found> {
-        // a library cannot be shared between threads
-        let library = Library::load(res)?;
         let mut found = Found::new();
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
@@ -35,7 +34,7 @@ pub fn run(res: &Path, verbose: bool) -> io::Result<ExitCode> {
             let entry = &library.cards.entries[at];
             if library.rules(entry).is_ok() {
                 let script = fs::read_to_string(res.join("cardsfolder").join(&entry.path))?;
-                look_at(&library, entry, &script, &mut found);
+                look_at(library, entry, &script, &mut found);
             }
         }
     };

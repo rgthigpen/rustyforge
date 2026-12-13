@@ -6,17 +6,19 @@
 
 use std::sync::Arc;
 
-use forge_cards::ApiType;
+use forge_cards::{ApiType, TriggerType};
 
 use super::{Act, Io};
+use crate::at_end::{self, AtEnd};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
 use crate::rules::{Amount, CardRules, Condition, CounterKind, Defined, Face, Filter, Op, Static, Zone};
-use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
+use crate::watched::{Flag, Key, Thing};
 
 /// What happens to the cards that are moved, whichever way they were found.
 #[derive(Debug)]
@@ -41,6 +43,7 @@ struct Landing {
     ends_spell: bool,
     other: Option<OtherPlace>,
     memory: Memory,
+    at_end: Option<AtEnd>,
     /// Onto the battlefield face down.
     face_down: bool,
     looks: Looks,
@@ -188,6 +191,7 @@ impl Landing {
             }
         };
         Ok(Self {
+            at_end: at_end::lower(r)?,
             to: zone(r.need("Destination")?)?,
             position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
             tapped: r.flag("Tapped")?,
@@ -417,6 +421,10 @@ impl Landing {
 
     /// Remembers to bring the cards back.
     fn expect_return(&self, g: &mut Game, ctx: &Ctx, moved: &[(Obj, Zone, Obj)]) {
+        let now: Vec<_> = moved.iter().map(|(_, _, new)| *new).collect();
+        if !now.is_empty() {
+            g.at_end(&self.at_end, &now, ctx);
+        }
         if !self.until_left {
             return;
         }
@@ -481,6 +489,10 @@ struct Search {
     total: Option<(Total, Amount)>,
     /// Remembers the player whose library was searched.
     remember_searcher: bool,
+    /// Whether going through a library is called searching it.
+    looks: bool,
+    /// Whether a library that could not be searched is shuffled anyway.
+    shuffles_anyway: bool,
 }
 
 /// What has to be different between the cards found.
@@ -610,7 +622,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         return Err("param ChangeZone WithCountersType".to_owned());
     }
     // only asked about if a search is not possible, and nothing stops searching
-    r.get("ShuffleNonMandatory");
+    let shuffles_anyway = r.get("ShuffleNonMandatory").is_none();
     Ok(Op::Act(Arc::new(Search {
         what,
         choose: choose.is_some(),
@@ -637,6 +649,8 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
         different,
         total,
         remember_searcher: r.flag("RememberSearcher")?,
+        looks: r.get("NoLooking").is_none(),
+        shuffles_anyway,
     })))
 }
 
@@ -702,7 +716,7 @@ impl Act for Known {
         }
         let owners = g.defined(&self.what, ctx, steps).into_iter().filter_map(|t| match t {
             Target::Card(o) => Some(g.card(o.id).owner),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         });
         let mut owners: Vec<_> = owners.collect();
         self.landing.memory.clear(g, ctx);
@@ -827,7 +841,7 @@ impl Act for Search {
 pub(super) fn player_of(t: Target) -> Option<PlayerId> {
     match t {
         Target::Player(p) => Some(p),
-        Target::Card(_) => None,
+        Target::Card(_) | Target::Ability(_) => None,
     }
 }
 
@@ -888,8 +902,20 @@ impl Search {
             None if self.what.is_some() => open.len(),
             None => 1,
         };
-        if self.remember_searcher && self.what.is_none() && from.contains(&Zone::Library) {
-            g.remember(ctx, [Target::Player(p)]);
+        let looks = self.looks && self.what.is_none() && from.contains(&Zone::Library);
+        let top = if looks { g.searchable(decider, p, ctx.you) } else { Some(usize::MAX) };
+        if let Some(n) = top.or(Some(0)).filter(|n| *n < usize::MAX) {
+            let seen: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
+            open.retain(|id| g.card(*id).zone != Zone::Library || seen.contains(id));
+        }
+        if looks && top.is_some() {
+            if self.remember_searcher {
+                g.remember(ctx, [Target::Player(p)]);
+            }
+            let cause = Cause { player: Some(decider), ..Cause::default() }
+                .with(Key::Player, [Thing::Player(decider)])
+                .with(Key::Target, [Thing::Player(p)]);
+            g.happen_watched(TriggerType::SearchedLibrary, cause.flag(Flag::Own, decider == p));
         }
         if !self.each {
             open = self.fitting(g, ctx, &open);
@@ -900,7 +926,7 @@ impl Search {
             // Forge sorts them by name
             open.sort_by(|a, b| g.name(*a).cmp(g.name(*b)).then(a.cmp(b)));
             if n >= open.len() {
-                open = io[usize::from(p.0)].move_order(g, &open).unwrap_or(open);
+                open = io[g.who_decides(p)].move_order(g, &open).unwrap_or(open);
             }
             open.truncate(n);
             open
@@ -909,7 +935,10 @@ impl Search {
         };
         let place = self.landing.place(g, io, ctx, steps, decider)?;
         // shuffled before anything goes on top
-        let search = self.what.is_none() && from.contains(&Zone::Library) && self.shuffle != Some(false);
+        let search = self.what.is_none()
+            && from.contains(&Zone::Library)
+            && self.shuffle != Some(false)
+            && (top.is_some() || self.shuffles_anyway);
         if search && place.0 == Zone::Library {
             g.shuffle(io, p);
         }
@@ -1066,7 +1095,7 @@ impl Game {
     }
 
     /// The cards in this player's part of a zone.
-    pub(super) fn cards_of_player(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
+    pub(crate) fn cards_of_player(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
         self.cards_in(zone).into_iter().filter(|id| self.is_in_zone_of(*id, p)).collect()
     }
 
@@ -1076,7 +1105,7 @@ impl Game {
         if n == 0 || n == from.len() && n == 1 {
             return from[..n].to_vec();
         }
-        if let Some(given) = io[usize::from(p.0)].random_cards(self, p, from, n) {
+        if let Some(given) = io[self.who_decides(p)].random_cards(self, p, from, n) {
             return given;
         }
         let mut all = from.to_vec();

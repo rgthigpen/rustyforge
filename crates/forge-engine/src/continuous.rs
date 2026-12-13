@@ -97,9 +97,10 @@ impl<'a> Lower<'a> {
             },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
+            chosen_type: adds_chosen_type(r, "AddType", " & "),
             colors: match (r.get("SetColor"), r.get("AddColor")) {
-                (Some(c), _) => Some(ColorChange { colors: colors(c, " & ")?, add: false }),
-                (None, Some(c)) => Some(ColorChange { colors: colors(c, " & ")?, add: true }),
+                (Some(c), _) => Some(color_change(c, " & ", false)?),
+                (None, Some(c)) => Some(color_change(c, " & ", true)?),
                 (None, None) => None,
             },
             abilities,
@@ -200,6 +201,9 @@ impl<'a> Lower<'a> {
         for name in names("AddStaticAbility") {
             self.gain_static(name, &mut change.gain)?;
         }
+        for name in names("AddReplacementEffect") {
+            self.gain_replacement(name, &mut change.gain)?;
+        }
         // whatever uses them has been translated together with them
         for name in names("AddSVar") {
             if self.svar(name).is_none() {
@@ -219,8 +223,11 @@ impl<'a> Lower<'a> {
     ) -> Lowered<Option<Arc<TypeChange>>> {
         let mut change = TypeChange::new(self.types);
         let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(separator));
+        let chosen = adds_chosen_type(r, add, separator);
         for name in names(add) {
             match name.trim() {
+                // see `Game::with_chosen_type`
+                "ChosenType" => {}
                 "AllBasicLandType" => {
                     ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
                 }
@@ -245,7 +252,7 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
-        Ok((change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+        Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 
     // --- giving abilities ---
@@ -444,7 +451,17 @@ impl Gained {
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
-    a.gain.kws.without(known) == KwSet::EMPTY && *a == AbilityChange::keywords(a.gain.kws)
+    let safe =
+        AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
+    a.gain.kws.without(known) == KwSet::EMPTY
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && from_everything(a))
+}
+
+/// Whether it gives protection from everything, and nothing but that with a name.
+pub(crate) fn from_everything(a: &AbilityChange) -> bool {
+    let everything =
+        |s: &Arc<Static>| matches!(&**s, Static::Guard(crate::protection::Guard::Protection { from: None, .. }));
+    !a.gain.named.is_empty() && a.gain.named.iter().all(|n| n.gain.statics.iter().any(everything))
 }
 
 /// Players can only have some of what cards can, and the other way round.
@@ -494,6 +511,21 @@ pub(crate) fn hidden_keywords(text: &str) -> Lowered<KwSet> {
 }
 
 /// `Red & White`, `All`
+/// `SetColor$` and the like.
+pub(crate) fn color_change(text: &str, separator: &str, add: bool) -> Lowered<ColorChange> {
+    let chosen = text == "ChosenColor";
+    let colors = match text {
+        "ChosenColor" => Colors::NONE,
+        text => colors(text, separator)?,
+    };
+    Ok(ColorChange { colors, add, chosen })
+}
+
+/// Whether one of the types to add is the one that the source has chosen.
+pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> bool {
+    r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == "ChosenType"))
+}
+
 pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {
     text.split(separator).map(str::trim).try_fold(Colors::NONE, |all, name| {
         Colors::from_name(name).map(|c| all.union(c)).ok_or_else(|| format!("color {name}"))
