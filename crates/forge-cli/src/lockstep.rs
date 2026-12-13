@@ -1527,16 +1527,7 @@ impl Follower {
                 ("land", Choice::PlayLandAs(id, way)) | ("cast", Choice::CastAs(id, way)) => {
                     *id == card && way_fits(g, r, &self.ids, extra.as_deref(), card, *way)
                 }
-                ("special", Choice::Special(id, kind)) => {
-                    // older recordings call it the same when something cloaked is turned up for its mana cost
-                    let named = match r.get(8) {
-                        "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
-                        // `StaticAbilityContinuous.buildIgnoreEffectAbility` makes one that belongs to no face
-                        "-" if r.get(7) == "null" => "Ignore",
-                        named => named,
-                    };
-                    *id == card && named == format!("{kind:?}")
-                }
+                ("special", c) => special_fits(g, r, card, c),
                 ("use", Choice::Activate(id, n) | Choice::MakeMana(id, n))
                     if *id == card && (r.get(5) == "mana") == matches!(c, Choice::MakeMana(..)) =>
                 {
@@ -3191,6 +3182,30 @@ struct Replayed {
     offers: offers::Offers,
     problem: Option<String>,
     other_x: Option<String>,
+}
+
+/// Whether this is the special action of this card that a line says.
+fn special_fits(g: &Game, r: &Record, card: CardId, c: &Choice) -> bool {
+    // two kinds belong to no face and have no name
+    let nameless = r.get(7) == "null" && r.get(8) == "-";
+    match c {
+        Choice::Special(id, kind) => {
+            let named = match r.get(8) {
+                // older recordings call it the same when something cloaked is turned up for its mana cost
+                "TurnUp" if r.get(4).contains("its manacost cost") => "Unmanifest",
+                // `StaticAbilityContinuous.buildIgnoreEffectAbility`
+                _ if nameless => "Ignore",
+                named => named,
+            };
+            *id == card && named == format!("{kind:?}")
+        }
+        // `AnimateEffectBase` for a cost to end it, such as that of a Licid
+        Choice::Activate(id, n) => {
+            let a = &g.card(*id).rules.activated[*n];
+            *id == card && nameless && a.immediate && a.text == "end this effect"
+        }
+        _ => false,
+    }
 }
 
 /// To choose several things Forge's AI chooses one after another. Some recordings have those choices

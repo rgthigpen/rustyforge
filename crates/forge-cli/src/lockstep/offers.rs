@@ -10,7 +10,7 @@ use forge_engine::decide::{Choice, Decision, Question};
 use forge_engine::rules::{Alt, CardRules, Way};
 use forge_engine::state::{CardId, Game, PlayerId, Target};
 
-use super::{JavaId, Record, same_text, way_fits};
+use super::{JavaId, Record, same_text, special_fits, way_fits};
 
 /// What is different, and in which state it was first.
 #[derive(Clone, Debug, Default)]
@@ -205,7 +205,7 @@ fn fits(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>, c: &Choice, how: Li
     match (r.get(2), c) {
         ("land", Choice::PlayLand(id)) | ("cast", Choice::Cast(id)) => way(*id, Way::default()),
         ("land", Choice::PlayLandAs(id, w)) | ("cast", Choice::CastAs(id, w)) => way(*id, *w),
-        (_, Choice::Special(id, kind)) => *id == card && r.get(8) == format!("{kind:?}"),
+        ("special", c) => special_fits(g, r, card, c),
         ("use", Choice::Activate(id, n)) if *id == card => {
             let a = &g.card(card).rules.activated[*n];
             let text = same_text(g, card, &a.text, r.get(4));
