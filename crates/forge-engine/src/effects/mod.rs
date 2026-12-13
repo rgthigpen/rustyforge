@@ -18,6 +18,7 @@ mod actions;
 mod animate;
 mod assimilate;
 mod attach;
+mod attractions;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
@@ -25,6 +26,7 @@ mod chance;
 mod change_zone;
 mod choose;
 pub(crate) mod cipher;
+mod contraptions;
 mod control;
 mod copy;
 pub(crate) mod counters;
@@ -61,10 +63,12 @@ pub(crate) mod set_state;
 mod shield;
 mod small;
 mod stack;
+pub(crate) mod stickers;
 pub(crate) mod tokens;
 mod turns;
 pub(crate) mod upkeep;
 
+pub(crate) use contraptions::Sprocket;
 pub(crate) use dying::then_dying;
 pub(crate) use effect::effect_rules;
 pub(crate) use entering::{enters_tapped, enters_with};
@@ -120,12 +124,14 @@ const FAMILIES: &[Family] = &[
     animate::lower,
     assimilate::lower,
     attach::lower,
+    attractions::lower,
     attributes::lower,
     cards::lower,
     cascade::lower,
     chance::lower,
     change_zone::lower,
     choose::lower,
+    contraptions::lower,
     control::lower,
     control::lower_more,
     copy::lower,
@@ -151,6 +157,7 @@ const FAMILIES: &[Family] = &[
     reveal::lower,
     set_state::lower,
     stack::lower,
+    stickers::lower,
     tokens::lower,
     poison::lower,
     named::lower,
@@ -277,12 +284,12 @@ impl Game {
             let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
+            if sneaks {
+                how.attacks.extend(self.instead_of_paid(item.ctx.source.obj).map(|defender| (id, defender)));
+            }
             self.choose_entry(io, &[id], &mut how)?;
             self.move_cards_with(io, &[id], Zone::Battlefield, &how)?;
             self.moves_event();
-            if sneaks {
-                self.join_attack(id, item.ctx.source.obj);
-            }
             self.settle_in(id, item.ctx.you);
             let door = self.card(id).face;
             if matches!(door, Face::LeftSplit | Face::RightSplit) && self.card(id).zone == Zone::Battlefield {

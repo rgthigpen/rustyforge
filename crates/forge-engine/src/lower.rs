@@ -180,7 +180,7 @@ impl Aim<'_, '_> {
                 self.radiant(Ok(Defined::Targets)).map(Some)
             }
             // some effects ask for `Defined$` first; the others would ignore it
-            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife") => {
+            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife" | "Goad") => {
                 self.lower.defined_with(d, true).map(Some)
             }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
@@ -340,6 +340,14 @@ impl<'a> Lower<'a> {
             intensity: 0,
             works_elsewhere: false,
             oracle: f.oracle.replace("\\n", "\n"),
+            needs_decks: needs_decks(f),
+            lights: f.attraction_lights.clone(),
+            other_lights: f
+                .variants
+                .iter()
+                .map(|(_, v)| v.attraction_lights.clone())
+                .filter(|l| !l.is_empty())
+                .collect(),
             ..CardRules::default()
         }
     }
@@ -357,10 +365,6 @@ impl<'a> Lower<'a> {
                 missing.push(format!("type {t}"));
             }
         }
-        // their own decks and rules, which nothing in the script mentions
-        missing.extend(
-            ["Attraction", "Contraption"].iter().filter(|t| f.types.has_subtype(t)).map(|t| format!("type {t}")),
-        );
         if f.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)) {
             match self.worked_out_x() {
                 Ok(x) => rules.extra_cost.x = x,
@@ -507,7 +511,7 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        if matches!(text, "Wins" | "Losses" | "VoteNum") {
+        if matches!(text, "Wins" | "Losses" | "VoteNum" | "Votes") {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
@@ -563,6 +567,7 @@ impl<'a> Lower<'a> {
         let writes = |a: &Ability| {
             keys.iter().any(|k| a.params.get(k) == Some(name))
                 || a.api == ApiType::StoreSVar && a.params.get("SVar") == Some(name)
+                || a.api == ApiType::PutSticker && ["StickerUniqueVowels", "StickersPlaced"].contains(&name)
         };
         let by_svar = |v: &SVar| matches!(v, SVar::Ability(a) if writes(a));
         self.face.abilities.iter().any(writes) || self.face.svars.iter().any(|(_, v)| by_svar(v))
@@ -717,6 +722,9 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" && !self.in_watched() => {
                 count(Count::TriggerCardPower)
             }
+            "TriggerCountMax" if self.trigger == Some(TriggerType::RolledDieOnce) && e.body == "Result" => {
+                count(Count::HighestRoll)
+            }
             "TriggerCount" if self.trigger == Some(TriggerType::SpellCast) && e.body == "CurrentStormCount" => {
                 count(Count::TriggerAmount)
             }
@@ -771,7 +779,9 @@ impl<'a> Lower<'a> {
                 | (Some(ReplacementType::GainLife), "LifeGained")
                 | (Some(ReplacementType::LifeReduced | ReplacementType::CopySpell), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
-                | (Some(ReplacementType::CreateToken), "TokenNum") => count(Count::Replaced),
+                | (Some(ReplacementType::CreateToken), "TokenNum")
+                | (Some(ReplacementType::RollDice), "Number") => count(Count::Replaced),
+                (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
                 _ => Err(missing()),
             },
             "TriggerRemembered" if self.recalls => match e.body.as_str() {
@@ -883,6 +893,7 @@ impl<'a> Lower<'a> {
             "TopOfLibraryCMC" => of(PlayerTrait::TopManaValue),
             "TotalCommanderCastFromCommandZone" => of(PlayerTrait::CommanderCasts),
             "LandsPlayed" => of(PlayerTrait::LandsPlayed),
+            "AttractionsVisitedThisTurn" => of(PlayerTrait::AttractionsVisited),
             "CardsDrawn" => of(PlayerTrait::Drawn),
             "RingTemptedYou" => of(PlayerTrait::Tempted),
             "CardsDiscardedThisTurn" => of(PlayerTrait::Discarded),
@@ -927,6 +938,11 @@ impl<'a> Lower<'a> {
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
             "TimesMutated" if rest.is_empty() => count(Count::TimesMutated),
+            _ if body == "ValidSelf Card$AllTypes" => {
+                let own = Measure::Each(Fold::Sum, Trait::AllTypes);
+                count(Count::Of(Group::Defined(Defined::Source), own))
+            }
+            "CardStickers" => crate::effects::stickers::counted(rest).and_then(|s| count(Count::Stickers(s))),
             "PromisedGift" => {
                 let (yes, no) = rest.split_once('.')?;
                 self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
@@ -951,6 +967,9 @@ impl<'a> Lower<'a> {
             "TotalOppPoisonCounters" if rest.is_empty() => {
                 let poison = PlayerTrait::Counters(crate::poison::poison());
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::Opponents, poison))
+            }
+            "YouRollThisTurn" if rest.is_empty() => {
+                count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Rolls))
             }
             "YouDescendedThisTurn" if rest.is_empty() => {
                 count(Count::OfPlayers(PlayerFold::Sum, Defined::You, PlayerTrait::Descended))
@@ -1156,7 +1175,8 @@ impl<'a> Lower<'a> {
                     Base::Core(*t)
                 } else if let Some(t) = Supertype::ALL.iter().find(|t| t.name() == name) {
                     Base::Super(*t)
-                } else if self.types.contains(name) {
+                } else if self.types.contains(name) || name == "Contraption" {
+                    // Java has no list with Contraptions, and does not look at one here
                     Base::Sub(name.to_owned())
                 } else {
                     return Err(format!("filter base {name}"));
@@ -1483,6 +1503,9 @@ impl<'a> Lower<'a> {
             "IsPoisoned" => Prop::HasPoison(1),
             "IsCorrupted" => Prop::HasPoison(3),
             "EnchantedBy" => Prop::Is(Box::new(Defined::EnchantedPlayer)),
+            "TriggeredTarget" | "TriggeredDefendingPlayer" if self.trigger.is_some() => {
+                Prop::Is(Box::new(self.defined(name)?))
+            }
             _ if name.starts_with("HasCardsIn") => Prop::HasCardsIn(zone(&name["HasCardsIn".len()..])?),
             _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
         })
@@ -1597,6 +1620,7 @@ impl<'a> Lower<'a> {
             // where they are now
             "SacrificedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Sacrificed))),
             "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
+            "DiscardedCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Discarded))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "DirectRemembered" => Defined::RememberedLki,
             "ChosenCard" => now(Defined::ChosenCards),
@@ -1617,6 +1641,7 @@ impl<'a> Lower<'a> {
                 controller(Defined::Replaced)
             }
             "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
+            "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
                 controller(Defined::ReplacedSource)
             }
@@ -1627,6 +1652,11 @@ impl<'a> Lower<'a> {
             _ if text.starts_with("Top_") && text.ends_with("OfLibrary") => {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
+            }
+            _ if text.starts_with("ValidAll ") => {
+                let filter = self.filter(&text["ValidAll ".len()..])?;
+                let places = zones("All")?.into_iter().chain([Zone::Command]);
+                Defined::All(places.map(|z| Defined::Valid(z, filter.clone())).collect())
             }
             _ if text.starts_with("Valid") && text.contains(' ') => {
                 let (place, filter) = text.split_once(' ').unwrap_or_default();
@@ -1657,6 +1687,10 @@ impl<'a> Lower<'a> {
                 let base = if players { "Player" } else { "Card" };
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
+            }
+            // players by what is true of them, even if that is about other players
+            _ if text.starts_with("Player.") && !text.contains(" & ") => {
+                Defined::Where(Box::new(Defined::Players), self.filter(text)?)
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
@@ -1879,6 +1913,7 @@ impl<'a> Lower<'a> {
                 radiance: false,
                 targeting: None,
                 spells: None,
+                any_ability: false,
             }));
         }
         // Java: `EarthbendEffect.buildSpellAbility`
@@ -1942,7 +1977,6 @@ impl<'a> Lower<'a> {
         }
         Ok(Some(TargetSpec {
             filter,
-            zones,
             min: r.get("TargetMin").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
             max: r.get("TargetMax").map_or(Ok(Amount::Fixed(1)), |v| self.amount(v))?,
             unique: r.flag("TargetUnique")?,
@@ -1952,6 +1986,8 @@ impl<'a> Lower<'a> {
             radiance: r.peek("Radiance").is_some(),
             chooser: r.get("TargetingPlayer").map(seen_before).transpose()?,
             targeting: r.get("TargetValidTargeting").map(|f| self.filter(f)).transpose()?,
+            any_ability: zones[..] == [Zone::Stack] && r.peek("TargetType").is_none(),
+            zones,
             spells: r
                 .get("TargetType")
                 .filter(|t| !moves && *t != "Spell")
@@ -2208,9 +2244,9 @@ impl<'a> Lower<'a> {
         names: [&str; 5],
         mut out: Vec<Condition>,
     ) -> Lowered<Vec<Condition>> {
-        if !prefix.is_empty() && r.flag("ConditionFirstCombat")? {
-            let value = Amount::Count(Box::new(Count::CombatsOver));
-            out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(0) });
+        if r.flag(&format!("{prefix}FirstCombat"))? {
+            let value = Amount::Count(Box::new(Count::Combats));
+            out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         if prefix.is_empty() {
             for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
@@ -3047,6 +3083,13 @@ impl<'a> Lower<'a> {
     pub(crate) fn special_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
         let mut fields = raw.split(':');
         match fields.next().unwrap_or_default() {
+            what @ ("Visit" | "Prize") => {
+                let trigger = self.attraction_trigger(what, fields.next().unwrap_or_default())?;
+                rules.triggers.push(Arc::new(trigger));
+            }
+            "StickerSheet" => {
+                rules.stickers = self.sticker_sheet(fields.next().unwrap_or_default())?;
+            }
             "Dungeon" => self.rooms(raw.split_once(':').map_or("", |(_, rest)| rest), rules)?,
             // only the effect that says so finds it
             text if text.starts_with("You can't enter this dungeon unless") => {}
@@ -3171,6 +3214,7 @@ impl CardRules {
             radiance: false,
             targeting: None,
             spells: None,
+            any_ability: false,
         };
         self.spell = Some(Arc::new(Effect { target: Some(target), ..Effect::new(Op::AttachSource) }));
         self.enchant = Some(filter);
@@ -3265,6 +3309,8 @@ fn measure(text: &str) -> Option<Lowered<Measure>> {
                 "CastTotalManaSpent" => Trait::ManaSpent,
                 "CardNumColors" => Trait::Colors,
                 "CardCounters.ALL" => Trait::AllCounters,
+                "StickerPower" => Trait::StickerPower,
+                "StickerToughness" => Trait::StickerToughness,
                 "CommanderCastFromCommandZone" => Trait::CommanderCasts,
                 _ => match counter_kind(name.strip_prefix("CardCounters.")?) {
                     Ok(kind) => Trait::Counters(kind),
@@ -3423,6 +3469,8 @@ pub(crate) fn zone(name: &str) -> Lowered<Zone> {
         "Graveyard" => Zone::Graveyard,
         "Exile" => Zone::Exile,
         "Stack" => Zone::Stack,
+        "AttractionDeck" => Zone::AttractionDeck,
+        "ContraptionDeck" => Zone::ContraptionDeck,
         "Command" => Zone::Command,
         _ => return Err(format!("zone {name}")),
     })
@@ -3472,6 +3520,19 @@ pub(crate) fn any_zones(text: &str) -> Lowered<Vec<Zone>> {
         name => zone(name),
     };
     text.split(',').map(|z| one(z.trim())).collect()
+}
+
+fn needs_decks(f: &Face) -> Vec<Zone> {
+    let effects = [
+        (ApiType::OpenAttraction, Zone::AttractionDeck),
+        (ApiType::AssembleContraption, Zone::ContraptionDeck),
+        (ApiType::PutSticker, Zone::StickerSheets),
+    ];
+    let has = |api: ApiType| {
+        f.abilities.iter().any(|a| a.api == api)
+            || f.svars.iter().any(|(_, v)| matches!(v, SVar::Ability(a) if a.api == api))
+    };
+    effects.into_iter().filter(|(api, _)| has(*api)).map(|(_, deck)| deck).collect()
 }
 
 /// `Hand,Graveyard`, or `All` for every zone.

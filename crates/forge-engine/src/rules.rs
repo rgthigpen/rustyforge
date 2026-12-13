@@ -16,8 +16,8 @@ use crate::effects::Act;
 use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
-    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
-    SharedKeywords, UntapLimit,
+    AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
+    Modifiers, Named, SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -128,6 +128,11 @@ pub enum Zone {
     /// Where commanders wait, and objects that are no cards, such as the monarch.
     Command,
     PhasedOut,
+    /// Java keeps these apart from the command zone, which they belong to.
+    AttractionDeck,
+    ContraptionDeck,
+    StickerSheets,
+    Junkyard,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -222,6 +227,11 @@ impl Cmp {
 }
 
 impl Filter {
+    /// `Card`
+    pub fn any_card() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: Vec::new() }])
+    }
+
     /// `Card.Self`
     pub fn itself() -> Self {
         Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }])
@@ -553,6 +563,13 @@ pub enum Count {
     YourTurn,
     /// How many combat phases of this turn are over.
     CombatsOver,
+    /// How many have begun.
+    Combats,
+    /// How many of the lowest dice will not count.
+    IgnoredRolls,
+    /// The highest of the dice that were just rolled.
+    HighestRoll,
+    Stickers(crate::effects::stickers::Stickers),
     Kicked(Amount, Amount),
     /// How often the kicker was paid.
     TimesKicked,
@@ -627,6 +644,8 @@ pub enum PlayerTrait {
     Drawn,
     Discarded,
     LandsPlayed,
+    AttractionsVisited,
+    Rolls,
     TopManaValue,
     Descended,
     /// How often commanders were cast from the command zone.
@@ -710,6 +729,11 @@ pub enum Trait {
     Colors,
     Counters(CounterKind),
     AllCounters,
+    /// What its power and toughness stickers say.
+    StickerPower,
+    StickerToughness,
+    /// How many supertypes, card types and subtypes it has.
+    AllTypes,
     /// The X paid for it.
     X,
     /// The mana spent to cast it.
@@ -962,6 +986,10 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
+    /// Opponents who voted for something that you voted for, or for something else.
+    Voters {
+        same: bool,
+    },
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -1021,6 +1049,9 @@ pub struct TargetSpec {
     pub radiance: bool,
     /// What is targeted are spells and abilities like this.
     pub spells: Option<SpellFilter>,
+    /// Abilities on the stack can be targeted too, by what their card is. Java: `SpellAbility.canTargetSpellAbility`
+    /// only leaves them out if the script says `TargetType$ Spell`, although the card may say "spell".
+    pub any_ability: bool,
     pub limits: Vec<TargetLimit>,
 }
 
@@ -1175,6 +1206,8 @@ pub struct ManaSpec {
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
+    /// It counts as made by whatever something has to be paid with. No card makes any; see `Game::allowed`.
+    pub from_anything: bool,
 }
 
 /// A filter for spells and abilities (Java: `SpellAbility.isValid`).
@@ -2544,6 +2577,13 @@ pub struct CardRules {
     pub layout: Layout,
     /// The face this describes.
     pub face: Face,
+    /// What is on this sheet of stickers.
+    pub stickers: Vec<Arc<crate::effects::stickers::Sticker>>,
+    /// The results that visit this Attraction, and those that its other printings have.
+    pub lights: Vec<u8>,
+    pub other_lights: Vec<Vec<u8>>,
+    /// The decks that something in its script takes cards from, so that its player needs them.
+    pub needs_decks: Vec<Zone>,
     /// The other faces. Only the front has them.
     pub faces: Vec<Arc<CardRules>>,
     /// Set where the mana value does not come from the mana cost: the back of a transforming card has
@@ -2552,6 +2592,15 @@ pub struct CardRules {
 }
 
 impl CardRules {
+    /// The deck of its own that it is a card of. Java: `CardType.getGamePieceType`.
+    pub fn own_deck(&self) -> Option<Zone> {
+        if self.is(CoreType::Stickers) {
+            return Some(Zone::StickerSheets);
+        }
+        let decks = [("Attraction", Zone::AttractionDeck), ("Contraption", Zone::ContraptionDeck)];
+        decks.into_iter().find(|(t, _)| self.types.has_subtype(t)).map(|(_, deck)| deck)
+    }
+
     /// The rules of a face. A card without that face only has its front.
     pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
         if face.is_down() {

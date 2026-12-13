@@ -5,6 +5,7 @@ use std::sync::Arc;
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
+use crate::effects::Sprocket;
 use crate::lasting::Until;
 use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
@@ -32,8 +33,6 @@ pub enum Outcome {
     /// One turn went on for [`LONGEST_TURN`] resolutions, or made [`MOST_PERMANENTS`].
     EndlessTurn,
 }
-
-const HAND_SIZE: usize = 7;
 
 /// More spells and abilities than any real turn has. CR 104.4b calls a loop nobody can stop a
 /// draw; telling such loops from ones a player chooses to continue is left to the caller.
@@ -100,13 +99,14 @@ impl Game {
         self.say(|g| format!("{} goes first", g.player(g.active).name));
         for p in self.alive() {
             let mut mulligans = 0;
+            let hand_size = usize::try_from(self.player(p).hand_size).unwrap_or(0);
             loop {
                 let hand = self.player(p).hand.clone();
                 self.move_cards(io, &hand, Zone::Library)?;
                 self.shuffle(io, p);
-                let top: Vec<_> = self.player(p).library.iter().take(HAND_SIZE).copied().collect();
+                let top: Vec<_> = self.player(p).library.iter().take(hand_size).copied().collect();
                 self.move_cards(io, &top, Zone::Hand)?;
-                if mulligans == HAND_SIZE || !self.ask_yes(io, p, Question::Mulligan, None)? {
+                if mulligans == hand_size || !self.ask_yes(io, p, Question::Mulligan, None)? {
                     break;
                 }
                 mulligans += 1;
@@ -168,6 +168,7 @@ impl Game {
         for p in &mut self.players {
             (p.lands_played, p.damage_taken, p.life_lost, p.expended) = (0, 0, 0, 0);
             (p.drawn, p.drawn_in_step, p.crimes, p.ventured) = (0, 0, 0, 0);
+            (p.attractions_visited, p.rolls) = (0, 0);
             (p.discarded, p.surveilled, p.life_gained_this_turn) = (0, 0, 0);
             p.scried = 0;
             p.discarded_this_turn.clear();
@@ -207,6 +208,7 @@ impl Game {
             card.attacked_last_turn_of.retain(|q| Some(*q) != ended);
             card.attacked_last_turn_of.extend(ended.filter(|_| card.attacks_this_turn > 0));
             card.attacks_this_turn = 0;
+            card.marks.visited = false;
             card.taps_this_turn = 0;
         }
 
@@ -324,7 +326,9 @@ impl Game {
             Phase::Cleanup => self.cleanup(io)?,
             Phase::Upkeep => {
                 self.step(io, phase)?;
-                for id in self.battlefield.clone() {
+                // what is phased out gets older too. Java: `getCardsIncludePhasingIn`
+                let away = self.phased.iter().map(|c| c.card);
+                for id in self.battlefield.iter().copied().chain(away).collect::<Vec<_>>() {
                     let turn = self.turn;
                     let card = self.card_mut(id);
                     if card.controller == p && card.entered_turn < turn {
@@ -430,12 +434,16 @@ impl Game {
         self.reset_triggers();
         let active = self.active;
         match phase {
-            Phase::Upkeep => self.end(|u| *u == Until::Upkeep(active)),
+            Phase::Upkeep => {
+                self.end(|u| *u == Until::Upkeep(active));
+                self.crank_in_upkeep(io, active)?;
+            }
             Phase::End => self.end(|u| *u == Until::EndStepOf(active) || *u == Until::EndStep),
             Phase::Main1 | Phase::Main2 => {
                 self.mains += 1;
                 if self.mains == 1 {
                     self.add_lore(io)?;
+                    self.roll_to_visit(io, self.active)?;
                 }
             }
             Phase::BeginCombat => self.combats += 1,
@@ -661,6 +669,11 @@ impl Game {
             }
             if self.saga_is_over(id) {
                 sagas.push(id);
+            }
+            match self.check_sprocket(io, id)? {
+                Some(Sprocket::None) => walkers.push(id),
+                Some(Sprocket::New) => changed = true,
+                None => {}
             }
         }
         dying.extend(self.old_worlds());

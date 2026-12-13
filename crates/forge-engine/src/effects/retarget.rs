@@ -187,7 +187,8 @@ fn choose_new(
     // Java: "try to use old target so \"Other\" restriction of Meddle works"
     let old = targets.iter().find_map(|t| if let Target::Card(o) = t { g.known(*o) } else { None });
     let seen = old.map_or_else(|| ctx.clone(), |card| Ctx { you: ctx.you, ..g.ctx_of(card) });
-    let spell = item.spell.unwrap_or(ctx.source.obj.id);
+    // the question is about the spell or the ability, not about what changes its targets
+    let about = item.ctx.source.obj.id;
     let mut new: Vec<Target> = Vec::new();
     while new.len() < targets.len() {
         let mut open = open_targets(g, spec, &item, part);
@@ -198,7 +199,7 @@ fn choose_new(
         let choices = open.iter().map(|t| g.as_choice(*t)).collect();
         let least = usize::from(!new.is_empty() && !open.is_empty());
         let question = Question::NewTarget { old: g.target_name(targets[new.len()]), chosen: new.len() };
-        let picked = g.ask(io, chooser, question, Some(spell), choices, least, 1)?;
+        let picked = g.ask(io, chooser, question, Some(about), choices, least, 1)?;
         let Some(i) = picked.first() else { return Ok(None) };
         new.push(open[*i]);
     }

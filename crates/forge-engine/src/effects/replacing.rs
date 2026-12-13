@@ -6,7 +6,7 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::lower::{Lower, Lowered, Reader, counter_kind};
-use crate::replace::{Occasion, Outcome, What};
+use crate::replace::{Attempt, Occasion, Outcome, What};
 use crate::rules::{Amount, CardRules, CounterKind, Defined, MathOp, Op};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
@@ -16,6 +16,10 @@ use crate::turn::Stop;
 enum Change {
     Amount(Amount),
     Affected(Defined),
+    /// How many of the lowest dice do not count.
+    Ignored(Amount),
+    /// This player chooses some that do not count.
+    Chosen(Defined, Amount),
 }
 
 /// Java: `ReplaceDamageEffect`.
@@ -68,9 +72,14 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 ("DamageAmount", T::DamageDone)
                     | ("LifeGained", T::GainLife)
                     | ("Amount", T::LifeReduced | T::CopySpell)
+                    | ("Number", T::RollDice)
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {
                 "amount" if fits => Change::Amount(l.amount(value)?),
+                "amount" if name == "Ignore" && event == T::RollDice => Change::Ignored(l.amount(value)?),
+                "Map" if name == "IgnoreChosen" && event == T::RollDice => {
+                    Change::Chosen(l.defined(r.need("VarKey")?)?, l.amount(value)?)
+                }
                 "Card" | "Player" | "GameEntity" if name == "Affected" => Change::Affected(l.defined(value)?),
                 kind => return Err(format!("value ReplaceEffect VarName$ {name} VarType$ {kind}")),
             })
@@ -108,6 +117,19 @@ impl Act for Change {
             Self::Amount(n) => {
                 let n = g.amount(n, ctx, steps);
                 ctx.attempt.iter_mut().for_each(|e| e.set_amount(n));
+            }
+            Self::Ignored(n) => {
+                let n = g.amount(n, ctx, steps);
+                if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
+                    r.ignored = n;
+                }
+            }
+            Self::Chosen(who, n) => {
+                let (who, n) = (g.defined_players(who, ctx, steps), g.amount(n, ctx, steps));
+                if let Some(Attempt { what: What::Roll(r), .. }) = ctx.attempt.as_deref_mut() {
+                    r.chosen.retain(|(p, _)| !who.contains(p));
+                    r.chosen.extend(who.into_iter().map(|p| (p, n)));
+                }
             }
             Self::Affected(to) => {
                 let to = g.defined(to, ctx, steps).first().copied();

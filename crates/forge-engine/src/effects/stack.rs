@@ -310,6 +310,28 @@ fn spell_item(t: &Thing) -> Option<StackItem> {
     }
 }
 
+/// The player decides which of several copies goes on the stack first.
+/// Java: `PlayerController.orderAndPlaySimultaneousSa`.
+fn order_copies(
+    g: &Game,
+    io: Io<'_, '_>,
+    p: PlayerId,
+    ctx: &Ctx,
+    aims: Vec<Option<(usize, Target)>>,
+) -> Result<Vec<Option<(usize, Target)>>, Stop> {
+    let n = aims.len();
+    if n < 2 {
+        return Ok(aims);
+    }
+    let choices = aims.iter().flatten().map(|(_, t)| match t {
+        Target::Card(o) => Choice::Card(o.id),
+        Target::Player(p) => Choice::Player(*p),
+        Target::Ability(a) => g.ability_choice(*a),
+    });
+    let picked = g.ask(io, p, Question::OrderCopies, Some(ctx.source.obj.id), choices.collect(), n, n)?;
+    Ok(picked.into_iter().map(|i| aims[i]).collect())
+}
+
 impl Act for Copy {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = g.amount(&self.amount, ctx, steps);
@@ -324,7 +346,10 @@ impl Act for Copy {
                 }
                 let aims = match &self.others {
                     None => vec![None; usize::try_from(n).unwrap_or(0)],
-                    Some(others) => self.other_targets(g, io, p, item, others, ctx, steps)?,
+                    Some(others) => {
+                        let aims = self.other_targets(g, io, p, item, others, ctx, steps)?;
+                        order_copies(g, io, p, ctx, aims)?
+                    }
                 };
                 // something can add to them, and then the new ones can always have other targets
                 let more = if aims.is_empty() { 0 } else { more_copies(g, io, p, item, aims.len())? };

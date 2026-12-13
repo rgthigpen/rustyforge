@@ -125,6 +125,16 @@ pub enum Occasion {
     ManaLost {
         player: Option<Filter>,
     },
+    /// A player rolls dice.
+    Rolls {
+        player: Option<Filter>,
+        sides: Option<i32>,
+    },
+    /// A player assembles a Contraption, or a creature does it for them.
+    Assembles {
+        player: Option<Filter>,
+        by: Option<Filter>,
+    },
     /// As it is turned face up. It already has been, unless this says that it can't be.
     TurnsUp {
         card: Option<Filter>,
@@ -242,6 +252,17 @@ pub enum Loss {
     Effect,
 }
 
+/// Dice that are about to be rolled.
+#[derive(Clone, Debug)]
+pub struct Rolling {
+    pub sides: i32,
+    pub dice: i32,
+    /// How many of the lowest results do not count.
+    pub ignored: i32,
+    /// Who chooses results that do not count either, and how many.
+    pub chosen: Vec<(PlayerId, i32)>,
+}
+
 /// What is about to happen.
 #[derive(Clone, Debug)]
 pub enum What {
@@ -279,6 +300,9 @@ pub enum What {
     },
     LoseGame(Loss),
     WinGame,
+    Roll(Rolling),
+    /// By this creature, if not by the player.
+    Assemble(Option<Arc<Snap>>),
     TurnUp,
     /// The kinds of mana made for a player by the ability of another. `planned` is the color to pick
     /// if there is a choice.
@@ -318,6 +342,7 @@ impl Attempt {
             What::GainLife(n) | What::LoseLife { amount: n, .. } | What::CopySpell(n, _) => *n,
             What::Counters { list, .. } => list.iter().map(|(_, n)| n).sum(),
             What::Tokens(list) => list.iter().map(|(.., n)| n).sum(),
+            What::Roll(r) => r.dice,
             _ => 0,
         }
     }
@@ -326,6 +351,7 @@ impl Attempt {
         match &mut self.what {
             What::Damage(d) => d.amount = n,
             What::GainLife(old) | What::LoseLife { amount: old, .. } | What::CopySpell(old, _) => *old = n,
+            What::Roll(r) => r.dice = n,
             _ => {}
         }
     }
@@ -340,6 +366,20 @@ static PREVENTION: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
         Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
     })
 });
+
+/// A player with protection from everything is dealt no damage. Java has one card for each player that says so,
+/// so this counts once for a player, however many cards deal the damage.
+static UNTOUCHABLE: LazyLock<Arc<Replacement>> = LazyLock::new(|| {
+    let on = Occasion::Damaged { source: None, target: None, combat: None, amount: None, to: None };
+    let text = "Protection from everything".to_owned();
+    Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
+});
+
+/// What a replacement effect is known by once it had its chance.
+pub(crate) fn applied_as(host: &Snap, r: &Arc<Replacement>) -> Applied {
+    let host = if Arc::ptr_eq(r, &UNTOUCHABLE) { CardId(0) } else { host.obj.id };
+    (host, Arc::clone(r))
+}
 
 /// A replacement effect and the card it is on.
 type Replacer = (Arc<Snap>, Arc<Replacement>);
@@ -508,9 +548,9 @@ impl Game {
         // a player has no card for that, so the source stands for it
         if let Target::Player(p) = event.affected
             && self.player(p).untouchable
-            && !self.applying.iter().any(|(id, a)| *id == source.obj.id && Arc::ptr_eq(a, &PREVENTION[1]))
+            && !self.applying.iter().any(|(_, a)| Arc::ptr_eq(a, &UNTOUCHABLE))
         {
-            out.push((Arc::clone(source), Arc::clone(&PREVENTION[1])));
+            out.push((Arc::clone(source), Arc::clone(&UNTOUCHABLE)));
         }
         let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
         for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
@@ -524,7 +564,8 @@ impl Game {
     /// The context of a replacement effect, which is also that of the filters and amounts in it.
     pub(crate) fn replacing(&self, host: &Arc<Snap>, event: &Attempt) -> Ctx {
         // something that enters already belongs to whoever will control it
-        let itself = event.card.as_ref().filter(|c| c.obj == host.obj);
+        let entering = matches!(event.what, What::Move { to: Zone::Battlefield, .. });
+        let itself = event.card.as_ref().filter(|c| entering && c.obj == host.obj);
         let mut ctx = self.ctx_of(Arc::clone(host));
         ctx.you = itself.map_or(host.controller, |c| c.controller);
         ctx.attempt = Some(Box::new(event.clone()));
@@ -634,6 +675,11 @@ impl Game {
                 player(f) && why.is_none_or(|w| w == *loss)
             }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
+            (Occasion::Rolls { player: f, sides }, What::Roll(r)) => player(f) && sides.is_none_or(|n| n == r.sides),
+            (Occasion::Assembles { player: f, by }, What::Assemble(who)) => {
+                let fits = |f: &Filter| who.as_ref().is_some_and(|s| self.matches(f, s, ctx));
+                player(f) && by.as_ref().is_none_or(fits)
+            }
             (Occasion::TurnsUp { card: f }, What::TurnUp) => card(f),
             (Occasion::ManaMade { card: f, player: to, by: who, amount }, What::Mana { made, player: p, by, .. }) => {
                 let fits = |f: &Option<Filter>, p| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
@@ -711,6 +757,8 @@ impl Occasion {
                 | (Self::TurnBegins { .. }, What::Turn { .. })
                 | (Self::LosesGame { .. }, What::LoseGame(_))
                 | (Self::WinsGame { .. }, What::WinGame)
+                | (Self::Assembles { .. }, What::Assemble(_))
+                | (Self::Rolls { .. }, What::Roll(_))
                 | (Self::TurnsUp { .. }, What::TurnUp)
                 | (Self::ManaMade { .. }, What::Mana { .. })
                 | (Self::ManaLost { .. }, What::LoseMana)
@@ -850,6 +898,11 @@ impl Lower<'_> {
             },
             T::LoseMana => Occasion::ManaLost { player: filter("ValidPlayer")? },
             T::TurnFaceUp => Occasion::TurnsUp { card: filter("ValidCard")? },
+            T::RollDice => Occasion::Rolls {
+                player: filter("ValidPlayer")?,
+                sides: r.get("ValidSides").map(|n| n.parse().map_err(|_| r.bad("ValidSides", n))).transpose()?,
+            },
+            T::AssembleContraption => Occasion::Assembles { player: filter("ValidPlayer")?, by: filter("ValidCause")? },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
             T::GameLoss => Occasion::LosesGame {
                 player: filter("ValidPlayer")?,

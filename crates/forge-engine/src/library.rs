@@ -98,7 +98,8 @@ impl Library {
         result
     }
 
-    /// Reads a deck in Forge's `.dck` format: `4 Lightning Bolt|M10` lines under `[Main]`.
+    /// Reads a deck in Forge's `.dck` format: `4 Lightning Bolt|M10` lines under `[Main]`, and
+    /// under `[Attractions]` and `[Contraptions]` for those.
     pub fn deck(&self, text: &str) -> Result<Vec<Arc<CardRules>>, Vec<DeckError>> {
         let (mut deck, mut errors, mut section) = (Vec::new(), Vec::new(), "main".to_owned());
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -106,7 +107,7 @@ impl Library {
                 section = name.trim_end_matches(']').to_lowercase();
                 continue;
             }
-            if section != "main" {
+            if !matches!(section.as_str(), "main" | "attractions" | "contraptions" | "stickers") {
                 continue;
             }
             let Some((count, name)) = line.split_once(' ').and_then(|(n, name)| Some((n.parse::<usize>().ok()?, name)))

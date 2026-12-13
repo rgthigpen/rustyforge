@@ -24,6 +24,7 @@ import forge.game.GameActionUtil;
 import forge.game.GameEntity;
 import forge.game.GameObject;
 import forge.game.card.Card;
+import forge.game.card.sticker.Sticker;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CardLists;
@@ -225,6 +226,234 @@ class RandomPlayer extends PlayerControllerAi {
         return out;
     }
 
+    /**
+     * Everything that the rules let a person play or activate now, apart from mana abilities, and whether the AI finds
+     * the mana for it. Unlike {@link #playable} this has what only lacks mana, every card that somebody could click on,
+     * and what {@link PlaySpellAbility} still finds out before anything is paid.
+     */
+    protected final Map<SpellAbility, Boolean> allowed() {
+        CardCollection cards = new CardCollection(ComputerUtilAbility.getAvailableCards(getGame(), player));
+        for (Player other : getGame().getPlayers()) {
+            if (other != player) {
+                // a permission can be about these
+                cards.addAll(other.getCardsIn(ZoneType.Graveyard));
+                cards.addAll(CardLists.filter(other.getCardsIn(ZoneType.Hand), c -> !c.mayPlay(player).isEmpty()));
+            }
+        }
+        Map<SpellAbility, Boolean> out = new java.util.IdentityHashMap<>();
+        List<SpellAbility> order = new ArrayList<>();
+        for (Card c : cards) {
+            for (SpellAbility sa : c.getAllPossibleAbilities(player, true)) {
+                sa.setActivatingPlayer(player);
+                if (sa.isManaAbility() || variants(sa, out, order)) {
+                    continue;
+                }
+                // some can only be cast with something that is paid in addition, such as retrace
+                for (OptionalCostValue extra : GameActionUtil.getOptionalCostValues(sa)) {
+                    SpellAbility with = GameActionUtil.addOptionalCosts(sa, List.of(extra));
+                    with.setActivatingPlayer(player);
+                    look(with, out, order);
+                    sa.clearPipsToReduce();
+                }
+            }
+        }
+        Map<SpellAbility, Boolean> sorted = new LinkedHashMap<>();
+        order.forEach(sa -> sorted.put(sa, out.get(sa)));
+        return sorted;
+    }
+
+    /** The same for a spell or ability that costs one of several things. */
+    private boolean variants(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
+        // what was only tried out before would still make it cheaper
+        sa.clearPipsToReduce();
+        List<SpellAbility> all = sa.isLandAbility() ? List.of(sa) : GameActionUtil.getAdditionalCostSpell(sa);
+        if (all.size() == 1 && all.get(0) == sa) {
+            return look(sa, out, order);
+        }
+        boolean any = false;
+        boolean paid = false;
+        for (SpellAbility one : all) {
+            one.setActivatingPlayer(player);
+            if (!sa.isSpell()) {
+                any |= look(one, out, order);
+                continue;
+            }
+            // which of them it is gets asked once the spell was chosen
+            Map<SpellAbility, Boolean> found = new java.util.IdentityHashMap<>();
+            if (look(one, found, new ArrayList<>())) {
+                any = true;
+                paid |= found.get(one);
+            }
+        }
+        if (any && sa.isSpell()) {
+            out.put(sa, paid);
+            order.add(sa);
+        }
+        return any;
+    }
+
+    /** Adds it if it can be played. False if not, and something paid in addition may change that. */
+    private boolean look(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
+        // canPlay looks at costs other than mana for spells and abilities, but not for turning something face up
+        if (!sa.canPlay() || !sa.isLandAbility() && !forge.game.cost.CostPayment.canPayAdditionalCosts(sa.getPayCosts(), sa, false)) {
+            return false;
+        }
+        Boolean paid = sa.isLandAbility() ? Boolean.TRUE : checked(sa);
+        if (paid == null) {
+            return false;
+        }
+        out.put(sa, paid);
+        order.add(sa);
+        return true;
+    }
+
+    /** Whether the AI finds the mana for it, or null if it has no targets or {@link PlaySpellAbility} would take it back. */
+    private Boolean checked(SpellAbility sa) {
+        final Card host = sa.getHostCard();
+        if (!sa.isSpell()) {
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+        }
+        // the card as it will be on the stack, as in Spell.canPlayFromHost
+        Card seen = java.util.Objects.requireNonNullElse(sa.getAlternateHost(host), host);
+        if (!seen.getController().equals(player)) {
+            seen = seen == host ? forge.game.card.CardCopyService.getLKICopy(host) : seen;
+            seen.setController(player, 0);
+        }
+        SpellAbility castBefore = seen.getCastSA();
+        forge.game.zone.Zone fromBefore = seen.getCastFrom();
+        try {
+            sa.setHostCard(seen);
+            // some rules only look at these, which are set once it is there
+            seen.setCastSA(sa);
+            seen.setCastFrom(host.getZone());
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
+        } finally {
+            seen.setCastSA(castBefore);
+            seen.setCastFrom(fromBefore);
+            sa.setHostCard(host);
+        }
+    }
+
+    /**
+     * Whether the AI finds the mana for it, or null if it has no targets or not enough modes. If targets depend on X,
+     * the smallest X that has some is what has to be paid.
+     */
+    private Boolean aimed(SpellAbility sa) {
+        // an X that cannot be as large as it has to be at least
+        if (sa.getPayCosts() != null) {
+            int least = forge.game.ability.AbilityUtils.getAnnouncementBounds(sa, "X").getMinimum();
+            for (forge.game.cost.CostPart part : sa.getPayCosts().getCostParts()) {
+                boolean some = !(part instanceof forge.game.cost.CostPartMana) && part.getAmount().startsWith("X");
+                Integer most = some ? part.getMaxAmountX(sa, player, false) : null;
+                if (most != null && most < least) {
+                    return null;
+                }
+            }
+        }
+        if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
+            sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
+            String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
+            int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
+            long open = forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).stream().filter(this::aimable).count();
+            return open >= min ? surely(sa) : null;
+        }
+        if (aimable(sa)) {
+            return surely(sa);
+        }
+        Cost cost = sa.getPayCosts();
+        if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
+            return null;
+        }
+        Integer before = sa.getXManaCostPaid();
+        try {
+            int most = 20;
+            for (forge.game.cost.CostPart part : cost.getCostParts()) {
+                boolean some = !(part instanceof forge.game.cost.CostPartMana) && part.getAmount().startsWith("X");
+                Integer max = some ? part.getMaxAmountX(sa, player, false) : null;
+                most = max == null ? most : Math.min(most, max);
+            }
+            for (int x = 0; x <= most; x++) {
+                sa.setXManaCostPaid(x);
+                if (aimable(sa)) {
+                    sa.setXManaCostPaid(before);
+                    return surely(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
+                }
+            }
+            return null;
+        } finally {
+            sa.setXManaCostPaid(before);
+        }
+    }
+
+    /** Whether a person could choose targets for all of it, one after the other. */
+    private boolean aimable(SpellAbility sa) {
+        List<SpellAbility> parts = new ArrayList<>();
+        List<TargetChoices> before = new ArrayList<>();
+        for (SpellAbility part = sa; part != null; part = part.getSubAbility()) {
+            if (part.usesTargeting()) {
+                parts.add(part);
+                before.add(part.getTargets());
+                part.setTargets(new TargetChoices());
+            }
+        }
+        try {
+            return aim(parts, 0, new int[] { 500 });
+        } finally {
+            for (int i = 0; i < parts.size(); i++) {
+                parts.get(i).setTargets(before.get(i));
+            }
+        }
+    }
+
+    /** {@code left} is how many more targets to try. */
+    private boolean aim(List<SpellAbility> parts, int at, int[] left) {
+        if (at == parts.size()) {
+            return true;
+        }
+        SpellAbility part = parts.get(at);
+        if (part.getTargets().size() >= part.getMinTargets()) {
+            return aim(parts, at + 1, left);
+        }
+        for (GameObject o : candidates(part, null)) {
+            if (left[0]-- <= 0) {
+                return false;
+            }
+            part.getTargets().add(o);
+            boolean done = aim(parts, at, left);
+            part.getTargets().remove(o);
+            if (done) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the AI says that it can pay for it, and that can be believed: it counts what would be tapped for mana
+     * again for a cost that taps something, and knows nothing of an X that cannot be 0 or that says what else is paid.
+     */
+    private boolean surely(SpellAbility sa) {
+        Cost cost = sa.getPayCosts();
+        boolean byX = cost != null && cost.getCostParts().stream()
+                .anyMatch(p -> !(p instanceof forge.game.cost.CostPartMana) && p.getType() != null && p.getType().contains("X"));
+        return affordable(sa) && !byX && (cost == null || !cost.hasManaCost()
+                || !cost.hasSpecificCostType(forge.game.cost.CostTapType.class) && cost.getCostMana().getXMin() == 0);
+    }
+
+    /** {@link PlaySpellAbility} gives up if nothing is sacrificed for these, and nothing looks at that before. */
+    private boolean hasOffering(SpellAbility sa) {
+        Card host = sa.getHostCard();
+        CardCollection field = CardLists.filter(player.getCardsIn(ZoneType.Battlefield), c -> c.canBeSacrificedBy(sa, false));
+        if (sa.isOffering()) {
+            return host.getKeywords(Keyword.OFFERING).stream().limit(1)
+                    .anyMatch(k -> field.anyMatch(c -> c.getType().hasStringType(k.getOriginal().split(":")[1])));
+        }
+        if (sa.isEmerge() && sa.getKeyword() instanceof forge.game.keyword.Emerge emerge) {
+            return field.anyMatch(c -> c.isValid(emerge.getValidType(), player, host, sa));
+        }
+        return true;
+    }
+
     private boolean affordable(SpellAbility sa) {
         return ComputerUtilCost.canPayCost(sa, player, false);
     }
@@ -250,6 +479,31 @@ class RandomPlayer extends PlayerControllerAi {
         // every copy adds to the same list, also those that were only tried out
         chosen.clearPipsToReduce();
         return picked;
+    }
+
+    @Override
+    public Sticker chooseSticker(List<Sticker> options, Card target, SpellAbility sa, boolean isOptional) {
+        if (!isRandom()) {
+            return super.chooseSticker(options, target, sa, isOptional);
+        }
+        int i = between(isOptional ? -1 : 0, options.size() - 1);
+        return i < 0 ? null : options.get(i);
+    }
+
+    @Override
+    public int chooseStickerNamePosition(Sticker sticker, Card target) {
+        return isRandom() && !target.stickerWouldFillBlank() ? between(0, target.getName().split(" ").length)
+                : super.chooseStickerNamePosition(sticker, target);
+    }
+
+    @Override
+    public int chooseSprocket(Card assignee, List<Integer> sprockets) {
+        return isRandom() ? sprockets.get(between(0, sprockets.size() - 1)) : super.chooseSprocket(assignee, sprockets);
+    }
+
+    @Override
+    public List<Card> chooseContraptionsToCrank(List<Card> contraptions) {
+        return isRandom() ? some(contraptions, between(0, contraptions.size())) : super.chooseContraptionsToCrank(contraptions);
     }
 
     @Override
@@ -568,7 +822,7 @@ class RandomPlayer extends PlayerControllerAi {
         if (!isRandom()) {
             return super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
         }
-        return chance(0.5) && ComputerUtilCost.canPayCost(cost, sa, player, true)
+        return (cost.isMandatory() || chance(0.5)) && ComputerUtilCost.canPayCost(cost, sa, player, true)
                 && new CostPayment(cost, sa).payComputerCosts(new RandomCosts(player, sa, true));
     }
 
@@ -601,7 +855,7 @@ class RandomPlayer extends PlayerControllerAi {
             for (CostPart part : ability.getPayCosts().getCostParts()) {
                 // the whole hand is always there, and asking would put it in order twice
                 boolean chosen = part instanceof CostSacrifice || part instanceof CostReturn || part instanceof CostTapType
-                        || part instanceof CostDiscard && !part.getType().equals("Hand");
+                        || part instanceof CostExileFromStack || part instanceof CostDiscard && !part.getType().equals("Hand");
                 if (chosen && part.accept(trial) == null) {
                     return false;
                 }
@@ -632,9 +886,41 @@ class RandomPlayer extends PlayerControllerAi {
             return of(open, cost.getAbilityAmount(ability));
         }
 
+        /** The colours for which there is something to discard, if a colour is chosen for that: Specialize. */
+        private List<String> colorsToDiscard() {
+            List<String> open = new ArrayList<>();
+            for (MagicColor.Color color : ColorSet.WUBRG) {
+                boolean fits = true;
+                for (CostPart part : ability.getPayCosts().getCostParts()) {
+                    if (part instanceof CostDiscard && part.getType().contains("ChosenColor")) {
+                        CardCollection hand = new CardCollection(player.getCardsIn(ZoneType.Hand));
+                        hand.remove(source);
+                        source.setChosenColors(List.of(color.getName()));
+                        fits = !CardLists.getValidCards(hand, part.getType().split(";"), player, source, ability).isEmpty();
+                        source.setChosenColors(null);
+                    }
+                }
+                if (fits) {
+                    open.add(color.getName());
+                }
+            }
+            return open;
+        }
+
+        @Override
+        public PaymentDecision visit(CostChooseColor cost) {
+            int n = cost.getAbilityAmount(ability);
+            List<String> open = colorsToDiscard();
+            return open.size() < n ? null : PaymentDecision.colors(player.getController().chooseColors("", ability, n, n, ColorSet.fromNames(open)));
+        }
+
         @Override
         public PaymentDecision visit(CostDiscard cost) {
             String type = cost.getType();
+            if (type.contains("ChosenColor") && !source.hasChosenColor()) {
+                // only whether it will be possible, before the colour is chosen
+                return colorsToDiscard().isEmpty() ? null : PaymentDecision.card(new CardCollection());
+            }
             if (cost.payCostFromSource() || type.equals("LastDrawn") || type.equals("Hand") || type.equals("Random") || type.contains("+")
                     || type.contains("DifferentNames")) {
                 return super.visit(cost);
@@ -653,6 +939,19 @@ class RandomPlayer extends PlayerControllerAi {
             }
             return of(CardLists.getValidCards(player.getCardsIn(ZoneType.Battlefield), cost.getType().split(";"), player, source, ability),
                     cost.getAbilityAmount(ability));
+        }
+
+        /** The AI gives up everything there, the sources of abilities too. */
+        @Override
+        public PaymentDecision visit(CostExileFromStack cost) {
+            List<SpellAbility> spells = new ArrayList<>();
+            for (SpellAbilityStackInstance si : player.getGame().getStack()) {
+                if (si.isSpell() && si.getSourceCard().isValid(cost.getType().split(";"), player, source, ability)) {
+                    spells.add(si.getSpellAbility());
+                }
+            }
+            int n = cost.getAbilityAmount(ability);
+            return spells.size() < n ? null : PaymentDecision.spellabilities(some(spells, n));
         }
 
         @Override
@@ -1216,6 +1515,16 @@ class RandomPlayer extends PlayerControllerAi {
     @Override
     public byte chooseColor(String message, SpellAbility sa, ColorSet colors) {
         return isRandom() && !colors.isColorless() ? anyColor(colors) : super.chooseColor(message, sa, colors);
+    }
+
+    @Override
+    public ColorSet chooseColors(String message, SpellAbility sa, int min, int max, ColorSet options) {
+        if (!isRandom()) {
+            return super.chooseColors(message, sa, min, max, options);
+        }
+        List<String> names = new ArrayList<>();
+        options.forEach(c -> names.add(c.getName()));
+        return ColorSet.fromNames(some(names, between(min, Math.min(max, names.size()))));
     }
 
     @Override

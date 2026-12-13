@@ -11,7 +11,7 @@ use crate::crew::Attribute;
 use crate::decide::Question;
 use crate::layers::{AbilityChange, Casting, Gained, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Alt, Defined, Face, Op, Zone};
+use crate::rules::{Alt, CardRules, Defined, Face, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
 
@@ -31,6 +31,12 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     }
     if r.get("Attributes") == Some("Plotted") && r.get("Activate").is_none() {
         return Ok(Some(Op::Act(Arc::new(Plot(aim.who("Self")?)))));
+    }
+    if r.get("Attributes") == Some("Commander") {
+        let on = r.get("Activate").is_none() || r.flag("Activate")?;
+        // what a permanent was made of becomes one as well, and only its owner's
+        r.get("IncludeAllComponentCards");
+        return Ok(Some(Op::Act(Arc::new(Lead { what: aim.who("Self")?, on }))));
     }
     let attribute = match r.need("Attributes")? {
         "Prepared" => Attribute::Prepared,
@@ -84,6 +90,25 @@ impl Act for Plot {
     }
 }
 
+/// Makes cards their owner's commanders, or ends that.
+#[derive(Debug)]
+struct Lead {
+    what: Defined,
+    on: bool,
+}
+
+impl Act for Lead {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for o in g.defined_cards(&self.what, ctx, steps) {
+            let parts = g.other_parts(o);
+            for part in [o].into_iter().chain(parts).filter(|o| g.is_current(*o)).collect::<Vec<_>>() {
+                g.set_commander(part.id, self.on);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Act for Alter {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let cards = g.defined_cards(&self.what, ctx, steps);
@@ -103,13 +128,21 @@ impl Act for Alter {
 
 impl Game {
     /// A copy of its other spell waits in exile until it is cast or the permanent leaves.
+    ///
+    /// Java: `CardCloneStates.get` adds a face that is missing as another front, and `CardCopyService` asks for all
+    /// faces that the card itself has. So what mutated or became a copy of something else can still be prepared,
+    /// and what waits in exile then is a copy of its front. By the rules it has no other spell.
     pub(crate) fn prepare(&mut self, id: CardId, by: PlayerId) {
         let card = self.card(id);
-        if card.prepared.is_some() || card.original().face(Face::PreparedSpell).is_none() {
+        let has = |rules: &Arc<CardRules>| rules.face(Face::PreparedSpell).is_some();
+        let (real, own) = (has(card.original()), has(&card.whole));
+        if card.prepared.is_some() || !real && !own {
             return;
         }
         let copy = self.create(Arc::clone(self.card(id).original()), by, Zone::Exile, true);
-        self.show_face(copy, Face::PreparedSpell);
+        if real {
+            self.show_face(copy, Face::PreparedSpell);
+        }
         self.player_mut(by).exile.push(copy);
         self.card_mut(copy).prepared_by = Some(id);
         self.card_mut(id).prepared = Some(copy);

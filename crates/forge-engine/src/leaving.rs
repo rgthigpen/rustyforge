@@ -30,6 +30,15 @@ impl Game {
                     self.take_back(io, id, p)?;
                 }
             }
+            // what those had exiled until they leave is back at once. Java: `Card.runLeavesPlayCommands`
+            self.return_cards(io)?;
+            // an effect that had come to them from somebody who lost before is not passed on again. Java:
+            // `Game.onPlayerLost` only does that for their own, and nobody looks at their zones any more
+            for id in self.player(p).command.clone() {
+                if self.card(id).owner != p {
+                    self.end_effect(id);
+                }
+            }
             self.replace_lost_monarch();
             self.replace_lost_initiative();
             self.stack.retain(|s| s.ctx.you != p);
@@ -72,6 +81,8 @@ impl Game {
             all.extend(player.graveyard.iter().chain(&player.hand).chain(&player.library));
             all.extend(field.filter(|id| self.card(**id).controller == p));
             all.extend(player.exile.iter().chain(&player.command));
+            all.extend(player.attraction_deck.iter().chain(&player.contraption_deck));
+            all.extend(player.junkyard.iter().chain(&player.sheets));
         }
         all.extend(self.stack.iter().filter_map(|s| s.spell));
         all

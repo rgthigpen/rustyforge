@@ -11,6 +11,7 @@ use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
+use crate::effects::stickers::renamed;
 use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
@@ -251,6 +252,18 @@ pub struct Modifiers {
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
     pub untap_limit: Option<UntapLimit>,
+    pub votes: Votes,
+    /// Who declares attacks and blocks for the affected players.
+    pub declares_attackers: Option<Defined>,
+    pub declares_blockers: Option<Defined>,
+}
+
+/// How many more votes a player has, and whether their controller votes for everybody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Votes {
+    pub more: i32,
+    pub optional: i32,
+    pub controls: bool,
 }
 
 /// Affected players untap only so many permanents of a kind in their untap step.
@@ -285,7 +298,13 @@ pub struct SharedKeywords {
 pub struct CopiedAbilities {
     pub of: Filter,
     pub zones: Vec<Zone>,
-    pub triggers: bool,
+    pub what: CopiedKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopiedKind {
+    Activated,
+    Triggered,
 }
 
 /// How many more attackers than one it can block.
@@ -350,6 +369,9 @@ impl Modifiers {
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
                     || self.untap_limit.is_some()
+                    || self.votes != Votes::default()
+                    || self.declares_attackers.is_some()
+                    || self.declares_blockers.is_some()
             }
         }
     }
@@ -520,6 +542,8 @@ impl CardRules {
     /// Adds every ability of another card.
     pub(crate) fn gain_all(&mut self, other: &Self) {
         let mut rest = other.clone();
+        // the same keyword twice is only there once, if that is how Java has it (`Keyword.isMultipleRedundant`)
+        rest.ways.retain(|w| w.alt != Alt::Mutate || !self.ways.iter().any(|o| o.alt == w.alt && o.cost == w.cost));
         Casting::take(&mut rest).add_to(self);
         self.kws = self.kws.union(rest.kws);
         self.named.extend(rest.named);
@@ -620,15 +644,17 @@ impl Card {
 
     fn changed_rules(&self) -> Arc<CardRules> {
         let base = self.base();
+        let named = renamed(&base.name, &self.stickers);
         let matters = |w: &What| match w {
             What::Name(_) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
-        if !self.marks.ring_bearer && !self.changes.iter().any(|a| matters(&a.what)) {
+        if !self.marks.ring_bearer && named.is_none() && !self.changes.iter().any(|a| matters(&a.what)) {
             return Arc::clone(base);
         }
         let mut rules = CardRules::clone(base);
+        rules.name = named.unwrap_or(rules.name);
         let mut types: Option<(TypeLine, &TypeChange)> = None;
         let mut lost_land_types = false;
         for a in self.in_order() {
@@ -778,13 +804,19 @@ impl Game {
     fn start_over(&mut self) {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
-            if self.cards[i].zone != Zone::Battlefield && self.cards[i].changes.is_empty() {
+            let c = &self.cards[i];
+            if c.zone != Zone::Battlefield && c.changes.is_empty() && c.stickers.is_empty() {
                 continue;
             }
             let c = self.card_mut(id);
             c.changes.clear();
             if let Some((time, rules)) = c.mutated.clone() {
                 c.put(Applied { time, order: 0, cda: false, what: What::Copy(rules, Memory::default()) });
+            }
+            for s in std::mem::take(&mut c.stickers) {
+                let what = s.sticker.change().into_iter();
+                what.for_each(|what| c.put(Applied { time: s.time, order: 0, cda: false, what }));
+                c.stickers.push(s);
             }
             if c.zone == Zone::Battlefield && c.is_quick() {
                 let what = What::Abilities(Arc::clone(&HASTE));
@@ -804,9 +836,11 @@ impl Game {
             }
         }
         for p in &mut self.players {
-            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
+            (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
             p.untouchable = false;
             p.untap_limits.clear();
+            p.votes = Votes::default();
+            (p.attacks_by, p.blocks_by) = (None, None);
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
@@ -938,7 +972,10 @@ impl Game {
                 defined(host.filter(|h| self.card(*h).zone == Zone::Battlefield), f)
             }
             Affected::Filter(f) => {
-                if f.0.iter().all(|a| matches!(a.base, Base::Player | Base::You | Base::Opponent)) {
+                let player =
+                    |a: &crate::rules::Alternative| matches!(a.base, Base::Player | Base::You | Base::Opponent);
+                let called_you = || self.battlefield.iter().any(|id| self.card(*id).rules.types.has_subtype("You"));
+                if f.0.iter().all(player) && !called_you() {
                     return Vec::new();
                 }
                 let ctx = ctx();
@@ -972,6 +1009,23 @@ impl Game {
                 self.player_mut(p).untouchable |=
                     m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
                 continue;
+            }
+            let votes = &mut self.player_mut(p).votes;
+            votes.more += m.votes.more;
+            votes.optional += m.votes.optional;
+            // the newest one counts, and they come in that order
+            if m.votes.controls {
+                self.players.iter_mut().for_each(|q| q.votes.controls = false);
+                self.player_mut(p).votes.controls = true;
+            }
+            let who = |g: &Self, d: &Option<Defined>| {
+                d.as_ref().and_then(|d| g.defined_players(d, &ctx, &[]).first().copied())
+            };
+            if let Some(by) = who(self, &m.declares_attackers) {
+                self.player_mut(p).attacks_by = Some(by);
+            }
+            if let Some(by) = who(self, &m.declares_blockers) {
+                self.player_mut(p).blocks_by = Some(by);
             }
             if let Some(limit) = &m.untap_limit {
                 let limits = &mut self.player_mut(p).untap_limits;
@@ -1133,10 +1187,9 @@ impl Game {
         for id in copies.zones.iter().flat_map(|z| self.cards_in(*z)) {
             let card = self.look(id);
             if self.matches(&copies.of, &card, ctx) {
-                if copies.triggers {
-                    gain.triggers.extend(card.rules.triggers.iter().cloned());
-                } else {
-                    gain.activated.extend(card.rules.activated.iter().cloned());
+                match copies.what {
+                    CopiedKind::Triggered => gain.triggers.extend(card.rules.triggers.iter().cloned()),
+                    CopiedKind::Activated => gain.activated.extend(card.rules.activated.iter().cloned()),
                 }
             }
         }
@@ -1243,6 +1296,7 @@ impl Game {
             (c.new_since_upkeep, c.changed_sides) = (true, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
+            c.marks.sprocket = if c.marks.sprocket == 0 { 0 } else { -1 };
             // it goes after everything else that its new controller has
             self.battlefield.retain(|b| *b != id);
             self.battlefield.push(id);
