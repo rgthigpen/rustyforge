@@ -1579,7 +1579,7 @@ fn only_a_creature_is_turned_up_after_it_was_shown() {
         p.moves(ME, &["attack Hauntwoods Shrieker", "use Hauntwoods Shrieker", "yes"][..if shown { 3 } else { 2 }]);
         p.run(1);
         assert_eq!(named(&p, card) == 1, shown, "{}", p.log());
-        assert_eq!(p.log().contains(&format!("reveals {card}")), true, "{}", p.log());
+        assert!(p.log().contains(&format!("reveals {card}")), "{}", p.log());
     }
 }
 
