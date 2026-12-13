@@ -906,7 +906,8 @@ public final class Record {
         @Override
         public void declareBlockers(Player defender, Combat combat) {
             fights("mayblock", defender.getCreaturesInPlay(), b -> combat.getAttackers().stream()
-                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(x, b, combat)
+                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(b, combat)
+                            && CombatUtil.canBeBlocked(x, combat, defender) && CombatUtil.canBlock(x, b)
                             && CombatUtil.canBlockMoreCreatures(b, combat.getAttackersBlockedBy(b)))
                     .map(x -> x.getId() + "<" + b.getId()));
             super.declareBlockers(defender, combat);

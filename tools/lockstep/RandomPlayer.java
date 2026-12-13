@@ -310,7 +310,7 @@ class RandomPlayer extends PlayerControllerAi {
     private Boolean checked(SpellAbility sa) {
         final Card host = sa.getHostCard();
         if (!sa.isSpell()) {
-            return sa.checkRestrictions(player) && hasOffering(sa) ? aimed(sa) : null;
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
         }
         // the card as it will be on the stack, as in Spell.canPlayFromHost
         Card seen = java.util.Objects.requireNonNullElse(sa.getAlternateHost(host), host);
@@ -325,7 +325,7 @@ class RandomPlayer extends PlayerControllerAi {
             // some rules only look at these, which are set once it is there
             seen.setCastSA(sa);
             seen.setCastFrom(host.getZone());
-            return sa.checkRestrictions(player) && hasOffering(sa) ? aimed(sa) : null;
+            return sa.checkRestrictions(player) && sa.isLegalAfterStack() && hasOffering(sa) ? aimed(sa) : null;
         } finally {
             seen.setCastSA(castBefore);
             seen.setCastFrom(fromBefore);
@@ -365,7 +365,13 @@ class RandomPlayer extends PlayerControllerAi {
         }
         Integer before = sa.getXManaCostPaid();
         try {
-            for (int x = 0; x <= 20; x++) {
+            int most = 20;
+            for (forge.game.cost.CostPart part : cost.getCostParts()) {
+                boolean some = !(part instanceof forge.game.cost.CostPartMana) && part.getAmount().startsWith("X");
+                Integer max = some ? part.getMaxAmountX(sa, player, false) : null;
+                most = max == null ? most : Math.min(most, max);
+            }
+            for (int x = 0; x <= most; x++) {
                 sa.setXManaCostPaid(x);
                 if (aimable(sa)) {
                     sa.setXManaCostPaid(before);
@@ -423,11 +429,13 @@ class RandomPlayer extends PlayerControllerAi {
 
     /**
      * Whether the AI says that it can pay for it, and that can be believed: it counts what would be tapped for mana
-     * again for a cost that taps something, and knows nothing of an X that cannot be 0.
+     * again for a cost that taps something, and knows nothing of an X that cannot be 0 or that says what else is paid.
      */
     private boolean surely(SpellAbility sa) {
         Cost cost = sa.getPayCosts();
-        return affordable(sa) && (cost == null || !cost.hasManaCost()
+        boolean byX = cost != null && cost.getCostParts().stream()
+                .anyMatch(p -> !(p instanceof forge.game.cost.CostPartMana) && p.getType() != null && p.getType().contains("X"));
+        return affordable(sa) && !byX && (cost == null || !cost.hasManaCost()
                 || !cost.hasSpecificCostType(forge.game.cost.CostTapType.class) && cost.getCostMana().getXMin() == 0);
     }
 
