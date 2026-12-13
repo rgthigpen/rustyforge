@@ -253,7 +253,7 @@ impl Game {
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
-        card.must_attack = None;
+        (card.must_attack, card.changed_sides) = (None, false);
         card.entered_turn = turn;
         if from_stack && to == Zone::Battlefield {
             // CR 400.7a: what changed the spell changes the permanent that it becomes

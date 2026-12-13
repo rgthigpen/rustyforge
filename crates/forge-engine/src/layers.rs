@@ -391,7 +391,7 @@ impl Card {
         self.unearthed
             || match self.cast.and_then(|cast| cast.alt) {
                 Some(Alt::Dash | Alt::Blitz) => true,
-                Some(Alt::Suspended) => self.base().is(CoreType::Creature),
+                Some(Alt::Suspended) => !self.changed_sides && self.base().is(CoreType::Creature),
                 _ => false,
             }
     }
@@ -963,7 +963,7 @@ impl Game {
             let o = self.obj(id);
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
-            (c.side, c.settled) = (c.controller, false);
+            (c.side, c.settled, c.changed_sides) = (c.controller, false, true);
             // it stops being the Ring-bearer until it is chosen again
             c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has

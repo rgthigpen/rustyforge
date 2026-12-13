@@ -1152,3 +1152,27 @@ fn what_changes_a_spell_changes_the_permanent() {
     let now = &p.game.card(bear).now;
     assert_eq!((p.zone(bear), now.power, now.toughness), (Zone::Battlefield, 1, 1), "{}", p.log());
 }
+
+#[test]
+fn half_a_split_card_has_its_own_colour() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    // Far is blue, Away is black
+    let knight = p.field(YOU, &["White Knight"])[0];
+    p.hand(ME, &["Far"]);
+    p.moves(ME, &["cast Far"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Hand, "{}", p.log());
+}
+
+#[test]
+fn a_spell_countered_by_ward_is_still_exiled() {
+    let mut p = Position::new();
+    // enough for the flashback, not for the ward
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    let djinn = p.field(YOU, &["Waterfall Aerialist"])[0];
+    let bolt = p.put(ME, Zone::Graveyard, &["Firebolt"])[0];
+    p.moves(ME, &["cast Firebolt with Flashback", "Waterfall Aerialist"]);
+    p.run(1);
+    assert_eq!((p.zone(djinn), p.zone(bolt)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
+}

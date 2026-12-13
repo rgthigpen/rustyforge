@@ -154,17 +154,16 @@ impl Follower {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
-            // Forge keeps the keywords of a player on a card there, and what lets a card be cast later or
-            // sends a spell somewhere else. Here that is kept with the card itself, where it shows in what
-            // can be cast and where the card goes.
-            let elsewhere = |name: &str| {
-                name == "Keyword Effects" || name.ends_with("'s Effect") || name.ends_with("'s Prepared Spell")
-            };
-            let own = |r: &&Record| r.kind() == "effect" && !elsewhere(r.get(2));
+            // Forge keeps the keywords of a player on a card there. It also makes an effect for what happens
+            // to a spell that another one let be cast, and for whom a creature made by encore attacks.
+            // Both only last for the turn, and show in what then happens.
+            let own =
+                |r: &&Record| r.kind() == "effect" && r.get(2) != "Keyword Effects" && !r.get(2).ends_with("'s Effect");
             let java = self.records[start..end].iter().filter(own);
             let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
             let here = g.cards_in(Zone::Command).into_iter();
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
+            here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
             java.sort_unstable();
             here.sort_unstable();
             if java != here {
@@ -213,6 +212,28 @@ impl Follower {
                 let java = r.id(1);
                 self.ids.insert(java, id);
             }
+        }
+    }
+
+    /// What Forge makes an effect in the command zone for, and the engine keeps on the card it is about.
+    fn kept_on_card(&self, g: &Game, id: CardId) -> Option<String> {
+        let card = g.card(id);
+        let called = |name: &str| format!("{name} ({})", self.java(id).map_or_else(String::new, |id| id.to_string()));
+        match card.zone {
+            Zone::Exile => {
+                let adventure = || card.whole.face(Face::Secondary).map_or("", |f| &f.name);
+                match card.adventurer {
+                    Some(p) => Some(format!("{}'s Adventure of p{}", called(adventure()), p.0)),
+                    None if card.warped => Some(format!("Warped {} of p{}", called(&card.whole.name), card.owner.0)),
+                    None => None,
+                }
+            }
+            Zone::Battlefield if card.unearthed => Some(format!("Unearth Effect of p{}", card.owner.0)),
+            Zone::Battlefield => {
+                let by = g.card(card.prepared?).owner;
+                Some(format!("{}'s Prepared Spell of p{}", called(g.name(id)), by.0))
+            }
+            _ => None,
         }
     }
 

@@ -108,6 +108,8 @@ pub struct Card {
     pub plotted: bool,
     /// Exiled after it was cast for its warp cost.
     pub warped: bool,
+    /// Someone else has had control of it since it entered.
+    pub changed_sides: bool,
     /// Back from the graveyard for one turn, and then exiled wherever it would go.
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
@@ -521,6 +523,7 @@ impl Game {
             plotted: false,
             warped: false,
             unearthed: false,
+            changed_sides: false,
             must_attack: None,
             manifested: false,
             prepared: None,
