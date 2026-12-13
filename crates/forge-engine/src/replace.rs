@@ -99,6 +99,7 @@ pub enum Occasion {
     },
     LosesGame {
         player: Option<Filter>,
+        why: Option<Loss>,
     },
     WinsGame {
         player: Option<Filter>,
@@ -200,6 +201,14 @@ impl Replacement {
     }
 }
 
+/// Why a player loses the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loss {
+    NoLife,
+    NoCards,
+    Effect,
+}
+
 /// What is about to happen.
 #[derive(Clone, Debug)]
 pub enum What {
@@ -233,7 +242,7 @@ pub enum What {
     Turn {
         extra: bool,
     },
-    LoseGame,
+    LoseGame(Loss),
     WinGame,
 }
 
@@ -521,7 +530,9 @@ impl Game {
             (Occasion::TurnBegins { player: f, extra }, What::Turn { extra: is }) => {
                 player(f) && extra.is_none_or(|e| e == *is)
             }
-            (Occasion::LosesGame { player: f }, What::LoseGame) => player(f),
+            (Occasion::LosesGame { player: f, why }, What::LoseGame(loss)) => {
+                player(f) && why.is_none_or(|w| w == *loss)
+            }
             (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
             _ => false,
         }
@@ -586,7 +597,7 @@ impl Occasion {
                 | (Self::TokensMade { .. }, What::Tokens(_))
                 | (Self::PhaseBegins { .. }, What::Phase(_))
                 | (Self::TurnBegins { .. }, What::Turn { .. })
-                | (Self::LosesGame { .. }, What::LoseGame)
+                | (Self::LosesGame { .. }, What::LoseGame(_))
                 | (Self::WinsGame { .. }, What::WinGame)
         )
     }
@@ -685,7 +696,15 @@ impl Lower<'_> {
             }
             T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
             T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
-            T::GameLoss => Occasion::LosesGame { player: filter("ValidPlayer")? },
+            T::GameLoss => Occasion::LosesGame {
+                player: filter("ValidPlayer")?,
+                why: match r.get("ValidLoseReason") {
+                    None => None,
+                    Some("LifeReachedZero") => Some(Loss::NoLife),
+                    Some("Milled") => Some(Loss::NoCards),
+                    Some(v) => return Err(r.bad("ValidLoseReason", v)),
+                },
+            },
             e => return Err(format!("replacement {e}")),
         };
         if let Some(name) = r.get("Layer") {

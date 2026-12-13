@@ -285,6 +285,8 @@ pub enum Count {
     LifeLostThisWay,
     /// How many cards a delayed trigger remembers.
     Recalled,
+    /// An amount it remembers.
+    RecalledAmount,
     RecalledPower,
     RecalledToughness,
     RecalledManaValue,

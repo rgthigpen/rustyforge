@@ -336,6 +336,7 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
+                        "TriggerRememberAmount" if self.recalls => count(Count::RecalledAmount),
                         "ChosenNumber" if self.in_effect => count(Count::ChosenNumber),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),

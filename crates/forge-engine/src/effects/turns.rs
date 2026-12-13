@@ -8,7 +8,7 @@ use super::effect::End;
 use super::{Act, Io, effect_rules};
 use crate::lasting::Span;
 use crate::lower::{Aim, Lower, Lowered, Reader, phases, simple};
-use crate::replace::{Attempt, Layer, Occasion, Outcome, Replacement, What};
+use crate::replace::{Attempt, Layer, Loss, Occasion, Outcome, Replacement, What};
 use crate::rules::{Amount, CardRules, Defined, Op, Phase, Zone};
 use crate::state::{Ctx, Game, Step};
 use crate::turn::{COMBAT, Stop, after};
@@ -174,7 +174,7 @@ impl Act for Over {
                     g.winner = Some(Some(p));
                 }
             } else {
-                g.lose_game(io, p)?;
+                g.lose_game(io, p, Loss::Effect)?;
             }
         }
         g.check_over();

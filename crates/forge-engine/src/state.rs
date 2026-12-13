@@ -227,6 +227,7 @@ pub struct Ctx {
     pub targets: Vec<Target>,
     /// What a delayed trigger was told to remember.
     pub recalled: Vec<Target>,
+    pub recalled_amount: i32,
     /// While a replacement effect is applied: the event it changes.
     pub attempt: Option<Box<Attempt>>,
 }

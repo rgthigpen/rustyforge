@@ -45,6 +45,7 @@ pub(super) struct End;
 struct Later {
     trigger: Arc<Trigger>,
     remember: Vec<Defined>,
+    amount: Option<Amount>,
     times: Amount,
     this_turn: bool,
     next_turn: bool,
@@ -143,7 +144,7 @@ pub(crate) fn effect_rules(name: String) -> CardRules {
 }
 
 fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
-    for key in ["DelayedTriggerDefinedPlayer", "RememberNumber", "RememberEach", "RememberSVarAmount"] {
+    for key in ["DelayedTriggerDefinedPlayer", "RememberNumber", "RememberEach"] {
         if r.get(key).is_some() {
             return Err(format!("param {api} {key}"));
         }
@@ -158,6 +159,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {
     Ok(Later {
         trigger: Arc::new(Trigger { zones: None, text: text.replace("CARDNAME", &l.face.name), ..trigger }),
         remember: remembered(l, r)?,
+        amount: r.get("RememberSVarAmount").map(|n| l.amount(n)).transpose()?,
         times: l.amount(r.get("TriggerAmount").unwrap_or("1"))?,
         this_turn: r.get("ThisTurn").is_some() || r.get("NextTurn").is_some(),
         next_turn: r.get("NextTurn").is_some() || r.get("UpcomingTurn").is_some(),
@@ -228,11 +230,13 @@ impl Act for Later {
                 recalled.push(t);
             }
         }
+        let amount = self.amount.as_ref().map_or(0, |n| g.amount(n, ctx, steps));
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts
                 x: if ctx.cause.is_some() { 0 } else { ctx.x },
                 recalled: recalled.clone(),
+                recalled_amount: amount,
                 targets: Vec::new(),
                 attempt: None,
                 ..ctx.clone()

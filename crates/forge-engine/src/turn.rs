@@ -4,7 +4,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::lasting::When;
-use crate::replace::{Attempt, What};
+use crate::replace::{Attempt, Loss, What};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
 
@@ -388,8 +388,8 @@ impl Game {
         let mut changed = false;
         for p in self.alive() {
             let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
-            let loses = decked && self.lose_game(io, p)?;
-            if loses || self.player(p).life <= 0 && self.lose_game(io, p)? {
+            let loses = decked && self.lose_game(io, p, Loss::NoCards)?;
+            if loses || self.player(p).life <= 0 && self.lose_game(io, p, Loss::NoLife)? {
                 changed = true;
             }
         }
@@ -488,8 +488,8 @@ impl Game {
     }
 
     /// Java: `Player.loseConditionMet`. False if the player can't lose now.
-    pub(crate) fn lose_game(&mut self, io: Io<'_, '_>, p: PlayerId) -> Result<bool, Stop> {
-        if self.player(p).lost || self.replace(io, &mut Attempt::about_player(p, What::LoseGame))?.is_some() {
+    pub(crate) fn lose_game(&mut self, io: Io<'_, '_>, p: PlayerId, why: Loss) -> Result<bool, Stop> {
+        if self.player(p).lost || self.replace(io, &mut Attempt::about_player(p, What::LoseGame(why)))?.is_some() {
             return Ok(false);
         }
         self.say(|g| format!("{} loses the game", g.player(p).name));

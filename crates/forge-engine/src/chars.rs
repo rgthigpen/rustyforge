@@ -29,6 +29,7 @@ impl Game {
             life_lost: 0,
             targets: Vec::new(),
             recalled: Vec::new(),
+            recalled_amount: 0,
             attempt: None,
         }
     }
@@ -405,6 +406,7 @@ impl Game {
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
             Count::Recalled => len(&recalled()),
+            Count::RecalledAmount => ctx.recalled_amount,
             Count::RecalledPower => recalled().iter().map(|c| c.now.power).sum(),
             Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
             Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
