@@ -58,6 +58,12 @@ impl Human {
         }
         let hand: Vec<_> = game.player(me).hand.iter().map(|id| in_hand(game, *id)).collect();
         println!("\nYour hand: {}", if hand.is_empty() { "empty".to_owned() } else { hand.join(", ") });
+        for id in game.shown_to(me) {
+            let card = game.card(id);
+            if !(card.zone == Zone::Hand && card.owner == me) {
+                println!("You can see {} in {}'s {:?}", card.whole.name, game.player(card.owner).name, card.zone);
+            }
+        }
     }
 
     fn show_graveyards(game: &Game, me: PlayerId) {
@@ -113,6 +119,9 @@ fn choice(game: &Game, c: &Choice) -> String {
         Choice::Pass => "Pass".to_owned(),
         Choice::PlayLand(id) => format!("Play {}", game.name(*id)),
         Choice::Cast(id) => format!("Cast {}", in_hand(game, *id)),
+        Choice::PlayLandAs(id, way) => format!("Play {}", game.way_text(*id, *way)),
+        Choice::CastAs(id, way) => format!("Cast {}", game.way_text(*id, *way)),
+        Choice::Special(id, kind) => format!("{kind:?} {}", game.card(*id).whole.name),
         Choice::Activate(id, i) | Choice::MakeMana(id, i) => {
             let text = &game.card(*id).rules.activated[*i].text;
             format!("{}: {}", game.name(*id), if text.is_empty() { "activate" } else { text })
@@ -143,6 +152,12 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Bottom => "Put on the bottom of your library:".to_owned(),
         Question::Mode => "Choose:".to_owned(),
         Question::X => "Choose X:".to_owned(),
+        Question::Protection => "Protection from what?".to_owned(),
+        Question::Splice => "Splice onto this spell:".to_owned(),
+        Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
+        Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
+        Question::NewTarget(old) => format!("New target instead of {old}:"),
+        Question::Gift => "Promise a gift?".to_owned(),
         Question::Kick => "Pay the kicker cost?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
@@ -155,14 +170,20 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
         Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
+        Question::PayTrigger(text) => format!("Pay for this? {text}"),
         Question::Keyword => "Which keyword?".to_owned(),
         Question::Discard => "Discard:".to_owned(),
         Question::Sacrifice => "Sacrifice:".to_owned(),
+        Question::Exile => "Exile:".to_owned(),
+        Question::Miracle => "Reveal it to cast it for its miracle cost?".to_owned(),
+        Question::PlayAs => "Play it how?".to_owned(),
+        Question::Return => "Return to hand:".to_owned(),
         Question::Find(text) => format!("Choose {text}:"),
         Question::Reveal => "Reveal:".to_owned(),
         Question::CardName => "Make which card?".to_owned(),
         Question::DrawUpTo => "Draw how many cards?".to_owned(),
         Question::DiscardInstead => "Discard a single card of the right kind instead?".to_owned(),
+        Question::ExileInstead => "Exile it, instead of what its own text does with it?".to_owned(),
         Question::Who => "Choose a player:".to_owned(),
         Question::Surveil => "Surveil. Put into your graveyard (the rest stay on top):".to_owned(),
         Question::ScryBottom => "Scry. Put on the bottom (the rest stay on top):".to_owned(),
@@ -252,6 +273,9 @@ impl Agent for Human {
                         Some(
                             Choice::PlayLand(id)
                             | Choice::Cast(id)
+                            | Choice::PlayLandAs(id, _)
+                            | Choice::CastAs(id, _)
+                            | Choice::Special(id, _)
                             | Choice::Activate(id, _)
                             | Choice::Card(id)
                             | Choice::Attack(id, _),

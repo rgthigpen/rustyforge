@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, Position, YOU, rules};
-use forge_engine::rules::{CounterKind, Zone};
+use forge_engine::rules::{CounterKind, Face, Zone};
 use forge_engine::state::CardId;
 use forge_engine::{Outcome, PlayerId};
 
@@ -665,4 +665,514 @@ fn unsupported_cards_are_refused_with_a_reason() {
     let odd = missing("A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ X | Backwards$ True");
     assert_eq!(odd, Some(vec!["param DealDamage Backwards".to_owned()]));
     assert_eq!(missing("A:SP$ RestartGame"), Some(vec!["effect RestartGame".to_owned()]));
+}
+
+// --- several faces ---
+
+#[test]
+fn an_adventure_comes_back_as_a_creature() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let knight = p.hand(ME, &["Rimrock Knight"])[0];
+    p.moves(ME, &["cast Boulder Rush", "Grizzly Bears", "cast Rimrock Knight"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Battlefield, "{}", p.log());
+    assert_eq!(p.game.card(bear).now.power, 2);
+}
+
+#[test]
+fn a_countered_adventure_is_over() {
+    let mut p = with_lands();
+    p.field(YOU, &["Island"]);
+    p.field(ME, &["Grizzly Bears"]);
+    let knight = p.hand(ME, &["Rimrock Knight"])[0];
+    p.hand(YOU, &["Counterspell"]);
+    p.moves(ME, &["cast Boulder Rush", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Counterspell", "Boulder Rush"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.name(knight), "Rimrock Knight");
+}
+
+#[test]
+fn a_modal_card_can_be_a_land() {
+    let mut p = Position::new();
+    let card = p.hand(ME, &["Kazandu Mammoth"])[0];
+    p.moves(ME, &["play Kazandu Valley"]);
+    p.run(1);
+    assert_eq!(p.board(ME), ["Kazandu Valley"]);
+    assert!(p.game.card(card).tapped);
+}
+
+#[test]
+fn a_fused_spell_does_both_halves() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["Far"]);
+    p.moves(ME, &["cast Far // Away with Fuse", "Craw Wurm", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(bears[0]), p.zone(bears[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn aftermath_works_once_from_the_graveyard() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains", "Plains"]);
+    let bear = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    let card = p.put(ME, Zone::Graveyard, &["Dusk"])[0];
+    p.moves(ME, &["cast Dawn"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(card)), (Zone::Hand, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn night_falls_when_nobody_casts_anything() {
+    let mut p = Position::new();
+    let wolf = p.field(ME, &["Tavern Ruffian"])[0];
+    p.run(1);
+    assert_eq!(p.game.night, Some(false));
+    assert_eq!(p.game.name(wolf), "Tavern Ruffian");
+    p.run(1);
+    assert_eq!(p.game.night, Some(true));
+    assert_eq!((p.game.name(wolf), p.game.card(wolf).now.power), ("Tavern Smasher", 6));
+}
+
+#[test]
+fn a_disturbed_creature_never_returns_to_the_graveyard() {
+    let mut p = with_lands();
+    let angler = p.put(ME, Zone::Graveyard, &["Baithook Angler"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Baithook Angler with Disturb"]);
+    p.moves(YOU, &["main2", "cast Shock", "Hook-Haunt Drifter"]);
+    p.run(1);
+    assert!(p.log().contains("Hook-Haunt Drifter enters"), "{}", p.log());
+    assert_eq!(p.zone(angler), Zone::Exile);
+}
+
+// --- other ways to cast ---
+
+#[test]
+fn a_bestowed_aura_becomes_a_creature() {
+    let mut p = with_lands();
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let dryad = p.hand(ME, &["Leafcrown Dryad"])[0];
+    p.hand(YOU, &["Murder"]);
+    p.moves(ME, &["cast Leafcrown Dryad with Bestow", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.game.card(bear).now.power, p.game.card(dryad).attached_to), (4, Some(bear)), "{}", p.log());
+    p.moves(YOU, &["cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(dryad)), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+    assert_eq!((p.game.card(dryad).now.power, p.game.card(dryad).attached_to), (2, None));
+}
+
+#[test]
+fn a_bestowed_aura_without_a_target_is_a_creature() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    let dryad = p.hand(ME, &["Leafcrown Dryad"])[0];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Leafcrown Dryad with Bestow", "Grizzly Bears"]);
+    p.moves(YOU, &["respond", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(dryad), p.game.card(dryad).now.power), (Zone::Battlefield, 2), "{}", p.log());
+}
+
+#[test]
+fn a_morph_is_turned_up_without_the_stack() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain"]);
+    let goat = p.hand(ME, &["Battering Craghorn"])[0];
+    p.moves(ME, &["cast Battering Craghorn with FaceDown", "main2", "special TurnUp Battering Craghorn"]);
+    p.run(1);
+    assert!(p.log().contains("a face-down card enters"), "{}", p.log());
+    assert_eq!((p.game.name(goat), p.game.card(goat).now.power), ("Battering Craghorn", 3));
+}
+
+#[test]
+fn a_foretold_card_waits_a_turn() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let card = p.hand(ME, &["Doomskar"])[0];
+    p.moves(ME, &["special Foretell Doomskar"]);
+    p.run(2);
+    assert_eq!(p.zone(card), Zone::Exile, "{}", p.log());
+    p.moves(ME, &["cast Doomskar with Foretold"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.zone(bear)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn madness_is_cast_or_lost() {
+    for (answer, zone) in [("cast Basking Rootwalla", Zone::Battlefield), ("nothing", Zone::Graveyard)] {
+        let mut p = with_lands();
+        let lizard = p.hand(ME, &["Basking Rootwalla"])[0];
+        p.hand(YOU, &["Mind Rot"]);
+        p.run(1);
+        p.moves(YOU, &["cast Mind Rot", "me"]);
+        p.moves(ME, &[answer]);
+        p.run(1);
+        assert_eq!(p.zone(lizard), zone, "{}", p.log());
+        assert!(p.log().contains("Play Madness"), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_suspended_spell_is_free_later() {
+    let mut p = with_lands();
+    p.hand(ME, &["Rift Bolt"]);
+    p.moves(ME, &["special Suspend Rift Bolt"]);
+    p.run(2);
+    assert_eq!(p.life(YOU), 20);
+    p.moves(ME, &["cast Rift Bolt", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 17, "{}", p.log());
+}
+
+#[test]
+fn overload_hits_everything() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Vulshok Morningstar"])[0];
+    let yours = p.field(YOU, &["Vulshok Morningstar", "Vulshok Morningstar"]);
+    p.hand(ME, &["Vandalblast"]);
+    p.moves(ME, &["cast Vandalblast with Overload"]);
+    p.run(1);
+    assert_eq!(p.zone(mine), Zone::Battlefield);
+    assert!(yours.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn buyback_returns_the_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    let card = p.hand(ME, &["Capsize"])[0];
+    p.moves(ME, &["cast Capsize with Buyback", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bear), p.zone(card)), (Zone::Hand, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn rebound_casts_it_again() {
+    let mut p = with_lands();
+    let card = p.hand(ME, &["Staggershock"])[0];
+    p.moves(ME, &["cast Staggershock", "you"]);
+    p.run(2);
+    assert_eq!((p.life(YOU), p.zone(card)), (18, Zone::Exile), "{}", p.log());
+    p.moves(ME, &["yes", "cast Staggershock", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(card)), (16, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn unearthed_creatures_are_exiled_whatever_happens() {
+    let mut p = with_lands();
+    let zombies = p.put(ME, Zone::Graveyard, &["Dregscape Zombie", "Dregscape Zombie"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Dregscape Zombie", "use Dregscape Zombie", "attack Dregscape Zombie"]);
+    p.moves(YOU, &["main2", "cast Shock", "Dregscape Zombie"]);
+    p.run(1);
+    assert!(p.life(YOU) < 20, "{}", p.log());
+    assert!(zombies.iter().all(|id| p.zone(*id) == Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn a_dashing_creature_goes_home() {
+    let mut p = with_lands();
+    let scout = p.hand(ME, &["Mardu Scout"])[0];
+    p.moves(ME, &["cast Mardu Scout with Dash", "attack Mardu Scout"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(scout)), (17, Zone::Hand), "{}", p.log());
+}
+
+#[test]
+fn the_doors_of_a_room_open_one_by_one() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp"]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.put(ME, Zone::Library, &["Island", "Island"]);
+    let room = p.hand(ME, &["Derelict Attic"])[0];
+    p.moves(ME, &["cast Widow's Walk", "attack Grizzly Bears"]);
+    p.run(2);
+    assert_eq!((p.life(YOU), p.life(ME)), (17, 20), "{}", p.log());
+    p.moves(ME, &["special UnlockLeft Derelict Attic // Widow's Walk"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+    assert_eq!(p.game.name(room), "Derelict Attic // Widow's Walk");
+}
+
+#[test]
+fn an_embalmed_creature_is_a_white_zombie_token() {
+    let mut p = with_lands();
+    let cat = p.put(ME, Zone::Graveyard, &["Sacred Cat"])[0];
+    p.moves(ME, &["use Sacred Cat"]);
+    p.run(1);
+    assert_eq!(p.zone(cat), Zone::Exile);
+    let token = p.game.battlefield.iter().copied().find(|id| p.game.name(*id) == "Sacred Cat");
+    let token = p.game.card(token.unwrap_or_else(|| panic!("{}", p.log())));
+    assert!(token.token && token.rules.types.has_subtype("Zombie") && token.rules.mana_cost.is_none());
+}
+
+#[test]
+fn a_miracle_is_cast_when_drawn() {
+    let mut p = with_lands();
+    // the first turn has no draw step
+    p.run(2);
+    let card = p.game.place(rules("Thunderous Wrath"), ME, Zone::Nowhere);
+    p.game.card_mut(card).zone = Zone::Library;
+    p.game.player_mut(ME).library.insert(0, card);
+    p.moves(ME, &["yes", "cast Thunderous Wrath", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(card)), (15, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn crafting_exiles_the_materials() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains", "Plains"]);
+    let landmark = p.field(ME, &["Oteclan Landmark"])[0];
+    let material = p.put(ME, Zone::Graveyard, &["Vulshok Morningstar"])[0];
+    p.moves(ME, &["use Oteclan Landmark"]);
+    p.run(1);
+    assert_eq!(p.zone(material), Zone::Exile, "{}", p.log());
+    assert_eq!((p.zone(landmark), p.game.name(landmark)), (Zone::Battlefield, "Oteclan Levitator"));
+}
+
+#[test]
+fn lands_can_be_played_from_the_graveyard_with_permission() {
+    let mut p = Position::new();
+    p.field(ME, &["Crucible of Worlds"]);
+    let land = p.put(ME, Zone::Graveyard, &["Forest"])[0];
+    p.moves(ME, &["play Forest"]);
+    p.run(1);
+    assert_eq!(p.zone(land), Zone::Battlefield);
+}
+
+#[test]
+fn a_prepared_spell_is_a_copy_that_is_used_up() {
+    let mut p = with_lands();
+    let goblin = p.hand(ME, &["Goblin Assistant"])[0];
+    p.moves(ME, &["cast Goblin Assistant", "cast Assistant's Spark", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+    assert!(p.game.card(goblin).prepared.is_none() && p.game.player(ME).graveyard.is_empty());
+    assert_eq!(p.zone(goblin), Zone::Battlefield);
+}
+
+#[test]
+fn a_ninja_takes_the_place_of_an_attacker() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    let ninja = p.hand(ME, &["Ninja of the Deep Hours"])[0];
+    p.moves(ME, &["attack Craw Wurm", "use Ninja of the Deep Hours"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.zone(ninja)), (Zone::Hand, Zone::Battlefield), "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+    assert!(p.game.card(ninja).tapped);
+}
+
+#[test]
+fn cascade_finds_a_cheaper_spell() {
+    let mut p = with_lands();
+    p.hand(ME, &["Bloodbraid Elf"]);
+    let before = p.game.player(ME).library.len();
+    for name in ["Shock", "Craw Wurm", "Forest"] {
+        let card = p.game.place(rules(name), ME, Zone::Nowhere);
+        p.game.card_mut(card).zone = Zone::Library;
+        p.game.player_mut(ME).library.insert(0, card);
+    }
+    p.moves(ME, &["cast Bloodbraid Elf", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    // the Forest and the Wurm went to the bottom
+    let library = &p.game.player(ME).library;
+    assert_eq!(library.len(), before + 2);
+    assert!(library[before..].iter().any(|id| p.game.name(*id) == "Craw Wurm"));
+}
+
+#[test]
+fn an_adventure_that_would_be_exiled_anyway_goes_where_its_controller_wants() {
+    for (answer, again) in [("yes", false), ("no", true)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        let knight = p.put(ME, Zone::Graveyard, &["Rimrock Knight"])[0];
+        p.hand(ME, &["Mist Lesson"]);
+        p.moves(ME, &["cast Mist Lesson", "cast Boulder Rush", answer]);
+        p.run(1);
+        assert_eq!(p.zone(knight), Zone::Exile, "{}", p.log());
+        // only its own text lets it be cast from there
+        assert_eq!(p.game.card(knight).adventurer.is_some(), again, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_sorcery_can_return_as_the_creature_on_its_back() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    let card = p.put(ME, Zone::Graveyard, &["Startled Awake"])[0];
+    p.moves(ME, &["use Startled Awake"]);
+    p.run(1);
+    assert_eq!((p.zone(card), p.game.name(card)), (Zone::Battlefield, "Persistent Nightmare"), "{}", p.log());
+}
+
+#[test]
+fn cards_can_get_counters_in_exile() {
+    let mut p = with_lands();
+    let blade = p.hand(ME, &["Arc Blade"])[0];
+    p.moves(ME, &["cast Arc Blade", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(blade)), (18, Zone::Exile), "{}", p.log());
+    assert_eq!(p.game.card(blade).counters.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_spell_goes_on_without_its_card() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island"]);
+    // Forge puts the card that is cast into the graveyard with the others, while its spell is still there
+    let spell = p.put(YOU, Zone::Library, &["Precognitive Perception"])[0];
+    let library = p.game.player(YOU).library.clone();
+    p.hand(ME, &["Talent of the Telepath"]);
+    let hand = p.game.player(ME).hand.len();
+    p.game.player_mut(YOU).library =
+        std::iter::once(spell).chain(library.into_iter().filter(|c| *c != spell)).collect();
+    p.moves(ME, &["main1", "cast Talent of the Telepath", "cast Precognitive Perception"]);
+    p.run(1);
+    assert_eq!(p.zone(spell), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), hand - 1 + 3, "{}", p.log());
+}
+
+#[test]
+fn a_token_that_is_a_copy_has_both_sides() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island", "Island"]);
+    let angler = p.field(ME, &["Baithook Angler"])[0];
+    p.hand(ME, &["Moonrise", "Quick Double"]);
+    p.moves(ME, &["cast Moonrise", "main2", "cast Quick Double"]);
+    p.run(1);
+    let copy = *p.game.battlefield.iter().find(|id| p.game.card(**id).token).unwrap_or_else(|| panic!("{}", p.log()));
+    // CR 707.8a: with the same side up, and the other one still there
+    for id in [angler, copy] {
+        let card = p.game.card(id);
+        assert_eq!((card.rules.name.as_str(), card.rules.face), ("Hook-Haunt Drifter", Face::Backside), "{}", p.log());
+        assert_eq!(card.whole.name, "Baithook Angler");
+    }
+}
+
+#[test]
+fn what_becomes_a_copy_only_gets_the_side_that_is_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Island", "Island"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let angler = p.field(YOU, &["Baithook Angler"])[0];
+    p.hand(ME, &["Moonrise", "Poor Likeness"]);
+    p.moves(ME, &["cast Moonrise", "Baithook Angler", "main2", "cast Poor Likeness", "Hook-Haunt Drifter"]);
+    p.run(1);
+    let (copy, original) = (&p.game.card(bear).rules, &p.game.card(angler).rules);
+    assert_eq!(
+        (copy.name.as_str(), original.name.as_str()),
+        ("Hook-Haunt Drifter", "Hook-Haunt Drifter"),
+        "{}",
+        p.log()
+    );
+    assert_eq!((copy.face, original.face), (Face::Original, Face::Backside));
+    // CR 202.3b: only the back itself has the mana value of its front
+    assert_eq!((copy.mana_value, original.mana_value), (None, Some(2)));
+}
+
+#[test]
+fn flashback_is_an_ability_that_can_be_lost() {
+    let mut p = with_lands();
+    let jailer = p.field(YOU, &["Yixlid Jailer"])[0];
+    let bolt = p.put(ME, Zone::Graveyard, &["Firebolt"])[0];
+    p.run(1);
+    assert!(p.game.card(bolt).rules.ways.is_empty());
+    // and it is back when the Jailer is gone
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Yixlid Jailer", "cast Firebolt with Flashback", "you"]);
+    p.run(2);
+    assert_eq!((p.zone(jailer), p.zone(bolt)), (Zone::Graveyard, Zone::Exile), "{}", p.log());
+    assert_eq!(p.life(YOU), 18);
+}
+
+#[test]
+fn two_sacrifices_take_two_permanents() {
+    for bears in [1, 2] {
+        let mut p = with_lands();
+        p.field(ME, &["Swamp", "Into the Pit"]);
+        // the enchantment can pay for itself, so one creature is enough
+        p.field(ME, &vec!["Grizzly Bears"; bears]);
+        let dispute = p.put(ME, Zone::Library, &["Deadly Dispute"])[0];
+        let library = &mut p.game.player_mut(ME).library;
+        library.retain(|c| *c != dispute);
+        library.insert(0, dispute);
+        p.moves(ME, &["cast Deadly Dispute", "Grizzly Bears"]);
+        p.run(1);
+        assert_eq!(p.zone(dispute), Zone::Graveyard, "{}", p.log());
+        let gone = p.game.player(ME).graveyard.iter().filter(|c| **c != dispute).count();
+        assert_eq!(gone, 2, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_copy_conjures_the_card_itself() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Forest", "Forest", "Gixian Recycler"]);
+    p.hand(ME, &["Croaking Counterpart", "Shock"]);
+    p.moves(ME, &["main2", "cast Croaking Counterpart", "cast Shock", "Gixian Recycler"]);
+    p.run(1);
+    let dead = &p.game.player(ME).graveyard;
+    let cards: Vec<_> = dead.iter().filter(|c| p.game.name(**c) == "Gixian Recycler").collect();
+    assert!(!cards.is_empty(), "{}", p.log());
+    // not as small as the copy was
+    assert!(cards.iter().all(|c| p.game.card(**c).whole.power == 3 && !p.game.card(**c).token));
+}
+
+#[test]
+fn a_card_is_itself_wherever_it_went() {
+    let mut p = with_lands();
+    p.field(ME, &["Swamp", "Swamp", "Solemn Doomguide"]);
+    p.put(ME, Zone::Graveyard, &["Archfiend's Vessel"]);
+    p.moves(ME, &["use Archfiend's Vessel"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.card(**id).token).count(), 1, "{}", p.log());
+}
+
+#[test]
+fn what_changes_a_spell_changes_the_permanent() {
+    let mut p = with_lands();
+    p.field(ME, &["Wickerwing Effigy"]);
+    let bear = p.put(ME, Zone::Library, &["Grizzly Bears"])[0];
+    let library = &mut p.game.player_mut(ME).library;
+    library.retain(|c| *c != bear);
+    library.insert(0, bear);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    let now = &p.game.card(bear).now;
+    assert_eq!((p.zone(bear), now.power, now.toughness), (Zone::Battlefield, 1, 1), "{}", p.log());
+}
+
+#[test]
+fn half_a_split_card_has_its_own_colour() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    // Far is blue, Away is black
+    let knight = p.field(YOU, &["White Knight"])[0];
+    p.hand(ME, &["Far"]);
+    p.moves(ME, &["cast Far"]);
+    p.run(1);
+    assert_eq!(p.zone(knight), Zone::Hand, "{}", p.log());
+}
+
+#[test]
+fn a_spell_countered_by_ward_is_still_exiled() {
+    let mut p = Position::new();
+    // enough for the flashback, not for the ward
+    p.field(ME, &["Mountain", "Mountain", "Mountain", "Mountain", "Mountain"]);
+    let djinn = p.field(YOU, &["Waterfall Aerialist"])[0];
+    let bolt = p.put(ME, Zone::Graveyard, &["Firebolt"])[0];
+    p.moves(ME, &["cast Firebolt with Flashback", "Waterfall Aerialist"]);
+    p.run(1);
+    assert_eq!((p.zone(djinn), p.zone(bolt)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
 }

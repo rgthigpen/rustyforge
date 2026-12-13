@@ -1,0 +1,146 @@
+//! What attacking and blocking cost, and what can be done for an attack. Java: the end of
+//! `PhaseHandler.declareAttackersTurnBasedAction` and `CombatUtil.checkPropagandaEffects`.
+
+use std::sync::Arc;
+
+use forge_cards::CoreType;
+
+use crate::decide::{Agent, Choice, Question};
+use crate::effects::named;
+use crate::lower::simple;
+use crate::rules::{Cost, Event, Filter, Kw, Op, Phase, Price, Static, Trigger, Use};
+use crate::state::{CardId, Cause, Ctx, Game, PendingTrigger, PlayerId};
+use crate::turn::Stop;
+
+type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
+
+const ENLISTED: &str = "When you do, add its power to this creature's until end of turn.";
+
+impl Game {
+    /// Pays for each attacker what it costs. One that is not paid for does not attack after all.
+    pub(crate) fn pay_for_attacks(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        attacks: &mut Vec<(CardId, PlayerId)>,
+    ) -> Result<(), Stop> {
+        let costs: Vec<_> = attacks.iter().map(|(id, defender)| self.attack_cost(*id, *defender)).collect();
+        let enlists = |g: &Self, id: CardId| g.has(id, Kw::Enlist);
+        if costs.iter().all(Option::is_none) && !attacks.iter().any(|(id, _)| enlists(self, *id)) {
+            return Ok(());
+        }
+        // attackers are tapped already when it comes to paying, but nothing notices that yet
+        let tapping: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
+        for id in &tapping {
+            self.card_mut(*id).tapped = true;
+        }
+        let all: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
+        let mut kept = Vec::new();
+        for ((id, defender), cost) in attacks.drain(..).zip(costs) {
+            let ctx = self.ctx(id);
+            if let Some(cost) = cost
+                && !self.pay_in_combat(io, id, &cost)?
+            {
+                continue;
+            }
+            if enlists(self, id) {
+                self.enlist(io, p, id, &all, &ctx)?;
+            }
+            kept.push((id, defender));
+        }
+        for id in tapping {
+            self.card_mut(id).tapped = false;
+        }
+        // something can have been sacrificed to pay for another
+        kept.retain(|(id, _)| self.card(*id).zone == crate::rules::Zone::Battlefield);
+        *attacks = kept;
+        Ok(())
+    }
+
+    /// Everything that has to be paid for this attack, if anything.
+    pub(crate) fn attack_cost(&self, id: CardId, defender: PlayerId) -> Option<Cost> {
+        let attacker = self.snap(id);
+        self.total_cost(|s, ctx| match s {
+            Static::AttackCost { attacker: f, defender: d, cost, conditions }
+                if self.matches(f, &attacker, ctx)
+                    && d.as_ref().is_none_or(|d| self.player_matches(d, defender, ctx))
+                    && self.all_hold(conditions, ctx) =>
+            {
+                Some(cost.clone())
+            }
+            _ => None,
+        })
+    }
+
+    /// The same for a block.
+    pub(crate) fn block_cost(&self, blocker: CardId, attacker: CardId) -> Option<Cost> {
+        let (blocker, attacker) = (self.snap(blocker), self.snap(attacker));
+        self.total_cost(|s, ctx| match s {
+            Static::BlockCost { blocker: f, attacker: a, cost, conditions }
+                if self.matches(f, &blocker, ctx)
+                    && a.as_ref().is_none_or(|a| self.matches(a, &attacker, ctx))
+                    && self.all_hold(conditions, ctx) =>
+            {
+                Some(cost.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn total_cost(&self, of: impl Fn(&Static, &Ctx) -> Option<Price>) -> Option<Cost> {
+        let mut total: Option<Cost> = None;
+        for source in self.battlefield.iter().copied() {
+            for s in &self.card(source).rules.statics {
+                if !matches!(**s, Static::AttackCost { .. } | Static::BlockCost { .. }) {
+                    continue;
+                }
+                let ctx = self.ctx(source);
+                let Some(price) = of(s, &ctx) else { continue };
+                let total = total.get_or_insert_with(Cost::default);
+                match price {
+                    Price::Mana(n) => total.mana.generic += self.amount(&n, &ctx, &[]).max(0),
+                    Price::Cost(cost) => {
+                        total.mana.generic += cost.mana.generic;
+                        total.mana.symbols.extend(&cost.mana.symbols);
+                        total.sacrifice = total.sacrifice.take().or(cost.sacrifice);
+                    }
+                }
+            }
+        }
+        total
+    }
+
+    /// Pays for a creature in combat. False if it is not paid for.
+    pub(crate) fn pay_in_combat(&mut self, io: Io<'_, '_>, id: CardId, cost: &Cost) -> Result<bool, Stop> {
+        let (p, ctx) = (self.card(id).controller, self.ctx(id));
+        Ok(self.can_pay(cost, 0, p, &ctx)
+            && self.ask_yes(io, p, Question::PayAttack(id), Some(id))?
+            && self.pay(io, cost, 0, p, &ctx)?)
+    }
+
+    fn enlist(&mut self, io: Io<'_, '_>, p: PlayerId, id: CardId, attackers: &[CardId], ctx: &Ctx) -> Result<(), Stop> {
+        let can = |g: &Self, c: &CardId| {
+            let card = g.card(*c);
+            card.controller == p
+                && card.rules.is(CoreType::Creature)
+                && !card.tapped
+                && (card.settled || g.has(*c, Kw::Haste))
+                && !attackers.contains(c)
+        };
+        let choices: Vec<_> = self.battlefield.iter().copied().filter(|c| can(self, c)).map(Choice::Card).collect();
+        let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
+        let Some(helper) = chosen.first().copied() else { return Ok(()) };
+        self.tap(helper);
+        let (by, card) = (self.snap(id), self.snap(helper));
+        self.used_event(Use::Enlist, &by, &card);
+        let trigger = Trigger::new(
+            Event::Phase { phases: vec![Phase::DeclareAttackers], player: Filter(Vec::new()), second_main: false },
+            simple(Op::Act(named::enlisted())),
+            ENLISTED.to_owned(),
+        );
+        let cause = Cause { card: Some(self.snap(helper)), ..Cause::default() };
+        let ctx = Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() };
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ability: None, ask_first: false });
+        Ok(())
+    }
+}

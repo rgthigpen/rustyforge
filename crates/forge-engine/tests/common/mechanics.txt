@@ -1,0 +1,401 @@
+Name:Zhur-Taa Goblin
+ManaCost:R G
+Types:Creature Goblin Berserker
+PT:2/2
+K:Riot
+
+Name:Fanatic of Xenagos
+ManaCost:1 R G
+Types:Creature Centaur Warrior
+PT:3/3
+K:Trample
+K:Tribute:1
+SVar:TrigNotTribute:DB$ Pump | Defined$ Self | NumAtt$ +1 | NumDef$ +1 | KW$ Haste | SpellDescription$ When CARDNAME enters, if tribute wasn't paid, it gets +1/+1 and gains haste until end of turn.
+
+Name:Gorger Wurm
+ManaCost:3 R G
+Types:Creature Wurm
+PT:5/5
+K:Devour:1
+
+Name:Sidisi's Faithful
+ManaCost:U
+Types:Creature Snake Wizard
+PT:0/4
+K:Exploit
+T:Mode$ Exploited | ValidCard$ Creature | ValidSource$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigChangeZone | TriggerDescription$ When CARDNAME exploits a creature, return target creature to its owner's hand.
+SVar:TrigChangeZone:DB$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand
+
+Name:Syndic of Tithes
+ManaCost:1 W
+Types:Creature Human Cleric
+PT:2/2
+K:Extort
+
+Name:Aquastrand Spider
+ManaCost:1 G
+Types:Creature Spider Mutant
+PT:0/0
+K:Graft:2
+A:AB$ Pump | Cost$ G | ValidTgts$ Creature.counters_GE1_P1P1 | TgtPrompt$ Select target creature with a +1/+1 counter | KW$ Reach | SpellDescription$ Target creature with a +1/+1 counter on it gains reach until end of turn. (It can block creatures with flying.)
+
+Name:Glistener Elf
+ManaCost:G
+Types:Creature Phyrexian Elf Warrior
+PT:1/1
+K:Infect
+
+Name:Pestilent Syphoner
+ManaCost:1 B
+Types:Creature Phyrexian Insect
+PT:1/1
+K:Flying
+K:Toxic:1
+
+Name:Boggart Ram-Gang
+ManaCost:RG RG RG
+Types:Creature Goblin Warrior
+PT:3/3
+K:Haste
+K:Wither
+
+Name:Barbed Batterfist
+ManaCost:1 R
+Types:Artifact Equipment
+K:For Mirrodin
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 1 | AddToughness$ -1 | Description$ Equipped creature gets +1/-1.
+K:Equip:1
+
+Name:Rebel Token
+ManaCost:no cost
+Colors:red
+Types:Creature Rebel
+PT:2/2
+
+Name:Wings of the Guard
+ManaCost:1 W
+Types:Creature Bird
+PT:1/1
+K:Flying
+K:Melee
+
+Name:Termagant Swarm
+ManaCost:X G
+Types:Creature Tyranid
+PT:0/0
+K:Ravenous
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ Death Frenzy — When CARDNAME dies, create a number of 1/1 green Tyranid creature tokens equal to CARDNAME's power.
+SVar:TrigToken:DB$ Token | TokenScript$ g_1_1_tyranid | TokenAmount$ Y
+SVar:X:Count$xPaid
+SVar:Y:TriggeredCard$CardPower
+
+Name:Palace Sentinels
+ManaCost:3 W
+Types:Creature Human Soldier
+PT:2/4
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMonarch | TriggerDescription$ When CARDNAME enters, you become the monarch.
+SVar:TrigMonarch:DB$ BecomeMonarch
+
+Name:Claim the Precious
+ManaCost:1 B B
+Types:Sorcery
+A:SP$ Destroy | ValidTgts$ Creature | SubAbility$ TrigTempt | SpellDescription$ Destroy target creature. The Ring tempts you.
+SVar:TrigTempt:DB$ RingTemptsYou
+
+Name:Snubhorn Sentry
+ManaCost:W
+Types:Creature Dinosaur
+PT:0/3
+K:Ascend
+S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ 3 | Condition$ Blessing | Description$ CARDNAME gets +3/+0 as long as you have the city's blessing.
+
+Name:Radjan Spirit
+ManaCost:3 G
+Types:Creature Spirit
+PT:3/2
+A:AB$ Debuff | Cost$ T | ValidTgts$ Creature | Keywords$ Flying | SpellDescription$ Target creature loses flying until end of turn.
+
+Name:Blink Dog
+ManaCost:2 W
+Types:Creature Dog
+PT:1/1
+K:Double Strike
+A:AB$ Phases | Cost$ 3 W | Defined$ Self | PrecostDesc$ Teleport — | SpellDescription$ CARDNAME phases out.
+
+Name:Sandbar Crocodile
+ManaCost:4 U
+Types:Creature Crocodile
+PT:6/5
+K:Phasing
+
+Name:Rampant Elephant
+ManaCost:3 W
+Types:Creature Elephant
+PT:2/2
+A:AB$ MustBlock | Cost$ G | ValidTgts$ Creature | SpellDescription$ Target creature blocks CARDNAME this turn if able.
+
+Name:Sudden Shock
+ManaCost:1 R
+Types:Instant
+K:Split second
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Leyline of the Meek
+ManaCost:2 W W
+Types:Enchantment
+K:MayEffectFromOpeningHand:FromHand
+SVar:FromHand:DB$ ChangeZone | Defined$ Self | Origin$ Hand | Destination$ Battlefield | SpellDescription$ If CARDNAME is in your opening hand, you may begin the game with it on the battlefield.
+S:Mode$ Continuous | Affected$ Creature.token | AddPower$ 1 | AddToughness$ 1 | Description$ Creature tokens get +1/+1.
+
+Name:Robe of Stars
+ManaCost:1 W
+Types:Artifact Equipment
+K:Equip:1
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddToughness$ 3 | Description$ Equipped creature gets +0/+3.
+A:AB$ Phases | Cost$ 1 W | Defined$ Equipped | PrecostDesc$ Astral Projection — | SpellDescription$ Equipped creature phases out.
+
+Name:Enraged Huorn
+ManaCost:4 G
+Types:Creature Treefolk
+PT:4/5
+K:Trample
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigTempt | TriggerDescription$ When CARDNAME enters, the Ring tempts you.
+SVar:TrigTempt:DB$ RingTemptsYou
+
+Name:Eyetwitch
+ManaCost:B
+Types:Creature Eye Bat
+PT:1/1
+K:Flying
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigLearn | TriggerDescription$ When CARDNAME dies, learn. (You may reveal a Lesson card you own from outside the game and put it into your hand, or discard a card to draw a card.)
+SVar:TrigLearn:DB$ Learn
+
+Name:Wolfir Silverheart
+ManaCost:3 G G
+Types:Creature Wolf Warrior
+PT:4/4
+K:Soulbond
+S:Mode$ Continuous | Affected$ Creature.PairedWith,Creature.Self+Paired | AddPower$ 4 | AddToughness$ 4 | Description$ As long as CARDNAME is paired with another creature, each of those creatures gets +4/+4.
+
+Name:The Speed Demon
+ManaCost:3 B B
+Types:Legendary Creature Demon
+PT:5/5
+K:Flying
+K:Trample
+K:Start your engines
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ At the beginning of your end step, you draw X cards and lose X life, where X is your speed.
+SVar:TrigDraw:DB$ Draw | Defined$ You | NumCards$ Count$YourSpeed | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ You | LifeAmount$ Count$YourSpeed
+
+Name:Stormchaser's Talent
+ManaCost:U
+Types:Enchantment Class
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigToken | TriggerDescription$ When CARDNAME enters, create a 1/1 blue and red Otter creature token with prowess.
+SVar:TrigToken:DB$ Token | TokenScript$ ur_1_1_otter_prowess | TokenOwner$ You
+K:Class:2:3 U:AddTrigger$ TriggerClassLevel
+SVar:TriggerClassLevel:Mode$ ClassLevelGained | ClassLevel$ 2 | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigChangeZone | TriggerDescription$ When this Class becomes level 2, return target instant or sorcery card from your graveyard to your hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Instant.YouCtrl,Sorcery.YouCtrl
+K:Class:3:5 U:AddTrigger$ TriggerCast
+SVar:TriggerCast:Mode$ SpellCast | ValidCard$ Instant,Sorcery | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever you cast an instant or sorcery spell, create a 1/1 blue and red Otter creature token with prowess.
+
+Name:Point the Way
+ManaCost:G
+Types:Enchantment
+K:Start your engines
+A:AB$ ChangeZone | Cost$ 3 G Sac<1/CARDNAME/this enchantment> | Origin$ Library | Destination$ Battlefield | ChangeType$ Land.Basic | ChangeTypeDesc$ basic land | ChangeNum$ Count$YourSpeed | Tapped$ True | SpellDescription$ Search your library for up to X basic land cards, where X is your speed. Put those cards onto the battlefield tapped, then shuffle.
+
+Name:Otter Token
+ManaCost:no cost
+Colors:blue,red
+Types:Creature Otter
+PT:1/1
+K:Prowess
+
+Name:Deflection
+ManaCost:3 U
+Types:Instant
+A:SP$ ChangeTargets | TargetType$ Spell.singleTarget | ValidTgts$ Card | TgtPrompt$ Select target spell with a single target | SpellDescription$ Change the target of target spell with a single target.
+
+Name:Propaganda
+ManaCost:2 U
+Types:Enchantment
+S:Mode$ CantAttackUnless | ValidCard$ Creature | Target$ You | Cost$ 2 | Description$ Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.
+
+Name:Benalish Faithbonder
+ManaCost:1 W
+Types:Creature Human Cleric
+PT:1/3
+K:Vigilance
+K:Enlist
+
+Name:Glacial Ray
+ManaCost:1 R
+Types:Instant Arcane
+K:Splice:Arcane:1 R
+A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 2 | SpellDescription$ CARDNAME deals 2 damage to any target.
+
+Name:Reach Through Mists
+ManaCost:U
+Types:Instant Arcane
+A:SP$ Draw | SpellDescription$ Draw a card.
+
+Name:Curse of Thirst
+ManaCost:4 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player.EnchantedBy | TriggerZones$ Battlefield | Execute$ TrigDamage | TriggerDescription$ At the beginning of enchanted player's upkeep, CARDNAME deals damage to that player equal to the number of Curses attached to them.
+SVar:TrigDamage:DB$ DealDamage | Defined$ EnchantedPlayer | NumDmg$ X
+SVar:X:Count$Valid Curse.AttachedTo Player.EnchantedBy
+
+Name:Contaminated Drink
+ManaCost:X U B
+Types:Instant
+A:SP$ Draw | NumCards$ X | SubAbility$ DBRadiation | SpellDescription$ Draw X cards, then you get half X rad counters, rounded up.
+SVar:DBRadiation:DB$ Radiation | Defined$ You | Num$ HalfXUp
+SVar:X:Count$xPaid
+SVar:HalfXUp:Count$xPaid/HalfUp
+
+Name:Nocturnal Hunger
+ManaCost:2 B
+Types:Instant
+K:Gift
+SVar:GiftAbility:DB$ Token | TokenScript$ c_a_food_sac | TokenOwner$ Promised | GiftDescription$ a Food
+A:SP$ Destroy | ValidTgts$ Creature | SubAbility$ DBLoseLife | SpellDescription$ Destroy target creature. If the gift wasn't promised, you lose 2 life.
+SVar:DBLoseLife:DB$ LoseLife | Defined$ You | ConditionZone$ Stack | ConditionPresent$ Card.Self+PromisedGift | ConditionCompare$ EQ0 | LifeAmount$ 2
+
+Name:Wear Down
+ManaCost:1 G
+Types:Sorcery
+K:Gift
+SVar:GiftAbility:DB$ Draw | Defined$ Promised | GiftDescription$ a card
+A:SP$ Destroy | ValidTgts$ Artifact,Enchantment | TargetMin$ X | TargetMax$ X | TgtPrompt$ Select target artifact or enchantment | SpellDescription$ Destroy target artifact or enchantment. If the gift was promised, instead destroy two target artifacts and/or enchantments.
+SVar:X:Count$PromisedGift.2.1
+
+Name:Food Token
+ManaCost:no cost
+Types:Artifact Food
+A:AB$ GainLife | Cost$ 2 T Sac<1/CARDNAME/this token> | LifeAmount$ 3 | SpellDescription$ You gain 3 life.
+
+Name:Nova Chaser
+ManaCost:3 R
+Types:Creature Elemental Warrior
+PT:10/2
+K:Trample
+K:Champion:Elemental
+
+Name:Hipparion
+ManaCost:1 W
+Types:Creature Horse
+PT:1/3
+S:Mode$ CantBlockUnless | ValidCard$ Card.Self | Attacker$ Creature.powerGE3 | Cost$ 1 | Description$ CARDNAME can't block creatures with power 3 or greater unless you pay {1}.
+
+Name:Awesome Presence
+ManaCost:U
+Types:Enchantment Aura
+K:Enchant:Creature
+SVar:AttachAILogic:Pump
+S:Mode$ CantBlockUnless | Attacker$ Creature.AttachedBy | Cost$ 3 | Description$ Enchanted creature can't be blocked unless defending player pays {3} for each creature they control that's blocking it.
+
+Name:Iron Golem
+ManaCost:4
+Types:Artifact Creature Golem
+PT:5/3
+K:Vigilance
+S:Mode$ MustAttack | ValidCreature$ Card.Self | Description$ CARDNAME attacks or blocks each combat if able.
+S:Mode$ MustBlock | ValidCreature$ Card.Self
+
+Name:Gaea's Blessing
+ManaCost:1 G
+Types:Sorcery
+A:SP$ TargetOnly | ValidTgts$ Player | SubAbility$ DBChangeZone | IsCurse$ True | SpellDescription$ Target player shuffles up to three target cards from their graveyard into their library.
+SVar:DBChangeZone:DB$ ChangeZone | TargetMin$ 0 | TargetMax$ 3 | TargetsWithDefinedController$ ParentTarget | Origin$ Graveyard | Destination$ Library | Shuffle$ True | ValidTgts$ Card | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | SpellDescription$ Draw a card.
+T:Mode$ ChangesZone | Origin$ Library | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigChange | TriggerDescription$ When CARDNAME is put into your graveyard from your library, shuffle your graveyard into your library.
+SVar:TrigChange:DB$ ChangeZoneAll | ChangeType$ Card.YouOwn | Origin$ Graveyard | Destination$ Library | Shuffle$ True | SpellDescription$ Shuffle your graveyard into your library.
+
+Name:Brimstone Vandal
+ManaCost:2 R
+Types:Creature Devil
+PT:2/3
+K:Menace
+R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | DayTime$ Neither | ReplaceWith$ DoDay | ReplacementResult$ Updated | Description$ If it's neither day nor night, it becomes day as CARDNAME enters.
+SVar:DoDay:DB$ DayTime | Value$ Day
+T:Mode$ DayTimeChanges | Execute$ TrigDamage | TriggerZones$ Battlefield | TriggerDescription$ Whenever day becomes night or night becomes day, CARDNAME deals 1 damage to each opponent.
+SVar:TrigDamage:DB$ DealDamage | Defined$ Player.Opponent | NumDmg$ 1
+
+Name:Guardian of New Benalia
+ManaCost:1 W
+Types:Creature Human Soldier
+PT:2/2
+K:Enlist
+T:Mode$ Enlisted | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigScry | TriggerDescription$ Whenever CARDNAME enlists a creature, scry 2.
+SVar:TrigScry:DB$ Scry | ScryNum$ 2
+A:AB$ Pump | Cost$ Discard<1/Card> | KW$ Indestructible | SubAbility$ DBTap | SpellDescription$ CARDNAME gains indestructible until end of turn. Tap it.
+SVar:DBTap:DB$ Tap
+
+Name:Benalish Knight-Counselor
+ManaCost:W
+Types:Creature Human Knight
+PT:2/1
+K:Enlist
+T:Mode$ Enlisted | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigBoon | TriggerDescription$ Whenever CARDNAME enlists a creature, you get a boon with "When you cast your next creature spell, that creature enters with a +1/+1 counter on it."
+SVar:TrigBoon:DB$ Effect | Boon$ True | Duration$ Permanent | Triggers$ SpellCast
+SVar:SpellCast:Mode$ SpellCast | ValidCard$ Creature | ValidActivatingPlayer$ You | TriggerZones$ Command | Execute$ ReplEffAddCounter | TriggerDescription$ When you cast your next creature spell, that creature enters with an additional +1/+1 counter on it.
+SVar:ReplEffAddCounter:DB$ Effect | ReplacementEffects$ ETBAddCounter | RememberObjects$ TriggeredCard
+SVar:ETBAddCounter:Event$ Moved | Origin$ Stack | Destination$ Battlefield | ValidCard$ Card.IsRemembered | ReplaceWith$ ETBAddExtraCounter | ReplacementResult$ Updated
+SVar:ETBAddExtraCounter:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | SubAbility$ DBRemoveSelf
+SVar:DBRemoveSelf:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+
+Name:Thraben Charm
+ManaCost:1 W
+Types:Instant
+A:SP$ Charm | Choices$ DBDealDamage,DBDestroy,DBExileYards
+SVar:DBDealDamage:DB$ DealDamage | ValidTgts$ Creature | NumDmg$ X | SpellDescription$ CARDNAME deals damage equal to twice the number of creatures you control to target creature.
+SVar:X:Count$Valid Creature.YouCtrl/Times.2
+SVar:DBDestroy:DB$ Destroy | ValidTgts$ Enchantment | SpellDescription$ Destroy target enchantment.
+SVar:DBExileYards:DB$ ChangeZoneAll | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Player | TgtPrompt$ Select any number of target players to exile their graveyards | TargetMin$ 0 | TargetMax$ MaxTgt | ChangeType$ Card | SpellDescription$ Exile any number of target players' graveyards.
+SVar:MaxTgt:PlayerCountPlayers$Amount
+
+Name:Splicer's Skill
+ManaCost:2 W
+Types:Sorcery
+K:Splice:Instant,Sorcery:3 W
+A:SP$ Token | TokenScript$ c_3_3_a_phyrexian_golem | TokenOwner$ You | SpellDescription$ Create a 3/3 colorless Phyrexian Golem artifact creature token.
+
+Name:Curse of Oblivion
+ManaCost:3 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player.EnchantedBy | TriggerZones$ Battlefield | Execute$ TrigExile | TriggerDescription$ At the beginning of enchanted player's upkeep, that player exiles two cards from their graveyard.
+SVar:TrigExile:DB$ ChangeZone | DefinedPlayer$ Player.EnchantedBy | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card | ChangeNum$ 2 | Hidden$ True | Mandatory$ True
+
+Name:Phyrexian Golem Token
+ManaCost:no cost
+Types:Artifact Creature Phyrexian Golem
+PT:3/3
+
+Name:Stave Off
+ManaCost:W
+Types:Instant
+A:SP$ Protection | ValidTgts$ Creature | Gains$ Choice | Choices$ AnyColor | SpellDescription$ Target creature gains protection from the color of your choice until end of turn.
+
+Name:Earthbending Lesson
+ManaCost:3 G
+Types:Sorcery Lesson
+A:SP$ Earthbend | Num$ 4 | SpellDescription$ Earthbend 4. (Target land you control becomes a 0/0 creature with haste that's still a land. Put four +1/+1 counters on it. When it dies or is exiled, return it to the battlefield tapped.)
+
+Name:Switcheroo
+ManaCost:4 U
+Types:Sorcery
+A:SP$ ExchangeControl | ValidTgts$ Creature | TargetMin$ 2 | TargetMax$ 2 | SpellDescription$ Exchange control of two target creatures.
+
+Name:Consuming Aetherborn
+ManaCost:3 B
+Types:Creature Aetherborn Vampire
+PT:2/2
+K:Backup:1:BackupAbility
+SVar:BackupAbility:DB$ Pump | KW$ Lifelink
+K:Lifelink

@@ -122,7 +122,7 @@ impl Game {
                 if d.trigger.immediate {
                     self.run_now(io, &d.trigger.effect, ctx)?;
                 } else {
-                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None });
+                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
                 }
             }
         }
@@ -197,7 +197,12 @@ impl Game {
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
                 for _ in 0..times {
-                    out.push(PendingTrigger { trigger: Arc::clone(trigger), ctx: ctx.clone(), ability: Some(ability) });
+                    out.push(PendingTrigger {
+                        trigger: Arc::clone(trigger),
+                        ctx: ctx.clone(),
+                        ability: Some(ability),
+                        ask_first: false,
+                    });
                 }
             }
         }

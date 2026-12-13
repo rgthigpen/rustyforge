@@ -38,6 +38,7 @@ impl Game {
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
             && (!has(Kw::Fear) || artifact || b.rules.colors.intersects(Colors::BLACK))
             && (!has(Kw::Intimidate) || artifact || b.rules.colors.intersects(a.rules.colors))
+            && !(a.marks.ring_bearer && b.now.power > a.now.power)
             && (!has(Kw::Skulk) || b.now.power <= a.now.power)
             && !self.cant_block_by(&a, &b)
     }
@@ -70,11 +71,20 @@ impl Game {
             }
         }
         for id in able {
+            if let Some(whom) = self.card(id).must_attack.filter(|p| defenders.contains(p)) {
+                attacks.retain(|(a, _)| *a != id);
+                attacks.push((id, whom));
+            }
             let must = self.must_attack(id) || self.card(id).now.goaded_by != 0;
-            if must && attacks.iter().all(|(a, _)| *a != id) {
-                attacks.extend(options.iter().find(|(a, _)| *a == id));
+            if must
+                && attacks.iter().all(|(a, _)| *a != id)
+                && let Some((_, defender)) = options.iter().find(|(o, _)| *o == id)
+                && self.attack_cost(id, *defender).is_none()
+            {
+                attacks.push((id, *defender));
             }
         }
+        self.pay_for_attacks(io, p, &mut attacks)?;
         let alone = attacks.len() == 1;
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them
@@ -88,7 +98,7 @@ impl Game {
             blocked: false,
             blockers: Vec::new(),
         });
-        self.combat = Some(Combat { attacks: made.collect(), dealt_first_strike: Vec::new() });
+        self.combat = Some(Combat { attacks: made.collect(), ..Combat::default() });
         for (id, _) in &attacks {
             if !self.has(*id, Kw::Vigilance) {
                 self.tap(*id);
@@ -99,6 +109,20 @@ impl Game {
             self.attack_event(id, defender, alone);
         }
         Ok(())
+    }
+
+    /// CR 509.1c: a requirement to block this attacker, unless that is not possible.
+    fn must_block(&self, blocker: CardId, attacker: Obj) -> bool {
+        let required = self.card(blocker).marks.must_block.iter().any(|(a, _)| *a == attacker);
+        required && self.can_be_made_to_block(blocker, attacker.id)
+    }
+
+    /// Nothing has to block if that costs something or needs a creature that is not there.
+    fn can_be_made_to_block(&self, blocker: CardId, attacker: CardId) -> bool {
+        let p = self.card(blocker).controller;
+        let another = |id: &CardId| *id != blocker && self.card(*id).controller == p && self.can_block(*id, attacker);
+        self.block_cost(blocker, attacker).is_none()
+            && (!self.has(attacker, Kw::Menace) || self.battlefield.iter().any(another))
     }
 
     /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
@@ -143,12 +167,14 @@ impl Game {
                 if open.is_empty() {
                     continue;
                 }
-                let alone = |i: &usize| self.blocker_limits(combat.attacks[*i].attacker.id).0 <= 1;
-                let must = self.must_block(&self.snap(id)) && open.iter().any(alone);
+                let must: Vec<_> =
+                    open.iter().copied().filter(|i| self.must_block(id, combat.attacks[*i].attacker)).collect();
+                let any = self.has_to_block(&self.snap(id))
+                    && open.iter().any(|i| self.can_be_made_to_block(id, combat.attacks[*i].attacker.id));
+                let (open, least) = if must.is_empty() { (open, usize::from(any)) } else { (must, 1) };
                 let choices = open.iter().map(|i| Choice::Card(combat.attacks[*i].attacker.id)).collect();
-                let min = usize::from(must);
                 let most = self.most_blocks(id).min(open.len());
-                for i in self.ask(io, p, Question::Block(id), None, choices, min, most)? {
+                for i in self.ask(io, p, Question::Block(id), None, choices, least, most)? {
                     let band = combat.attacks[open[i]].band;
                     let o = self.obj(id);
                     for a in combat.attacks.iter_mut().filter(|a| a.band == band && !a.blockers.contains(&o)) {
@@ -161,6 +187,15 @@ impl Game {
             for id in self.battlefield.clone() {
                 if self.card(id).controller == p {
                     self.require_block(id, &mut combat);
+                }
+            }
+        }
+        for i in 0..combat.attacks.len() {
+            for b in combat.attacks[i].blockers.clone() {
+                if let Some(cost) = self.block_cost(b.id, combat.attacks[i].attacker.id)
+                    && !self.pay_in_combat(io, b.id, &cost)?
+                {
+                    combat.attacks[i].blockers.retain(|o| *o != b);
                 }
             }
         }

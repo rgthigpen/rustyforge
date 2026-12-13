@@ -5,13 +5,11 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 use forge_cards::ability::SVar;
-use forge_cards::mana::ManaCost;
-use forge_cards::types::TypeLine;
 
 use super::{Act, Io};
 use crate::lasting::Span;
 use crate::lower::{Aim, Lower, Lowered, Reader, any_zones, simple};
-use crate::rules::{Amount, CardRules, Defined, Event, KwSet, Op, Static, Trigger, Zone};
+use crate::rules::{Amount, CardRules, Defined, Event, Op, Static, Trigger, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::triggers::Delayed;
 use crate::turn::Stop;
@@ -124,27 +122,7 @@ fn make_effect(l: Lower<'_>, r: &Reader<'_>) -> Lowered<MakeEffect> {
 
 /// Something in the command zone that is no card.
 pub(crate) fn effect_rules(name: String) -> CardRules {
-    CardRules {
-        name,
-        mana_cost: None::<ManaCost>,
-        colors: Default::default(),
-        types: Arc::new(TypeLine::default()),
-        power: 0,
-        toughness: 0,
-        sized: false,
-        kws: KwSet::EMPTY,
-        named: Vec::new(),
-        spell: None,
-        extra_cost: Default::default(),
-        kicker: None,
-        activated: Vec::new(),
-        triggers: Vec::new(),
-        statics: Vec::new(),
-        replacements: Vec::new(),
-        enchant: None,
-        works_elsewhere: false,
-        oracle: String::new(),
-    }
+    CardRules { name, ..CardRules::default() }
 }
 
 fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType) -> Lowered<Later> {

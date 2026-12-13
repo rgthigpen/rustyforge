@@ -206,6 +206,7 @@ impl Replacement {
 pub enum Loss {
     NoLife,
     NoCards,
+    Poison,
     Effect,
 }
 

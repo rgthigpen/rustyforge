@@ -8,13 +8,15 @@ use forge_cards::mana::Colors;
 use forge_cards::types::TypeLine;
 
 use crate::damage::Hit;
+use crate::designations::Standing;
 use crate::events::Batch;
 use crate::lasting::Until;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
+use crate::mechanics::Marks;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
-use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{Activated, Alt, CardRules, CounterKind, Effect, Face, KwSet, Phase, Trigger, Way, Zone};
 use crate::triggers::{Delayed, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -60,9 +62,22 @@ pub struct Chars {
     pub goaded_by: u32,
 }
 
+/// How a spell was cast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub way: Way,
+    pub alt: Option<Alt>,
+    pub from: Zone,
+    pub by: PlayerId,
+}
+
 #[derive(Clone, Debug)]
 pub struct Card {
-    /// What the card itself says, before anything changes it.
+    /// The card with all its faces.
+    pub whole: Arc<CardRules>,
+    /// The face that counts now.
+    pub face: Face,
+    /// What that face says, before anything changes it.
     pub printed: Arc<CardRules>,
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
@@ -96,6 +111,30 @@ pub struct Card {
     pub world_since: Option<u64>,
     pub x_paid: i32,
     pub kicked: bool,
+    /// What let it be cast wants it exiled instead of put into the graveyard.
+    pub exile_after: bool,
+    /// How it was cast, for a spell and the permanent it becomes.
+    pub cast: Option<Cast>,
+    /// Who may cast it after its adventure.
+    pub adventurer: Option<PlayerId>,
+    /// It was foretold or plotted, and can be cast from exile on a later turn.
+    pub foretold: bool,
+    pub plotted: bool,
+    /// Exiled after it was cast for its warp cost.
+    pub warped: bool,
+    /// Someone else has had control of it since it entered.
+    pub changed_sides: bool,
+    /// Back from the graveyard for one turn, and then exiled wherever it would go.
+    pub unearthed: bool,
+    /// Whom it has to attack this turn if it can.
+    pub must_attack: Option<PlayerId>,
+    /// Put onto the battlefield face down by an effect.
+    pub manifested: bool,
+    /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
+    pub prepared: Option<CardId>,
+    pub prepared_by: Option<CardId>,
+    /// When it last transformed.
+    pub transformed: u64,
     /// Cards and players its abilities refer to later. Lasts while it stays in this zone.
     pub remembered: Vec<Target>,
     pub chosen: Chosen,
@@ -110,6 +149,7 @@ pub struct Card {
     pub uses: Vec<(AbilityRef, u32)>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
+    pub marks: Marks,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
     /// What was resolving when such an effect was made.
@@ -150,6 +190,10 @@ impl AbilityRef {
         Self::of(&rules.triggers, index)
     }
 
+    pub(crate) fn fixed(rules: &CardRules, index: usize) -> Self {
+        Self::of(&rules.statics, index)
+    }
+
     fn of<T>(list: &[Arc<T>], index: usize) -> Self {
         let nth = list[..index].iter().filter(|a| Arc::ptr_eq(a, &list[index])).count();
         Self { ability: Arc::as_ptr(&list[index]).addr(), nth }
@@ -161,8 +205,10 @@ impl AbilityRef {
 pub struct Snap {
     pub obj: Obj,
     pub rules: Arc<CardRules>,
-    /// What a copy of it would be.
+    /// What it says, before anything but copying changes that.
     pub base: Arc<CardRules>,
+    /// The same with all its faces.
+    pub original: Arc<CardRules>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -179,9 +225,14 @@ pub struct Snap {
     pub attached: Vec<CardId>,
     pub attacking: bool,
     pub blocking: bool,
+    pub unblocked: bool,
     pub entered_this_turn: bool,
     pub x_paid: i32,
     pub kicked: bool,
+    pub cast: Option<Cast>,
+    pub transformed: u64,
+    pub prepared: bool,
+    pub foretold: bool,
     pub remembered: Vec<Target>,
     pub chosen: Chosen,
     pub imprinted: Vec<Target>,
@@ -189,6 +240,7 @@ pub struct Snap {
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
     pub uses: Vec<(AbilityRef, u32)>,
+    pub marks: Marks,
 }
 
 impl Snap {
@@ -214,6 +266,13 @@ impl Snap {
             entered_this_turn: false,
             x_paid: 0,
             kicked: false,
+            original: Arc::clone(rules),
+            unblocked: false,
+            cast: None,
+            transformed: 0,
+            prepared: false,
+            foretold: false,
+            marks: Marks::default(),
             remembered: Vec::new(),
             chosen: Chosen::default(),
             imprinted: Vec::new(),
@@ -242,11 +301,15 @@ pub struct Player {
     pub hand: Vec<CardId>,
     pub graveyard: Vec<CardId>,
     pub exile: Vec<CardId>,
-    /// Effects left behind by what this player cast or used.
+    /// Objects in the command zone.
     pub command: Vec<CardId>,
+    pub standing: Standing,
+    pub counters: Vec<(CounterKind, i32)>,
     /// White, blue, black, red, green, colorless.
     pub pool: [i32; 6],
     pub lands_played: u32,
+    /// Life lost this turn, damage included.
+    pub life_lost: i32,
     /// Cards drawn this turn, those in the draw step, and those discarded.
     pub drawn: i32,
     pub drawn_in_step: i32,
@@ -342,6 +405,8 @@ pub struct Step {
 pub struct StackItem {
     /// The card, if this is a spell.
     pub spell: Option<CardId>,
+    /// A spell whose card an effect put somewhere else without stopping it.
+    pub lost_card: bool,
     pub ctx: Ctx,
     pub steps: Vec<Step>,
     /// Set for triggered abilities.
@@ -355,6 +420,8 @@ pub struct PendingTrigger {
     pub ctx: Ctx,
     /// Which ability of its source it is.
     pub ability: Option<AbilityRef>,
+    /// Only goes on the stack if its controller wants that.
+    pub ask_first: bool,
 }
 
 impl PendingTrigger {
@@ -367,6 +434,25 @@ impl PendingTrigger {
         }
         crate::Choice::Trigger { source: self.ctx.source.obj.id, about, text: self.trigger.text.clone() }
     }
+}
+
+/// Something that triggers once this permanent dies or is exiled.
+#[derive(Clone, Debug)]
+pub struct LeaveWatch {
+    pub card: Obj,
+    pub trigger: Arc<Trigger>,
+    pub ctx: Ctx,
+}
+
+/// A permanent that is treated as though it does not exist.
+#[derive(Clone, Debug)]
+pub struct PhasedOut {
+    pub card: CardId,
+    /// It phases in as this player's turn begins, or with what it is attached to.
+    pub by: PlayerId,
+    pub direct: bool,
+    /// The permanents that entered after it.
+    pub after: Vec<CardId>,
 }
 
 /// A card that changed zones this turn.
@@ -400,6 +486,8 @@ pub struct Attack {
 pub struct Combat {
     pub attacks: Vec<Attack>,
     pub dealt_first_strike: Vec<Obj>,
+    /// Whom the attacker attacked that was returned for this spell or ability.
+    pub stand_ins: Vec<(Obj, PlayerId)>,
 }
 
 /// How a game ended. `None` is a draw.
@@ -411,6 +499,7 @@ pub struct Game {
     pub cards: Vec<Card>,
     /// In the order the permanents entered.
     pub battlefield: Vec<CardId>,
+    pub phased: Vec<PhasedOut>,
     pub stack: Vec<StackItem>,
     pub turn: u32,
     pub active: PlayerId,
@@ -418,6 +507,14 @@ pub struct Game {
     pub combat: Option<Combat>,
     pub lasting: Vec<Lasting>,
     pub pending: Vec<PendingTrigger>,
+    pub at_end_of_combat: Vec<PendingTrigger>,
+    pub leave_watches: Vec<LeaveWatch>,
+    pub monarch: Option<PlayerId>,
+    /// `None` while it is neither day nor night.
+    pub night: Option<bool>,
+    /// Who cast each spell this turn, and whose turn the last one was.
+    pub casts: Vec<PlayerId>,
+    pub last_active: Option<PlayerId>,
     /// What happened and has not been looked at for triggers yet, or whose triggers were found but
     /// are not waiting for the stack yet.
     pub waiting: Vec<Waiting>,
@@ -443,6 +540,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// What happens at the beginning of the next end step.
+    pub later: Vec<crate::effects::play::Later>,
     /// Main phases of this turn that have begun.
     pub mains: u32,
     /// Spells cast this turn, as they were on the stack.
@@ -469,6 +568,7 @@ impl Game {
             players: Vec::new(),
             cards: Vec::new(),
             battlefield: Vec::new(),
+            phased: Vec::new(),
             stack: Vec::new(),
             turn: 0,
             active: PlayerId(0),
@@ -476,6 +576,12 @@ impl Game {
             combat: None,
             lasting: Vec::new(),
             pending: Vec::new(),
+            at_end_of_combat: Vec::new(),
+            leave_watches: Vec::new(),
+            monarch: None,
+            night: None,
+            casts: Vec::new(),
+            last_active: None,
             waiting: Vec::new(),
             delayed: Vec::new(),
             frozen: false,
@@ -491,6 +597,7 @@ impl Game {
             creature_died: false,
             mains: 0,
             cast_this_turn: Vec::new(),
+            later: Vec::new(),
             moves: Vec::new(),
             until_left: Vec::new(),
             returning: Vec::new(),
@@ -514,6 +621,8 @@ impl Game {
         let id = CardId(u32::try_from(self.cards.len()).expect("fewer than 2^32 cards"));
         let now = Chars::of(&rules);
         self.cards.push(Card {
+            whole: Arc::clone(&rules),
+            face: Face::Original,
             printed: Arc::clone(&rules),
             rules,
             changes: Vec::new(),
@@ -538,6 +647,19 @@ impl Game {
             world_since: None,
             x_paid: 0,
             kicked: false,
+            cast: None,
+            adventurer: None,
+            exile_after: false,
+            foretold: false,
+            plotted: false,
+            warped: false,
+            unearthed: false,
+            changed_sides: false,
+            must_attack: None,
+            manifested: false,
+            prepared: None,
+            prepared_by: None,
+            transformed: 0,
             remembered: Vec::new(),
             chosen: Chosen::default(),
             imprinted: Vec::new(),
@@ -550,6 +672,7 @@ impl Game {
             made_during: None,
             chosen_number: None,
             shield: None,
+            marks: Marks::default(),
         });
         id
     }
@@ -650,6 +773,7 @@ impl Game {
             obj,
             rules: Arc::clone(&c.rules),
             base: Arc::clone(c.base()),
+            original: Arc::clone(c.original()),
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,
@@ -662,10 +786,16 @@ impl Game {
             attachments: None,
             attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
+            unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
+                && attacks().any(|a| a.attacker == obj && !a.blocked),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             entered_this_turn: self.turn > 0 && c.entered_turn == self.turn,
             x_paid: c.x_paid,
             kicked: c.kicked,
+            cast: c.cast,
+            transformed: c.transformed,
+            prepared: c.prepared.is_some(),
+            foretold: c.foretold || c.cast.is_some_and(|cast| cast.alt == Some(Alt::Foretold)),
             remembered: c.remembered.clone(),
             chosen: c.chosen.clone(),
             imprinted: c.imprinted.clone(),
@@ -673,6 +803,7 @@ impl Game {
             came_from: c.came_from,
             how: c.how,
             uses: c.uses.clone(),
+            marks: c.marks.clone(),
         })
     }
 
@@ -695,7 +826,7 @@ impl Game {
             Zone::Exile => &mut self.player_mut(owner).exile,
             Zone::Command => &mut self.player_mut(owner).command,
             Zone::Battlefield => &mut self.battlefield,
-            Zone::Stack | Zone::Nowhere => return None,
+            Zone::PhasedOut | Zone::Stack | Zone::Nowhere => return None,
         })
     }
 
@@ -713,6 +844,7 @@ impl Game {
                 all.sort_by_key(|id| self.card(*id).side);
                 all
             }
+            Zone::PhasedOut => self.phased.iter().map(|p| p.card).collect(),
             // a spell stays there while it resolves
             Zone::Stack => {
                 let listed: Vec<_> = self.stack.iter().filter_map(|s| s.spell).collect();
@@ -737,7 +869,8 @@ impl Game {
     }
 
     pub fn name(&self, id: CardId) -> &str {
-        &self.card(id).rules.name
+        let name = &self.card(id).rules.name;
+        if name.is_empty() { "a face-down card" } else { name }
     }
 
     pub fn target_name(&self, t: Target) -> String {
@@ -750,8 +883,16 @@ impl Game {
     /// Checks that the state makes sense. Tests run this constantly.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = vec![0u32; self.cards.len()];
-        let zones =
-            [Zone::Library, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command, Zone::Battlefield, Zone::Stack];
+        let zones = [
+            Zone::Library,
+            Zone::Hand,
+            Zone::Graveyard,
+            Zone::Exile,
+            Zone::Command,
+            Zone::Battlefield,
+            Zone::PhasedOut,
+            Zone::Stack,
+        ];
         for zone in zones {
             for id in self.cards_in(zone) {
                 seen[id.0 as usize] += 1;

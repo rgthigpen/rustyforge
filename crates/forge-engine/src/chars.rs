@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use forge_cards::mana::Colors;
+use forge_cards::script::Layout;
 use forge_cards::{CoreType, Supertype};
 
+use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    Alternative, Amount, Base, Condition, Count, Defined, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
+    Alternative, Amount, Base, Condition, Count, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure, Milestone,
     PlayerFold, PlayerTrait, Prop, Shared, Trait, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Moved, Obj, PlayerId, Snap, Step, Target};
@@ -70,9 +72,10 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
-            // it is still the same card once it has moved
+            // Java: `Card.equals` and `Card.equalsWithGameTimestamp`
             Prop::SelfCard => card.obj.id == ctx.source.obj.id,
             Prop::Other => card.obj.id != ctx.source.obj.id,
+            Prop::StrictlyOther => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
@@ -86,7 +89,19 @@ impl Game {
             | Prop::Is(_)
             | Prop::ActivePlayer
             | Prop::HasCardsIn(_)
-            | Prop::Descended => false,
+            | Prop::Descended
+            | Prop::HasPoison(_) => false,
+            Prop::Monarch | Prop::Blessed => false,
+            Prop::Tributed => card.marks.tributed,
+            Prop::Paired => self.pair_of(card.obj.id).is_some(),
+            Prop::PairedWithSource => self.pair_of(card.obj.id) == Some(ctx.source.obj.id),
+            Prop::Toxic => card.rules.toxic() > 0,
+            Prop::SingleTarget => {
+                let targets = |s: &crate::state::StackItem| s.steps.iter().map(|s| s.targets.len()).sum::<usize>();
+                self.stack.iter().any(|s| s.spell == Some(card.obj.id) && targets(s) == 1)
+            }
+            Prop::Gifted => card.marks.gift.is_some(),
+            Prop::RingBearer => card.marks.ring_bearer,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::ChosenColor => card.rules.colors.intersects(self.chosen(ctx).colors),
             Prop::ChosenType => {
@@ -117,6 +132,7 @@ impl Game {
             Prop::Token => card.token,
             Prop::Attacking => card.attacking,
             Prop::Blocking => card.blocking,
+            Prop::Unblocked => card.unblocked,
             Prop::Kicked => card.kicked,
             Prop::Historic => {
                 types.is(CoreType::Artifact)
@@ -136,8 +152,36 @@ impl Game {
             Prop::ManaValue(cmp, to) => compare(cmp, mana_value(card), to),
             Prop::Counters(kind, cmp, n) => cmp.test(card.counters(kind), *n),
             Prop::HasCounters => !card.counters.is_empty(),
+            Prop::BackSide => card.rules.face == Face::Backside,
+            // Java asks the card itself here, not what it is a copy of
+            Prop::Transformed => {
+                let layout = self.card(card.obj.id).whole.layout;
+                card.rules.face == Face::Backside && matches!(layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::DoubleFaced => {
+                let layout = self.card(card.obj.id).whole.layout;
+                matches!(layout, Layout::Transform | Layout::Modal | Layout::Meld)
+            }
+            Prop::CanTransform => {
+                matches!(self.card(card.obj.id).whole.layout, Layout::Transform | Layout::Modal)
+            }
+            Prop::AdventureCard => card.rules.layout == Layout::Adventure,
+            Prop::Prepared => card.prepared,
+            Prop::WasCast => card.cast.is_some(),
+            Prop::CastFrom { zone, yours, by_you } => card.cast.is_some_and(|c| {
+                let whose = yours.is_none_or(|y| card.owner == if y { ctx.you } else { card.controller });
+                c.from == *zone && whose && (!by_you || c.by == ctx.you)
+            }),
+            Prop::Foretold => card.foretold,
+            Prop::CastByYou => card.cast.is_some_and(|c| c.by == ctx.you),
+            Prop::Keyword(k) => card.rules.named.iter().any(|have| have.name.starts_with(k)),
+            Prop::FaceDown => card.rules.face == Face::FaceDown,
+            Prop::CastFor(alt) => card.cast.is_some_and(|c| c.alt == Some(*alt)),
             Prop::ControlledBy(w) => self.is_one_of(w, card.controller, ctx),
             Prop::OwnedBy(w) => self.is_one_of(w, card.owner, ctx),
+            Prop::AttachedTo(w) if card.marks.enchants.is_some() => {
+                card.marks.enchants.is_some_and(|p| self.is_one_of(w, p, ctx))
+            }
             Prop::AttachedTo(w) => card.attached_to.is_some_and(|to| match &**w {
                 Whose::Matching(f) => self.matches(f, &self.snap(to), ctx),
                 Whose::Defined(d) => {
@@ -215,6 +259,9 @@ impl Game {
                     Prop::LifeTotal(cmp, n) => cmp.test(self.player(p).life, self.amount(n, ctx, &[])),
                     Prop::Is(d) => self.defined(d, ctx, &[]).contains(&Target::Player(p)),
                     Prop::ActivePlayer => p == self.active,
+                    Prop::Monarch => self.monarch == Some(p),
+                    Prop::Blessed => self.player(p).standing.blessed,
+                    Prop::HasPoison(n) => self.count_on(Target::Player(p), &poison()) >= *n,
                     Prop::Descended => self.player_trait(&PlayerTrait::Descended, p, ctx) > 0,
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
                     _ => false,
@@ -363,7 +410,12 @@ impl Game {
                 i32::from(bigger)
             }
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::Gifted(yes, no) => self.amount(if ctx.source.marks.gift.is_some() { yes } else { no }, ctx, steps),
+            Count::LevelsGained => ctx.source.marks.levels_gained,
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
+            Count::SourceIs(f, yes, no) => {
+                self.amount(if self.matches(f, &source(), ctx) { yes } else { no }, ctx, steps)
+            }
             Count::Morbid(yes, no) => self.amount(if self.creature_died { yes } else { no }, ctx, steps),
             Count::Of(group, measure) => self.measure(group, measure, ctx, steps),
             Count::Compare(c, yes, no) => {
@@ -411,6 +463,9 @@ impl Game {
             PlayerTrait::Drawn => player.drawn,
             PlayerTrait::Discarded => player.discarded,
             PlayerTrait::LandsPlayed => i32::try_from(player.lands_played).unwrap_or(i32::MAX),
+            PlayerTrait::Speed => self.player(p).standing.speed,
+            PlayerTrait::Tempted => self.player(p).standing.tempted,
+            PlayerTrait::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerTrait::Descended => {
                 let permanent = |c: &Snap| c.owner == p && !c.token && c.rules.is_permanent();
                 let count = self.moves.iter().filter(|m| m.to == Zone::Graveyard && permanent(&m.after)).count();
@@ -443,6 +498,10 @@ impl Game {
                 let cards: Vec<_> = self.player(p).graveyard.iter().map(|id| self.snap(*id)).collect();
                 card_types(&cards, false) >= 4
             }
+            Milestone::Monarch => self.monarch == Some(p),
+            Milestone::Night => self.night == Some(true),
+            Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
+            Milestone::Blessing => self.player(p).standing.blessed,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
@@ -604,6 +663,15 @@ impl Game {
         }
     }
 
+    pub(crate) fn forget(&mut self, ctx: &mut Ctx, t: Target) {
+        let same = |r: &Target| match (r, t) {
+            (Target::Card(a), Target::Card(b)) => a.id == b.id,
+            (a, b) => *a == b,
+        };
+        self.card_mut(ctx.source.obj.id).remembered.retain(|r| !same(r));
+        Arc::make_mut(&mut ctx.source).remembered.retain(|r| !same(r));
+    }
+
     pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {
         self.card_mut(ctx.source.obj.id).remembered.clear();
         Arc::make_mut(&mut ctx.source).remembered.clear();
@@ -723,6 +791,12 @@ impl Game {
                 unique(on).into_iter().map(|id| Target::Card(self.obj(id))).collect()
             }
             Defined::AttachedTo => host().map(|id| Target::Card(self.obj(id))).into_iter().collect(),
+            // nobody once it is gone, not even while what it did resolves
+            Defined::EnchantedPlayer => {
+                let here = self.on_battlefield(ctx.source.obj).then(|| self.card(ctx.source.obj.id).marks.enchants);
+                here.flatten().map(Target::Player).into_iter().collect()
+            }
+            Defined::Promised => ctx.source.marks.gift.map(Target::Player).into_iter().collect(),
             Defined::TriggerCard => {
                 let card = cause.and_then(|c| c.moved.or_else(|| c.card.as_ref().map(|s| s.obj)));
                 card.map(Target::Card).into_iter().collect()
@@ -859,6 +933,9 @@ pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
 }
 
 pub(crate) fn mana_value(card: &Snap) -> i32 {
+    if let Some(n) = card.rules.mana_value {
+        return n;
+    }
     let x = if card.zone == Zone::Stack { card.x_paid } else { 0 };
     card.rules.mana_cost.as_ref().map_or(0, |m| {
         let xs = m.symbols.iter().filter(|s| **s == forge_cards::mana::ManaSymbol::X).count();

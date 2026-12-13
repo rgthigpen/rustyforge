@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use forge_cards::mana::{Colors, ManaCost};
+use forge_cards::script::Layout;
 use forge_cards::types::TypeLine;
 use forge_cards::{CoreType, Supertype};
 
@@ -15,6 +16,7 @@ pub use crate::layers::{
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
+use crate::state::CardId;
 use crate::statics::Law;
 
 macro_rules! evergreen {
@@ -54,10 +56,17 @@ evergreen! {
     Skulk = "Skulk",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
+    Ascend = "Ascend",
+    Phasing = "Phasing",
+    SplitSecond = "Split second",
+    Enlist = "Enlist",
+    StartYourEngines = "Start your engines",
+    Infect = "Infect",
     Banding = "Banding",
     Wither = "Wither",
     CantBlock = "can't block",
     CantAttack = "can't attack",
+    MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
     MayStayTapped = "may stay tapped",
@@ -73,11 +82,11 @@ impl KwSet {
     pub const EMPTY: Self = Self(0);
 
     pub const fn has(self, k: Kw) -> bool {
-        self.0 & (1 << k as u8) != 0
+        self.0 & (1 << k as u64) != 0
     }
 
     pub const fn with(self, k: Kw) -> Self {
-        Self(self.0 | 1 << k as u8)
+        Self(self.0 | 1 << k as u64)
     }
 
     pub const fn union(self, other: Self) -> Self {
@@ -101,8 +110,9 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
-    /// Where the effects that resolved spells and abilities leave behind are kept.
+    /// Objects that are no cards, such as the monarch.
     Command,
+    PhasedOut,
     /// Where tokens and finished copies go.
     Nowhere,
 }
@@ -191,8 +201,11 @@ pub enum Base {
 /// A property of a card, or of a player for `YouCtrl`-like ones after a player base.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prop {
+    /// The same card as the source, even if it has moved since.
     SelfCard,
     Other,
+    /// Not the very object that the source is.
+    StrictlyOther,
     YouControl,
     YouDontControl,
     YouOwn,
@@ -226,6 +239,8 @@ pub enum Prop {
     Tapped,
     Token,
     Attacking,
+    /// Attacking, and nothing was declared to block it.
+    Unblocked,
     Blocking,
     Kicked,
     Historic,
@@ -242,6 +257,28 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+    /// It shows its back.
+    BackSide,
+    Transformed,
+    /// It has two faces that count one at a time.
+    DoubleFaced,
+    CanTransform,
+    AdventureCard,
+    Prepared,
+    WasCast,
+    /// Cast from this zone, belonging to `you` or else to its controller, if that matters.
+    CastFrom {
+        zone: Zone,
+        yours: Option<bool>,
+        by_you: bool,
+    },
+    CastByYou,
+    /// Foretold and in exile, or cast from there.
+    Foretold,
+    FaceDown,
+    /// It has a keyword that starts like this, and that is more than a yes or no.
+    Keyword(&'static str),
+    CastFor(Alt),
     ControlledBy(Whose),
     OwnedBy(Whose),
     /// Attached to something that matches, or that this refers to.
@@ -252,6 +289,20 @@ pub enum Prop {
     About(Defined, Filter),
     /// A player who had a permanent card put into their graveyard this turn.
     Descended,
+    Tributed,
+    RingBearer,
+    /// Its gift was promised.
+    Gifted,
+    /// A spell with exactly one target.
+    SingleTarget,
+    Toxic,
+    /// Paired with something, or with the source.
+    Paired,
+    PairedWithSource,
+    Monarch,
+    Blessed,
+    /// A player with at least so many poison counters.
+    HasPoison(i32),
     ExiledWithSource,
     /// This player, as someone else refers to them.
     Is(Box<Defined>),
@@ -345,6 +396,12 @@ pub enum Count {
     /// 1 during the controller's turn, otherwise 0.
     YourTurn,
     Kicked(Amount, Amount),
+    /// Whether the source matches chooses between the two.
+    SourceIs(Filter, Amount, Amount),
+    /// Whether a gift was promised.
+    Gifted(Amount, Amount),
+    /// Levels a Class has beyond the first.
+    LevelsGained,
     /// Whether a creature died this turn chooses between the two.
     Morbid(Amount, Amount),
     /// Something about several cards or players.
@@ -389,6 +446,10 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    Counters(CounterKind),
+    /// How often the Ring tempted them.
+    Tempted,
+    Speed,
 }
 
 /// Something a player has or has not, that cards ask about by name.
@@ -398,6 +459,10 @@ pub enum Milestone {
     Metalcraft,
     Delirium,
     Hellbent,
+    Monarch,
+    Blessing,
+    MaxSpeed,
+    Night,
     /// A land entered under your control this turn.
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
@@ -519,6 +584,10 @@ pub enum Defined {
     AttachmentsOf(Box<Defined>),
     /// What the source is attached to.
     AttachedTo,
+    /// The player it enchants.
+    EnchantedPlayer,
+    /// Who gets its gift.
+    Promised,
     TriggerCard,
     /// The other object of the event: what was damaged, the blocker, ...
     TriggerTarget,
@@ -591,6 +660,9 @@ pub enum TargetLimit {
     DifferentManaValue,
     DifferentNames,
     SameCreatureType,
+    SameCardType,
+    /// Has a card type in common with these, maybe only one of some.
+    TypeOf(Defined, Vec<CoreType>),
     /// Also matches this.
     Kind(Filter),
 }
@@ -650,6 +722,9 @@ pub struct Produced {
 
 pub const COLORLESS_MANA: u8 = 32;
 pub const ANY_COLOR: u8 = 31;
+
+/// As the least number of modes of a [`Op::Charm`]: every mode that is possible.
+pub const ALL_MODES: usize = usize::MAX;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -754,6 +829,13 @@ impl PartialEq for dyn Act {
     }
 }
 
+/// A cost, or an amount of mana that is worked out when it is paid.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Price {
+    Cost(Box<Cost>),
+    Mana(Amount),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cost {
     pub mana: ManaCost,
@@ -761,9 +843,20 @@ pub struct Cost {
     pub life: Option<Amount>,
     pub sacrifice_source: bool,
     pub sacrifice: Option<(usize, Filter)>,
+    pub exile_source: bool,
+    /// Exile so many others, permanents you control or cards from your graveyard.
+    pub exile_either: Option<(usize, Filter)>,
     pub discard: Option<(usize, Filter)>,
     pub remove_counters: Option<(CounterKind, i32)>,
     pub exile_from_grave: bool,
+    /// Exile so many matching cards from your graveyard.
+    pub exile_graves: Option<(usize, Filter)>,
+    /// Exile so many matching cards from your hand.
+    pub exile_hand: Option<(usize, Filter)>,
+    /// Return so many matching permanents you control to their owners' hands.
+    pub returns: Option<(usize, Filter)>,
+    /// Whatever has to be paid besides that in a way that the rest already uses.
+    pub also: Option<Box<Cost>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -844,6 +937,23 @@ pub enum Event {
         from: Vec<Zone>,
         to_any: bool,
     },
+    Transformed {
+        card: Filter,
+    },
+    TurnedUp {
+        card: Filter,
+    },
+    /// A door of a Room opens, a particular one if `door` is set.
+    Unlocked {
+        card: Option<Filter>,
+        player: Option<Filter>,
+        door: Option<Face>,
+    },
+    /// Both doors of a Room are open now.
+    FullyUnlocked {
+        card: Option<Filter>,
+        player: Option<Filter>,
+    },
     /// A player has finished doing something with cards.
     Did {
         deed: Deed,
@@ -851,6 +961,12 @@ pub enum Event {
         /// At least one of the cards is like this.
         card: Option<Filter>,
         first: bool,
+    },
+    /// A creature sacrificed or tapped for another one, which is `by`.
+    Used {
+        how: Use,
+        by: Option<Filter>,
+        card: Option<Filter>,
     },
     Explored {
         explorer: Option<Filter>,
@@ -869,6 +985,21 @@ pub enum Deed {
     /// Discarded or milled everything that had to be.
     DiscardAll,
     MillAll,
+    BecomeMonarch,
+    /// Day became night, or night day.
+    ChangeTime,
+    /// One or more players lost life.
+    LoseLife,
+    /// A Class reached this level.
+    GainLevel(i32),
+    /// The Ring tempts a player, who may have chosen a bearer.
+    Tempt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Exploit,
+    Enlist,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -929,6 +1060,14 @@ pub enum Affected {
 pub enum Static {
     /// Something that is forbidden, allowed or required.
     Law(Law),
+    MayPlay(Box<MayPlay>),
+    /// Shows hidden cards to its controller, or to everyone.
+    Look {
+        affected: Filter,
+        zones: Vec<Zone>,
+        everyone: bool,
+        conditions: Vec<Condition>,
+    },
     Continuous {
         affected: Affected,
         modifiers: Box<Modifiers>,
@@ -940,11 +1079,203 @@ pub enum Static {
         /// Defines what the card itself is, wherever it is.
         cda: bool,
     },
+    /// What it costs to attack this player, or anyone.
+    AttackCost {
+        attacker: Filter,
+        defender: Option<Filter>,
+        cost: Price,
+        conditions: Vec<Condition>,
+    },
+    /// What it costs to block this attacker, or anything.
+    BlockCost {
+        blocker: Filter,
+        attacker: Option<Filter>,
+        cost: Price,
+        conditions: Vec<Condition>,
+    },
     /// Keeps something away from the card that has it.
     Guard(Guard),
 }
 
+/// Which face of a card counts. Java: `CardStateName`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Face {
+    /// The front, or both halves of a split card together.
+    #[default]
+    Original,
+    /// The back of a double-faced card.
+    Backside,
+    Flipped,
+    LeftSplit,
+    RightSplit,
+    /// The other spell on the card: an Adventure or Omen.
+    Secondary,
+    PreparedSpell,
+    /// A 2/2 creature without anything else.
+    FaceDown,
+    /// A Room with both doors locked.
+    EmptyRoom,
+    /// The front as an Aura. Java has no such state, but changes the types of the card.
+    Bestowed,
+    /// The front with other numbers and colours.
+    Prototype,
+}
+
+/// Other ways to cast a card than for its mana cost. Java: `AlternativeCost`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Alt {
+    /// Not an alternative cost in Java, but a second spell that does what both halves do.
+    Fuse,
+    /// Cast face down.
+    FaceDown,
+    /// A static ability of the card itself offers another cost.
+    AltCost,
+    Bestow,
+    Blitz,
+    Buyback,
+    Dash,
+    Disturb,
+    Entwine,
+    Escape,
+    Evoke,
+    Flashback,
+    Foretold,
+    JumpStart,
+    Madness,
+    Mayhem,
+    MTMtE,
+    /// As if it had flash, for more.
+    MayFlash,
+    Overload,
+    Plotted,
+    Prototype,
+    Retrace,
+    Sneak,
+    Spectacle,
+    Surge,
+    /// Not an alternative cost in Java, which only lets it be cast when the time has come.
+    Suspended,
+    Warp,
+    WebSlinging,
+}
+
+/// Things to do with a card that neither use the stack nor cast it. Java: `AbilityStatic`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Special {
+    TurnUp,
+    /// Turn a manifested creature face up for its mana cost.
+    Unmanifest,
+    Foretell,
+    Plot,
+    Suspend,
+    /// Open the other door of a Room.
+    UnlockLeft,
+    UnlockRight,
+}
+
+/// How the cost of an [`AltCast`] combines with what the spell costs anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pays {
+    /// It is all there is to pay. Java: `copyWithDefinedCost`.
+    Only,
+    /// Instead of the mana cost. Java: `copyWithManaCostReplaced`.
+    WithExtras,
+    /// On top of everything else. Java: an `OptionalCost`.
+    Adds,
+}
+
+/// A way to cast a card that its rules list.
 #[derive(Clone, Debug, PartialEq)]
+pub struct AltCast {
+    pub alt: Alt,
+    pub cost: Cost,
+    pub pays: Pays,
+    pub from: Zone,
+    /// The face it is cast as, if it is another one.
+    pub face: Option<Face>,
+    /// What it does instead when cast like this.
+    pub instead: Option<Arc<Effect>>,
+    pub conditions: Vec<Condition>,
+}
+
+/// Tokens made of a card in the graveyard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mummy {
+    /// A white Zombie.
+    Embalm,
+    /// A black 4/4 Zombie.
+    Eternalize,
+    /// A copy for each opponent to attack.
+    Encore,
+}
+
+/// What allows playing a card that its owner could not play otherwise. Java: `CardPlayOption`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Permit {
+    /// It went on an adventure.
+    Adventure,
+    Warped,
+    /// It is the spell of a prepared permanent.
+    Prepared,
+    /// Something lets it be played while it resolves.
+    Effect,
+    /// A [`Static::MayPlay`] of this card, by its position.
+    Static(CardId, usize),
+}
+
+/// Lets its controller play cards. Java: `StaticAbilityContinuous` with `MayPlay$`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MayPlay {
+    pub affected: Filter,
+    /// Where those cards have to be.
+    pub zones: Vec<Zone>,
+    /// Where the card with this ability has to be.
+    pub active: Zone,
+    /// Whether it allows more than playing for another cost from where it is possible anyway.
+    pub elsewhere: bool,
+    pub conditions: Vec<Condition>,
+    /// Uses each turn.
+    pub limit: Option<u32>,
+    pub free: bool,
+    pub cost: Option<Cost>,
+    /// Paid in addition.
+    pub raise: Option<Cost>,
+    pub flash: bool,
+    /// What the spell has to be.
+    pub spell: Option<Filter>,
+    pub exile: bool,
+    /// Whether it also shows those cards, and if so whether to everyone.
+    pub look: Option<bool>,
+    /// Java: not `MayPlay$` but `Mode$ AlternativeCost` for spells of other cards.
+    pub instead_of_mana: bool,
+}
+
+/// One way to play a card. The default is to cast its front for its mana cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Way {
+    /// The face whose rules count.
+    pub face: Face,
+    /// Which of the [`CardRules::ways`] of that face.
+    pub alt: Option<usize>,
+    pub permit: Option<Permit>,
+}
+
+/// Something that is settled before a permanent begins to enter, or that only a few cards do. The rest
+/// are replacement effects.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Enters {
+    Prepared,
+    /// A counter or haste.
+    Riot,
+    /// It becomes day if it is neither day nor night.
+    Day,
+    /// So many counters if an opponent likes.
+    Tribute(i32),
+    /// So many counters for each of these sacrificed.
+    Devour(Filter, i32),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardRules {
     pub name: String,
     /// `None` if it cannot be cast.
@@ -956,24 +1287,72 @@ pub struct CardRules {
     /// Whether it has a power and toughness at all.
     pub sized: bool,
     pub kws: KwSet,
-    /// Keywords that stand for abilities in the lists below.
+    /// Keywords that are more than a yes or no, such as those for abilities in the lists below.
     pub named: Vec<Named>,
     /// What the card does as a spell. Auras have an attach effect here, other permanents nothing.
     pub spell: Option<Arc<Effect>>,
     /// Paid in addition to the mana cost.
     pub extra_cost: Cost,
+    pub ways: Vec<Arc<AltCast>>,
+    /// Cast from the graveyard instead of the hand, and then exiled.
+    pub aftermath: bool,
+    /// What it costs to turn it face up, and whether it then gets a +1/+1 counter.
+    pub turn_up: Option<(Cost, bool)>,
+    pub foretell: bool,
+    pub plot: Option<Cost>,
+    pub madness: Option<Cost>,
+    pub miracle: Option<Cost>,
+    pub rebound: bool,
+    /// How many times it has cascade.
+    pub cascade: u32,
+    /// What it costs to make a token of it from the graveyard.
+    pub mummy: Option<(Cost, Mummy)>,
+    /// The mana cost, power and toughness of its smaller version.
+    pub prototype: Option<(ManaCost, i32, i32)>,
+    /// Time counters and cost.
+    pub suspend: Option<(Amount, Cost)>,
+    /// Exiled instead of going to a graveyard.
+    pub exiled_instead: bool,
+    pub daybound: bool,
+    pub nightbound: bool,
     pub kicker: Option<Cost>,
+    /// What an opponent gets if the player promises it while casting this.
+    pub gift: Option<Arc<Effect>>,
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
+    pub enters: Vec<Enters>,
+    /// What it may do from an opening hand, and whether only for a player who does not go first.
+    pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
+    /// What it can be spliced onto, and for how much.
+    pub splice: Option<(Filter, Cost)>,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
+    pub layout: Layout,
+    /// The face this describes.
+    pub face: Face,
+    /// The other faces. Only the front has them.
+    pub faces: Vec<Arc<CardRules>>,
+    /// Set where the mana value does not come from the mana cost: the back of a transforming card has
+    /// that of its front.
+    pub mana_value: Option<i32>,
 }
 
 impl CardRules {
+    /// The rules of a face. A card without that face only has its front.
+    pub fn face(self: &Arc<Self>, face: Face) -> Option<&Arc<Self>> {
+        if face == Face::FaceDown {
+            return Some(&crate::faces::FACE_DOWN);
+        }
+        if face == Face::EmptyRoom {
+            return Some(&crate::faces::EMPTY_ROOM);
+        }
+        if self.face == face { Some(self) } else { self.faces.iter().find(|f| f.face == face) }
+    }
+
     pub fn is(&self, t: CoreType) -> bool {
         self.types.is(t)
     }
@@ -1013,7 +1392,18 @@ impl Event {
                 Deed::Seek => "SeekAll",
                 Deed::DiscardAll => "DiscardedAll",
                 Deed::MillAll => "MilledAll",
+                Deed::BecomeMonarch => "BecomeMonarch",
+                Deed::ChangeTime => "DayTimeChanges",
+                Deed::LoseLife => "LifeLostAll",
+                Deed::GainLevel(_) => "ClassLevelGained",
+                Deed::Tempt => "RingTemptsYou",
             },
+            Self::Transformed { .. } => "Transformed",
+            Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Unlocked { .. } => "UnlockDoor",
+            Self::FullyUnlocked { .. } => "FullyUnlock",
+            Self::Used { how: Use::Exploit, .. } => "Exploited",
+            Self::Used { how: Use::Enlist, .. } => "Enlisted",
             Self::Explored { .. } => "Explores",
             Self::Reflexive => "Immediate",
         }
@@ -1022,7 +1412,7 @@ impl Event {
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {
-            Self::Sacrificed { .. } => true,
+            Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::ZoneChange { from, to, .. } => {
                 let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
                 has(from, Zone::Battlefield)
@@ -1036,6 +1426,17 @@ impl Event {
 }
 
 impl Effect {
+    /// Whether it has modes that all happen.
+    pub(crate) fn is_all_modes(&self) -> bool {
+        matches!(self.op, Op::Charm { min: ALL_MODES, .. })
+    }
+
+    /// This effect with another one after everything that is chained to it.
+    pub(crate) fn then(&self, last: &Arc<Self>) -> Arc<Self> {
+        let next = self.next.as_ref().map_or_else(|| Arc::clone(last), |next| next.then(last));
+        Arc::new(Self { next: Some(next), ..self.clone() })
+    }
+
     /// This effect and everything chained after it.
     pub fn chain(&self) -> impl Iterator<Item = &Self> {
         std::iter::successors(Some(self), |e| e.next.as_deref())

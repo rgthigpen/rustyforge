@@ -107,20 +107,28 @@ impl Game {
             }
         }
         let mut lost = vec![0; self.players.len()];
+        // counters come after everything else
+        let (mut poisoned, mut withered) = (Vec::new(), Vec::new());
         for source in sources {
             let mut sum = 0;
             for (_, target, n) in table.0.iter().filter(|h| h.0.obj == source.obj && h.2 > 0) {
                 let snap = match target {
                     Target::Player(p) if !self.player(*p).lost => {
-                        lost[usize::from(p.0)] += n;
+                        // CR 120.3b
+                        let infects = source.now.kws.has(Kw::Infect);
+                        let toxic = if combat { source.rules.toxic() } else { 0 };
+                        poisoned.push((*p, toxic + if infects { *n } else { 0 }));
+                        if !infects {
+                            lost[usize::from(p.0)] += n;
+                        }
                         self.player_mut(*p).damage_taken += n;
                         None
                     }
                     Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {
                         let snap = self.snap(o.id);
-                        let wither = source.now.kws.has(Kw::Wither);
+                        let wither = source.now.kws.has(Kw::Wither) || source.now.kws.has(Kw::Infect);
                         if wither {
-                            self.add_counters(io, source.controller, o.id, &CounterKind::M1M1, *n)?;
+                            withered.push((source.controller, o.id, *n));
                         }
                         let card = self.card_mut(o.id);
                         card.damage += if wither { 0 } else { *n };
@@ -154,6 +162,12 @@ impl Game {
         }
         for p in self.player_ids() {
             self.reduce_life(io, p, lost[usize::from(p.0)], true)?;
+        }
+        for (p, n) in poisoned {
+            self.add_player_counters(p, &crate::poison::poison(), n);
+        }
+        for (by, id, n) in withered {
+            self.add_counters(io, by, id, &CounterKind::M1M1, n)?;
         }
         if combat {
             self.run_waiting(io)?;

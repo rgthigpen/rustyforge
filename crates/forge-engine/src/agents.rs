@@ -50,8 +50,9 @@ impl Simple {
         let me = d.player;
         let best = d.choices.iter().enumerate().filter_map(|(i, c)| {
             let worth = match c {
-                Choice::PlayLand(_) => Some(1000),
+                Choice::PlayLand(_) | Choice::PlayLandAs(..) => Some(1000),
                 Choice::Cast(id) => cast_worth(g, me, &g.card(*id).rules),
+                Choice::CastAs(id, way) => cast_worth(g, me, &g.as_face(*id, way.face).rules),
                 Choice::Activate(id, n) if !self.used.contains(&(*id, *n)) => ability_worth(g, me, *id, *n),
                 _ => None,
             };
@@ -221,12 +222,20 @@ impl Agent for Simple {
             Question::Attack => attackers(g, d),
             Question::Block(id) => match block(g, d, *id) {
                 // it may have to block something
-                answer if answer.len() < d.min => vec![0],
+                answer if answer.is_empty() && d.min > 0 => vec![0],
                 answer => answer,
             },
-            Question::Kick | Question::May(_) | Question::PayUnless(_) | Question::Untap | Question::DiscardInstead => {
-                vec![0]
-            }
+            Question::Kick
+            | Question::Gift
+            | Question::PayAttack(_)
+            | Question::Enlist(_)
+            | Question::May(_)
+            | Question::PayUnless(_)
+            | Question::PayTrigger(_)
+            | Question::Untap
+            | Question::DiscardInstead => vec![0],
+            // what its own text does is better
+            Question::ExileInstead => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Color | Question::Type | Question::Player | Question::Source => vec![0],
             Question::X | Question::DrawUpTo => sorted(true, 1),

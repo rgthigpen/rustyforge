@@ -1,13 +1,16 @@
 //! The flow of a game: turns, priority and state-based actions.
 
+use std::sync::Arc;
+
 use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::lasting::When;
 use crate::layers::Until;
+use crate::poison::{DEADLY, poison};
 use crate::replace::{Attempt, Loss, What};
-use crate::rules::{CounterKind, Kw, Phase, Zone};
-use crate::state::{CardId, Game, PlayerId, Winner};
+use crate::rules::{CounterKind, Kw, Phase, Way, Zone};
+use crate::state::{CardId, Game, PlayerId, Target, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -111,6 +114,24 @@ impl Game {
                 self.move_cards_with(io, &[id], Zone::Library, &how)?;
             }
         }
+        self.open_hands(io)?;
+        Ok(())
+    }
+
+    /// CR 103.6: cards that do something from an opening hand. Java: `runOpeningHandActions`.
+    fn open_hands(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for p in self.alive() {
+            for id in self.player(p).hand.clone() {
+                let rules = Arc::clone(&self.card(id).rules);
+                for (effect, second_only) in &rules.opening {
+                    let here = self.card(id).zone == Zone::Hand;
+                    let question = || Question::May(format!("{} from your opening hand", rules.name));
+                    if here && !(*second_only && p == self.active) && self.ask_yes(io, p, question(), Some(id))? {
+                        self.run_now(io, effect, self.ctx(id))?;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -119,7 +140,7 @@ impl Game {
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
-            (p.lands_played, p.damage_taken) = (0, 0);
+            (p.lands_played, p.damage_taken, p.life_lost) = (0, 0, 0);
             (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
         }
         self.creature_died = false;
@@ -127,18 +148,22 @@ impl Game {
         self.moves.clear();
         self.mains = 0;
         self.resolved = 0;
-        for id in self.battlefield.clone() {
+        // also what is phased out
+        for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
             let card = self.card_mut(id);
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
         self.gone_memory.clear();
         for card in &mut self.cards {
+            card.must_attack = None;
             card.uses.clear();
         }
 
         self.extra_phases.clear();
         self.end(|u| *u == Until::Turn(p));
+        let casts = std::mem::take(&mut self.casts);
+        let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
         // whether anything attacked in the current combat
         let mut attacked = false;
         let mut phase = Phase::Untap;
@@ -150,6 +175,11 @@ impl Game {
                     phase = Phase::EndCombat;
                 }
             } else {
+                if phase == Phase::Untap {
+                    self.do_phasing(p);
+                    spells.into_iter().for_each(|n| self.pass_time(n));
+                    self.refresh();
+                }
                 self.run_phase(io, phase, &mut attacked)?;
             }
             if self.winner.is_some() || phase == Phase::Cleanup {
@@ -219,6 +249,9 @@ impl Game {
             Phase::DeclareBlockers | Phase::CombatDamage => {}
             Phase::EndCombat => {
                 self.step(io, phase)?;
+                for id in self.battlefield.clone() {
+                    self.card_mut(id).marks.must_block.retain(|(_, this_combat)| !this_combat);
+                }
                 self.moment(When::CombatEnds);
                 self.end(|u| *u == Until::EndOfCombat);
                 self.combat = None;
@@ -283,9 +316,11 @@ impl Game {
             let choices = hand.into_iter().map(Choice::Card).collect();
             let cards = self.ask_cards(io, p, Question::Discard, None, choices, extra, extra)?;
             self.discard(io, &cards)?;
-            for id in self.battlefield.clone() {
+            // also what is phased out
+            for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
                 let card = self.card_mut(id);
                 (card.damage, card.deathtouched) = (0, false);
+                card.marks.must_block.clear();
             }
             self.end_of_turn();
             self.cleanup_effects(p);
@@ -354,16 +389,23 @@ impl Game {
                 continue;
             }
             passes = 0;
-            if let Choice::PlayLand(id) = choice {
-                self.play_land(io, player, id)?;
+            let land = match choice {
+                Choice::PlayLand(id) => Some((id, Way::default())),
+                Choice::PlayLandAs(id, way) => Some((id, way)),
+                _ => None,
+            };
+            if let Some((id, way)) = land {
+                self.play_land(io, player, id, way)?;
                 failed.clear();
                 continue;
             }
             // CR 728: an action that cannot be completed is taken back
             let before = self.clone();
             let done = match choice {
-                Choice::Cast(id) => self.cast(io, player, id)?,
+                Choice::Cast(id) => self.cast(io, player, id, Way::default(), None)?,
+                Choice::CastAs(id, way) => self.cast(io, player, id, way, None)?,
                 Choice::Activate(id, i) => self.activate(io, player, id, i)?,
+                Choice::Special(id, kind) => self.special(io, player, id, kind)?,
                 Choice::MakeMana(id, i) => self.make_mana(io, player, id, i)?,
                 _ => false,
             };
@@ -422,7 +464,9 @@ impl Game {
         let mut changed = false;
         for p in self.alive() {
             let decked = std::mem::take(&mut self.player_mut(p).drew_from_empty);
-            let loses = decked && self.lose_game(io, p, Loss::NoCards)?;
+            let poisoned = self.count_on(Target::Player(p), &poison()) >= DEADLY;
+            let loses =
+                decked && self.lose_game(io, p, Loss::NoCards)? || poisoned && self.lose_game(io, p, Loss::Poison)?;
             if loses || self.player(p).life <= 0 && self.lose_game(io, p, Loss::NoLife)? {
                 changed = true;
             }
@@ -448,6 +492,8 @@ impl Game {
         dying.extend(self.old_worlds());
         let (fallen, loose) = self.loose_attachments();
         changed |= loose;
+        self.bless();
+        changed |= self.start_engines();
         let gone = self.in_graveyard_order(io, &dying.into_iter().chain(fallen).collect::<Vec<_>>());
         let destroyed = self.in_graveyard_order(io, &destroyed);
         if !gone.is_empty() || !destroyed.is_empty() {
@@ -466,7 +512,9 @@ impl Game {
         for i in 0..self.cards.len() {
             let id = CardId(i as u32);
             let c = self.card(id);
-            if c.token && !matches!(c.zone, Zone::Battlefield | Zone::Nowhere) {
+            // copies of cards may be on the stack, and wait in exile to be cast
+            let waiting = c.zone == Zone::Stack || c.zone == Zone::Exile && c.prepared_by.is_some();
+            if c.token && !waiting && !matches!(c.zone, Zone::Battlefield | Zone::PhasedOut | Zone::Nowhere) {
                 let (owner, zone) = (c.owner, c.zone);
                 self.zone_list(owner, zone).into_iter().for_each(|l| l.retain(|c| *c != id));
                 self.card_mut(id).zone = Zone::Nowhere;
@@ -560,14 +608,15 @@ impl Game {
         let gone = |id: &CardId, cards: &[crate::state::Card]| lost.contains(&cards[id.0 as usize].owner);
         let cards = std::mem::take(&mut self.cards);
         self.battlefield.retain(|id| !gone(id, &cards));
+        self.phased.retain(|p| !gone(&p.card, &cards));
         self.stack.retain(|s| !lost.contains(&s.ctx.you) && s.spell.is_none_or(|id| !gone(&id, &cards)));
         self.pending.retain(|t| !lost.contains(&t.ctx.you));
         self.cards = cards;
         for p in &lost {
             let player = self.player_mut(*p);
-            let lists =
-                [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile, &mut player.command];
-            for list in lists {
+            for list in
+                [&mut player.library, &mut player.hand, &mut player.graveyard, &mut player.exile, &mut player.command]
+            {
                 list.clear();
             }
         }
@@ -579,6 +628,7 @@ impl Game {
                 self.cards[i].attached_to = None;
             }
         }
+        self.replace_lost_monarch();
     }
 
     // --- asking players ---

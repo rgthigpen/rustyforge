@@ -484,7 +484,7 @@ impl Game {
         (rule(false), rule(true))
     }
 
-    pub(crate) fn must_block(&self, blocker: &Snap) -> bool {
+    pub(crate) fn has_to_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
     }
 
@@ -598,13 +598,13 @@ impl Game {
 
     // --- spells and abilities ---
 
-    pub(crate) fn cant_cast(&self, p: PlayerId, id: CardId, sorcery_time: bool) -> bool {
+    pub(crate) fn cant_cast(&self, p: PlayerId, spell: &Arc<Snap>, sorcery_time: bool) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantBeCast { .. })) {
             return false;
         }
         // Java has already put it on the stack when it asks
-        let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(&self.snap(id)) };
-        self.any_law(Some(id), |rule, ctx| match rule {
+        let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(spell) };
+        self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, unless_sorcery_time, after } => {
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
                 self.fits(c, &card, ctx)
@@ -617,13 +617,12 @@ impl Game {
     }
 
     /// Whether a spell can be cast as though it had flash.
-    pub(crate) fn with_flash(&self, p: PlayerId, id: CardId) -> bool {
+    pub(crate) fn with_flash(&self, p: PlayerId, card: &Arc<Snap>) -> bool {
         if !self.knows(|r| matches!(r, Rule::CastWithFlash { .. })) {
             return false;
         }
-        let card = self.snap(id);
-        self.any_law(Some(id), |rule, ctx| match rule {
-            Rule::CastWithFlash { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
+        self.any_law(Some(card.obj.id), |rule, ctx| match rule {
+            Rule::CastWithFlash { card: c, who } => self.fits(c, card, ctx) && self.fits_player(who, p, ctx),
             _ => false,
         })
     }

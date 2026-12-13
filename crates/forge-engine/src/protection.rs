@@ -149,7 +149,11 @@ impl Game {
 
     /// Whether a spell or ability with this context cannot target it.
     pub(crate) fn guarded_from_targets(&self, id: CardId, by: &Ctx) -> bool {
-        let source = || self.known(by.source.obj).unwrap_or_else(|| Arc::clone(&by.source));
+        // what could be cast is judged by the face it would be cast as
+        let o = by.source.obj;
+        let uncast = self.is_current(o) && !matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+        let known = || self.known(o).filter(|_| !uncast);
+        let source = || known().unwrap_or_else(|| Arc::clone(&by.source));
         self.guards(id).any(|g| match g {
             Guard::Protection { from, .. } => from.as_ref().is_none_or(|f| self.matches(f, &source(), &self.ctx(id))),
             Guard::HexproofFrom(f) => by.you != self.card(id).controller && self.matches(f, &source(), &self.ctx(id)),

@@ -8,7 +8,7 @@ use crate::decide::Question;
 use crate::effects::Io;
 use crate::lasting::When;
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::{Alternative, CounterKind, Deed, Event, Filter, Kw, Phase, Prop, Zone};
+use crate::rules::{Alternative, CounterKind, Deed, Enters, Event, Face, Filter, Kw, Phase, Prop, Use, Zone};
 use crate::state::{
     CardId, Cause, Chars, Chosen, Ctx, Game, MoveNote, Moved, Obj, PlayerId, Snap, StackItem, Target, UntilLeft,
 };
@@ -29,8 +29,21 @@ pub struct Arrival {
     pub chosen: Chosen,
     pub how: Option<Moved>,
     pub exiled_with: Option<Obj>,
+    /// Whether it makes a copy of its spell as it enters.
+    pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
     pub fizzled: Option<bool>,
+    /// Moved from the stack by something that does not stop the spell.
+    pub spell_goes_on: bool,
+    /// What chose haste when it entered.
+    pub haste: Vec<CardId>,
+    /// What was chosen for each of several cards.
+    pub own_counters: Vec<(CardId, CounterKind, i32)>,
+    pub marks: Vec<(CardId, crate::mechanics::Marks)>,
+    /// The players that Auras enchant.
+    pub enchants: Vec<(CardId, PlayerId)>,
+    /// The face it shows there, if not the usual one.
+    pub face: Option<Face>,
 }
 
 /// An event as triggered abilities see it.
@@ -48,6 +61,11 @@ pub enum Happened {
     Sacrificed { card: Arc<Snap>, player: PlayerId },
     Tapped { card: Arc<Snap> },
     Discarded { card: Arc<Snap>, player: PlayerId },
+    Transformed { card: Arc<Snap> },
+    TurnedUp { card: Arc<Snap> },
+    Unlocked { card: Arc<Snap>, player: PlayerId, door: Face },
+    FullyUnlocked { card: Arc<Snap>, player: PlayerId },
+    Used { how: Use, by: Arc<Snap>, card: Arc<Snap> },
     Targeted { card: Arc<Snap>, by: PlayerId },
     Did { deed: Deed, player: PlayerId, cards: Vec<Arc<Snap>>, first: bool },
     Explored { explorer: Arc<Snap>, found: Option<Arc<Snap>> },
@@ -110,6 +128,11 @@ impl Event {
                 | (Self::Tapped { .. }, Happened::Tapped { .. })
                 | (Self::Discarded { .. }, Happened::Discarded { .. })
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
+                | (Self::Transformed { .. }, Happened::Transformed { .. })
+                | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
+                | (Self::Unlocked { .. }, Happened::Unlocked { .. })
+                | (Self::FullyUnlocked { .. }, Happened::FullyUnlocked { .. })
+                | (Self::Used { .. }, Happened::Used { .. })
                 | (Self::Did { .. }, Happened::Did { .. })
                 | (Self::Explored { .. }, Happened::Explored { .. })
         )
@@ -147,6 +170,11 @@ impl Game {
         for id in ids {
             self.move_one(io, *id, to, how)?;
         }
+        let fast: Vec<_> = how.haste.iter().filter(|id| ids.contains(id)).map(|id| self.obj(*id)).collect();
+        if !fast.is_empty() {
+            let haste = crate::rules::AbilityChange::keywords(crate::rules::KwSet::EMPTY.with(Kw::Haste));
+            self.alter(fast, vec![crate::layers::What::Abilities(Arc::new(haste))], Vec::new());
+        }
         self.close_batch(opened);
         Ok(before.iter().filter(|o| !self.is_current(**o)).map(|o| self.obj(o.id)).collect())
     }
@@ -170,7 +198,6 @@ impl Game {
             }
         }
     }
-
     /// Everything has moved, and abilities can trigger on it.
     pub(crate) fn close_batch(&mut self, opened: bool) {
         if !opened {
@@ -204,7 +231,31 @@ impl Game {
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
             self.happen_later(Happened::Moved { from: old.zone, to, card }, cause, Arc::clone(&batch.field));
+            if left {
+                self.watch_leaving(old.obj, new, to);
+            }
+            if to == Zone::Exile && old.rules.madness.is_some() && self.card(new.id).how == Some(Moved::Discarded) {
+                self.offer_madness(new.id);
+            }
         }
+    }
+
+    /// The face that a card will show on the battlefield.
+    pub(crate) fn face_entering(&self, id: CardId, how: &Arrival) -> Face {
+        let card = self.card(id);
+        // a card only keeps showing another face from the stack to the battlefield
+        how.face.unwrap_or(if self.night == Some(true) && card.whole.daybound {
+            Face::Backside
+        } else if card.zone == Zone::Stack {
+            card.face
+        } else if card.whole.types.has_subtype("Room") {
+            Face::EmptyRoom
+        } else if card.zone == Zone::Nowhere {
+            // a copy of something that shows its back does too
+            card.face
+        } else {
+            Face::Original
+        })
     }
 
     /// Java: `GameAction.changeZone`.
@@ -213,18 +264,30 @@ impl Game {
             self.end_effect(id);
             return Ok(());
         }
+        let card = self.card(id);
+        let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
+        let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
+            || card.zone == Zone::Battlefield && card.unearthed;
+        let to = if exiled { Zone::Exile } else { to };
         let now = self.snap(id);
         let then = self.open_batch.as_ref().and_then(|b| b.field.iter().find(|s| s.obj == now.obj).cloned());
         let old = then.unwrap_or(now);
-        let spell = old.rules.is(CoreType::Instant) || old.rules.is(CoreType::Sorcery);
+        // what counts is the face it will show there
+        let face = if to == Zone::Battlefield { Some(self.face_entering(id, how)) } else { None };
+        let there = face.map(|face| self.as_face(id, face));
+        let spell = there.is_some_and(|s| s.rules.is(CoreType::Instant) || s.rules.is(CoreType::Sorcery));
         // CR 111.8, 304.4, 307.4
-        if old.token && !matches!(old.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere)
-            || to == Zone::Battlefield && spell
+        // a copy of a spell that waits in exile can be cast
+        if old.token && to != Zone::Stack && !matches!(old.zone, Zone::Battlefield | Zone::Stack | Zone::Nowhere)
+            || spell
         {
             return Ok(());
         }
+        face.map(|face| self.show_face(id, face));
         let start = self.timestamp;
         let mut how = how.clone();
+        let own = std::mem::take(&mut how.own_counters);
+        how.counters.extend(own.into_iter().filter(|(c, ..)| *c == id).map(|(_, kind, n)| (kind, n)));
         if old.zone != to {
             let controller = if to == Zone::Battlefield {
                 how.controller.unwrap_or(if old.zone == Zone::Stack { old.controller } else { old.owner })
@@ -236,6 +299,7 @@ impl Game {
             } else {
                 Arc::clone(self.card(id).base())
             };
+            how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
             let becomes = Snap {
                 controller,
                 now: Chars::of(&rules),
@@ -273,22 +337,27 @@ impl Game {
     }
     /// Puts a card into a zone, where it becomes something new.
     fn put(&mut self, id: CardId, old: &Arc<Snap>, to: Zone, how: Arrival) {
-        let owner = old.owner;
+        let (owner, prepared) = (old.owner, how.prepared);
+        let from_stack = old.zone == Zone::Stack;
+        if to != Zone::Battlefield {
+            self.show_face(id, how.face.unwrap_or_default());
+        }
         if let Some(list) = self.zone_list(owner, old.zone) {
             list.retain(|c| *c != id);
         }
         if old.zone == Zone::Battlefield {
             self.departed.push(Arc::clone(old));
+            self.unprepare(id);
             self.host_left(old.obj);
-            for other in self.battlefield.clone() {
+            let phased = self.cards_in(Zone::PhasedOut);
+            for other in self.battlefield.iter().copied().chain(phased).collect::<Vec<_>>() {
                 if self.card(other).attached_to == Some(id) {
-                    self.card_mut(other).attached_to = None;
+                    self.detach(other);
                 }
             }
         }
 
         let (time, turn) = (self.tick(), self.turn);
-        let from_stack = old.zone == Zone::Stack;
         let card = self.card_mut(id);
         card.last = Some(Arc::clone(old));
         card.stay += 1;
@@ -307,13 +376,29 @@ impl Game {
         card.remembered.clear();
         card.chosen = how.chosen;
         card.imprinted.clear();
-        card.exiled_with = how.exiled_with;
+        // Java: `SpellAbilityEffect.handleExiledWith`
+        card.exiled_with = how.exiled_with.filter(|_| !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
+        card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();
         if !(from_stack && to == Zone::Battlefield) {
-            (card.x_paid, card.kicked) = (0, false);
+            // a spell that goes on without its card still knows how it was cast
+            if !(from_stack && how.spell_goes_on) {
+                (card.x_paid, card.kicked, card.cast) = (0, false, None);
+            }
         }
+        (card.adventurer, card.transformed) = (None, 0);
+        (card.foretold, card.plotted, card.exile_after) = (false, false, false);
+        (card.warped, card.unearthed, card.manifested) = (false, false, false);
+        (card.must_attack, card.changed_sides) = (None, false);
         card.entered_turn = turn;
+        if from_stack && to == Zone::Battlefield {
+            // CR 400.7a: what changed the spell changes the permanent that it becomes
+            let now = self.obj(id);
+            let affected = self.lasting.iter_mut().flat_map(|l| &mut l.affected);
+            affected.filter(|o| **o == old.obj).for_each(|o| *o = now);
+        }
+        let card = self.card_mut(id);
         if to == Zone::Battlefield {
             card.controller = how.controller.unwrap_or(if from_stack { old.controller } else { owner });
             (card.own_controller, card.side) = (card.controller, card.controller);
@@ -342,6 +427,9 @@ impl Game {
         }
         if let Some(batch) = &mut self.open_batch {
             batch.moved.push((Arc::clone(old), new, to));
+        }
+        if prepared {
+            self.prepare(id, self.card(id).controller);
         }
     }
 
@@ -414,13 +502,18 @@ impl Game {
                     && n.is_none_or(|n| n == *number)
                     && is_first.is_none_or(|is_first| is_first == *first)
             }
-            (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
+            (Event::FullyUnlocked { card: f, player: by }, Happened::FullyUnlocked { card: c, player: p })
+            | (Event::Sacrificed { card: f, player: by }, Happened::Sacrificed { card: c, player: p })
             | (Event::Discarded { card: f, player: by }, Happened::Discarded { card: c, player: p }) => {
                 card(f, c) && player(by, *p)
             }
             (Event::TargetedByOpponent, Happened::Targeted { card, by }) => {
                 card.obj == ctx.source.obj && *by != ctx.you
             }
+            (
+                Event::Unlocked { card: f, player: by, door },
+                Happened::Unlocked { card: c, player: p, door: opened },
+            ) => door.is_none_or(|d| d == *opened && c.obj == ctx.source.obj) && card(f, c) && player(by, *p),
             (
                 Event::Did { deed, player: by, card: f, first: is_first },
                 Happened::Did { deed: done, player: p, cards, first },
@@ -430,10 +523,15 @@ impl Game {
                     && (!is_first || *first)
                     && f.as_ref().is_none_or(|f| cards.iter().any(|c| self.matches(f, c, ctx)))
             }
+            (Event::Used { how, by: f, card: g }, Happened::Used { how: so, by, card: c }) => {
+                how == so && card(f, by) && card(g, c)
+            }
             (Event::Explored { explorer: f, found: g }, Happened::Explored { explorer, found }) => {
                 card(f, explorer) && g.as_ref().is_none_or(|g| found.as_ref().is_some_and(|c| self.matches(g, c, ctx)))
             }
-            (Event::Tapped { card: f }, Happened::Tapped { card }) => self.matches(f, card, ctx),
+            (Event::Tapped { card: f }, Happened::Tapped { card })
+            | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
+            | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             _ => false,
         }
     }
@@ -442,12 +540,24 @@ impl Game {
 
     pub(crate) fn phase_event(&mut self, phase: Phase) {
         let player = self.active;
+        if phase == Phase::EndCombat {
+            self.combat_ends();
+        }
+        if phase == Phase::Upkeep {
+            self.tick_suspended();
+        }
+        self.no_longer_later(phase);
         self.happen(Happened::Phase { phase, player }, Cause { player: Some(player), ..Cause::default() });
     }
 
     pub(crate) fn cast_event(&mut self, id: CardId, player: PlayerId) {
+        self.casts.push(player);
+        if let Some(permanent) = self.card_mut(id).prepared_by.take() {
+            self.unprepare(permanent);
+        }
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.cascade(id);
         self.happen(Happened::Cast { card, player }, cause);
     }
 
@@ -457,13 +567,38 @@ impl Game {
         self.happen(Happened::Tapped { card }, cause);
     }
 
+    pub(crate) fn unlocked_event(&mut self, id: CardId, player: PlayerId, door: Face) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
+        self.happen(Happened::Unlocked { card: Arc::clone(&card), player, door }, cause.clone());
+        if card.rules.face == Face::Original {
+            self.happen(Happened::FullyUnlocked { card, player }, cause);
+        }
+    }
+
+    pub(crate) fn turned_up_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(Happened::TurnedUp { card }, cause);
+    }
+
+    pub(crate) fn transformed_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(Happened::Transformed { card }, cause);
+    }
+
     pub(crate) fn attack_event(&mut self, id: CardId, defender: PlayerId, alone: bool) {
         let card = self.snap(id);
+        let mut attacked: Vec<_> = self.combat.iter().flat_map(|c| &c.attacks).map(|a| a.defender).collect();
+        attacked.sort_unstable();
+        attacked.dedup();
         let cause = Cause {
             card: Some(Arc::clone(&card)),
             target: Some(Target::Player(defender)),
             defender: Some(defender),
             player: Some(card.controller),
+            amount: attacked.len() as i32,
             ..Cause::default()
         };
         self.happen(Happened::Attacks { card, alone }, cause);
@@ -502,6 +637,16 @@ impl Game {
         let first = deed != Deed::Surveil || self.player(player).surveilled == 0;
         let cause = Cause { player: Some(player), amount: n, ..Cause::default() };
         self.happen(Happened::Did { deed, player, cards, first }, cause);
+    }
+
+    pub(crate) fn used_event(&mut self, how: Use, by: &Arc<Snap>, card: &Arc<Snap>) {
+        let cause = Cause {
+            card: Some(Arc::clone(by)),
+            target: Some(Target::Card(card.obj)),
+            target_snap: Some(Arc::clone(card)),
+            ..Cause::default()
+        };
+        self.happen(Happened::Used { how, by: Arc::clone(by), card: Arc::clone(card) }, cause);
     }
 
     pub(crate) fn explore_event(&mut self, explorer: &Arc<Snap>, found: Option<Arc<Snap>>) {
@@ -544,7 +689,9 @@ impl Game {
         let n = event.amount().max(0);
         if n > 0 {
             self.player_mut(p).life -= n;
+            self.player_mut(p).life_lost += n;
             self.say(|g| format!("{} loses {n} life ({})", g.player(p).name, g.player(p).life));
+            self.deed_event(Deed::LoseLife, p, Vec::new(), n);
         }
         Ok(n)
     }
@@ -568,6 +715,9 @@ impl Game {
             self.say(|g| format!("{} draws a card", g.player(p).name));
             let card = self.snap(id);
             let cause = Cause { card: Some(Arc::clone(&card)), player: Some(p), ..Cause::default() };
+            if number == 1 {
+                self.offer_miracle(id);
+            }
             self.happen(Happened::Drawn { card, player: p, number, first }, cause);
         }
         Ok(drawn)
@@ -676,6 +826,13 @@ impl Game {
             for t in hopeless {
                 io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text);
             }
+            let mut unwanted = Vec::new();
+            for (i, t) in mine.iter().enumerate().filter(|(_, t)| t.ask_first) {
+                if !self.ask_yes(io, p, Question::Miracle, Some(t.ctx.source.obj.id))? {
+                    unwanted.push(i);
+                }
+            }
+            unwanted.into_iter().rev().for_each(|i| drop(mine.remove(i)));
             mine.retain(|t| !io[usize::from(p.0)].leaves_out(self, t.ctx.source.obj.id, &t.trigger.text));
             if mine.len() > 1 {
                 let choices = mine.iter().map(|t| t.as_choice());
@@ -687,7 +844,14 @@ impl Game {
                 if let Some(steps) = self.choose_steps(io, p, &t.trigger.effect, &t.ctx)? {
                     self.say(|_| format!("{} triggers: {}", t.ctx.source.rules.name, t.trigger.text));
                     let text = t.trigger.text.clone();
-                    self.stack.push(StackItem { spell: None, ctx: t.ctx, steps, trigger: Some(t.trigger), text });
+                    self.stack.push(StackItem {
+                        spell: None,
+                        lost_card: false,
+                        ctx: t.ctx,
+                        steps,
+                        trigger: Some(t.trigger),
+                        text,
+                    });
                     io[usize::from(p.0)].stacked(self, p);
                     self.targets_event();
                 }

@@ -55,7 +55,9 @@ import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
 import forge.game.replacement.ReplacementEffect;
+import forge.game.spellability.AbilityStatic;
 import forge.game.spellability.AbilitySub;
+import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.trigger.WrappedAbility;
@@ -83,8 +85,8 @@ public final class Record {
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
-            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP,
-            Keyword.BANDING, Keyword.WITHER);
+            Keyword.FEAR, Keyword.INTIMIDATE, Keyword.SKULK, Keyword.SHADOW, Keyword.HORSEMANSHIP, Keyword.INFECT,
+            Keyword.BANDING, Keyword.WITHER, Keyword.TOXIC);
 
     public static void main(String[] args) throws Exception {
         Path decks = Path.of(args[0]).toAbsolutePath();
@@ -242,6 +244,13 @@ public final class Record {
             return parts.isEmpty() ? "-" : String.join(";", parts);
         }
 
+        /** The monarch and the like get into the command zone without any event. */
+        void named(Card source) {
+            if (source.isImmutable()) {
+                line("named", source.getId(), source.getName(), who(source.getController()));
+            }
+        }
+
         static String kind(SpellAbilityStackInstance si) {
             return si.isSpell() ? "spell" : si.isTrigger() ? "trigger" : "ability";
         }
@@ -257,7 +266,12 @@ public final class Record {
                             line("card", c.getId(), who(p), c.getName());
                         }
                     }
+                    // what their opening hands already put there
+                    for (Card c : p.getCardsIn(ZoneType.Battlefield)) {
+                        line("card", c.getId(), who(p), c.getName(), "Battlefield");
+                    }
                 }
+                line("writes", "effects");
             }
             if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
                 game.setGameOver(GameEndReason.Draw);
@@ -267,13 +281,15 @@ public final class Record {
 
         void state() {
             var ph = game.getPhaseHandler();
-            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()));
+            line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()),
+                    game.isDay() ? "day" : game.isNight() ? "night" : "-");
             for (Player p : game.getRegisteredPlayers()) {
                 int[] pool = new int[6];
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
-                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)));
+                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
+                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")));
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();
@@ -286,7 +302,20 @@ public final class Record {
                         c.isCreature() ? c.getNetPower() + "/" + c.getNetToughness() : "-",
                         counters.isEmpty() ? "-" : counters.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).collect(Collectors.joining(",")),
                         host instanceof Card h ? h.getId() : "-",
-                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")));
+                        KEYWORDS.stream().filter(c::hasKeyword).map(Keyword::toString).collect(Collectors.joining(",")),
+                        c.getCurrentStateName());
+            }
+            for (Player p : game.getRegisteredPlayers()) {
+                for (Card c : p.getCardsIn(ZoneType.Exile)) {
+                    if (c.isToken()) {
+                        line("waiting", c.getId(), c.getName(), who(p));
+                    }
+                }
+            }
+            for (Card c : game.getCardsIn(ZoneType.Command)) {
+                if (c.isImmutable()) {
+                    line("effect", c.getId(), c.getName(), who(c.getController()));
+                }
             }
             for (Card c : game.getCardsIn(ZoneType.Command)) {
                 if (c.isImmutable()) {
@@ -314,8 +343,52 @@ public final class Record {
             SpellAbilityStackInstance si = game.getStack().peek();
             SpellAbility sa = si.getSpellAbility();
             Integer x = sa.getXManaCostPaid();
+            if (sa.isSpell() && sa.isGiftPromised()) {
+                line("gift", si.getSourceCard().getId(), who(sa.getHostCard().getPromisedGift()));
+            }
             line("stack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), x == null ? 0 : x,
-                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa));
+                    sa.isKicked() ? "kicked" : "-", targets(sa), text(sa), causes(sa), si.getSourceCard().getCurrentStateName(), way(sa), modes(sa));
+        }
+
+        /** The modes of a spell that were chosen before it was cast, tab-separated. */
+        static String modes(SpellAbility sa) {
+            List<String> modes = new ArrayList<>();
+            for (SpellAbility s = sa.getApi() == ApiType.Charm ? sa.getSubAbility() : null; s != null; s = s.getSubAbility()) {
+                modes.add(s.getParamOrDefault("SpellDescription", "").replace('\t', ' '));
+            }
+            return String.join("\t", modes);
+        }
+
+        /** The alternative cost a spell is cast for. */
+        static String way(SpellAbility sa) {
+            if (sa.isCastFaceDown()) {
+                return "FaceDown";
+            } else if (sa.getAlternativeCost() != null) {
+                return sa.getAlternativeCost().toString();
+            } else if (sa.isOptionalCostPaid(OptionalCost.AltCost)) {
+                return "AltCost";
+            } else if (sa.isBuyback()) {
+                return "Buyback";
+            } else if (sa.isEntwine()) {
+                return "Entwine";
+            } else if (sa.isJumpstart()) {
+                return "JumpStart";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Flash)) {
+                return "MayFlash";
+            } else if (sa.isOptionalCostPaid(OptionalCost.Retrace)) {
+                return "Retrace";
+            } else if (sa.hasParam("Prototype")) {
+                return "Prototype";
+            } else if (sa.isTurnFaceUp()) {
+                return sa.isManifestUp() ? "Unmanifest" : "TurnUp";
+            }
+            if (sa.getApi() == ApiType.UnlockDoor) {
+                return sa.getCardStateName() == forge.card.CardStateName.LeftSplit ? "UnlockLeft" : "UnlockRight";
+            }
+            if (sa.isSpell() && !sa.isBasicSpell() && sa.getMayPlay() == null && !sa.getOptionalCosts().iterator().hasNext()) {
+                return "OtherCost";
+            }
+            return sa.isForetelling() ? "Foretell" : sa.isPlotting() ? "Plot" : sa.isKeyword(Keyword.SUSPEND) ? "Suspend" : "-";
         }
 
         /** Every card and player in the event that triggered this. */
@@ -391,9 +464,10 @@ public final class Record {
 
         @Override
         public boolean playChosenSpellAbility(SpellAbility sa) {
-            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : "use";
+            String kind = sa.isLandAbility() ? "land" : sa.isSpell() ? "cast" : sa instanceof AbilityStatic ? "special" : "use";
             out.line("act", Recorder.who(player), kind, sa.getHostCard().getId(), Recorder.text(sa), sa.isManaAbility() ? "mana" : "-",
-                    sa.getParamOrDefault("Cost", ""));
+                    sa.getParamOrDefault("Cost", ""), sa.getCardStateName(), Recorder.way(sa), sa.getMayPlay() == null ? "-" : sa.getMayPlay().getHostCard().getId(),
+                    sa.getMayPlay() != null && (sa.getMayPlay().hasParam("MayPlayWithoutManaCost") || sa.getMayPlay().hasParam("MayPlayAltManaCost")) ? "other" : "-");
             return super.playChosenSpellAbility(sa);
         }
 
@@ -430,6 +504,7 @@ public final class Record {
         @Override
         public void orderAndPlaySimultaneousSa(List<SpellAbility> pending) {
             for (SpellAbility sa : pending) {
+                out.named(sa.getHostCard());
                 out.line("pending", Recorder.who(player), sa.getHostCard().getId(), Recorder.text(sa));
             }
             super.orderAndPlaySimultaneousSa(pending);
@@ -541,6 +616,38 @@ public final class Record {
         }
 
         @Override
+        public CardCollectionView choosePermanentsToSacrifice(SpellAbility sa, int min, int max, CardCollectionView validTargets, String message) {
+            CardCollectionView picked = super.choosePermanentsToSacrifice(sa, min, max, validTargets, message);
+            if (picked != null && !validTargets.isEmpty()) {
+                out.line("sacrifice", Recorder.who(player), sa.getHostCard().getId(), Recorder.ids(picked));
+            }
+            return picked;
+        }
+
+        /** A triggered ability with a cost does nothing unless it can be paid, and then it is. */
+        @Override
+        public void playSpellAbilityNoStack(SpellAbility sa, boolean canSetupTargets) {
+            if (sa.isTrigger() && sa.hasParam("Cost") && !sa.getParam("Cost").equals("0")) {
+                out.line("cost", Recorder.who(player), sa.getHostCard().getId(), forge.ai.ComputerUtilCost.canPayCost(sa, player, true) ? "yes" : "no");
+            }
+            super.playSpellAbilityNoStack(sa, canSetupTargets);
+        }
+
+        @Override
+        public List<Card> chooseCardsForSplice(SpellAbility sa, List<Card> cards) {
+            List<Card> picked = super.chooseCardsForSplice(sa, cards);
+            out.line("splice", Recorder.who(player), sa.getHostCard().getId(), Recorder.ids(picked));
+            return picked;
+        }
+
+        @Override
+        public boolean payCombatCost(Card c, Cost cost, SpellAbility sa, String prompt) {
+            boolean paid = super.payCombatCost(c, cost, sa, prompt);
+            out.line("attackcost", Recorder.who(player), c.getId(), paid ? "yes" : "no", Recorder.ids(sa.getPaidList("EnlistedCards")));
+            return paid;
+        }
+
+        @Override
         public CardCollectionView chooseCardsToRevealFromHand(int min, int max, CardCollectionView valid) {
             CardCollectionView picked = super.chooseCardsToRevealFromHand(min, max, valid);
             if (picked != null) {
@@ -628,6 +735,13 @@ public final class Record {
         public String chooseKeywordForPump(List<String> options, SpellAbility sa, String prompt, Card card) {
             String chosen = super.chooseKeywordForPump(options, sa, prompt, card);
             out.line("keyword", Recorder.who(player), chosen);
+            return chosen;
+        }
+
+        @Override
+        public String chooseProtectionType(SpellAbility sa, List<String> choices) {
+            String chosen = super.chooseProtectionType(sa, choices);
+            out.line("protection", Recorder.who(player), chosen);
             return chosen;
         }
 

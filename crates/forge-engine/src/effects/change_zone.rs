@@ -13,7 +13,7 @@ use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
-use crate::rules::{Amount, Condition, CounterKind, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
 use crate::turn::Stop;
 
@@ -29,8 +29,13 @@ struct Landing {
     counter_amount: Amount,
     attach_to: Option<Host>,
     attacking: bool,
+    /// Only cards that can enter with the other face up, and that way.
+    transformed: bool,
     /// They come back when the source leaves the battlefield.
     until_left: bool,
+    /// Whether a spell that is moved is taken off the stack. Java: `ChangeZoneEffect` only does that
+    /// for cards in known zones. One that is moved by a search still resolves.
+    ends_spell: bool,
     other: Option<OtherPlace>,
     memory: Memory,
 }
@@ -174,11 +179,19 @@ impl Landing {
                 Some("True") => true,
                 Some(a) => return Err(r.bad("Attacking", a)),
             },
+            transformed: match r.flag("Transformed")? {
+                // any other zone only shows the front
+                true if r.get("Destination") != Some("Battlefield") => {
+                    return Err("value ChangeZone Transformed".to_owned());
+                }
+                transformed => transformed,
+            },
             until_left: match r.get("Duration") {
                 None => false,
                 Some("UntilHostLeavesPlay") => true,
                 Some(d) => return Err(r.bad("Duration", d)),
             },
+            ends_spell: true,
             other,
             memory: Memory::read(r)?,
         })
@@ -240,12 +253,26 @@ impl Landing {
             position,
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
+            spell_goes_on: !self.ends_spell,
+            face: self.transformed.then_some(Face::Backside),
             ..Arrival::default()
         };
+        let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
+        let ids = &able[..];
         let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
         for id in ids {
-            let spell = g.card(*id).zone == Zone::Stack;
-            g.stack.retain(|s| !spell || s.spell != Some(*id));
+            if g.card(*id).zone == Zone::Stack && self.ends_spell {
+                g.stack.retain(|s| s.spell != Some(*id));
+            } else {
+                let permanent = g.card(*id).rules.is_permanent();
+                for s in g.stack.iter_mut().filter(|s| s.spell == Some(*id)) {
+                    if permanent {
+                        // Forge would bring it back from there; no card that can be played gets here
+                        return Err(Stop::Broken("a permanent spell lost its card".to_owned()));
+                    }
+                    (s.spell, s.lost_card) = (None, true);
+                }
+            }
             g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
         }
         let (mut how, mut entering) = (how, Vec::new());
@@ -471,7 +498,7 @@ fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
             different.push(what);
         }
     }
-    let landing = Landing::read(l, r)?;
+    let landing = Landing { ends_spell: false, ..Landing::read(l, r)? };
     if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
         return Err("param ChangeZone WithCountersType".to_owned());
     }

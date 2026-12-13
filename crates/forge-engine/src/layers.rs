@@ -7,15 +7,15 @@
 
 use std::sync::{Arc, LazyLock};
 
-use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLine};
+use forge_cards::{CoreType, Supertype};
 
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Filter, Kw, KwSet, Op,
-    Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Duration, Face, Filter, Kw,
+    KwSet, Op, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Target};
 
@@ -193,7 +193,7 @@ pub struct Memory {
 /// One change to one card.
 #[derive(Clone, Debug)]
 pub enum What {
-    /// It is a copy of this. What it remembered comes back when that ends.
+    /// It is a copy of this, which has all the faces that were copied. What it remembered comes back when that ends.
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
     Types(Arc<TypeChange>),
@@ -306,6 +306,9 @@ static LAND_MANA: LazyLock<[(&str, Arc<Activated>); 5]> = LazyLock::new(|| {
     })
 });
 
+static HASTE: LazyLock<Arc<AbilityChange>> =
+    LazyLock::new(|| Arc::new(AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste))));
+
 impl CardRules {
     fn add_land_mana(&mut self) {
         if self.types.is(CoreType::Land) {
@@ -349,6 +352,11 @@ impl CardRules {
         self.triggers.clear();
         self.statics.clear();
         self.replacements.clear();
+        self.enters.clear();
+        self.ways.clear();
+        (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
+        (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
+        (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
         self.enchant = None;
     }
 
@@ -369,13 +377,31 @@ impl CardRules {
 }
 
 impl Card {
-    /// What it says before anything but copying changes it.
-    pub(crate) fn base(&self) -> &Arc<CardRules> {
+    /// The card with all its faces that this is, or is a copy of.
+    pub(crate) fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
             What::Copy(rules, _) => Some(rules),
             _ => None,
         });
-        copy.unwrap_or(&self.printed)
+        copy.unwrap_or(&self.whole)
+    }
+
+    /// What it says before anything but copying changes it. A copy that does not have the face this
+    /// shows is the front. Java: `CardCloneStates.get`.
+    pub(crate) fn base(&self) -> &Arc<CardRules> {
+        let original = self.original();
+        let closed = self.face == Face::EmptyRoom && !original.types.has_subtype("Room");
+        original.face(self.face).filter(|_| !closed).unwrap_or(original)
+    }
+
+    /// Haste from the way it was cast or came back.
+    fn is_quick(&self) -> bool {
+        self.unearthed
+            || match self.cast.and_then(|cast| cast.alt) {
+                Some(Alt::Dash | Alt::Blitz) => true,
+                Some(Alt::Suspended) => !self.changed_sides && self.base().is(CoreType::Creature),
+                _ => false,
+            }
     }
 
     /// Changes in the order in which they count.
@@ -400,6 +426,13 @@ impl Card {
         self.apply_size();
     }
 
+    /// The card as it would be with another face up, with all the changes to it.
+    pub(crate) fn with_face(&self, face: Face) -> Self {
+        let mut card = Self { face, ..self.clone() };
+        card.apply_changes();
+        card
+    }
+
     fn changed_rules(&self) -> Arc<CardRules> {
         let base = self.base();
         let matters = |w: &What| match w {
@@ -407,7 +440,7 @@ impl Card {
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
-        if !self.changes.iter().any(|a| matters(&a.what)) {
+        if !self.marks.ring_bearer && !self.changes.iter().any(|a| matters(&a.what)) {
             return Arc::clone(base);
         }
         let mut rules = CardRules::clone(base);
@@ -435,6 +468,10 @@ impl Card {
                 rules.activated.retain(|a| !LAND_MANA.iter().any(|(_, mana)| Arc::ptr_eq(a, mana)));
             }
             rules.add_land_mana();
+        }
+        // the first thing that the Ring does. Java: `Player.setRingLevel`
+        if self.marks.ring_bearer && !rules.types.supertypes.contains(&Supertype::Legendary) {
+            Arc::make_mut(&mut rules.types).supertypes.push(Supertype::Legendary);
         }
         for a in self.in_order() {
             if let What::Abilities(change) = &a.what {
@@ -525,6 +562,8 @@ impl Game {
                 break;
             }
         }
+        self.part_pairs();
+        self.follow_the_sun();
     }
 
     /// Everything as it is without static abilities.
@@ -536,6 +575,10 @@ impl Game {
             }
             let c = self.card_mut(id);
             c.changes.clear();
+            if c.zone == Zone::Battlefield && c.is_quick() {
+                let what = What::Abilities(Arc::clone(&HASTE));
+                c.put(Applied { time: c.timestamp, order: 0, cda: false, what });
+            }
         }
         let lasting = std::mem::take(&mut self.lasting);
         for l in &lasting {
@@ -928,7 +971,9 @@ impl Game {
             let o = self.obj(id);
             self.end(|u| *u == Until::ControlOf(o));
             let c = self.card_mut(id);
-            (c.side, c.settled) = (c.controller, false);
+            (c.side, c.settled, c.changed_sides) = (c.controller, false, true);
+            // it stops being the Ring-bearer until it is chosen again
+            c.marks.ring_bearer = false;
             // it goes after everything else that its new controller has
             self.battlefield.retain(|b| *b != id);
             self.battlefield.push(id);
@@ -1157,6 +1202,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
         base || a.props.iter().any(|(_, p)| match p {
             Prop::SelfCard
             | Prop::Other
+            | Prop::StrictlyOther
             | Prop::YouOwn
             | Prop::YouDontOwn
             | Prop::YouControl
