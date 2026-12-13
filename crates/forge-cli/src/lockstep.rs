@@ -897,6 +897,41 @@ impl Follower {
         }
     }
 
+    /// What was paid for a spell or an activated ability that has just gone on the stack. The mana comes from
+    /// the recording, but if it does not fit the cost here, the engine pays in its own way.
+    fn compare_costs(&mut self, g: &Game, at: usize, top: &StackItem) {
+        let r = &self.records[at];
+        if r.get(1) == "trigger" {
+            return;
+        }
+        let mut differences = Vec::new();
+        let name = g.name(top.ctx.source.obj.id);
+        // Java only says what was paid with mana, and an ability can have removed X counters instead
+        let other_cost = r.get(1) == "ability" && r.get(4) == "0";
+        if r.get(4) != top.ctx.x.to_string() && !other_cost {
+            differences.push(format!("X of {name}: Java {}, here {}", r.get(4), top.ctx.x));
+        }
+        let kicked = if top.ctx.extras.times_kicked() > 0 { "kicked" } else { "-" };
+        if r.get(1) == "spell" && r.get(5) != kicked {
+            differences.push(format!("{name}: Java {}, here {kicked}", r.get(5)));
+        }
+        let paid = |p: &&Record| p.kind() == "paid" && p.id(2) == r.id(2) && p.get(3) == "yes";
+        if let Some(paid) = self.records[self.at..at].iter().rev().find(paid) {
+            let java = paid.get(4).split(',').filter_map(|m| m.split_once(':')?.0.parse().ok());
+            let mut java: Vec<usize> = java.collect();
+            let mut here: Vec<_> = top.ctx.spent.iter().map(|m| m.kind).collect();
+            java.sort_unstable();
+            here.sort_unstable();
+            if java != here {
+                let show = |kinds: &[usize]| kinds.iter().map(|k| &"WUBRGC"[*k..=*k]).collect::<String>();
+                differences.push(format!("mana for {name}: Java {}, here {}", show(&java), show(&here)));
+            }
+        }
+        if !differences.is_empty() {
+            self.fail(differences.join("\n"));
+        }
+    }
+
     // --- answering ---
 
     fn answer(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
@@ -3235,6 +3270,7 @@ impl Agent for Seat {
         // the source can be an effect that has just been made
         f.match_new_tokens(g);
         let top = g.stack.last()?;
+        let at = f.find("stack", |_| true);
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
             let spell = f.ids.iter().find(|(_, id)| top.spell == Some(**id)).map(|(java, _)| *java);
             if spell.is_some_and(|id| f.was_aborted(id)) {
@@ -3264,6 +3300,7 @@ impl Agent for Seat {
             return None;
         }
         f.compare_stacked(g, &r, top);
+        f.compare_costs(g, at.unwrap_or(0), top);
         chosen.filter(|_| f.take_x)
     }
 
