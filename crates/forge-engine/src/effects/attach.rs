@@ -190,6 +190,7 @@ impl Act for Attach {
                 continue;
             }
             g.attach(o.id, host.id, ctx.you);
+            g.settle_attached(io)?;
             if self.remember && g.card(o.id).attached_to == Some(host.id) {
                 g.remember(ctx, [Target::Card(o)]);
             }

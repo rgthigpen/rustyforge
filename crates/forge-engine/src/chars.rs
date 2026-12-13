@@ -1093,6 +1093,10 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::ReplacedCards => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(crate::replace::What::Do { cards, .. }) => cards.clone(),
+                _ => Vec::new(),
+            },
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }

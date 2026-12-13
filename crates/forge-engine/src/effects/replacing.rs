@@ -72,7 +72,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowered<Optio
                 ("DamageAmount", T::DamageDone)
                     | ("LifeGained", T::GainLife)
                     | ("Amount", T::LifeReduced)
-                    | ("Number", T::RollDice)
+                    | ("Number", T::RollDice | T::Mill | T::DrawCards)
+                    | ("Num", T::Scry | T::Proliferate)
+                    | ("Result", T::RemoveCounter)
             );
             Arc::new(match r.get("VarType").unwrap_or("amount") {
                 "amount" if fits => Change::Amount(l.amount(value)?),

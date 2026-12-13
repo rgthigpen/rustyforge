@@ -8,6 +8,7 @@ use super::{Act, Io};
 use crate::counters::Puts;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
+use crate::replace::Doing;
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
 use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -836,7 +837,10 @@ impl Act for Multiply {
 
 impl Act for Proliferate {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for _ in 0..g.amount(&self.times, ctx, steps) {
+        let times = g.amount(&self.times, ctx, steps);
+        let you = Target::Player(ctx.you);
+        let times = if times > 0 { g.does(io, you, Doing::Proliferate, times)?.unwrap_or(0) } else { 0 };
+        for _ in 0..times {
             let players = g.player_ids().filter(|p| !g.player(*p).lost).map(Target::Player);
             let cards = g.battlefield.iter().map(|id| Target::Card(g.obj(*id)));
             let open: Vec<_> = players.chain(cards).filter(|t| !g.counters_on(*t).is_empty()).collect();

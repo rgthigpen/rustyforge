@@ -834,6 +834,8 @@ pub struct Game {
     pub stack: Vec<StackItem>,
     /// What the spell that is leaving the stack can do instead of that.
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
+    /// What was attached to what since somebody could be asked about it.
+    pub just_attached: Vec<(Obj, Obj)>,
     /// Whether turns go around to the right.
     pub reversed: bool,
     /// What is resolving right now.
@@ -952,6 +954,7 @@ impl Game {
             phased: Vec::new(),
             stack: Vec::new(),
             exits: Vec::new(),
+            just_attached: Vec::new(),
             reversed: false,
             resolving_item: None,
             turn: 0,

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ME, Position, YOU};
-use forge_engine::rules::Zone;
+use forge_engine::rules::{CounterKind, Zone};
 
 fn with_lands() -> Position {
     let mut p = Position::new();
@@ -436,4 +436,176 @@ fn an_order_of_succession_goes_around() {
     p.run(1);
     let who = [mine, yours, theirs].map(|id| p.game.card(id).controller);
     assert_eq!(who, [common::THIRD, ME, YOU], "{}", p.log());
+}
+
+// --- more events that something can replace ---
+
+#[test]
+fn an_alms_collector_shares_what_others_draw() {
+    let mut p = with_lands();
+    p.field(YOU, &["Alms Collector"]);
+    p.hand(ME, &["Counsel of the Soratami"]);
+    p.moves(ME, &["cast Counsel of the Soratami"]);
+    p.run(1);
+    assert_eq!((p.game.player(ME).hand.len(), p.game.player(YOU).hand.len()), (1, 1), "{}", p.log());
+}
+
+#[test]
+fn a_bruvac_doubles_what_is_milled() {
+    let mut p = with_lands();
+    p.field(ME, &["Bruvac the Grandiloquent"]);
+    p.hand(ME, &["Tome Scour"]);
+    p.moves(ME, &["cast Tome Scour", "you"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).graveyard.len(), 10, "{}", p.log());
+}
+
+#[test]
+fn a_deification_leaves_one_loyalty() {
+    let mut p = with_lands();
+    p.hand(ME, &["Deification"]);
+    p.field(ME, &["Grizzly Bears"]);
+    let chandra = p.field(ME, &["Nicol Bolas, Planeswalker"])[0];
+    p.game.card_mut(chandra).counters = vec![(CounterKind::Loyalty, 2)];
+    p.moves(ME, &["cast Deification", "Bolas"]);
+    p.run(1);
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(YOU, &["attack Craw Wurm at Nicol Bolas, Planeswalker"]);
+    p.run(1);
+    assert_eq!((p.zone(chandra), counters(&p, chandra)), (Zone::Battlefield, 1), "{}", p.log());
+}
+
+#[test]
+fn a_fear_of_sleep_paralysis_keeps_them_stunned() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Fear of Sleep Paralysis"]);
+    p.moves(ME, &["cast Fear of Sleep Paralysis", "Craw Wurm"]);
+    p.run(4);
+    assert_eq!((p.game.card(wurm).tapped, counters(&p, wurm)), (true, 1), "{}", p.log());
+}
+
+#[test]
+fn an_eligeth_draws_instead_of_scrying() {
+    let mut p = with_lands();
+    p.field(ME, &["Eligeth, Crossroads Augur"]);
+    p.hand(ME, &["Opt"]);
+    p.moves(ME, &["cast Opt"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn a_kenessos_looks_one_deeper() {
+    let mut p = with_lands();
+    p.field(ME, &["Kenessos, Priest of Thassa"]);
+    p.hand(ME, &["Opt"]);
+    p.moves(ME, &["cast Opt"]);
+    p.run(1);
+    assert!(p.log().contains("me scrys 2"), "{}", p.log());
+}
+
+#[test]
+fn a_topography_tracker_explores_twice() {
+    let mut p = with_lands();
+    let tracker = p.field(ME, &["Topography Tracker", "Map Token"])[0];
+    p.put(ME, Zone::Library, &["Shock", "Shock"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["use Map Token", "Topography Tracker"]);
+    p.run(1);
+    assert_eq!(counters(&p, tracker), 2, "{}", p.log());
+}
+
+#[test]
+fn a_sanctuary_blade_asks_for_a_color_each_time() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Sanctuary Blade", "Grizzly Bears"])[1];
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["use Sanctuary Blade", "then red"]);
+    p.run(1);
+    assert_eq!(p.game.card(bears).now.power, 4, "{}", p.log());
+    // it cannot be targeted any more
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn an_averna_takes_a_land_from_a_cascade() {
+    let mut p = with_lands();
+    p.field(ME, &["Averna, the Chaos Bloom"]);
+    p.hand(ME, &["Bloodbraid Elf"]);
+    let ids = p.put(ME, Zone::Library, &["Forest", "Shock"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["cast Bloodbraid Elf", "Forest"]);
+    p.run(1);
+    assert_eq!((p.zone(ids[0]), p.game.card(ids[0]).tapped), (Zone::Battlefield, true), "{}", p.log());
+}
+
+#[test]
+fn a_bewitching_leechcraft_has_to_be_fed() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Grizzly Bears", "Bewitching Leechcraft"]);
+    p.game.card_mut(ids[1]).attached_to = Some(ids[0]);
+    p.game.card_mut(ids[0]).counters = vec![(CounterKind::P1P1, 1)];
+    p.game.card_mut(ids[0]).tapped = true;
+    p.run(1);
+    assert_eq!((p.game.card(ids[0]).tapped, counters(&p, ids[0])), (false, 0), "{}", p.log());
+    p.game.card_mut(ids[0]).tapped = true;
+    p.run(2);
+    assert!(p.game.card(ids[0]).tapped, "{}", p.log());
+}
+
+#[test]
+fn a_font_of_agonies_fills_with_life_that_is_paid() {
+    let mut p = with_lands();
+    let font = p.field(ME, &["Font of Agonies"])[0];
+    p.hand(ME, &["Minion of the Wastes"]);
+    p.moves(ME, &["cast Minion of the Wastes", "5"]);
+    p.run(1);
+    assert_eq!(counters(&p, font), 5, "{}", p.log());
+}
+
+#[test]
+fn a_guile_steals_what_it_counters() {
+    let mut p = with_lands();
+    p.field(ME, &["Guile"]);
+    p.hand(ME, &["Counterspell"]);
+    p.hand(YOU, &["Char"]);
+    p.run(1);
+    p.moves(YOU, &["cast Char", "me"]);
+    p.moves(ME, &["respond", "cast Counterspell", "then cast Char", "then you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (18, 16), "{}", p.log());
+}
+
+#[test]
+fn a_leader_draws_before_anyone_connives() {
+    let mut p = Position::new();
+    let leader = p.field(ME, &["Leader, Super-Genius"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["then Shock"]);
+    p.run(1);
+    assert_eq!((p.game.player(ME).hand.len(), counters(&p, leader)), (2, 1), "{}", p.log());
+}
+
+#[test]
+fn a_retriever_phoenix_comes_back_for_learning() {
+    let mut p = with_lands();
+    let phoenix = p.put(ME, Zone::Graveyard, &["Retriever Phoenix"])[0];
+    p.hand(ME, &["Retriever Phoenix"]);
+    p.moves(ME, &["cast Retriever Phoenix", "then yes"]);
+    p.run(1);
+    assert_eq!(p.zone(phoenix), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_tekuthal_proliferates_twice() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Tekuthal, Inquiry Dominus", "Grizzly Bears"]);
+    p.game.card_mut(ids[1]).counters = vec![(CounterKind::P1P1, 1)];
+    p.hand(ME, &["Steady Progress"]);
+    p.moves(ME, &["cast Steady Progress", "Grizzly Bears", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(counters(&p, ids[1]), 3, "{}", p.log());
 }

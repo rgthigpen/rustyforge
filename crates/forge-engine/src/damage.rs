@@ -204,7 +204,7 @@ impl Game {
                 }
                 if let Target::Card(o) = target {
                     for (_, kind) in SHIELDED.iter().filter(|(t, _)| self.card(o.id).rules.is(*t)).collect::<Vec<_>>() {
-                        self.remove_counters(o.id, kind, *n, None);
+                        self.damage_counters(io, o.id, kind, *n)?;
                     }
                 }
                 dealt.push((Arc::clone(&source), *target, snap, *n));

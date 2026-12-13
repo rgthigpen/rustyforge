@@ -349,6 +349,14 @@ impl Game {
         let able: Vec<_> = own.iter().copied().filter(able).collect();
         for id in self.within_untap_limits(io, p, able)? {
             if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                // only in this step does anything happen instead
+                let what = crate::replace::What::Untap(Some(p));
+                if self.card(id).tapped && self.could_be_replaced(&what) {
+                    let mut event = self.about_card(id, what);
+                    if self.replace(io, &mut event)?.is_some_and(|o| o != crate::replace::Outcome::Updated) {
+                        continue;
+                    }
+                }
                 self.untap(id, Some(p));
             }
         }

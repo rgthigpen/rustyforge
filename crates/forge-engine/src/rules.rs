@@ -984,6 +984,8 @@ pub enum Defined {
     Replaced,
     /// Where the damage comes from.
     ReplacedSource,
+    /// All the cards that the event is about.
+    ReplacedCards,
     /// The card an effect in the command zone comes from.
     EffectSource,
     /// What a delayed trigger remembers, as it was then.

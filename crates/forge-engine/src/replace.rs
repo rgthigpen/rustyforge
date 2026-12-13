@@ -60,6 +60,7 @@ pub enum Occasion {
     },
     Countered {
         card: Option<Filter>,
+        cause: Option<crate::watched::SpellFilter>,
     },
     Damaged {
         source: Option<Filter>,
@@ -137,10 +138,44 @@ pub enum Occasion {
         player: Option<Filter>,
         by: Option<Filter>,
     },
+    Does {
+        what: Doing,
+        /// The player or the permanent.
+        who: Option<Filter>,
+        /// How much of it.
+        number: Option<(Cmp, Amount)>,
+        /// What it is attached to.
+        to: Option<Filter>,
+    },
+    /// Counters are about to be removed.
+    LosesCounters {
+        card: Option<Filter>,
+        kind: Option<CounterKind>,
+        damage: Option<bool>,
+        /// How many would be left.
+        left: Option<(Cmp, Amount)>,
+    },
     /// As it is turned face up. It already has been, unless this says that it can't be.
     TurnsUp {
         card: Option<Filter>,
     },
+}
+
+/// Something that a player or a permanent is about to do, with a number for how much of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    /// All the cards that one effect has a player draw.
+    DrawCards,
+    Mill,
+    Scry,
+    Proliferate,
+    PayLife,
+    Learn,
+    Cascade,
+    Explore,
+    Connive,
+    /// It has just been attached to something.
+    Attach,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +353,19 @@ pub enum What {
         planned: Option<usize>,
     },
     LoseMana,
+    Do {
+        what: Doing,
+        n: i32,
+        to: Option<Target>,
+        /// What else it is about.
+        cards: Vec<Target>,
+    },
+    /// Counters of one kind are removed, and this is how many would be left.
+    LoseCounters {
+        kind: CounterKind,
+        damage: bool,
+        left: i32,
+    },
 }
 
 /// An event that has not happened yet.
@@ -346,6 +394,7 @@ impl Attempt {
             What::Counters { list, .. } => list.iter().map(|(_, n)| n).sum(),
             What::Tokens(list) => list.iter().map(|(.., n)| n).sum(),
             What::Roll(r) => r.dice,
+            What::Do { n, .. } | What::LoseCounters { left: n, .. } => *n,
             _ => 0,
         }
     }
@@ -355,6 +404,7 @@ impl Attempt {
             What::Damage(d) => d.amount = n,
             What::GainLife(old) | What::LoseLife { amount: old, .. } => *old = n,
             What::Roll(r) => r.dice = n,
+            What::Do { n: old, .. } | What::LoseCounters { left: old, .. } => *old = n,
             _ => {}
         }
     }
@@ -640,7 +690,29 @@ impl Game {
                 };
                 card(f) && own_step.as_ref().is_none_or(theirs)
             }
-            (Occasion::Countered { card: f }, What::Counter) => card(f),
+            (Occasion::Countered { card: f, cause }, What::Counter) => {
+                card(f)
+                    && cause.as_ref().is_none_or(|f| self.cause_now().is_some_and(|by| self.spell_matches(f, &by, ctx)))
+            }
+            (Occasion::Does { what, who, number, to }, What::Do { what: doing, n, to: at, .. }) => {
+                let fits = |f: &Filter| match event.affected {
+                    Target::Player(p) => self.player_matches(f, p, ctx),
+                    _ => event.card.as_ref().is_some_and(|c| self.matches(f, c, ctx)),
+                };
+                what == doing
+                    && who.as_ref().is_none_or(fits)
+                    && number.as_ref().is_none_or(|(cmp, to)| cmp.test(*n, self.amount(to, ctx, &[])))
+                    && to.as_ref().is_none_or(|f| at.is_some_and(|t| self.target_matches(f, t, ctx)))
+            }
+            (
+                Occasion::LosesCounters { card: f, kind, damage, left },
+                What::LoseCounters { kind: k, damage: d, left: n },
+            ) => {
+                card(f)
+                    && kind.as_ref().is_none_or(|kind| kind == k)
+                    && damage.is_none_or(|is| is == *d)
+                    && left.as_ref().is_none_or(|(cmp, to)| cmp.test(*n, self.amount(to, ctx, &[])))
+            }
             (Occasion::Damaged { source, target, combat, amount, to, cause, like_source }, What::Damage(d)) => {
                 let is = |f: &Filter, ctx: &Ctx| match (event.affected, &event.card) {
                     (Target::Player(p), _) => self.player_matches(f, p, ctx),
@@ -800,7 +872,8 @@ impl Occasion {
                 | (Self::TurnsUp { .. }, What::TurnUp)
                 | (Self::ManaMade { .. }, What::Mana { .. })
                 | (Self::ManaLost { .. }, What::LoseMana)
-        )
+                | (Self::LosesCounters { .. }, What::LoseCounters { .. })
+        ) || matches!((self, what), (Self::Does { what: a, .. }, What::Do { what: b, .. }) if a == b)
     }
 }
 
@@ -886,7 +959,8 @@ impl Lower<'_> {
                 Occasion::Untapped { card: filter("ValidCard")?, own_step: filter("ValidStepTurnToController")? }
             }
             T::Counter => {
-                Occasion::Countered { card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)? }
+                let cause = r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?;
+                Occasion::Countered { card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)?, cause }
             }
             T::DamageDone => Occasion::Damaged {
                 source: filter("ValidSource")?,
@@ -953,7 +1027,34 @@ impl Lower<'_> {
                     Some(v) => return Err(r.bad("ValidLoseReason", v)),
                 },
             },
-            e => return Err(format!("replacement {e}")),
+            T::RemoveCounter => Occasion::LosesCounters {
+                card: filter("ValidCard")?,
+                kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
+                damage: only("IsDamage"),
+                left: compare("Result")?,
+            },
+            e => {
+                let what = match e {
+                    T::DrawCards => Doing::DrawCards,
+                    T::Mill => Doing::Mill,
+                    T::Scry => Doing::Scry,
+                    T::Proliferate => Doing::Proliferate,
+                    T::PayLife => Doing::PayLife,
+                    T::Learn => Doing::Learn,
+                    T::Cascade => Doing::Cascade,
+                    T::Explore => Doing::Explore,
+                    T::Connive => Doing::Connive,
+                    T::Attached => Doing::Attach,
+                    e => return Err(format!("replacement {e}")),
+                };
+                let who = match what {
+                    Doing::Explore => "ValidExplorer",
+                    Doing::Connive | Doing::Attach => "ValidCard",
+                    _ => "ValidPlayer",
+                };
+                let number = if what == Doing::PayLife { "Amount" } else { "Number" };
+                Occasion::Does { what, who: filter(who)?, number: compare(number)?, to: filter("ValidTarget")? }
+            }
         };
         if let Some(name) = r.get("Layer") {
             layer = match name {
@@ -980,9 +1081,6 @@ impl Lower<'_> {
         });
         if matches!(script.event, T::ProduceMana | T::LoseMana) && (!mana || layer != Layer::Other) {
             return Err(format!("replacement {} with another effect", script.event));
-        }
-        if matches!(script.event, T::Untap | T::Counter) && (effect.is_some() || layer != Layer::CantHappen) {
-            return Err(format!("replacement {} with an effect", script.event));
         }
         if effect.as_ref().is_some_and(|e| e.chain().any(|e| e.target.is_some())) {
             return Err(format!("replacement {} with targets", script.event));

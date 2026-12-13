@@ -295,7 +295,7 @@ impl Game {
         let t = Target::Card(self.obj(id));
         let had = self.count_on(t, kind);
         let n = n.min(had);
-        if n <= 0 {
+        if n <= 0 || self.keeps_counters(id, kind, had - n) {
             return 0;
         }
         let suspended = self.is_suspended(id);
@@ -318,6 +318,44 @@ impl Game {
         n
     }
 
+    /// Whether something says that these can't be removed. Java: `Card.canRemoveCounters`.
+    fn keeps_counters(&self, id: CardId, kind: &CounterKind, left: i32) -> bool {
+        let what = crate::replace::What::LoseCounters { kind: kind.clone(), damage: false, left };
+        self.could_be_replaced(&what) && self.cant_happen(&self.about_card(id, what))
+    }
+
+    /// Damage takes counters away. Java: `Card.subtractCounter` with `isDamage`.
+    pub(crate) fn damage_counters(
+        &mut self,
+        io: crate::effects::Io<'_, '_>,
+        id: CardId,
+        kind: &CounterKind,
+        n: i32,
+    ) -> Result<(), crate::turn::Stop> {
+        let had = self.count_on(Target::Card(self.obj(id)), kind);
+        let what = crate::replace::What::LoseCounters { kind: kind.clone(), damage: true, left: had - n.min(had) };
+        let mut left = had - n.min(had);
+        if had > 0 && self.could_be_replaced(&what) {
+            let mut event = self.about_card(id, what);
+            match self.replace(io, &mut event)? {
+                None | Some(crate::replace::Outcome::Updated) => left = event.amount(),
+                _ => return Ok(()),
+            }
+        }
+        self.remove_counters(id, kind, had - left, None);
+        Ok(())
+    }
+
+    pub(crate) fn about_card(&self, id: CardId, what: crate::replace::What) -> crate::replace::Attempt {
+        crate::replace::Attempt {
+            what,
+            affected: Target::Card(self.obj(id)),
+            card: Some(self.snap(id)),
+            outcome: None,
+            counting: None,
+        }
+    }
+
     pub(crate) fn remove_player_counters(&mut self, p: PlayerId, kind: &CounterKind, n: i32) -> i32 {
         let n = n.min(self.count_on(Target::Player(p), kind)).max(0);
         change(&mut self.player_mut(p).counters, kind, -n);
@@ -330,7 +368,9 @@ impl Game {
         if !self.can_untap(id, step) {
             return false;
         }
-        if self.remove_counters(id, &CounterKind::Stun, 1, None) > 0 {
+        // Java: `stunCounterReplaceUntap` in `Card.updateReplacementEffects`. It stays tapped even if the counter does
+        if self.card(id).counters(&CounterKind::Stun) > 0 {
+            self.remove_counters(id, &CounterKind::Stun, 1, None);
             return false;
         }
         // changes can last as long as it stays tapped

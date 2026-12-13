@@ -772,7 +772,9 @@ impl<'a> Lower<'a> {
                 | (Some(ReplacementType::LifeReduced), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
                 | (Some(ReplacementType::CreateToken), "TokenNum")
-                | (Some(ReplacementType::RollDice), "Number") => count(Count::Replaced),
+                | (Some(ReplacementType::RollDice | ReplacementType::DrawCards | ReplacementType::Mill), "Number")
+                | (Some(ReplacementType::Scry | ReplacementType::Proliferate), "Num")
+                | (Some(ReplacementType::PayLife), "Amount") => count(Count::Replaced),
                 (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
                 _ => Err(missing()),
             },
@@ -1640,6 +1642,7 @@ impl<'a> Lower<'a> {
             "ReplacedCardController" | "ReplacedTargetController" if self.replacing.is_some() => {
                 controller(Defined::Replaced)
             }
+            "ReplacedCards" if self.replaces(ReplacementType::Cascade) => Defined::ReplacedCards,
             "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
             "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
@@ -3184,7 +3187,7 @@ impl<'a> Lower<'a> {
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                let on = Occasion::Countered { card: itself };
+                let on = Occasion::Countered { card: itself, cause: None };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`

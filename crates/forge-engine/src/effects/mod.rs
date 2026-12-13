@@ -316,6 +316,7 @@ impl Game {
         }
         self.resolving_item = Some(Arc::new(item.clone()));
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
+        self.settle_attached(io)?;
         self.resolving_item = None;
         Ok(false)
     }
@@ -682,6 +683,7 @@ impl Game {
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);
+                    self.settle_attached(io)?;
                     self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
@@ -736,6 +738,14 @@ impl Game {
             return Ok(false);
         }
         let card = self.snap(o.id);
+        let event = replace::What::Counter;
+        if self.could_be_replaced(&event) {
+            let card = Some(Arc::clone(&card));
+            let mut event = Attempt { what: event, affected: Target::Card(o), card, outcome: None, counting: None };
+            if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
+                return Ok(false);
+            }
+        }
         let item = self.stack.iter().find(|s| s.spell == Some(o.id)).cloned();
         self.say(|g| format!("{} is countered", g.name(o.id)));
         self.stack.retain(|s| s.spell != Some(o.id));

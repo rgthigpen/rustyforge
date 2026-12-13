@@ -270,6 +270,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
         T::DiscardedAll => &[Key::Player, Key::Cards],
+        T::PayLife => &[Key::Player],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
@@ -291,7 +292,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
             "Amount"
         }
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost => "LifeAmount",
+        T::LifeLost | T::PayLife => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
@@ -521,7 +522,13 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
+            T::PayLife
+            | T::LifeLost
+            | T::RolledDieOnce
+            | T::Proliferate
+            | T::Investigated
+            | T::CommitCrime
+            | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             // only says which opponents people get to see

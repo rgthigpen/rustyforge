@@ -8,7 +8,7 @@ use crate::chars::ability_id;
 use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
-use crate::replace::{Attempt, Outcome, What};
+use crate::replace::{Attempt, Doing, Outcome, What};
 use crate::rules::{
     AbilityChange, Alternative, CounterKind, Deed, Enters, Event, Extras, Face, Filter, Kw, Op, Phase, Prop, Trigger,
     Use, Zone,
@@ -1283,6 +1283,9 @@ impl Game {
         let time = self.tick();
         let card = self.card_mut(id);
         (card.attached_to, card.timestamp) = (Some(host), time);
+        if self.could_be_replaced(&What::Do { what: Doing::Attach, n: 1, to: None, cards: Vec::new() }) {
+            self.just_attached.push((self.obj(id), self.obj(host)));
+        }
         self.attached_event(id, host);
     }
 
@@ -1484,6 +1487,37 @@ impl Game {
 
     // --- life, damage and cards ---
 
+    /// Lets replacement effects change what a player or a permanent is about to do. `None` if something else
+    /// happens instead, or how much of it.
+    pub(crate) fn does(&mut self, io: Io<'_, '_>, who: Target, what: Doing, n: i32) -> Result<Option<i32>, Stop> {
+        self.does_with(io, who, what, n, None, Vec::new())
+    }
+
+    /// What has to be chosen for something because it was just attached. Java: `Card.attachToEntity`.
+    pub(crate) fn settle_attached(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for (what, host) in std::mem::take(&mut self.just_attached) {
+            self.does_with(io, Target::Card(what), Doing::Attach, 1, Some(Target::Card(host)), Vec::new())?;
+            self.refresh();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn does_with(
+        &mut self,
+        io: Io<'_, '_>,
+        who: Target,
+        what: Doing,
+        n: i32,
+        to: Option<Target>,
+        cards: Vec<Target>,
+    ) -> Result<Option<i32>, Stop> {
+        let card = if let Target::Card(o) = who { self.known(o) } else { None };
+        let what = What::Do { what, n, to, cards };
+        let mut event = Attempt { what, affected: who, card, outcome: None, counting: None };
+        let outcome = self.replace(io, &mut event)?;
+        Ok(outcome.is_none_or(|o| o == Outcome::Updated).then(|| event.amount()))
+    }
+
     pub(crate) fn gain_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
         if n <= 0 || self.player(p).lost || self.cant_gain_life(p) {
             return Ok(());
@@ -1532,6 +1566,9 @@ impl Game {
 
     pub(crate) fn draw(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<Vec<Obj>, Stop> {
         let mut drawn = Vec::new();
+        if n > 0 && self.does(io, Target::Player(p), Doing::DrawCards, n)?.is_none() {
+            return Ok(drawn);
+        }
         for _ in 0..n {
             if self.can_draw(p, 1) < 1 {
                 break;
