@@ -152,6 +152,22 @@ impl Follower {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
         }
         self.compare_stack(g, start, end, &mut differences);
+        // `AttachAi.chooseSingleCard` answers nothing at all if it no longer likes the target, although
+        // `AttachEffect.resolve` does not allow that
+        let unattached = |r: &Record| {
+            let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
+            r.kind() == "picks"
+                && r.get(3) == "refused"
+                && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
+        };
+        if self.records[self.at..start].iter().any(unattached) {
+            self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
+            return;
+        }
+        if differences.len() == 1 && self.targeted_again(g, start, end) {
+            self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
+            return;
+        }
         if differences.is_empty() {
             self.states += 1;
             self.at = end;
@@ -270,6 +286,26 @@ impl Follower {
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
     }
 
+    /// `CounterAi.willPayUnlessCost` asks whether an optional trigger is worth paying for with
+    /// `doTriggerNoCostWithSubs`. `CloneAi.cloneTgtAI` then adds a target to those the trigger on the
+    /// stack has already, whatever their number may be.
+    fn targeted_again(&self, g: &Game, start: usize, end: usize) -> bool {
+        let asked = |r: &Record| r.kind() == "confirm" && r.get(2).starts_with("unless");
+        let java = self.records[start..end].iter().filter(|r| r.kind() == "onstack");
+        self.records[self.at..start].iter().any(asked)
+            && java.zip(g.stack.iter().rev()).any(|(r, s)| {
+                let java: Vec<_> = r.get(4).split([',', ';']).filter_map(|t| self.target(t)).collect();
+                let here: Vec<_> = s.steps.iter().flat_map(|s| &s.targets).map(|t| plain(*t)).collect();
+                let one = |s: &forge_engine::state::Step| {
+                    s.effect.target.as_ref().is_none_or(|t| t.max == forge_engine::rules::Amount::Fixed(1))
+                };
+                s.trigger.as_ref().is_some_and(|t| t.optional)
+                    && s.steps.iter().all(one)
+                    && java.len() == here.len() + 1
+                    && java.starts_with(&here)
+            })
+    }
+
     fn compare_stack(&self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
         let java: Vec<_> = self.records[start..end].iter().filter(|r| r.kind() == "onstack").collect();
         if java.len() != g.stack.len() {
@@ -350,6 +386,12 @@ impl Follower {
                 // some are chosen one at a time
                 let left = if d.max == 1 || *chosen > 0 { (*chosen, 1) } else { (0, usize::MAX) };
                 let named = targets.split(',').filter(|t| !t.is_empty() && *t != "-");
+                if let Some(from) = d.source
+                    && named.clone().filter_map(|t| self.target(t)).any(|t| guarded_by_x(g, t, from))
+                {
+                    self.fail(format!("{AI_ODDITY}it chose a target before X counted"));
+                    return None;
+                }
                 let wanted = named.skip(left.0).take(left.1).map(|t| {
                     let t = self.target(t)?;
                     d.choices.iter().position(|c| match (c, t) {
@@ -781,6 +823,19 @@ fn plain(t: Target) -> Target {
 fn same_text(g: &Game, card: CardId, here: &str, java: &str) -> bool {
     let explained = !here.is_empty() && java.strip_prefix(here).is_some_and(|rest| rest.starts_with(" ("));
     here == java || explained || here.replace("CARDNAME", g.name(card)) == java.replace("CARDNAME", g.name(card))
+}
+
+/// Whether this cannot be a target only because of the X that was paid. `AiController.canPlaySa`
+/// chooses targets while the spell is still in the hand, where `Card.getCMC` leaves X out. A person
+/// chooses them in `PlaySpellAbility.playAbility` after X, and with the spell on the stack.
+fn guarded_by_x(g: &Game, target: Target, from: CardId) -> bool {
+    let Target::Card(o) = target else { return false };
+    if g.card(from).zone != Zone::Stack || g.card(from).x_paid == 0 || !g.is_guarded_from(o.id, from) {
+        return false;
+    }
+    let mut before = g.clone();
+    before.card_mut(from).x_paid = 0;
+    !before.is_guarded_from(o.id, from)
 }
 
 fn counter_name(k: &CounterKind) -> String {

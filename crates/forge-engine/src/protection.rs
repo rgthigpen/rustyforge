@@ -150,6 +150,11 @@ impl Game {
         })
     }
 
+    /// Whether what a permanent has protects it from being a target of this card.
+    pub fn is_guarded_from(&self, id: CardId, source: CardId) -> bool {
+        self.guarded_from_targets(id, &self.ctx(source))
+    }
+
     /// Whether a spell or ability with this context cannot target it.
     pub(crate) fn guarded_from_targets(&self, id: CardId, by: &Ctx) -> bool {
         let source = || self.known(by.source.obj).unwrap_or_else(|| Arc::clone(&by.source));
