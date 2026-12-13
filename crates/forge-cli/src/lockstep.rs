@@ -1225,9 +1225,15 @@ impl Follower {
                 text.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect()
             };
             let java = words(r.get(4));
+            // not every text is the same here, but what needs a target does in Java too
+            let stacked = self.records[i..self.until].iter().find(|s| s.kind() == "stack" && s.id(2) == r.id(3));
+            let aimed = stacked.map(|s| s.get(6).chars().any(|c| c.is_ascii_digit()));
             let alike = |c: &Choice| match c {
-                Choice::Activate(_, n) => words(&activated[*n].text).intersection(&java).count(),
-                _ => 0,
+                Choice::Activate(_, n) => {
+                    let targets = activated[*n].effect.chain().any(|e| e.target.is_some());
+                    (aimed == Some(targets), words(&activated[*n].text).intersection(&java).count())
+                }
+                _ => (false, 0),
             };
             let fitting = d.choices.iter().enumerate().filter(|(_, c)| fits(c));
             fitting.rev().max_by_key(|(_, c)| alike(c)).map(|(i, _)| i)

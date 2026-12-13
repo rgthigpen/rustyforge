@@ -48,6 +48,9 @@ pub struct Chars {
     pub toughness: i32,
     /// Without counters and what only adds to them.
     pub own_size: (i32, i32),
+    /// Power without what abilities of permanents change, which is what is left of it in Java once the
+    /// card has moved.
+    pub lone_power: i32,
     pub kws: KwSet,
     /// How many creatures it can block in addition to the usual one.
     pub more_blocks: i32,
