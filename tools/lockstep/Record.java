@@ -708,7 +708,8 @@ public final class Record {
         public void moved(GameEventCardChangeZone e) {
             // the name is for cards that were in no deck, and for effects
             boolean effect = e.to() != null && e.to().zoneType() == ZoneType.Command;
-            String name = effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : e.card().getName();
+            // some printings have another name, which only the view shows
+            String name = effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : e.card().getCurrentState().getOracleName();
             line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), name);
         }
 

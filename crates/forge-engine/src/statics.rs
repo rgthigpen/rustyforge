@@ -779,7 +779,7 @@ impl Game {
     }
 
     /// Whether it blocks each combat if able. Java: `StaticAbilityMustBlock.blocksEachCombatIfAble`.
-    pub fn has_to_block(&self, blocker: &Snap) -> bool {
+    pub(crate) fn has_to_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
     }
 

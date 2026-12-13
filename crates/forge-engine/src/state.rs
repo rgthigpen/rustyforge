@@ -791,6 +791,8 @@ pub struct Combat {
     /// Creatures that were declared as attackers, and those that blocked.
     pub declared: Vec<Obj>,
     pub blocking: Vec<Obj>,
+    /// Attackers that nobody has to block, whatever says so. Only to follow recordings; see `Then::LeaveUnblocked`.
+    pub excused: Vec<CardId>,
     /// What attacked until an effect removed it from combat.
     pub removed: Vec<Attack>,
     /// Whom the attacker attacked that was returned for this spell or ability.

@@ -6,7 +6,7 @@
 use forge_cards::mana::ManaSymbol;
 
 use crate::mana::ManaUse;
-use crate::rules::{Extra, Special, Way};
+use crate::rules::{Extra, Special, Way, Zone};
 use crate::state::{CardId, Game, PlayerId, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +257,18 @@ impl Decision {
 }
 
 /// Makes a player's decisions. Agents see the whole game; not peeking is up to them.
+/// What to do about an attack or blocks that are not allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// They are changed until they are allowed.
+    Change,
+    /// Ask again, as Java asks a person (`InputAttack.onOk`, `InputBlock.onOk`).
+    AskAgain,
+    /// Nobody has to block this attacker after all. The rules never allow it; it exists to follow recordings of
+    /// Forge's AI, whose blocks `PhaseHandler.declareBlockersFor` takes without looking at them.
+    LeaveUnblocked,
+}
+
 /// Why an attack or a block is not allowed: what this creature would have to do, or may not do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -293,10 +305,9 @@ pub trait Agent {
         false
     }
 
-    /// The rules do not allow the attack or the blocks that were just declared. True to be asked again, as a person
-    /// is in Java (`InputAttack.onOk`, `InputBlock.onOk`). Otherwise they are changed until they are allowed.
-    fn refused(&mut self, _game: &Game, _why: &Refusal) -> bool {
-        false
+    /// The rules do not allow the attack or the blocks that were just declared.
+    fn refused(&mut self, _game: &Game, _why: &Refusal) -> Then {
+        Then::Change
     }
 
     /// Whether to be offered mana abilities as something to do with priority.
@@ -310,9 +321,9 @@ pub trait Agent {
         false
     }
 
-    /// The order in which several of this player's cards reach the graveyard together, or `None` to
-    /// keep the order they are in. Few games care, so nobody is asked.
-    fn graveyard_order(&mut self, _game: &Game, _player: PlayerId, _cards: &[CardId]) -> Option<Vec<CardId>> {
+    /// The order in which several of this player's cards reach the graveyard or exile together, or
+    /// `None` to keep the order they are in. Few games care, so nobody is asked.
+    fn zone_order(&mut self, _game: &Game, _p: PlayerId, _cards: &[CardId], _to: Zone) -> Option<Vec<CardId>> {
         None
     }
 

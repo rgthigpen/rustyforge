@@ -246,8 +246,6 @@ pub enum Test {
     /// So many counters of that kind are left.
     Left(CounterKind, i32),
     Combat(bool),
-    /// More mana was spent on the spell than the power or the toughness of the source.
-    Increment,
     /// Where the card was before.
     CameFrom(Vec<Zone>),
     /// What an amount is for the card, as if it were the source.
@@ -618,10 +616,6 @@ impl Lower<'_> {
                 }
                 if let Some(f) = r.get("TargetsValid") {
                     tests.push(Test::Targets(self.filter(f)?));
-                }
-                // only `Lower::scripted_keyword` writes that
-                if r.flag("Increment")? {
-                    tests.push(Test::Increment);
                 }
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
@@ -1017,13 +1011,6 @@ impl Game {
                     cause.under(Key::Card).any(|t| matches!(t, Thing::Card(s) if s.counters(kind) == *n))
                 }
                 Test::Combat(on) => cause.combat == *on,
-                // Java: `Trigger.meetsRequirementsOnTriggeredObjects`
-                Test::Increment => spell(&cause).is_some_and(|s| {
-                    let host = self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
-                    let spent = s.source.spent.len() as i32;
-                    host.types().is(forge_cards::CoreType::Creature)
-                        && (spent > host.now.power || spent > host.now.toughness)
-                }),
                 Test::CameFrom(zones) => cause.under(Key::Card).any(|t| match t {
                     Thing::Card(s) => self.card(s.obj.id).came_from.is_some_and(|z| zones.contains(&z)),
                     _ => false,

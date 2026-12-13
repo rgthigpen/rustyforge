@@ -850,10 +850,15 @@ impl Game {
     /// Cards about to go to the graveyard together: the active player's first, each player's in the
     /// order they like.
     pub(crate) fn in_graveyard_order(&self, io: Io<'_, '_>, ids: &[CardId]) -> Vec<CardId> {
+        self.in_zone_order(io, ids, Zone::Graveyard)
+    }
+
+    /// The same for another zone. Java: `GameActionUtil.orderCardsByTheirOwners`.
+    pub(crate) fn in_zone_order(&self, io: Io<'_, '_>, ids: &[CardId], to: Zone) -> Vec<CardId> {
         let mut out = Vec::new();
         for p in self.alive() {
             let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
-            let order = if own.len() > 1 { io[self.who_decides(p)].graveyard_order(self, p, &own) } else { None };
+            let order = if own.len() > 1 { io[self.who_decides(p)].zone_order(self, p, &own, to) } else { None };
             out.extend(order.unwrap_or(own));
         }
         out

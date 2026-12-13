@@ -381,6 +381,18 @@ impl Game {
         })
     }
 
+    /// Whether nobody has to pay mana for a spell that an effect casts. If there is some, for example because of
+    /// Damping Sphere, nobody is forced to make it: a person can cancel paying, which takes the spell back.
+    pub(crate) fn takes_no_mana(&self, p: PlayerId, id: CardId, way: Way, terms: &Terms) -> bool {
+        let source = self.as_face(id, self.face_cast(id, way));
+        let cost = plain_cost(&self.as_face(id, way.face).rules, way, Some(terms));
+        let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(source) };
+        let cast = Cast { way, alt: terms.alt, from: self.card(id).zone, by: p, copied: false };
+        Arc::make_mut(&mut ctx.source).cast = Some(cast);
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Spell, steps: None };
+        self.owed(&self.raised(&cost, &bill), 0, &bill).is_nothing()
+    }
+
     fn is_legend(&self, p: PlayerId, id: CardId) -> bool {
         let c = self.card(id);
         c.controller == p
@@ -1333,7 +1345,6 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
     way.alt.and_then(|i| listed.ways[i].instead.clone()).or_else(|| rules.spell.clone())
 }
 
-/// What casting a spell costs without anything optional. `rules` are those of the face the card shows.
 /// CR 118.8c: nobody has to cast a spell if that costs a card of a certain kind from a hidden zone. Java:
 /// `PlayEffect`.
 pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
@@ -1346,6 +1357,7 @@ pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> boo
     parts.iter().any(|p| matches!(&p.pay, Pay::Discard(what) | Pay::Reveal(_, what) if certain(what)))
 }
 
+/// What casting a spell costs without anything optional. `rules` are those of the face the card shows.
 fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
     if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays.is_more()) {
         return plain_cost(rules, Way { alt: None, ..way }, terms).and(&added.cost);
