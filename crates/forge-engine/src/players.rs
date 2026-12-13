@@ -42,6 +42,13 @@ pub enum PlayerIs {
     Ally,
     /// Not one of these.
     OpponentOf(Defined),
+    /// Has cast a spell this turn.
+    Cast,
+    LostLife(Cmp, Amount),
+    /// One of these attacked the player this turn, under your control.
+    WasAttackedBy(Filter),
+    /// The most damage that one of your sources dealt this turn. Java does not look at the player.
+    DamageOfOneSource(Cmp, Amount),
 }
 
 /// The name under which [`PlayerIs::Asked`] finds the player. Java puts a number into the script.
@@ -75,7 +82,19 @@ impl Lower<'_> {
         if let Some(who) = name.strip_prefix("OpponentOf ") {
             return is(PlayerIs::OpponentOf(self.defined(who)?));
         }
+        if let Some(compare) = name.strip_prefix("LostLifeThisTurn ") {
+            let (cmp, n) = self.compare(compare)?;
+            return is(PlayerIs::LostLife(cmp, n));
+        }
+        if let Some(compare) = name.strip_prefix("damageDoneSingleSource ") {
+            let (cmp, n) = self.compare(compare)?;
+            return is(PlayerIs::DamageOfOneSource(cmp, n));
+        }
+        if let Some(of) = name.strip_prefix("wasAttackedThisTurnBy ") {
+            return is(PlayerIs::WasAttackedBy(self.filter(of)?));
+        }
         match name {
+            "castSpellThisTurn" => is(PlayerIs::Cast),
             "MaxSpeed" => is(PlayerIs::Speed(crate::designations::MAX)),
             "NoSpeed" => is(PlayerIs::Speed(0)),
             "attackedBySourceThisCombat" => is(PlayerIs::AttackedBySource),
@@ -147,6 +166,13 @@ impl Game {
             }),
             PlayerIs::Asked => ctx.vars.iter().any(|(name, n)| name == ASKED && *n == i32::from(p.0)),
             PlayerIs::Ally => false,
+            PlayerIs::Cast => self.cast_this_turn.iter().any(|s| s.controller == p),
+            PlayerIs::LostLife(cmp, n) => cmp.test(self.player(p).life_lost, self.amount(n, ctx, &[])),
+            PlayerIs::WasAttackedBy(f) => {
+                let mut own = self.attacked_this_turn.iter().filter(|(s, _)| s.controller == ctx.you);
+                own.any(|(s, whom)| *whom == Target::Player(p) && self.matches(f, s, ctx))
+            }
+            PlayerIs::DamageOfOneSource(cmp, n) => cmp.test(self.most_of_one_source(ctx.you), self.amount(n, ctx, &[])),
             PlayerIs::OpponentOf(d) => !self.defined_players(d, ctx, &[]).contains(&p),
         }
     }

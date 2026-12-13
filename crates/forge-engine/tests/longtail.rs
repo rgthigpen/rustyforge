@@ -724,3 +724,19 @@ fn the_defending_player_must_not_have_such_creatures() {
         assert_eq!(p.life(YOU), if attacks { 14 } else { 20 }, "{}", p.log());
     }
 }
+
+#[test]
+fn who_attacks_casts_no_spells_afterwards() {
+    for (other, hand) in [("Angelic Arbiter", 1), ("Wall of Wood", 0)] {
+        let mut p = with(&["Mountain", "Serra Angel"]);
+        p.hand(ME, &["Shock"]);
+        p.field(YOU, &[other]);
+        p.moves(ME, &["attack Serra Angel"]);
+        // there is nothing to do in the second main phase if it cannot be cast
+        if hand == 0 {
+            p.moves(ME, &["main2", "cast Shock", "you"]);
+        }
+        p.run(1);
+        assert_eq!(p.game.player(ME).hand.len(), hand, "{}", p.log());
+    }
+}

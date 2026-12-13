@@ -562,6 +562,12 @@ impl Game {
         }
     }
 
+    /// The most damage that a single source of this player has dealt this turn.
+    pub(crate) fn most_of_one_source(&self, you: PlayerId) -> i32 {
+        let hits = self.annals.damage.iter().filter(|h| h.by.controller == you);
+        by_source(hits).into_iter().max().unwrap_or(0)
+    }
+
     pub(crate) fn player_did(&self, p: PlayerId, did: &PlayerDid, ctx: &Ctx) -> bool {
         let past = self.past_of(p);
         match did {
