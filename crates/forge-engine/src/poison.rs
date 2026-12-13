@@ -1,7 +1,9 @@
 //! Counters on players, and damage that takes the form of counters.
 
+use crate::effects::Io;
 use crate::rules::{CardRules, CounterKind};
 use crate::state::{Game, PlayerId, Target};
+use crate::turn::Stop;
 
 pub(crate) fn poison() -> CounterKind {
     CounterKind::Named("POISON".into())
@@ -22,7 +24,14 @@ impl CardRules {
 }
 
 impl Game {
-    pub(crate) fn add_player_counters(&mut self, p: PlayerId, kind: &CounterKind, n: i32, by: PlayerId) {
-        self.put_counters(vec![(Target::Player(p), kind.clone(), n)], by);
+    pub(crate) fn add_player_counters(
+        &mut self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        kind: &CounterKind,
+        n: i32,
+        by: PlayerId,
+    ) -> Result<(), Stop> {
+        self.put_counters(io, vec![(Target::Player(p), kind.clone(), n)], by)
     }
 }

@@ -7,13 +7,12 @@ use forge_cards::{ApiType, CoreType, TriggerType};
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question, Wanted};
-use crate::events::Arrival;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Effect, Op};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
-use crate::triggers::Flag;
 use crate::turn::Stop;
+use crate::watched::Flag;
 
 /// Java: `ConniveEffect`.
 #[derive(Debug)]
@@ -106,8 +105,9 @@ impl Act for Connive {
                 let chosen = g.choose_objects(io, p, source, &left, (1, 1))?;
                 let Some(&Target::Card(o)) = chosen.first() else { break };
                 left.retain(|t| *t != Target::Card(o));
-                g.draw(p, n);
+                g.draw(io, p, n)?;
                 g.moves_event();
+                g.collect_triggers(false);
                 let hand = g.player(p).hand.clone();
                 if !hand.is_empty() {
                     let n = usize::try_from(n).unwrap_or(0).min(hand.len());
@@ -116,9 +116,9 @@ impl Act for Connive {
                     let land = |id: &CardId| g.card(*id).rules.is(CoreType::Land);
                     let spells = gone.iter().filter(|id| !land(id)).count() as i32;
                     let still_there = g.on_battlefield(o);
-                    g.discard(&gone);
+                    g.discard(io, &gone)?;
                     if still_there && g.on_battlefield(o) {
-                        g.add_counters(o.id, &CounterKind::P1P1, spells, p);
+                        g.add_counters(io, p, o.id, &CounterKind::P1P1, spells)?;
                     }
                     g.moves_event();
                 }
@@ -148,13 +148,13 @@ impl Act for Endure {
             }
         }
         for (id, p) in puts {
-            g.add_counters(id, &CounterKind::P1P1, n, p);
+            g.add_counters(io, p, id, &CounterKind::P1P1, n)?;
         }
         let mut spirit = CardRules::clone(&self.spirit);
         (spirit.power, spirit.toughness) = (n, n);
         let spirit = Arc::new(spirit);
         for p in spirits {
-            g.make_tokens(&spirit, p, 1, Arrival::default());
+            g.enter_tokens(io, &spirit, p, 1)?;
         }
         g.moves_event();
         Ok(())

@@ -6,12 +6,18 @@ use forge_cards::mana::Colors;
 use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{CoreType, TriggerType};
 
-use crate::events::Happened;
+use crate::effects::{Act, Io};
+use crate::lasting::When;
 use crate::layers::{Until, What};
 use crate::lower::{activated, simple};
-use crate::rules::{AbilityChange, Activated, Amount, Cost, CounterKind, Gained, KwSet, Losing, Op, Produced};
-use crate::state::{Batch, CardId, Cause, Game, PlayerId, Snap, Target};
-use crate::triggers::{Flag, Key, Thing};
+use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
+use crate::rules::{
+    AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Filter, Gained, KwSet, Losing, Op,
+    Produced, Prop,
+};
+use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::turn::Stop;
+use crate::watched::{Flag, Key, Thing};
 
 /// Counters to be put on something, as one effect hands them out.
 pub(crate) type Puts = Vec<(Target, CounterKind, i32)>;
@@ -47,6 +53,44 @@ static BONDED: LazyLock<Vec<Arc<Activated>>> = LazyLock::new(|| {
     };
     (0..32).map(ability).collect()
 });
+
+/// What a shield counter does about damage and about being destroyed by an effect. Java:
+/// `Card.updateReplacementEffects`.
+pub(crate) static SHIELD: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
+    let lose = simple(Op::Act(Arc::new(LoseShield)));
+    let itself =
+        || Some(Filter(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }]));
+    let damaged = Occasion::Damaged { source: None, target: itself(), combat: None, amount: None, to: None };
+    let text = "If damage would be dealt to this permanent, prevent that damage and remove a shield counter from it.";
+    let damage = Replacement {
+        after: Some(Arc::clone(&lose)),
+        prevents: true,
+        always: true,
+        ..Replacement::new(damaged, text.to_owned())
+    };
+    let text = "If this permanent would be destroyed as the result of an effect, instead remove a shield counter \
+                from it.";
+    let destroyed = Occasion::Destroyed { card: itself(), shield: false };
+    let destroy = Replacement { effect: Some(lose), ..Replacement::new(destroyed, text.to_owned()) };
+    [Arc::new(damage), Arc::new(destroy)]
+});
+
+pub(crate) fn shield() -> CounterKind {
+    CounterKind::Named("SHIELD".into())
+}
+
+#[derive(Debug)]
+struct LoseShield;
+
+impl Act for LoseShield {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.is_current(o) {
+            g.remove_counters(o.id, &shield(), 1);
+        }
+        Ok(())
+    }
+}
 
 fn change(counters: &mut Vec<(CounterKind, i32)>, kind: &CounterKind, n: i32) {
     match counters.iter_mut().find(|(k, _)| k == kind) {
@@ -103,19 +147,38 @@ impl Game {
         self.counters_on(t).iter().find(|(k, _)| k == kind).map_or(0, |(_, n)| *n)
     }
 
-    /// Puts counters on one permanent.
-    pub(crate) fn add_counters(&mut self, id: CardId, kind: &CounterKind, n: i32, by: PlayerId) {
-        self.put_counters(vec![(Target::Card(self.obj(id)), kind.clone(), n)], by);
+    /// `by` puts counters on one permanent.
+    pub(crate) fn add_counters(
+        &mut self,
+        io: Io<'_, '_>,
+        by: PlayerId,
+        id: CardId,
+        kind: &CounterKind,
+        n: i32,
+    ) -> Result<(), Stop> {
+        self.put_counters(io, vec![(Target::Card(self.obj(id)), kind.clone(), n)], by)
     }
 
     /// Puts all counters of one effect, which some abilities look at together. Java:
     /// `GameEntityCounterTable.replaceCounterEffect`.
-    pub(crate) fn put_counters(&mut self, puts: Puts, by: PlayerId) {
+    pub(crate) fn put_counters(&mut self, io: Io<'_, '_>, puts: Puts, by: PlayerId) -> Result<(), Stop> {
+        let mut wanted: Vec<(Target, Vec<(CounterKind, i32)>)> = Vec::new();
+        for (t, kind, n) in puts.into_iter().filter(|(t, kind, n)| *n > 0 && self.can_have_counters(*t, kind)) {
+            let i = wanted.iter().position(|(u, _)| *u == t).unwrap_or_else(|| {
+                wanted.push((t, Vec::new()));
+                wanted.len() - 1
+            });
+            change(&mut wanted[i].1, &kind, n);
+        }
         let mut together: Puts = Vec::new();
-        for (t, kind, n) in puts.into_iter().filter(|(t, _, n)| *n > 0 && self.can_have_counters(*t)) {
-            match together.iter_mut().find(|(u, k, _)| *u == t && *k == kind) {
-                Some((.., total)) => *total += n,
-                None => together.push((t, kind, n)),
+        for (t, list) in wanted {
+            let card = if let Target::Card(o) = t { Some(self.snap(o.id)) } else { None };
+            let what = replace::What::Counters { by, list };
+            let mut event = Attempt { what, affected: t, card, outcome: None, counting: None };
+            if self.replace(io, &mut event)?.is_none_or(|o| o == Outcome::Updated)
+                && let replace::What::Counters { list, .. } = event.what
+            {
+                together.extend(list.into_iter().filter(|(_, n)| *n > 0).map(|(kind, n)| (t, kind, n)));
             }
         }
         for (t, kind, n) in &together {
@@ -127,7 +190,7 @@ impl Game {
             self.counters_added(*t, kind, *n, by);
         }
         if together.is_empty() {
-            return;
+            return Ok(());
         }
         for (t, ..) in &together {
             if let Target::Player(p) = t {
@@ -136,6 +199,7 @@ impl Game {
         }
         self.refresh();
         self.counters_together(together, by);
+        Ok(())
     }
 
     /// All counters of one effect, or those that something enters with. Java:
@@ -149,12 +213,12 @@ impl Game {
         });
         for t in &each {
             let cause = Cause::default().with(Key::Object, self.as_thing(*t));
-            self.happen_watched(TriggerType::CounterTypeAddedAll, &cause);
+            self.happen_watched(TriggerType::CounterTypeAddedAll, cause);
             let amount = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
             let cause = Cause { amount, ..Cause::default() }
                 .with(Key::Source, [Thing::Player(by)])
                 .with(Key::Object, self.as_thing(*t));
-            self.happen_watched(TriggerType::CounterPlayerAddedAll, &cause);
+            self.happen_watched(TriggerType::CounterPlayerAddedAll, cause);
         }
         let all = each.iter().filter_map(|t| {
             let n = together.iter().filter(|(u, ..)| u == t).map(|(.., n)| n).sum();
@@ -162,12 +226,12 @@ impl Game {
         });
         let cause = Cause::default().with(Key::Source, [Thing::Player(by)]).weighted(Key::Objects, all.collect());
         let cause = Cause { counters: together, ..cause };
-        self.happen_watched(TriggerType::CounterAddedAll, &cause);
+        self.happen_watched(TriggerType::CounterAddedAll, cause);
     }
 
-    fn can_have_counters(&self, t: Target) -> bool {
+    fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
         match t {
-            Target::Card(o) => self.is_current(o),
+            Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
             Target::Player(p) => !self.player(p).lost,
         }
     }
@@ -183,7 +247,7 @@ impl Game {
         };
         for i in 1..=n {
             let one = cause(self, now - n + i);
-            self.happen_watched(TriggerType::CounterAdded, &one);
+            self.happen_watched(TriggerType::CounterAdded, one);
         }
         let first = match t {
             Target::Card(o) => {
@@ -197,7 +261,7 @@ impl Game {
             Target::Player(_) => false,
         };
         let once = cause(self, n).flag(Flag::FirstTime, first);
-        self.happen_watched(TriggerType::CounterAddedOnce, &once);
+        self.happen_watched(TriggerType::CounterAddedOnce, once);
     }
 
     /// Takes off as many as there are and says how many that were.
@@ -214,10 +278,10 @@ impl Game {
         };
         for left in (had - n..had).rev() {
             let one = cause(self, left);
-            self.happen_watched(TriggerType::CounterRemoved, &one);
+            self.happen_watched(TriggerType::CounterRemoved, one);
         }
         let once = cause(self, n);
-        self.happen_watched(TriggerType::CounterRemovedOnce, &once);
+        self.happen_watched(TriggerType::CounterRemovedOnce, once);
         n
     }
 
@@ -229,8 +293,8 @@ impl Game {
     }
 
     /// Untaps a permanent, or takes off a stun counter instead. True if it untapped.
-    pub(crate) fn untap(&mut self, id: CardId) -> bool {
-        if !self.card(id).tapped {
+    pub(crate) fn untap(&mut self, id: CardId, step: Option<PlayerId>) -> bool {
+        if !self.can_untap(id, step) {
             return false;
         }
         if self.remove_counters(id, &CounterKind::Stun, 1) > 0 {
@@ -238,6 +302,7 @@ impl Game {
         }
         // changes can last as long as it stays tapped
         let o = self.obj(id);
+        self.moment(When::Untaps(o));
         self.end(|u| *u == Until::Untaps(o));
         self.card_mut(id).tapped = false;
         let card = self.snap(id);
@@ -246,18 +311,11 @@ impl Game {
         true
     }
 
-    /// What moved because of `what`, which is not part of what moved before.
-    pub(crate) fn moved_apart(&mut self, what: impl FnOnce(&mut Self)) -> Batch {
-        let before = std::mem::take(&mut self.batch);
-        what(self);
-        std::mem::replace(&mut self.batch, before)
-    }
-
     pub(crate) fn tapped_together(&mut self, cards: &[CardId]) {
         if !cards.is_empty() {
             let cards: Vec<Arc<Snap>> = cards.iter().map(|id| self.snap(*id)).collect();
             let cause = Cause::default().with(Key::Cards, cards.into_iter().map(Thing::Card));
-            self.happen(&Happened::Watched(TriggerType::TapAll), &cause);
+            self.happen_watched(TriggerType::TapAll, cause);
         }
     }
 }

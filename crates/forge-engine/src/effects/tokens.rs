@@ -178,16 +178,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
 
 impl Game {
     /// Puts new tokens onto the battlefield.
-    pub(crate) fn make_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32, how: Arrival) -> Vec<CardId> {
-        let made = self.new_tokens(token, owner, n);
-        self.move_cards_with(&made, Zone::Battlefield, how);
-        made
-    }
-
-    /// Tokens that are not anywhere yet.
-    fn new_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32) -> Vec<CardId> {
-        self.say(|g| format!("{} creates {n} {}", g.player(owner).name, token.name));
-        (0..n).map(|_| self.create(Arc::clone(token), owner, Zone::Nowhere, true)).collect()
+    pub(crate) fn enter_tokens(
+        &mut self,
+        io: Io<'_, '_>,
+        token: &Arc<CardRules>,
+        owner: PlayerId,
+        n: i32,
+    ) -> Result<(), Stop> {
+        let made = self.make_tokens(io, owner, vec![(Arc::clone(token), owner, n)])?;
+        let mut how = Arrival::default();
+        self.choose_entry(io, &made, &mut how)?;
+        self.move_cards_with(io, &made, Zone::Battlefield, &how)?;
+        Ok(())
     }
 
     /// Whom something attacks that is about to enter attacking under a player's control, if it can.
@@ -237,6 +239,8 @@ impl Act for Make {
         }
         let host = self.attached_to.as_ref().map(|d| g.defined(d, ctx, steps).first().copied());
         for p in g.in_turn_order(g.defined_players(&self.owner, ctx, steps), None) {
+            // how each kind of token arrives
+            let mut kinds: Vec<(Arc<CardRules>, Arrival, Option<PlayerId>)> = Vec::new();
             for token in &self.tokens {
                 let mut token = Arc::clone(token);
                 if self.power.is_some() || self.toughness.is_some() {
@@ -265,26 +269,34 @@ impl Act for Make {
                         how.attach_to = legal.map(|h| h.id);
                     }
                 }
-                let mut whom = Vec::new();
+                if let Some((kind, n_each)) = &self.counters {
+                    let n_each = g.amount(n_each, ctx, steps);
+                    how.counters.push((kind.clone(), n_each));
+                }
+                // so that two kinds are never the same object
+                kinds.push((Arc::new(CardRules::clone(&token)), how, enchanted));
+            }
+            let wanted = kinds.iter().map(|(token, ..)| (Arc::clone(token), p, n)).collect();
+            let mut left = g.make_tokens(io, p, wanted)?;
+            while let Some(first) = left.first() {
+                // those of one kind arrive together, and so do those that something else added
+                let rules = Arc::clone(&g.card(*first).whole);
+                let same = left.iter().take_while(|id| Arc::ptr_eq(&g.card(**id).whole, &rules)).count();
+                let made: Vec<_> = left.drain(..same).collect();
+                let kind = kinds.iter().find(|(token, ..)| Arc::ptr_eq(token, &rules));
+                let (mut how, enchanted) = kind.map_or_else(Default::default, |(_, how, on)| (how.clone(), *on));
                 if let Some(attacked) = &self.attacking {
-                    for _ in 0..n {
+                    for id in &made {
                         let these = match attacked {
                             Attacked::Anyone => None,
                             Attacked::These(d) => Some(g.defined(d, ctx, steps)),
                         };
-                        whom.extend(g.attack_on_arrival(io, ctx, &token, p, these)?);
+                        how.attacks.extend(g.attack_on_arrival(io, ctx, &rules, p, these)?.map(|t| (*id, t)));
                     }
                 }
-                if let Some((kind, n_each)) = &self.counters {
-                    let n_each = g.amount(n_each, ctx, steps);
-                    let with = crate::rules::Enters::Counters(kind.clone(), Amount::Fixed(n_each), Vec::new());
-                    Arc::make_mut(&mut token).enters.push(with);
-                }
-                let made = g.new_tokens(&token, p, n);
-                how.attacks = made.iter().copied().zip(whom).collect();
                 how.enchants = made.iter().copied().filter_map(|id| Some((id, enchanted?))).collect();
                 g.choose_entry(io, &made, &mut how)?;
-                g.move_cards_with(&made, Zone::Battlefield, how);
+                g.move_cards_with(io, &made, Zone::Battlefield, &how)?;
                 if let (Some(gain), Some(until)) = (&self.gain, g.until(self.duration, ctx)) {
                     let made = made.iter().map(|id| g.obj(*id)).collect();
                     g.alter(made, vec![What::Abilities(Arc::clone(gain))], until);
@@ -318,7 +330,7 @@ impl Act for Investigate {
                 {
                     continue;
                 }
-                g.make_tokens(&self.clue, p, 1, Arrival::default());
+                g.enter_tokens(io, &self.clue, p, 1)?;
                 g.player_event(forge_cards::TriggerType::Investigated, p, 0, None);
                 if self.remember {
                     g.remember(ctx, [Target::Player(p)]);
@@ -339,7 +351,7 @@ impl Act for Amass {
             own.filter(|id| g.card(*id).rules.types.has_subtype("Army")).collect()
         };
         if armies(g).is_empty() {
-            g.make_tokens(&self.army, p, 1, Arrival::default());
+            g.enter_tokens(io, &self.army, p, 1)?;
             g.moves_event();
         }
         let open: Vec<_> = armies(g).into_iter().map(|id| Target::Card(g.obj(id))).collect();
@@ -348,7 +360,7 @@ impl Act for Amass {
         if self.remember {
             g.remember(ctx, [Target::Card(army)]);
         }
-        g.add_counters(army.id, &CounterKind::P1P1, n, p);
+        g.add_counters(io, p, army.id, &CounterKind::P1P1, n)?;
         if !g.card(army.id).rules.types.has_subtype(&self.subtype) {
             g.alter(vec![army], vec![What::Types(Arc::clone(&self.change))], Vec::new());
             g.refresh();

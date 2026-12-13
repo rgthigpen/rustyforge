@@ -451,7 +451,11 @@ fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
     Ok(Op::Act(Arc::new(Known {
         parent,
         what,
-        from: zones(r.need("Origin")?)?,
+        from: match r.need("Origin")? {
+            // an effect takes itself out of the game this way
+            "Command" if l.in_effect && r.get("Defined") == Some("Self") => vec![Zone::Command],
+            origin => zones(origin)?,
+        },
         landing: Landing::read(l, r)?,
         optional: r.get("Optional").is_some(),
         chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,

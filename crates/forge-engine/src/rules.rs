@@ -17,8 +17,10 @@ pub use crate::layers::{
     AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
 };
 use crate::protection::Guard;
+use crate::replace::Replacement;
 use crate::state::CardId;
-use crate::triggers::{Key, Test};
+use crate::statics::Law;
+use crate::watched::{Key, Test};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -70,6 +72,7 @@ evergreen! {
     MustBlock = "CARDNAME blocks each combat if able.",
     MustAttack = "attacks if able",
     Unblockable = "can't be blocked",
+    MayStayTapped = "may stay tapped",
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
     StaysTapped = "doesn't untap during your next untap step",
@@ -199,6 +202,13 @@ impl Cmp {
     }
 }
 
+impl Filter {
+    /// `Card.IsRemembered`
+    pub fn remembered() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::Remembered)] }])
+    }
+}
+
 /// Any alternative may match.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filter(pub Vec<Alternative>);
@@ -213,6 +223,8 @@ pub struct Alternative {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Base {
     Card,
+    /// An effect in the command zone that lasts for the rest of the game.
+    Emblem,
     Permanent,
     Spell,
     /// Anything damage can be dealt to.
@@ -239,7 +251,19 @@ pub enum Prop {
     YouDontOwn,
     IsYou,
     IsOpponent,
+    OwnsSource,
+    ControlsSource,
+    Controls(Filter, Cmp, Amount),
+    LifeTotal(Cmp, Amount),
     Remembered,
+    /// What a delayed trigger remembers.
+    Recalled,
+    /// The card that the effect in the command zone comes from.
+    EffectSource,
+    /// Chosen for the source. `true` if it must not have moved since.
+    ChosenCard(bool),
+    /// For players: chosen for the source.
+    ChosenPlayer,
     Core(CoreType),
     Super(Supertype),
     Sub(String),
@@ -256,6 +280,8 @@ pub enum Prop {
     Blocking,
     Kicked,
     Historic,
+    /// Its controller is the player the source attacks.
+    DefenderControls,
     /// The source is attached to it.
     HasSourceAttached,
     Enchanted,
@@ -266,8 +292,6 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
-    /// Chosen by the source, or of the chosen type.
-    Chosen,
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
@@ -395,7 +419,6 @@ pub enum Count {
         yes: Amount,
         no: Amount,
     },
-    ChosenNumber,
     /// How often this ability has resolved this turn.
     Resolved,
     /// The numbers among what is remembered.
@@ -414,6 +437,20 @@ pub enum Count {
     /// Card types among matching cards.
     TypesAmong(Zone, Filter),
     LifeLostThisWay,
+    /// How many cards a delayed trigger remembers.
+    Recalled,
+    /// An amount it remembers.
+    RecalledAmount,
+    RecalledPower,
+    RecalledToughness,
+    RecalledManaValue,
+    ChosenNumber,
+    /// Damage dealt to these players this turn.
+    DamageTaken(Defined),
+    /// What is left of a shield that starts with this much.
+    Shield(i32),
+    /// How much of something is about to happen, for what replaces it.
+    Replaced,
     /// In a static: the amount with the affected card in place of the source.
     ForAffected(Amount),
     /// 1 if the creature that the event is about has more power or toughness than the source.
@@ -633,6 +670,14 @@ pub enum Defined {
     Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
     First(Box<Defined>),
+    /// The card or player that the event a replacement effect changes is about.
+    Replaced,
+    /// Where the damage comes from.
+    ReplacedSource,
+    /// The card an effect in the command zone comes from.
+    EffectSource,
+    /// What a delayed trigger remembers, as it was then.
+    Recalled,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -779,6 +824,10 @@ pub enum Op {
         to: Defined,
         amount: Amount,
         divided: bool,
+        /// Who deals it, if not the source.
+        by: Option<Defined>,
+        /// Dealt later, at the same time as what effects after this one add to it.
+        gather: bool,
     },
     DamageAll {
         whose: Option<Defined>,
@@ -818,10 +867,12 @@ pub enum Op {
     },
     Destroy {
         what: Defined,
+        regenerate: bool,
     },
     DestroyAll {
         whose: Option<Defined>,
         filter: Filter,
+        regenerate: bool,
     },
     Sacrifice {
         who: Defined,
@@ -938,8 +989,10 @@ pub enum Event {
         card: Filter,
     },
     Phase {
-        phase: Phase,
+        phases: Vec<Phase>,
         player: Filter,
+        /// Only in the second main phase of a turn.
+        second_main: bool,
     },
     SpellCast {
         card: Option<Filter>,
@@ -981,6 +1034,14 @@ pub enum Event {
     },
     /// Described by [`Trigger::tests`] alone.
     Watched(TriggerType),
+    /// As soon as the stack is free, for triggers that a spell or ability makes while it resolves.
+    Reflexive,
+    /// Something its source remembers went from one of these zones to another, and became something
+    /// else there.
+    RememberedLeft {
+        from: Vec<Zone>,
+        to_any: bool,
+    },
     Transformed {
         card: Filter,
     },
@@ -1058,8 +1119,6 @@ pub struct Trigger {
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
-    /// Where the card has to be, if that matters.
-    pub zones: Option<Vec<Zone>>,
     /// Which chapter of a Saga it is.
     pub chapter: Option<i32>,
     /// What the script calls its ability. Triggers that share it share its limits.
@@ -1067,10 +1126,17 @@ pub struct Trigger {
     /// Paid when it resolves, or nothing happens.
     pub cost: Option<Cost>,
     pub text: String,
+    /// Where the card has to be. `None` is anywhere.
+    pub zones: Option<Vec<Zone>>,
+    /// Whether the effect in the command zone that has it is over once it has triggered.
+    pub once: bool,
+    /// Happens at once instead of using the stack. Not a triggered ability as far as the rules go.
+    pub immediate: bool,
 }
 
 impl Trigger {
-    pub fn new(event: Event, effect: Arc<Effect>, text: &str) -> Self {
+    /// An ability of a permanent that triggers every time.
+    pub fn new(event: Event, effect: Arc<Effect>, text: impl Into<String>) -> Self {
         Self {
             event,
             effect,
@@ -1084,7 +1150,9 @@ impl Trigger {
             chapter: None,
             name: String::new(),
             cost: None,
-            text: text.to_owned(),
+            text: text.into(),
+            once: false,
+            immediate: false,
         }
     }
 
@@ -1106,26 +1174,14 @@ pub enum Affected {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Static {
+    /// Something that is forbidden, allowed or required.
+    Law(Law),
     MayPlay(Box<MayPlay>),
     /// Shows hidden cards to its controller, or to everyone.
     Look {
         affected: Filter,
         zones: Vec<Zone>,
         everyone: bool,
-        conditions: Vec<Condition>,
-    },
-    /// Spells that can be cast whenever an instant could be.
-    Flash {
-        cards: Filter,
-        caster: Filter,
-        /// Whether it works for the card itself wherever that is, instead of from the battlefield.
-        everywhere: bool,
-        conditions: Vec<Condition>,
-    },
-    /// Something creatures must or can't do.
-    Rule {
-        rule: Kw,
-        affected: Filter,
         conditions: Vec<Condition>,
     },
     Continuous {
@@ -1151,11 +1207,6 @@ pub enum Static {
         blocker: Filter,
         attacker: Option<Filter>,
         cost: Price,
-        conditions: Vec<Condition>,
-    },
-    CantBlockBy {
-        attacker: Filter,
-        blocker: Filter,
         conditions: Vec<Condition>,
     },
     /// Keeps something away from the card that has it.
@@ -1325,11 +1376,10 @@ pub struct Way {
     pub permit: Option<Permit>,
 }
 
-/// Something that happens to a permanent as it enters.
+/// Something that is settled before a permanent begins to enter, or that only a few cards do. The rest
+/// are replacement effects.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Enters {
-    Tapped(Vec<Condition>),
-    Counters(CounterKind, Amount, Vec<Condition>),
     Prepared,
     /// A counter or haste.
     Riot,
@@ -1387,6 +1437,7 @@ pub struct CardRules {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
+    pub replacements: Vec<Arc<Replacement>>,
     pub enters: Vec<Enters>,
     /// The last chapter of a Saga.
     pub chapters: i32,
@@ -1395,7 +1446,6 @@ pub struct CardRules {
     pub enchant: Option<Filter>,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
-    pub cant_be_countered: bool,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
@@ -1425,6 +1475,11 @@ impl CardRules {
         self.types.is(t)
     }
 
+    pub fn can_be_damaged(&self) -> bool {
+        use CoreType as T;
+        self.is(T::Creature) || self.is(T::Planeswalker) || self.is(T::Battle)
+    }
+
     pub fn is_permanent(&self) -> bool {
         use CoreType as T;
         [T::Artifact, T::Creature, T::Enchantment, T::Land, T::Planeswalker, T::Battle].iter().any(|t| self.is(*t))
@@ -1432,6 +1487,48 @@ impl CardRules {
 }
 
 impl Event {
+    /// What scripts call this kind of event.
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Self::ZoneChange { .. } | Self::RememberedLeft { .. } => "ChangesZone",
+            Self::Attacks { .. } => "Attacks",
+            Self::Blocks { .. } => "Blocks",
+            Self::Blocked { .. } => "AttackerBlocked",
+            Self::Phase { .. } => "Phase",
+            Self::SpellCast { .. } => "SpellCast",
+            Self::Damage { .. } => "DamageDone",
+            Self::LifeGained { .. } => "LifeGained",
+            Self::Drawn { .. } => "Drawn",
+            Self::Sacrificed { .. } => "Sacrificed",
+            Self::Tapped { .. } => "Taps",
+            Self::Discarded { .. } => "Discarded",
+            Self::TargetedByOpponent => "BecomesTarget",
+            Self::Did { deed, .. } => match deed {
+                Deed::Scry => "Scry",
+                Deed::Surveil => "Surveil",
+                Deed::Shuffle => "Shuffled",
+                Deed::Seek => "SeekAll",
+                Deed::MillAll => "MilledAll",
+                Deed::BecomeMonarch => "BecomeMonarch",
+                Deed::ChangeTime => "DayTimeChanges",
+                Deed::LoseLife => "LifeLostAll",
+                Deed::GainLevel(_) => "ClassLevelGained",
+                Deed::Tempt => "RingTemptsYou",
+            },
+            Self::Transformed { .. } => "Transformed",
+            Self::TurnedUp { .. } => "TurnFaceUp",
+            Self::Unlocked { .. } => "UnlockDoor",
+            Self::FullyUnlocked { .. } => "FullyUnlock",
+            Self::Used { how: Use::Exploit, .. } => "Exploited",
+            Self::Used { how: Use::Enlist, .. } => "Enlisted",
+            Self::Explored { .. } => "Explores",
+            Self::Reflexive => "Immediate",
+            Self::State => "Always",
+            Self::Moves { .. } => "ChangesZoneAll",
+            Self::Watched(mode) => mode.name(),
+        }
+    }
+
     /// Whether an ability that triggers on this still does when its source has left too.
     pub fn looks_back(&self) -> bool {
         match self {

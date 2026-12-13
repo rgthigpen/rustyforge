@@ -12,6 +12,7 @@ use forge_cards::types::{TypeChange, TypeLine};
 use forge_cards::{CoreType, Supertype};
 
 use crate::lower::{activated, simple};
+use crate::replace::Replacement;
 use crate::rules::{
     Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Duration, Face, Filter, Kw, KwSet, Op,
     Produced, Prop, Static, Trigger, Zone,
@@ -52,6 +53,7 @@ pub struct Gained {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
+    pub replacements: Vec<Arc<Replacement>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,10 +74,14 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, replacements } = &self.gain;
         self.lose != Losing::Nothing
             || !self.lose_named.is_empty()
-            || !(named.is_empty() && activated.is_empty() && triggers.is_empty() && statics.is_empty())
+            || !(named.is_empty()
+                && activated.is_empty()
+                && triggers.is_empty()
+                && statics.is_empty()
+                && replacements.is_empty())
     }
 }
 
@@ -330,6 +336,7 @@ impl CardRules {
             self.activated.retain(|a| !gain.activated.iter().any(|g| Arc::ptr_eq(a, g)));
             self.triggers.retain(|a| !gain.triggers.iter().any(|g| Arc::ptr_eq(a, g)));
             self.statics.retain(|a| !gain.statics.iter().any(|g| Arc::ptr_eq(a, g)));
+            self.replacements.retain(|a| !gain.replacements.iter().any(|g| Arc::ptr_eq(a, g)));
         }
     }
 
@@ -344,21 +351,22 @@ impl CardRules {
         self.named.clear();
         self.triggers.clear();
         self.statics.clear();
+        self.replacements.clear();
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
         (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
         (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
-        self.cant_be_countered = false;
         self.enchant = None;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics } = gain;
+        let Gained { kws, named, activated, triggers, statics, replacements } = gain;
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
         self.triggers.extend(triggers.iter().cloned());
         self.statics.extend(statics.iter().cloned());
+        self.replacements.extend(replacements.iter().cloned());
         for n in named {
             if !(n.redundant && self.named.iter().any(|have| have.name == n.name)) {
                 self.gain(&n.gain);
@@ -629,7 +637,7 @@ impl Game {
                 let next = if live[todo[0]].cda { 0 } else { self.next_static(layer, &todo, &live) };
                 let next = todo.remove(next);
                 let start = live[next].affects.is_none();
-                if !self.applies(&live[next]) || start && !self.is_there(&live[next]) {
+                if !self.static_applies(&live[next]) || start && !self.is_there(&live[next]) {
                     continue;
                 }
                 if start {
@@ -637,7 +645,7 @@ impl Game {
                 }
                 let affects = live[next].affects.clone().unwrap_or_default();
                 self.apply_to_players(&live[next], layer);
-                self.apply(&live[next], layer, &affects);
+                self.apply_static(&live[next], layer, &affects);
                 let gives = |l: &Live| l.modifiers().abilities.as_ref().is_some_and(|a| gives_statics(&a.gain));
                 if layer != Layer::Abilities || added.is_empty() && !gives(&live[next]) {
                     continue;
@@ -651,9 +659,9 @@ impl Game {
                         }
                         let order = added.iter().find(|l| same(l)).map(|l| l.order);
                         new.order = order.unwrap_or((live.len() + added.len()) as u32 + 1);
-                        if in_layer(&new) && self.applies(&new) {
+                        if in_layer(&new) && self.static_applies(&new) {
                             let affects = self.affected_cards(&new);
-                            self.apply(&new, layer, &affects);
+                            self.apply_static(&new, layer, &affects);
                         }
                         if order.is_none() {
                             added.push(new);
@@ -701,7 +709,7 @@ impl Game {
         self.card(l.host).rules.statics.iter().filter(|s| Arc::ptr_eq(s, &l.ability)).count() > l.nth
     }
 
-    fn applies(&self, l: &Live) -> bool {
+    fn static_applies(&self, l: &Live) -> bool {
         let Static::Continuous { conditions, .. } = &*l.ability else { return false };
         conditions.is_empty() || self.all_hold(conditions, &self.ctx(l.host))
     }
@@ -770,7 +778,7 @@ impl Game {
     }
 
     /// Makes the changes that belong to this layer.
-    fn apply(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
+    fn apply_static(&mut self, l: &Live, layer: Layer, affects: &[CardId]) {
         let m = l.modifiers();
         let new = |what| Applied { time: l.time, order: l.order, cda: l.cda, what };
         match layer {
@@ -924,11 +932,11 @@ impl Game {
                 let result = gets_control(self);
                 for j in others {
                     let b = &live[todo[j]];
-                    if !self.applies(b) || b.affects.is_none() && !self.is_there(b) {
+                    if !self.static_applies(b) || b.affects.is_none() && !self.is_there(b) {
                         continue;
                     }
                     let on = b.affects.clone().unwrap_or_else(|| self.affected_cards(b));
-                    self.apply(b, layer, &on);
+                    self.apply_static(b, layer, &on);
                     let depends = there != self.is_there(a)
                         || affects.as_ref().is_some_and(|before| *before != self.affected_cards(a))
                         || result != gets_control(self);
@@ -1134,7 +1142,7 @@ impl Game {
             }
             _ => false,
         };
-        if rules.enters.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
+        if rules.replacements.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();

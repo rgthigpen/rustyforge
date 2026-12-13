@@ -57,10 +57,6 @@ enum Dealers {
     Matching(Filter),
 }
 
-/// Java: `DamageResolveEffect`.
-#[derive(Debug)]
-struct Resolve;
-
 const MORE: &[&str] = &[
     "DamageSource",
     "DamageMap",
@@ -132,7 +128,6 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 amount: each_amount(l, r.get("NumDmg").unwrap_or("X"))?,
             })
         }
-        ApiType::DamageResolve => Arc::new(Resolve),
         _ => return Ok(None),
     };
     Ok(Some(Op::Act(op)))
@@ -204,8 +199,8 @@ impl Act for Deal {
         {
             return Ok(());
         }
-        if self.hold && g.held_damage.is_none() {
-            g.held_damage = Some(Vec::new());
+        if self.hold && ctx.gathered.is_none() {
+            ctx.gathered = Some(Vec::new());
         }
         let share = |i: usize| shares.as_ref().and_then(|s| s.get(i)).copied().unwrap_or(n);
         let mut hits: Vec<_> = Vec::new();
@@ -227,7 +222,7 @@ impl Act for Deal {
                 }
             }
         }
-        let dealt = g.deal_damage(&hits, false);
+        let dealt = g.deal(io, ctx, hits)?;
         if let Some((name, only)) = &self.excess {
             let fits =
                 |o: crate::state::Obj| only.as_ref().is_none_or(|f| g.known(o).is_some_and(|s| g.matches(f, &s, ctx)));
@@ -248,7 +243,7 @@ impl Act for Deal {
 }
 
 impl Act for Each {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let dealers = match &self.from {
             Dealers::Defined(d) => g.dealers(d, ctx, steps),
             Dealers::Matching(f) => g.find(Zone::Battlefield, f, ctx).into_iter().map(|id| g.snap(id)).collect(),
@@ -265,21 +260,12 @@ impl Act for Each {
                 targets.iter().flat_map(each).collect()
             }
         };
-        g.deal_damage(&hits, false);
+        g.deal(io, ctx, hits)?;
         Ok(())
     }
 
     fn is_harmful(&self) -> bool {
         true
-    }
-}
-
-impl Act for Resolve {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        if let Some(held) = g.held_damage.take() {
-            g.deal_damage(&held, false);
-        }
-        Ok(())
     }
 }
 
@@ -312,13 +298,12 @@ impl Act for UntapSome {
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         for p in g.defined_players(&self.who, ctx, steps) {
             let mut open = g.find(Zone::Battlefield, &self.filter, ctx);
-            open.retain(|id| g.card(*id).tapped);
-            let open: Vec<_> = open.into_iter().map(|id| Target::Card(g.obj(id))).collect();
-            let min = if self.exactly { n } else { 0 };
-            for t in g.choose_objects(io, p, ctx.source.obj.id, &open, (min, n))? {
-                if let Target::Card(o) = t {
-                    g.untap(o.id);
-                }
+            open.retain(|id| g.can_untap(*id, None));
+            let n = n.min(open.len());
+            let choices = open.into_iter().map(Choice::Card).collect();
+            let (min, source) = (if self.exactly { n } else { 0 }, Some(ctx.source.obj.id));
+            for id in g.ask_cards(io, p, Question::UntapSome, source, choices, min, n)? {
+                g.untap(id, None);
             }
         }
         Ok(())
@@ -382,7 +367,7 @@ impl Act for Tap {
                 g.ask(io, ctx.you, Question::Choose(Wanted::Either), source, choices, 1, 1)? == [0]
             };
             if !tap {
-                g.untap(o.id);
+                g.untap(o.id, None);
             } else {
                 if self.remember && !g.card(o.id).tapped {
                     g.remember(ctx, [Target::Card(o)]);

@@ -217,7 +217,7 @@ impl Lower<'_> {
                 if name == "TriggeredSpellAbility" {
                     // what is known of the spell is how it was on the stack, so X counts anyway
                     let body = body.strip_suffix("LKI").unwrap_or(body);
-                    return cards(Group::Of(Defined::Event(crate::triggers::Key::SpellAbility)), body);
+                    return cards(Group::Of(Defined::Event(crate::watched::Key::SpellAbility)), body);
                 }
                 cards(of(&format!("{name}LKICopy"))?, body)
             }
@@ -435,7 +435,7 @@ impl Game {
                 all.map(|id| self.snap(id)).collect()
             }
             Group::Of(d) => self.as_they_were(d, ctx, steps),
-            Group::Chosen => self.chosen(ctx).cards.iter().map(|id| self.snap(*id)).collect(),
+            Group::Chosen => self.chosen(ctx).cards.iter().map(|o| self.snap(o.id)).collect(),
             Group::Entered { to, from, filter } => {
                 let moves = self.moves.iter().filter(|m| m.to == *to && from.is_none_or(|from| from == m.from));
                 // what is on the battlefield as it entered, everything else as it was before
@@ -505,7 +505,7 @@ impl Game {
             PlayerStat::Valid(zones, f) => size(zones.iter().map(|z| self.find(*z, f, &as_them()).len()).sum()),
             PlayerStat::CardsIn(z) => size(self.cards_in(*z).iter().filter(|id| self.card(**id).owner == p).count()),
             PlayerStat::Life => me.life,
-            PlayerStat::LifeLost => me.life_lost_this_turn,
+            PlayerStat::LifeLost => me.life_lost,
             PlayerStat::LifeGained => me.life_gained_this_turn,
             PlayerStat::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerStat::LandsPlayed => size(me.lands_played as usize),

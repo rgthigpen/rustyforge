@@ -60,6 +60,7 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
+import forge.game.replacement.ReplacementEffect;
 import forge.game.spellability.AbilityStatic;
 import forge.game.spellability.AbilitySub;
 import forge.game.spellability.OptionalCost;
@@ -264,6 +265,7 @@ public final class Record {
         public void priority(GameEventPlayerPriority e) {
             if (!started) {
                 started = true;
+                line("writes", "effects");
                 for (Player p : game.getPlayers()) {
                     for (ZoneType z : List.of(ZoneType.Library, ZoneType.Hand)) {
                         for (Card c : p.getCardsIn(z)) {
@@ -321,6 +323,11 @@ public final class Record {
                     line("effect", c.getId(), c.getName(), who(c.getController()));
                 }
             }
+            for (Card c : game.getCardsIn(ZoneType.Command)) {
+                if (c.isImmutable()) {
+                    line("effect", c.getId(), effectName(c), who(c.getController()));
+                }
+            }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
             }
@@ -330,6 +337,11 @@ public final class Record {
                     line("fight", a.getId(), target(combat.getDefenderByAttacker(a)), ids(combat.getBlockers(a)));
                 }
             }
+        }
+
+        /** The name without the id of the card it is from. */
+        static String effectName(Card c) {
+            return c.getName().replaceAll(" \\(\\d+\\)", "");
         }
 
         @Subscribe
@@ -418,8 +430,10 @@ public final class Record {
 
         @Subscribe
         public void moved(GameEventCardChangeZone e) {
-            // the name is for cards that were in no deck
-            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), e.card().getName());
+            // the name is for cards that were in no deck, and for effects
+            boolean effect = e.to() != null && e.to().zoneType() == ZoneType.Command;
+            String name = effect ? e.card().getName().replaceAll(" \\(\\d+\\)", "") : e.card().getName();
+            line("move", e.card().getId(), e.from() == null ? "-" : e.from().zoneType(), e.to() == null ? "-" : e.to().zoneType(), name);
         }
 
         @Subscribe
@@ -610,6 +624,28 @@ public final class Record {
         @Override
         public boolean confirmTrigger(WrappedAbility sa) {
             return yes("trigger " + sa.getHostCard().getId(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
+            return yes("static " + host.getId(), super.confirmStaticApplication(host, mode, message, logic));
+        }
+
+        @Override
+        public boolean confirmReplacementEffect(ReplacementEffect re, SpellAbility sa, GameEntity affected, String question) {
+            return yes("replacement " + re.getHostCard().getId(), super.confirmReplacementEffect(re, sa, affected, question));
+        }
+
+        @Override
+        public ReplacementEffect chooseSingleReplacementEffect(List<ReplacementEffect> possible) {
+            // the AI takes things out of the list while it thinks
+            boolean several = possible.size() > 1;
+            ReplacementEffect chosen = super.chooseSingleReplacementEffect(possible);
+            if (several) {
+                out.line("replace", Recorder.who(player), chosen.getHostCard().getId(),
+                        chosen.getParamOrDefault("Description", "").replace('\t', ' ').replace('\n', ' '));
+            }
+            return chosen;
         }
 
         @Override

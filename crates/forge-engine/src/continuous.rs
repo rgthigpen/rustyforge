@@ -25,7 +25,9 @@ pub(crate) struct Granted {
 impl<'a> Lower<'a> {
     pub(crate) fn continuous(self, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
         let cda = r.flag("CharacteristicDefining")?;
-        let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list)?;
+        let zones = r.get("EffectZone").map_or(Ok(vec![Zone::Battlefield]), zone_list);
+        // an effect is never anywhere else
+        let zones = if self.in_effect { vec![Zone::Command] } else { zones? };
         let filter = r.get("Affected").map(|f| self.filter(f)).transpose()?;
         let affected_zones = match r.get("AffectedZone") {
             None => vec![Zone::Battlefield],
@@ -236,7 +238,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn gain_static(self, name: &str, gain: &mut Gained) -> Lowered<()> {
         match self.svar(name) {
             Some(SVar::Static(s)) => {
-                gain.statics.push(Arc::new(self.giving()?.static_ability(s)?));
+                gain.statics.extend(self.giving()?.static_ability(s)?.into_iter().map(Arc::new));
                 Ok(())
             }
             _ => Err(format!("sub-ability {name}")),
@@ -250,6 +252,7 @@ impl<'a> Lower<'a> {
         let (kws, named) = (std::mem::take(&mut rules.kws), std::mem::take(&mut rules.named));
         let (activated, triggers) = (std::mem::take(&mut rules.activated), std::mem::take(&mut rules.triggers));
         let statics = std::mem::take(&mut rules.statics);
+        let replacements = std::mem::take(&mut rules.replacements);
         // whatever else it would add has no place in `Gained`
         if rules != self.blank() {
             return Err("ability that only matters before it is on the battlefield".to_owned());
@@ -257,13 +260,14 @@ impl<'a> Lower<'a> {
         Ok(match named.into_iter().next() {
             // what belongs to a keyword is listed with it
             Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
-            None => Gained { kws, named: Vec::new(), activated, triggers, statics },
+            None => Gained { kws, named: Vec::new(), activated, triggers, statics, replacements },
         })
     }
 
     /// A keyword, remembering which abilities belong to it.
     pub(crate) fn named_keyword(self, k: &KeywordLine, rules: &mut CardRules) -> Lowered<()> {
-        let before = (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws);
+        let before =
+            (rules.activated.len(), rules.triggers.len(), rules.statics.len(), rules.kws, rules.replacements.len());
         self.keyword(k, rules)?;
         let gain = Gained {
             kws: KwSet::EMPTY,
@@ -271,6 +275,7 @@ impl<'a> Lower<'a> {
             activated: rules.activated[before.0..].to_vec(),
             triggers: rules.triggers[before.1..].to_vec(),
             statics: rules.statics[before.2..].to_vec(),
+            replacements: rules.replacements[before.4..].to_vec(),
         };
         if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
             let redundant = k.keyword.is_some_and(|k| k.is_redundant());
@@ -314,6 +319,7 @@ impl Gained {
         self.activated.extend(more.activated);
         self.triggers.extend(more.triggers);
         self.statics.extend(more.statics);
+        self.replacements.extend(more.replacements);
     }
 }
 

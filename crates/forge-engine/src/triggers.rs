@@ -1,815 +1,282 @@
-//! Events that are described by the objects they are about, and what triggers ask of them.
+//! Triggered abilities on their way from the event to the stack. Java: `trigger/TriggerHandler`.
 //!
-//! Java gives every event a map of objects, its `runParams`, and every trigger a set of `Valid...`
-//! parameters to check them with. The same happens here: [`Cause::objects`] is that map, and a
-//! [`Test`] is one such parameter. What a test leaves out is also left out of what the ability later
-//! refers to as `Triggered...`.
+//! While something resolves or is paid for, events only wait ([`Game::happen`]). At certain points
+//! the abilities that trigger on them are looked for ([`Game::collect_triggers`]), and once the
+//! stack is free again they get in line for it ([`Game::run_waiting`]).
 
 use std::sync::Arc;
 
-use forge_cards::TriggerType;
-
+use crate::effects::Io;
 use crate::events::Happened;
-use crate::lower::{Lower, Lowered, Reader, counter_kind, zone};
-use crate::rules::{Amount, Cmp, CounterKind, Defined, Event, Filter, Prop, Trigger, Zone};
-use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, StackItem, Target};
+use crate::rules::{Event, Trigger, Zone};
+use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, Root, Snap};
+use crate::turn::Stop;
 
-/// What an object is to an event. Java: `AbilityKey`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Activator,
-    Card,
-    Cards,
-    Player,
-    Source,
-    Sources,
-    SourceSA,
-    Target,
-    Targets,
-    Attacked,
-    AttackedTarget,
-    Attacker,
-    Attackers,
-    AttackingPlayer,
-    OtherAttackers,
-    Blocker,
-    Blockers,
-    Defender,
-    DefendingPlayer,
-    Object,
-    Objects,
-    SpellAbility,
-}
-
-impl Key {
-    fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "Activator" => Self::Activator,
-            "Card" => Self::Card,
-            "Cards" => Self::Cards,
-            "Player" => Self::Player,
-            "Source" => Self::Source,
-            "Sources" => Self::Sources,
-            "SourceSA" => Self::SourceSA,
-            "SpellAbility" => Self::SpellAbility,
-            "Target" => Self::Target,
-            "Targets" => Self::Targets,
-            "AttackedTarget" => Self::AttackedTarget,
-            "Attacker" => Self::Attacker,
-            "Attackers" => Self::Attackers,
-            "AttackingPlayer" => Self::AttackingPlayer,
-            "Blocker" => Self::Blocker,
-            "Blockers" => Self::Blockers,
-            "Defender" => Self::Defender,
-            "DefendingPlayer" => Self::DefendingPlayer,
-            "Object" => Self::Object,
-            "Objects" => Self::Objects,
-            _ => return None,
-        })
-    }
-
-    /// Whether Java keeps a list under this key.
-    fn is_list(self) -> bool {
-        matches!(
-            self,
-            Self::Cards
-                | Self::Sources
-                | Self::Targets
-                | Self::Attackers
-                | Self::OtherAttackers
-                | Self::Blockers
-                | Self::Objects
-                | Self::AttackedTarget
-        )
-    }
-}
-
+/// Something that happened and whose triggers are not in line for the stack yet.
 #[derive(Clone, Debug)]
-pub enum Thing {
-    Card(Arc<Snap>),
-    Player(PlayerId),
-    Spell(Arc<Spell>),
+pub struct Waiting {
+    event: Happened,
+    cause: Arc<Cause>,
+    /// The battlefield as abilities that look back in time see it.
+    before: Arc<Vec<Arc<Snap>>>,
+    /// The abilities that trigger, once that is settled.
+    found: Option<Vec<PendingTrigger>>,
 }
 
-/// A spell or ability as triggers see it.
+/// A triggered ability that a spell or ability made. It triggers once.
 #[derive(Clone, Debug)]
-pub struct Spell {
-    pub source: Arc<Snap>,
-    pub you: PlayerId,
-    pub kind: SpellKind,
-    pub targets: Vec<Target>,
-    pub item: Arc<StackItem>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpellKind {
-    Spell,
-    Activated,
-    Triggered,
-}
-
-/// `Spell.OppCtrl`, `Ability`, `Activated.YouCtrl`. Any alternative may match.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SpellFilter(Vec<(SpellBase, Vec<(bool, SpellProp)>)>);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SpellBase {
-    Any,
-    Kind(SpellKind),
-    Ability,
-    Instant,
-    Sorcery,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum SpellProp {
-    YouControl,
-    TheyControl,
-    SingleTarget,
-    Loyalty,
-    /// Which nothing on the stack is.
-    ManaAbility,
-    NumTargets(Cmp, i32),
-    /// Asked of the card it comes from.
-    Source(Filter),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Flag {
-    FirstTime,
-    Valiant,
-    /// Every attacker attacks on its own.
-    Won,
-}
-
-/// What a trigger asks of an event.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Test {
-    /// Something under the key matches, or nothing does if `inverted`.
-    Any {
-        key: Key,
-        filter: Filter,
-        inverted: bool,
-    },
-    /// Like `Any`, and only what matches counts from here on.
-    Only(Key, Filter),
-    AtLeast {
-        key: Key,
-        filter: Filter,
-        cmp: Cmp,
-        n: Amount,
-    },
-    Moved(Option<Vec<Zone>>, Option<Vec<Zone>>),
-    Spell(Key, SpellFilter),
-    Amount(Cmp, i32),
-    Flag(Flag, bool),
-    Counter(CounterKind),
-    Combat(bool),
-    /// The spell has a target that matches.
-    Targets(Filter),
-    /// How many matching spells its controller has cast this turn.
-    CastThisTurn(Filter, Cmp, i32),
-    /// Some of the damage is from such a source to such a target, and only that counts from here on.
-    Damage(Option<Filter>, Option<Filter>),
-    SingleTarget,
-    /// Only during the turn of the trigger's controller, or only not then.
-    YourTurn(bool),
-}
-
-/// Events that only exist in this form, and what Java lets their abilities refer to.
-fn keys(mode: TriggerType) -> Option<&'static [Key]> {
-    use TriggerType as T;
-    Some(match mode {
-        T::AttackersDeclared | T::AttackersDeclaredOneTarget => {
-            &[Key::Attackers, Key::AttackedTarget, Key::AttackingPlayer]
-        }
-        T::DamageDoneOnce => &[Key::Target, Key::Sources, Key::AttackingPlayer],
-        T::DamageDealtOnce => &[Key::Source, Key::Targets],
-        T::DamageAll => &[Key::Sources, Key::Targets],
-        T::BecomesTarget => &[Key::Source, Key::SourceSA, Key::Target],
-        T::BecomesTargetOnce => &[Key::Source, Key::SourceSA, Key::Targets],
-        T::ChangesZoneAll | T::TapAll => &[Key::Cards],
-        T::Cycled | T::Untaps | T::LandPlayed | T::CounterRemoved | T::CounterRemovedOnce => &[Key::Card],
-        T::AttackerBlockedByCreature => &[Key::Attacker, Key::Blocker],
-        T::AttackerUnblocked => &[Key::Attacker, Key::Defender, Key::DefendingPlayer],
-        T::CounterAdded | T::CounterAddedOnce => &[Key::Card, Key::Player],
-        T::CounterAddedAll => &[Key::Objects],
-        T::CounterTypeAddedAll => &[Key::Object],
-        T::CounterPlayerAddedAll => &[Key::Source, Key::Object],
-        T::BecomeMonstrous | T::BecomeRenowned | T::Connives => &[Key::Card],
-        T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => &[Key::Card, Key::SpellAbility, Key::Activator],
-        T::DiscardedAll => &[Key::Player, Key::Cards],
-        T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
-        T::Clashed => &[],
-        T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => &[Key::Player],
-        _ => return None,
-    })
-}
-
-/// The name of the number such an event comes with.
-fn amount_name(mode: TriggerType) -> Option<&'static str> {
-    use TriggerType as T;
-    Some(match mode {
-        T::DamageDoneOnce | T::DamageDealtOnce | T::DamageAll => "DamageAmount",
-        T::ChangesZoneAll | T::CounterAddedOnce | T::CounterAddedAll | T::CounterRemovedOnce | T::DiscardedAll => {
-            "Amount"
-        }
-        T::CounterPlayerAddedAll => "Amount",
-        T::LifeLost => "LifeAmount",
-        T::RolledDie => "Result",
-        _ => return None,
-    })
-}
-
-impl Lower<'_> {
-    /// The tests of a trigger for one of these events, or `None` if the event is another kind.
-    pub(crate) fn watched(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Option<Vec<Test>>> {
-        use TriggerType as T;
-        if keys(mode).is_none() {
-            return Ok(None);
-        }
-        let mut tests = Vec::new();
-        let any = |tests: &mut Vec<Test>, param: &str, key: Key| -> Lowered<()> {
-            let inverted = r.flag(&format!("Invert{param}"))?;
-            if let Some(f) = r.get(param) {
-                tests.push(Test::Any { key, filter: self.filter(f)?, inverted });
-            }
-            Ok(())
-        };
-        let only = |tests: &mut Vec<Test>, param: &str, key: Key| -> Lowered<()> {
-            if let Some(f) = r.get(param) {
-                tests.push(Test::Only(key, self.filter(f)?));
-            }
-            Ok(())
-        };
-        let fixed = |param: &str| -> Lowered<Option<(Cmp, i32)>> {
-            let Some(text) = r.get(param) else { return Ok(None) };
-            match self.compare(text)? {
-                (cmp, Amount::Fixed(n)) => Ok(Some((cmp, n))),
-                _ => Err(r.bad(param, text)),
-            }
-        };
-        match mode {
-            T::AttackersDeclared | T::AttackersDeclaredOneTarget => {
-                any(&mut tests, "AttackingPlayer", Key::AttackingPlayer)?;
-                if let Some(f) = r.get("ValidAttackers") {
-                    let (cmp, n) = self.compare(r.get("ValidAttackersAmount").unwrap_or("GE1"))?;
-                    tests.push(Test::AtLeast { key: Key::Attackers, filter: self.filter(f)?, cmp, n });
-                }
-                only(&mut tests, "AttackedTarget", Key::AttackedTarget)?;
-            }
-            T::DamageDoneOnce => {
-                any(&mut tests, "ValidTarget", Key::Target)?;
-                only(&mut tests, "ValidSource", Key::Sources)?;
-            }
-            T::DamageDealtOnce => {
-                any(&mut tests, "ValidSource", Key::Source)?;
-                only(&mut tests, "ValidTarget", Key::Targets)?;
-            }
-            T::DamageAll => {
-                let filter = |key| r.get(key).map(|f| self.filter(f)).transpose();
-                tests.push(Test::Damage(filter("ValidSource")?, filter("ValidTarget")?));
-            }
-            T::BecomesTarget | T::BecomesTargetOnce => {
-                if let Some(f) = r.get("ValidSource") {
-                    tests.push(Test::Spell(Key::SourceSA, self.spell_filter(f)?));
-                }
-                let key = if mode == T::BecomesTarget { Key::Target } else { Key::Targets };
-                any(&mut tests, "ValidTarget", key)?;
-                if r.flag("Valiant")? {
-                    tests.push(Test::Flag(Flag::Valiant, true));
-                }
-            }
-            T::ChangesZoneAll => {
-                tests.push(Test::Moved(zones_of(r, "Origin")?, zones_of(r, "Destination")?));
-                tests.push(Test::Only(Key::Cards, self.filter(r.get("ValidCards").unwrap_or("Card"))?));
-            }
-            T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
-            T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
-                any(&mut tests, "ValidCard", Key::Card)?
-            }
-            T::CounterAdded | T::CounterAddedOnce | T::CounterRemoved | T::CounterRemovedOnce => {
-                any(&mut tests, "ValidCard", Key::Card)?;
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-                if mode == T::CounterAdded || mode == T::CounterAddedOnce {
-                    any(&mut tests, "ValidSource", Key::Source)?;
-                }
-                if let Some(kind) = r.get("CounterType") {
-                    tests.push(Test::Counter(counter_kind(kind)?));
-                }
-                let param = if mode == T::CounterAdded { "CounterAmount" } else { "NewCounterAmount" };
-                let text = r.get(param).map(|n| if mode == T::CounterAdded { n.to_owned() } else { format!("EQ{n}") });
-                if let Some(text) = text {
-                    let (cmp, Amount::Fixed(n)) = self.compare(&text)? else { return Err(r.bad(param, &text)) };
-                    tests.push(Test::Amount(cmp, n));
-                }
-            }
-            T::CounterAddedAll => {
-                any(&mut tests, "ValidSource", Key::Source)?;
-                only(&mut tests, "Valid", Key::Objects)?;
-                if let Some(kind) = r.get("CounterType") {
-                    tests.push(Test::Counter(counter_kind(kind)?));
-                }
-            }
-            T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast => {
-                // mana abilities are not told about, so it has to be clear that it is not about them
-                let without_mana = |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty");
-                let walker = r.peek("ValidCard").is_some_and(|c| c.starts_with("Planeswalker."));
-                if mode == T::AbilityCast && !walker && !r.peek("ValidSA").is_some_and(without_mana) {
-                    return Err("trigger AbilityCast of mana abilities".to_owned());
-                }
-                any(&mut tests, "ValidCard", Key::Card)?;
-                any(&mut tests, "ValidActivatingPlayer", Key::Activator)?;
-            }
-            T::CounterTypeAddedAll => any(&mut tests, "ValidObject", Key::Object)?,
-            T::CounterPlayerAddedAll => {
-                any(&mut tests, "ValidSource", Key::Source)?;
-                any(&mut tests, "ValidObject", Key::Object)?;
-            }
-            T::AttackerBlockedByCreature => {
-                any(&mut tests, "ValidCard", Key::Attacker)?;
-                any(&mut tests, "ValidBlocker", Key::Blocker)?;
-            }
-            T::AttackerUnblocked => {
-                any(&mut tests, "ValidCard", Key::Attacker)?;
-                any(&mut tests, "ValidDefender", Key::Defender)?;
-            }
-            T::DiscardedAll => {
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-                only(&mut tests, "ValidCard", Key::Cards)?;
-            }
-            T::RolledDie => {
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some((cmp, n)) = fixed("ValidResult")? {
-                    tests.push(Test::Amount(cmp, n));
-                }
-            }
-            T::FlippedCoin => {
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some(result) = r.get("ValidResult") {
-                    tests.push(Test::Flag(Flag::Won, result == "Win"));
-                }
-            }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-            }
-            T::Clashed => {
-                any(&mut tests, "ValidPlayer", Key::Player)?;
-                if let Some(won) = r.get("Won") {
-                    tests.push(Test::Flag(Flag::Won, won == "True"));
-                }
-            }
-            _ => return Err(format!("trigger {mode}")),
-        }
-        if matches!(mode, T::DamageDoneOnce | T::DamageDealtOnce | T::DamageAll) {
-            if let Some(c) = r.get("CombatDamage") {
-                tests.push(Test::Combat(c == "True"));
-            }
-            if mode == T::DamageDoneOnce
-                && let Some((cmp, n)) = fixed("DamageAmount")?
-            {
-                tests.push(Test::Amount(cmp, n));
-            }
-        }
-        if mode == T::LifeLost
-            && let Some((cmp, n)) = fixed("LifeAmount")?
-        {
-            tests.push(Test::Amount(cmp, n));
-        }
-        let first = matches!(mode, T::BecomesTarget | T::Cycled | T::CounterAddedOnce | T::LifeLost);
-        if first && r.flag("FirstTime")? {
-            tests.push(Test::Flag(Flag::FirstTime, true));
-        }
-        Ok(Some(tests))
-    }
-
-    /// Parameters that narrow down an event of the older kind.
-    pub(crate) fn more_tests(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Vec<Test>> {
-        use TriggerType as T;
-        let mut tests = Vec::new();
-        match mode {
-            T::SpellCast | T::SpellCastOrCopy | T::SpellCopy | T::SpellAbilityCast | T::AbilityCast => {
-                if let Some(f) = r.get("ValidSA") {
-                    tests.push(Test::Spell(Key::SpellAbility, self.spell_filter(f)?));
-                }
-                if let Some(f) = r.get("TargetsValid") {
-                    tests.push(Test::Targets(self.filter(f)?));
-                }
-                if r.flag("IsSingleTarget")? {
-                    tests.push(Test::SingleTarget);
-                }
-                if let Some(text) = r.get("ActivatorThisTurnCast") {
-                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
-                        return Err(r.bad("ActivatorThisTurnCast", text));
-                    };
-                    // Java only looks at this together with the player
-                    if r.get("ValidActivatingPlayer").is_some() {
-                        let filter = self.filter(r.get("ValidCard").unwrap_or("Card"))?;
-                        tests.push(Test::CastThisTurn(filter, cmp, n));
-                    }
-                }
-            }
-            T::Attacks => {
-                if let Some(f) = r.get("Attacked") {
-                    tests.push(Test::Any { key: Key::Attacked, filter: self.filter(f)?, inverted: false });
-                }
-                if r.flag("FirstAttack")? {
-                    tests.push(Test::Flag(Flag::FirstTime, true));
-                }
-            }
-            T::AttackerBlocked => {
-                if let Some(f) = r.get("ValidBlocker") {
-                    let (cmp, n) = self.compare(r.get("ValidBlockerAmount").unwrap_or("GE1"))?;
-                    tests.push(Test::AtLeast { key: Key::Blockers, filter: self.filter(f)?, cmp, n });
-                }
-            }
-            T::LifeGained | T::Taps => {
-                if r.flag("FirstTime")? {
-                    tests.push(Test::Flag(Flag::FirstTime, true));
-                }
-            }
-            T::DamageDone => {
-                if let Some(text) = r.get("DamageAmount") {
-                    let (cmp, Amount::Fixed(n)) = self.compare(text)? else { return Err(r.bad("DamageAmount", text)) };
-                    tests.push(Test::Amount(cmp, n));
-                }
-            }
-            _ => {}
-        }
-        // Java looks for these names and ignores their values
-        for (key, yours) in [("PlayerTurn", true), ("NotPlayerTurn", false), ("OpponentTurn", false)] {
-            if r.get(key).is_some() {
-                tests.push(Test::YourTurn(yours));
-            }
-        }
-        Ok(tests)
-    }
-
-    pub(crate) fn spell_filter(self, text: &str) -> Lowered<SpellFilter> {
-        let alternatives = text.split(',').map(|one| {
-            let (base, props) = one.trim().split_once('.').unwrap_or((one.trim(), ""));
-            let base = match base {
-                "Spell" => SpellBase::Kind(SpellKind::Spell),
-                "Ability" => SpellBase::Ability,
-                "Instant" => SpellBase::Instant,
-                "Sorcery" => SpellBase::Sorcery,
-                "Triggered" => SpellBase::Kind(SpellKind::Triggered),
-                "Activated" => SpellBase::Kind(SpellKind::Activated),
-                "SpellAbility" => SpellBase::Any,
-                _ => return Err(format!("spell filter {base}")),
-            };
-            let props = props.split('+').filter(|p| !p.is_empty()).map(|p| {
-                let (negated, name) = p.strip_prefix('!').map_or((false, p), |rest| (true, rest));
-                let prop = match name {
-                    "YouCtrl" => SpellProp::YouControl,
-                    "OppCtrl" => SpellProp::TheyControl,
-                    "singleTarget" => SpellProp::SingleTarget,
-                    "Loyalty" => SpellProp::Loyalty,
-                    "ManaAbility" => SpellProp::ManaAbility,
-                    _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
-                        (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
-                        _ => return Err(format!("spell filter {name}")),
-                    },
-                    // everything else that is about how it was cast or paid for
-                    _ if self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_none()
-                        && name != "Other"
-                        && name != "Self" =>
-                    {
-                        return Err(format!("spell filter {}", name.split(' ').next().unwrap_or(name)));
-                    }
-                    _ => SpellProp::Source(self.filter(&format!("Card.{name}"))?),
-                };
-                Ok((negated, prop))
-            });
-            Ok((base, props.collect::<Lowered<_>>()?))
-        });
-        alternatives.collect::<Lowered<_>>().map(SpellFilter)
-    }
-
-    /// What `Triggered...` means after one of these events, or `None` if it is another kind.
-    pub(crate) fn watched_object(self, mode: TriggerType, text: &str) -> Option<Lowered<Defined>> {
-        if mode == TriggerType::SpellCast && text.starts_with("TriggeredSpellAbility") {
-            let spell = Defined::Event(Key::SpellAbility);
-            return match text {
-                "TriggeredSpellAbility" => Some(Ok(spell)),
-                "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
-                _ => None,
-            };
-        }
-        if text == "TriggeredSourceSAController"
-            && matches!(mode, TriggerType::BecomesTarget | TriggerType::BecomesTargetOnce)
-        {
-            // whoever cast or activated it, which need not be who controls its source
-            return Some(Ok(Defined::TriggerPlayer));
-        }
-        let known = keys(mode)?;
-        let name = text.strip_prefix("Triggered")?;
-        let of = |name: &str| match Key::named(name) {
-            Some(key) if known.contains(&key) => Ok(Defined::Event(key)),
-            _ => Err(format!("defined {text}")),
-        };
-        Some(if let Some(name) = name.strip_suffix("LKICopy") {
-            of(name)
-        } else if let Some(name) = name.strip_suffix("Controller") {
-            of(name).map(|d| Defined::ControllerOf(Box::new(d)))
-        } else if let Some(name) = name.strip_suffix("Owner") {
-            of(name).map(|d| Defined::OwnerOf(Box::new(d)))
-        } else {
-            of(name).map(|d| Defined::Now(Box::new(d)))
-        })
-    }
-
-    /// Whether `TriggerCount$name` is something this event has.
-    pub(crate) fn watched_amount(self, mode: TriggerType, name: &str) -> Option<bool> {
-        keys(mode).map(|_| amount_name(mode) == Some(name))
-    }
-}
-
-impl Trigger {
-    /// Whether only events about its own card can set it off.
-    pub(crate) fn is_about_itself(&self) -> bool {
-        let own = |f: &Filter| f.0.iter().all(|a| a.props.contains(&(false, Prop::SelfCard)));
-        let maybe = |f: &Option<Filter>| f.as_ref().is_some_and(own);
-        let by_test = || {
-            self.tests.iter().any(|t| match t {
-                Test::Any { filter, inverted, .. } => !inverted && own(filter),
-                Test::Only(_, filter) => own(filter),
-                _ => false,
-            })
-        };
-        match &self.event {
-            Event::ZoneChange { card, .. }
-            | Event::Attacks { card, .. }
-            | Event::Blocks { card, .. }
-            | Event::Blocked { card }
-            | Event::Tapped { card } => own(card),
-            Event::SpellCast { card, .. }
-            | Event::Drawn { card, .. }
-            | Event::Sacrificed { card, .. }
-            | Event::Discarded { card, .. } => maybe(card),
-            Event::Damage { source, target, .. } => maybe(source) || maybe(target),
-            Event::Explored { explorer, .. } => maybe(explorer),
-            Event::Transformed { card } | Event::TurnedUp { card } => own(card),
-            Event::Unlocked { card, .. } | Event::FullyUnlocked { card, .. } => maybe(card),
-            Event::Used { by, card, .. } => maybe(by) || maybe(card),
-            Event::TargetedByOpponent => true,
-            Event::LifeGained { .. } | Event::Phase { .. } | Event::State | Event::Did { .. } => false,
-            Event::Moves { .. } | Event::Watched(_) => by_test(),
-        }
-    }
-}
-
-impl Cause {
-    /// Every card the event is about.
-    pub(crate) fn ids(&self) -> Vec<CardId> {
-        let target = self.target.and_then(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
-        let listed = self.objects.iter().flat_map(|(_, list)| list).filter_map(|(t, _)| match t {
-            Thing::Card(s) => Some(s.obj.id),
-            _ => None,
-        });
-        let moved = self.moves.iter().map(|(.., new)| new.obj.id);
-        let more = self.more_targets.iter().map(|s| s.obj.id);
-        self.card.iter().map(|s| s.obj.id).chain(target).chain(more).chain(listed).chain(moved).collect()
-    }
-
-    pub(crate) fn with(mut self, key: Key, things: impl IntoIterator<Item = Thing>) -> Self {
-        self.objects.push((key, things.into_iter().map(|t| (t, 0)).collect()));
-        self
-    }
-
-    pub(crate) fn weighted(mut self, key: Key, things: Vec<(Thing, i32)>) -> Self {
-        self.amount = things.iter().map(|(_, n)| n).sum();
-        self.objects.push((key, things));
-        self
-    }
-
-    pub(crate) fn flag(mut self, flag: Flag, on: bool) -> Self {
-        if on {
-            self.flags.push(flag);
-        }
-        self
-    }
-
-    pub(crate) fn under(&self, key: Key) -> impl Iterator<Item = &Thing> {
-        self.objects.iter().filter(move |(k, _)| *k == key).flat_map(|(_, list)| list).map(|(t, _)| t)
-    }
-
-    /// Everything that is not in a list, to tell similar triggers apart.
-    pub(crate) fn singles(&self) -> impl Iterator<Item = Target> {
-        let singles = self.objects.iter().filter(|(k, _)| !k.is_list()).flat_map(|(_, list)| list);
-        singles.filter_map(|(t, _)| match t {
-            Thing::Card(s) => Some(Target::Card(s.obj)),
-            Thing::Player(p) => Some(Target::Player(*p)),
-            Thing::Spell(_) => None,
-        })
-    }
-}
-
-impl Spell {
-    pub(crate) fn of(item: &StackItem, source: Arc<Snap>) -> Self {
-        let kind = match (item.spell, &item.trigger) {
-            (Some(_), _) => SpellKind::Spell,
-            (None, Some(_)) => SpellKind::Triggered,
-            (None, None) => SpellKind::Activated,
-        };
-        let targets = item.steps.iter().flat_map(|s| &s.targets).copied().collect();
-        Self { source, you: item.ctx.you, kind, targets, item: Arc::new(item.clone()) }
-    }
+pub struct Delayed {
+    pub trigger: Arc<Trigger>,
+    /// The spell or ability it comes from, with what the trigger remembers.
+    pub from: Ctx,
+    /// Whether it is gone once the turn is over.
+    pub this_turn: bool,
+    /// Whether it only starts with the next turn.
+    pub next_turn: bool,
 }
 
 impl Game {
-    /// Something happened that only exists in this form.
-    pub(crate) fn happen_watched(&mut self, mode: TriggerType, cause: &Cause) {
-        self.happen_after(&Happened::Watched(mode), cause, &[]);
+    /// Something happened. Triggers are looked for now, unless the stack is frozen.
+    pub(crate) fn happen(&mut self, event: Happened, cause: Cause) {
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before: Arc::default(), found: None };
+        if !self.frozen {
+            waiting.found = Some(self.find_triggers(&waiting, false));
+        }
+        self.waiting.push(waiting);
     }
 
-    pub(crate) fn as_thing(&self, t: Target) -> Option<Thing> {
-        match t {
-            Target::Player(p) => Some(Thing::Player(p)),
-            Target::Card(o) => self.known(o).map(Thing::Card),
+    /// Something happened, and triggers are looked for later in any case. `before` is the
+    /// battlefield as abilities that look back in time see it.
+    pub(crate) fn happen_later(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
+        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, found: None });
+    }
+
+    /// Something happened after `before`, which is the battlefield as abilities that look back see it.
+    pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before, found: None };
+        if !self.frozen {
+            waiting.found = Some(self.find_triggers(&waiting, false));
+        }
+        self.waiting.push(waiting);
+    }
+
+    /// Settles what triggers on everything that happened so far. What enters the battlefield can be
+    /// left out, because what sees it enter is only clear once everything entering with it has.
+    pub(crate) fn collect_triggers(&mut self, except_entering: bool) {
+        for i in 0..self.waiting.len() {
+            let w = &self.waiting[i];
+            if w.found.is_none() && !(except_entering && w.event.is_entering()) {
+                let found = self.find_triggers(w, false);
+                self.waiting[i].found = Some(found);
+            }
         }
     }
 
-    fn thing_matches(&self, f: &Filter, t: &Thing, ctx: &Ctx) -> bool {
-        match t {
-            Thing::Card(s) => self.matches(f, s, ctx),
-            Thing::Player(p) => self.player_matches(f, *p, ctx),
-            Thing::Spell(_) => false,
-        }
+    /// Whether an ability that has triggered like this is not in line for the stack yet.
+    pub(crate) fn is_waiting(&self, like: impl Fn(&PendingTrigger) -> bool) -> bool {
+        self.waiting.iter().flat_map(|w| w.found.iter().flatten()).any(like)
     }
 
-    pub(crate) fn spell_matches(&self, f: &SpellFilter, s: &Spell, ctx: &Ctx) -> bool {
-        f.0.iter().any(|(base, props)| {
-            let types = s.source.types();
-            let base = match base {
-                SpellBase::Any => true,
-                SpellBase::Kind(k) => s.kind == *k,
-                SpellBase::Ability => s.kind != SpellKind::Spell,
-                SpellBase::Instant => types.is(forge_cards::CoreType::Instant),
-                SpellBase::Sorcery => types.is(forge_cards::CoreType::Sorcery),
-            };
-            base && props.iter().all(|(negated, p)| {
-                let holds = match p {
-                    SpellProp::YouControl => s.you == ctx.you,
-                    SpellProp::TheyControl => s.you != ctx.you,
-                    SpellProp::SingleTarget => s.targets.len() == 1,
-                    SpellProp::Loyalty => s.item.loyalty,
-                    SpellProp::ManaAbility => false,
-                    SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
-                    SpellProp::Source(f) => self.matches(f, &s.source, ctx),
-                };
-                holds != *negated
-            })
-        })
+    /// Like [`Game::collect_triggers`], and what has left by now no longer sees what happens next.
+    pub(crate) fn reset_triggers(&mut self) {
+        self.collect_triggers(false);
+        self.departed.clear();
     }
 
-    /// The event as the ability will remember it, or `None` if it does not pass.
-    pub(crate) fn passes(&self, tests: &[Test], cause: &Cause, ctx: &Ctx) -> Option<Cause> {
-        let mut cause = cause.clone();
-        let spell = |cause: &Cause| {
-            cause
-                .under(Key::SpellAbility)
-                .find_map(|t| if let Thing::Spell(s) = t { Some(Arc::clone(s)) } else { None })
-        };
-        for test in tests {
-            let pass = match test {
-                Test::Any { key, filter, inverted } => {
-                    cause.under(*key).any(|t| self.thing_matches(filter, t, ctx)) != *inverted
+    /// The stack is free again.
+    pub(crate) fn unfreeze(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        self.frozen = false;
+        self.reset_triggers();
+        self.run_waiting(io).map(drop)
+    }
+
+    /// Puts what triggered in line for the stack. True if anything might have to be checked again.
+    pub(crate) fn run_waiting(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        let mut changed = false;
+        for mut w in std::mem::take(&mut self.waiting) {
+            changed |= w.event.is_entering();
+            for t in self.find_triggers(&w, true) {
+                if self.use_trigger(&t) {
+                    self.run_now(io, &t.trigger.effect, t.ctx)?;
+                    changed = true;
                 }
-                Test::Only(key, filter) => self.narrow(&mut cause, *key, filter, ctx) > 0,
-                Test::AtLeast { key, filter, cmp, n } => {
-                    let found = self.narrow(&mut cause, *key, filter, ctx);
-                    if *key == Key::Attackers {
-                        self.attacked_by_these(&mut cause);
+            }
+            let found = w.found.take().unwrap_or_else(|| self.find_triggers(&w, false));
+            for t in found {
+                if self.use_trigger(&t) {
+                    if t.trigger.once {
+                        self.end_effect(t.ctx.source.obj.id);
                     }
-                    cmp.test(found, self.amount(n, ctx, &[]))
+                    self.pending.push(t);
+                    changed = true;
                 }
-                Test::Moved(from, to) => moved(&mut cause, from, to),
-                Test::Spell(key, f) => cause.under(*key).any(|t| match t {
-                    Thing::Spell(s) => self.spell_matches(f, s, ctx),
-                    _ => false,
-                }),
-                Test::Amount(cmp, n) => cmp.test(cause.amount, *n),
-                Test::Flag(flag, on) => cause.flags.contains(flag) == *on,
-                Test::Counter(kind) => match &cause.counter {
-                    Some(k) => k == kind,
-                    None => self.narrow_counters(&mut cause, kind) > 0,
-                },
-                Test::Combat(on) => cause.combat == *on,
-                Test::Targets(f) => spell(&cause).is_some_and(|s| {
-                    s.targets.iter().filter_map(|t| self.as_thing(*t)).any(|t| self.thing_matches(f, &t, ctx))
-                }),
-                Test::CastThisTurn(f, cmp, n) => {
-                    let by = cause.player;
-                    let cast = self.cast_this_turn.iter().filter(|s| Some(s.controller) == by);
-                    cmp.test(cast.filter(|s| self.matches(f, s, ctx)).count() as i32, *n)
+            }
+            self.run_delayed(io, Some(&w))?;
+        }
+        self.run_delayed(io, None)?;
+        Ok(changed)
+    }
+
+    /// Delayed triggers for this event, or the ones that were only waiting for the stack.
+    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>) -> Result<(), Stop> {
+        for d in self.delayed.clone().into_iter().filter(|d| !d.next_turn) {
+            let mut ctx = d.from.clone();
+            ctx.kind = AbilityKind::Triggered;
+            ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
+            let fires = match w {
+                Some(w) => {
+                    let matches = self.event_matches(&d.trigger.event, &w.event, &ctx);
+                    let cause = if matches { self.cause_for(&d.trigger, w, &ctx) } else { None };
+                    ctx.cause.clone_from(&cause);
+                    cause.is_some()
                 }
-                Test::Damage(from, to) => {
-                    let mut left = std::mem::take(&mut cause.damage);
-                    left.retain(|(s, t, _)| {
-                        from.as_ref().is_none_or(|f| self.matches(f, s, ctx))
-                            && to.as_ref().is_none_or(|f| self.thing_matches(f, t, ctx))
+                None => d.trigger.event == Event::Reflexive,
+            };
+            if fires && self.all_hold(&d.trigger.conditions, &ctx) {
+                let at = self.delayed.iter().position(|x| Arc::ptr_eq(&x.trigger, &d.trigger));
+                at.map(|i| self.delayed.remove(i));
+                if d.trigger.immediate {
+                    self.run_now(io, &d.trigger.effect, ctx)?;
+                } else {
+                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, ability: None, ask_first: false });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Delayed triggers that are only about one turn come and go with it.
+    pub(crate) fn next_turn_triggers(&mut self) {
+        self.delayed.retain(|d| !d.this_turn || d.next_turn);
+        self.delayed.iter_mut().for_each(|d| d.next_turn = false);
+    }
+
+    fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
+        let mut out = Vec::new();
+        let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
+        let any =
+            |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
+        let had = |id: CardId| w.before.iter().any(|s| s.obj.id == id && any(id, &s.rules.triggers));
+        let active = |id: CardId| any(id, &self.card(id).rules.triggers) || had(id);
+        let others = (0..self.cards.len()).map(|i| CardId(i as u32));
+        let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
+        for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
+            self.triggers_of(&self.snap(id), w, false, &wanted, &mut out);
+        }
+        for gone in &self.departed {
+            self.triggers_of(gone, w, true, &wanted, &mut out);
+        }
+        out
+    }
+
+    fn triggers_of(
+        &self,
+        now: &Arc<Snap>,
+        w: &Waiting,
+        gone: bool,
+        wanted: &impl Fn(&Trigger) -> bool,
+        out: &mut Vec<PendingTrigger>,
+    ) {
+        let then = w.before.iter().find(|s| s.obj == now.obj);
+        // what it had before counts for abilities that look back, even if it has lost them since
+        let had = then.unwrap_or(now);
+        let here = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());
+        let before = had.rules.triggers.iter().enumerate().filter(|(_, t)| t.event.looks_back());
+        for (index, trigger) in here.chain(before) {
+            if !wanted(trigger) || !trigger.works_in(now.zone) {
+                continue;
+            }
+            let looks_back = trigger.event.looks_back();
+            // what arrived during the event does not look back at it, and what left only does that
+            let arrived = now.zone == Zone::Battlefield && !w.before.is_empty() && then.is_none();
+            // nor does something in a graveyard notice what died together with it
+            let along = now.zone == Zone::Graveyard && w.before.iter().any(|s| s.obj.id == now.obj.id);
+            if looks_back && (arrived || along) || !looks_back && gone {
+                continue;
+            }
+            // nor does a permanent notice the cards it left a graveyard with
+            let left_with = |zones: &[Zone]| {
+                zones == [Zone::Graveyard]
+                    && now.zone == Zone::Battlefield
+                    && w.cause.moves.iter().any(|(.., new)| new.obj == now.obj)
+            };
+            if matches!(&trigger.event, Event::Moves { from: Some(from), .. } if left_with(from)) {
+                continue;
+            }
+            let source = then.filter(|_| looks_back).unwrap_or(now);
+            let mut ctx = self.ctx_of(Arc::clone(source));
+            ctx.kind = AbilityKind::Triggered;
+            // the event itself may ask about its cause
+            ctx.cause = Some(Arc::clone(&w.cause));
+            if !self.event_matches(&trigger.event, &w.event, &ctx) {
+                continue;
+            }
+            let Some(cause) = self.cause_for(trigger, w, &ctx) else { continue };
+            ctx.x = cause.x.unwrap_or(ctx.x);
+            ctx.cause = Some(cause);
+            ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
+            // triggers that do the same thing share the limit
+            let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
+            let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
+            let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
+            if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
+                // what happens at once is not a triggered ability
+                let more =
+                    if trigger.immediate { Some(0) } else { self.trigger_count(trigger, source, &w.event, &w.before) };
+                let Some(more) = more else { continue };
+                // each time counts against a limit, and an ability about to reach it does not trigger again
+                let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
+                let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
+                for _ in 0..times {
+                    out.push(PendingTrigger {
+                        trigger: Arc::clone(trigger),
+                        ctx: ctx.clone(),
+                        ability: Some(ability),
+                        ask_first: false,
                     });
-                    let sources = left.iter().map(|(s, ..)| Thing::Card(Arc::clone(s)));
-                    cause = cause.with(Key::Sources, sources.collect::<Vec<_>>());
-                    let targets = left.iter().map(|(_, t, n)| (t.clone(), *n)).collect();
-                    cause = cause.weighted(Key::Targets, targets);
-                    !left.is_empty()
                 }
-                Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
-                Test::YourTurn(yours) => (self.active == ctx.you) == *yours,
-            };
-            if !pass {
-                return None;
             }
         }
-        Some(cause)
     }
 
-    /// Keeps only what matches under a key and says how many that are.
-    fn narrow(&self, cause: &mut Cause, key: Key, filter: &Filter, ctx: &Ctx) -> i32 {
-        let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == key) else { return 0 };
-        list.retain(|(t, _)| self.thing_matches(filter, t, ctx));
-        let (found, total) = (list.len() as i32, list.iter().map(|(_, n)| n).sum());
-        match key {
-            Key::Cards => cause.amount = found,
-            Key::Sources | Key::Targets | Key::Objects => cause.amount = total,
-            _ => {}
+    /// What an ability knows about the event, or `None` if it asks for something else. Only what it is
+    /// about counts for it.
+    fn cause_for(&self, trigger: &Trigger, w: &Waiting, ctx: &Ctx) -> Option<Arc<Cause>> {
+        if let (Event::Did { card: Some(f), .. }, Happened::Did { cards, .. }) = (&trigger.event, &w.event) {
+            let amount = cards.iter().filter(|c| self.matches(f, c, ctx)).count() as i32;
+            return Some(Arc::new(Cause { amount, ..Cause::clone(&w.cause) }));
         }
-        found
-    }
-
-    /// Only the objects that got this kind of counter.
-    fn narrow_counters(&self, cause: &mut Cause, kind: &CounterKind) -> i32 {
-        let got = std::mem::take(&mut cause.counters);
-        let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == Key::Objects) else { return 0 };
-        for (t, n) in list.iter_mut() {
-            let of = |target: &Target| {
-                matches!((target, &*t), (Target::Card(o), Thing::Card(s)) if s.obj == *o)
-                    || matches!((target, &*t), (Target::Player(p), Thing::Player(q)) if p == q)
-            };
-            *n = got.iter().filter(|(target, k, _)| k == kind && of(target)).map(|(.., n)| n).sum();
+        if trigger.tests.is_empty() {
+            return Some(Arc::clone(&w.cause));
         }
-        list.retain(|(_, n)| *n > 0);
-        cause.amount = list.iter().map(|(_, n)| n).sum();
-        list.len() as i32
+        self.passes(&trigger.tests, &w.cause, ctx).map(Arc::new)
     }
 
-    /// Who or what the attackers that are left attack.
-    fn attacked_by_these(&self, cause: &mut Cause) {
-        let attackers: Vec<_> = cause
-            .under(Key::Attackers)
-            .filter_map(|t| if let Thing::Card(s) = t { Some(s.obj) } else { None })
-            .collect();
-        let attacks = self.combat.iter().flat_map(|c| &c.attacks);
-        let mut attacked: Vec<Target> = Vec::new();
-        for a in attacks.filter(|a| attackers.contains(&a.attacker)) {
-            if !attacked.contains(&a.defender) {
-                attacked.push(a.defender);
+    fn trigger_uses(&self, source: Obj, ability: AbilityRef) -> u32 {
+        if self.is_current(source) {
+            return self.uses(source.id, ability);
+        }
+        let since = self.gone_uses.iter().find(|(o, a, _)| *o == source && *a == ability).map_or(0, |(.., n)| *n);
+        let before =
+            self.known(source).map_or(0, |s| s.uses.iter().find(|(a, _)| *a == ability).map_or(0, |(_, n)| *n));
+        before + since
+    }
+
+    /// Counts a use of an ability that has a limit per turn. False if it was used up.
+    fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
+        let (Some(limit), Some(ability)) = (t.trigger.per_turn, t.ability) else { return true };
+        let source = t.ctx.source.obj;
+        if self.trigger_uses(source, ability) >= limit {
+            return false;
+        }
+        if self.is_current(source) {
+            self.count_use(source.id, ability);
+        } else {
+            match self.gone_uses.iter_mut().find(|(o, a, _)| *o == source && *a == ability) {
+                Some((.., n)) => *n += 1,
+                None => self.gone_uses.push((source, ability, 1)),
             }
         }
-        let things = attacked.into_iter().filter_map(|t| self.as_thing(t)).map(|t| (t, 0)).collect();
-        if let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == Key::AttackedTarget) {
-            *list = things;
-        }
+        true
     }
-}
-
-/// Keeps the cards that moved like this. What left the battlefield, or went from a graveyard to just
-/// anywhere, is judged by how it was.
-fn moved(cause: &mut Cause, from: &Option<Vec<Zone>>, to: &Option<Vec<Zone>>) -> bool {
-    let fits = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
-    let cards = std::mem::take(&mut cause.moves).into_iter().filter(|(f, t, ..)| fits(from, f) && fits(to, t));
-    let cards: Vec<_> = cards
-        .map(|(was, _, old, new)| {
-            let back = from.is_some() && (was == Zone::Battlefield || was == Zone::Graveyard && to.is_none());
-            (Thing::Card(if back { old } else { new }), 0)
-        })
-        .collect();
-    let any = !cards.is_empty();
-    cause.objects.push((Key::Cards, cards));
-    any
-}
-
-pub(crate) fn zones_of(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> {
-    match r.get(key) {
-        None | Some("Any") => Ok(None),
-        // nothing goes to or comes from these two in the games this plays
-        Some(z) => z
-            .split(',')
-            .filter(|z| !matches!(*z, "Ante" | "Command"))
-            .map(|z| if z == "Stack" { Ok(Zone::Stack) } else { zone(z) })
-            .collect::<Lowered<_>>()
-            .map(Some),
-    }
-}
-
-fn distinct(targets: &[Target]) -> i32 {
-    let mut seen: Vec<Target> = Vec::new();
-    targets.iter().for_each(|t| {
-        if !seen.contains(t) {
-            seen.push(*t);
-        }
-    });
-    seen.len() as i32
 }

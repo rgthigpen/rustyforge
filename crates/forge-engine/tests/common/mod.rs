@@ -15,10 +15,12 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\n\
-    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n[WalkerTypes]\nJace\n";
+    [CreatureTypes]\nCleric\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nBear\nBeast\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nElemental\n\
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nImp\nSiren\n[WalkerTypes]\nJace\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 3] = [include_str!("cards.txt"), include_str!("layers.txt"), include_str!("mechanics.txt")];
+const CARDS: [&str; 4] =
+    [include_str!("cards.txt"), include_str!("lasting.txt"), include_str!("layers.txt"), include_str!("mechanics.txt")];
 
 pub const ME: PlayerId = PlayerId(0);
 pub const YOU: PlayerId = PlayerId(1);
@@ -83,7 +85,9 @@ fn describe(g: &Game, c: &Choice) -> String {
         Choice::Attack(id, Target::Player(_)) => format!("attack {}", g.name(*id)),
         Choice::Attack(id, Target::Card(o)) => format!("attack {} at {}", g.name(*id), g.name(o.id)),
         Choice::Number(n) => n.to_string(),
-        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } => t.clone(),
+        Choice::Text(t) | Choice::Mode(t) | Choice::Trigger { text: t, .. } | Choice::Replacement { text: t, .. } => {
+            t.clone()
+        }
         Choice::Yes => "yes".to_owned(),
         Choice::No => "no".to_owned(),
     }

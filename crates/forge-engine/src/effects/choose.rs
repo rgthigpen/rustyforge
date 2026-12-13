@@ -9,7 +9,7 @@ use super::{Act, Io};
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
 use crate::rules::{Amount, Defined, Effect, Filter, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 /// Java: `ChooseCardEffect`.
@@ -41,6 +41,14 @@ struct ChoosePlayer {
     remember: bool,
     then: Option<Arc<Effect>>,
     otherwise: Option<Arc<Effect>>,
+}
+
+/// Java: `ChooseSourceEffect`. Something that could deal damage.
+#[derive(Debug)]
+struct ChooseSource {
+    who: Defined,
+    filter: Option<Filter>,
+    remember: bool,
 }
 
 /// Java: `ChooseTypeEffect`.
@@ -165,6 +173,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             then: nested("ChooseSubAbility")?,
             otherwise: nested("CantChooseSubAbility")?,
         }),
+        ApiType::ChooseSource => Arc::new(ChooseSource {
+            who: aim.who("You")?,
+            filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
+            remember: r.flag("RememberChosen")?,
+        }),
         ApiType::ChooseType => {
             let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
                 (Some(list), _) => list.split(',').map(str::to_owned).collect(),
@@ -230,6 +243,30 @@ impl Game {
         Ok(picked.into_iter().map(|i| from[i]).collect())
     }
 
+    /// Permanents, spells, sources of abilities on the stack and what those are about, and emblems.
+    fn damage_sources(&self, filter: Option<&Filter>, ctx: &Ctx) -> Vec<CardId> {
+        let mut out = self.battlefield.clone();
+        let mut add = |id: CardId| {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        };
+        let cards = |list: &[Target]| {
+            let cards = list.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None });
+            cards.collect::<Vec<_>>()
+        };
+        for item in self.stack.iter().rev() {
+            add(item.ctx.source.obj.id);
+            let about =
+                item.ctx.cause.iter().flat_map(|c| c.card.iter().map(|s| s.obj.id).chain(cards(c.target.as_slice())));
+            about.for_each(&mut add);
+            item.steps.iter().flat_map(|s| cards(&s.targets)).for_each(&mut add);
+        }
+        self.cards_in(Zone::Command).into_iter().for_each(add);
+        out.retain(|id| filter.is_none_or(|f| self.matches(f, &self.snap(*id), ctx)));
+        out
+    }
+
     pub(crate) fn choose_number(
         &self,
         io: Io<'_, '_>,
@@ -243,8 +280,24 @@ impl Game {
     }
 }
 
-fn cards(ts: &[Target]) -> Vec<CardId> {
-    ts.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None }).collect()
+fn cards(ts: &[Target]) -> Vec<Obj> {
+    ts.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None }).collect()
+}
+
+impl Act for ChooseSource {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let sources = g.damage_sources(self.filter.as_ref(), ctx);
+            let choices = sources.into_iter().map(Choice::Card).collect();
+            let picked = g.ask_cards(io, p, Question::Source, Some(ctx.source.obj.id), choices, 1, 1)?;
+            let Some(card) = picked.first().map(|id| g.obj(*id)) else { continue };
+            if self.remember {
+                g.remember(ctx, [Target::Card(card)]);
+            }
+            g.chosen_mut(ctx).cards = vec![card];
+        }
+        Ok(())
+    }
 }
 
 impl Act for ChooseCard {

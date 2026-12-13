@@ -171,14 +171,20 @@ fn together(r: &Reader<'_>) -> Lowered<Together> {
 
 impl Game {
     /// Does something during which cards move and damage is dealt as if all at once.
-    fn together(&mut self, how: Together, what: impl FnOnce(&mut Self) -> Result<(), Stop>) -> Result<(), Stop> {
+    fn together(
+        &mut self,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        how: Together,
+        what: impl FnOnce(&mut Self, Io<'_, '_>, &mut Ctx) -> Result<(), Stop>,
+    ) -> Result<(), Stop> {
         self.holding_moves += u32::from(how.moves);
-        let outer = if how.damage { self.held_damage.replace(Vec::new()) } else { None };
-        let out = what(self);
+        let outer = if how.damage { ctx.gathered.replace(Vec::new()) } else { None };
+        let out = what(self, io, ctx);
         self.holding_moves -= u32::from(how.moves);
         if how.damage {
-            let held = std::mem::replace(&mut self.held_damage, outer).unwrap_or_default();
-            self.deal_damage(&held, false);
+            let hits = std::mem::replace(&mut ctx.gathered, outer).unwrap_or_default();
+            self.deal(io, ctx, hits)?;
         }
         out
     }
@@ -226,7 +232,7 @@ impl Act for RepeatEach {
         if self.forget {
             g.forget_all(ctx);
         }
-        g.together(self.together, |g| {
+        g.together(io, ctx, self.together, |g, io, ctx| {
             let targets = if self.targets { g.defined(&Defined::Targets, ctx, steps) } else { Vec::new() };
             let cards = cards.into_iter().filter(|t| matches!(t, Target::Card(_)));
             for t in cards.chain(targets) {
@@ -303,7 +309,7 @@ impl Act for Generic {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let n = usize::try_from(g.amount(&self.amount, ctx, steps)).unwrap_or(0);
         let source = Some(ctx.source.obj.id);
-        g.together(self.together, |g| {
+        g.together(io, ctx, self.together, |g, io, ctx| {
             for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
                 // What cannot be paid for cannot be chosen, but Java does not look at mana here.
                 let payable = |u: &crate::rules::Unless| {

@@ -183,7 +183,7 @@ impl Play {
             left -= 1;
             let way = ways[i];
             if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
-                g.play_land(p, id, way);
+                g.play_land(io, p, id, way)?;
                 played.push(id);
                 continue;
             }
@@ -282,7 +282,7 @@ impl Act for Madness {
             raise: None,
         });
         if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
-            g.move_cards(&[o.id], Zone::Graveyard);
+            g.move_cards(io, &[o.id], Zone::Graveyard)?;
         }
         Ok(())
     }
@@ -348,10 +348,16 @@ fn time() -> CounterKind {
 impl Game {
     /// Puts an ability of a card in line that only exists in Java's code for a keyword.
     pub(crate) fn line_up(&mut self, id: CardId, act: Arc<dyn Act>, text: &str, conditions: Vec<Condition>) {
-        let event = Event::Phase { phase: Phase::Upkeep, player: Filter(Vec::new()) };
-        let trigger = Trigger { conditions, ..Trigger::new(event, simple(Op::Act(act)), text) };
+        let trigger = Trigger {
+            conditions,
+            ..Trigger::new(
+                Event::Phase { phases: vec![Phase::Upkeep], player: Filter(Vec::new()), second_main: false },
+                simple(Op::Act(act)),
+                text.to_owned(),
+            )
+        };
         let ctx = self.ctx(id);
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ability: None, ask_first: false });
     }
 
     /// The first card a player draws in a turn can be revealed and cast.
@@ -375,9 +381,10 @@ impl Game {
         card.zone == Zone::Exile && card.rules.suspend.is_some() && self.snap(id).counters(&time()) > 0
     }
 
-    pub(crate) fn suspend(&mut self, id: CardId, counters: i32) {
-        self.move_cards(&[id], Zone::Exile);
-        self.add_counters(id, &time(), counters, self.card(id).owner);
+    pub(crate) fn suspend(&mut self, io: Io<'_, '_>, id: CardId, counters: i32) -> Result<(), Stop> {
+        self.move_cards(io, &[id], Zone::Exile)?;
+        self.add_counters(io, self.card(id).controller, id, &time(), counters)?;
+        Ok(())
     }
 
     /// The triggers of suspended cards at the beginning of their owner's upkeep.
@@ -419,18 +426,18 @@ pub(crate) enum Departure {
 struct Depart(Vec<Obj>, Departure);
 
 impl Act for Depart {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let mut cards: Vec<_> = self.0.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id).collect();
         match self.1 {
             Departure::Hand => {
-                g.move_cards(&cards, Zone::Hand);
+                g.move_cards(io, &cards, Zone::Hand)?;
             }
             Departure::Sacrifice => {
                 cards.retain(|id| g.card(*id).controller == ctx.you);
-                g.sacrifice(&cards);
+                g.sacrifice(io, &cards)?;
             }
             Departure::Exile | Departure::Warp => {
-                g.move_cards(&cards, Zone::Exile);
+                g.move_cards(io, &cards, Zone::Exile)?;
                 for id in cards {
                     let card = g.card_mut(id);
                     card.warped = self.1 == Departure::Warp && card.zone == Zone::Exile;
@@ -469,12 +476,12 @@ impl Act for Rebound {
 pub(crate) struct Unearth;
 
 impl Act for Unearth {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if !g.is_current(o) || g.card(o.id).zone != Zone::Graveyard {
             return Ok(());
         }
-        g.move_cards(&[o.id], Zone::Battlefield);
+        g.move_cards(io, &[o.id], Zone::Battlefield)?;
         if g.card(o.id).zone == Zone::Battlefield {
             g.card_mut(o.id).unearthed = true;
             g.leave_later(o.id, &[o.id], Departure::Exile, ctx.you);
@@ -488,11 +495,11 @@ impl Act for Unearth {
 pub(crate) struct Encore(pub Arc<CardRules>);
 
 impl Act for Encore {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let opponents = g.opponents(ctx.you);
         let new = opponents.iter().map(|_| g.create(Arc::clone(&self.0), ctx.you, Zone::Nowhere, true));
         let tokens: Vec<_> = new.collect();
-        let made = g.move_cards(&tokens, Zone::Battlefield);
+        let made = g.move_cards(io, &tokens, Zone::Battlefield)?;
         for (o, opponent) in made.iter().zip(opponents) {
             g.card_mut(o.id).must_attack = Some(opponent);
         }
@@ -508,10 +515,10 @@ impl Act for Encore {
 pub(crate) struct Ninjutsu;
 
 impl Act for Ninjutsu {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) && g.card(o.id).zone == Zone::Hand {
-            g.move_cards_with(&[o.id], Zone::Battlefield, Arrival { tapped: true, ..Arrival::default() });
+            g.move_cards_with(io, &[o.id], Zone::Battlefield, &Arrival { tapped: true, ..Arrival::default() })?;
             g.join_attack(o.id, o);
         }
         Ok(())
@@ -563,12 +570,13 @@ impl Game {
     }
 
     /// Exiles a spell that resolved, to be cast again in the next upkeep.
-    pub(crate) fn rebound(&mut self, id: CardId, you: PlayerId) {
+    pub(crate) fn rebound(&mut self, io: Io<'_, '_>, id: CardId, you: PlayerId) -> Result<(), Stop> {
         let name = self.name(id).to_owned();
-        self.move_cards(&[id], Zone::Exile);
+        self.move_cards(io, &[id], Zone::Exile)?;
         let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
         let ctx = Ctx { you, ..self.ctx(id) };
         self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, upkeep: true });
+        Ok(())
     }
 
     /// Puts what waited for this step in line.

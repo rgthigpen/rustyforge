@@ -524,7 +524,7 @@ impl Act for Put {
                 g.card_event(TriggerType::BecomeRenowned, card, Some(ctx.you));
             }
         }
-        g.put_counters(puts, by);
+        g.put_counters(io, puts, by)?;
         Ok(())
     }
 
@@ -639,7 +639,7 @@ impl Act for Move {
                 _ => lots.push((t, k, n)),
             }
         }
-        g.put_counters(lots, ctx.you);
+        g.put_counters(io, lots, ctx.you)?;
         Ok(())
     }
 }
@@ -699,7 +699,7 @@ impl Move {
 }
 
 impl Act for PutAll {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut puts: Vec<(PlayerId, (Target, CounterKind, i32))> = Vec::new();
         for (i, (filter, kind, n)) in self.parts.iter().enumerate() {
             let n = g.amount(n, ctx, steps);
@@ -717,7 +717,7 @@ impl Act for PutAll {
         for p in g.in_turn_order(g.alive(), None) {
             let own: Puts = puts.iter().filter(|(by, _)| *by == p).map(|(_, put)| put.clone()).collect();
             if !own.is_empty() {
-                g.put_counters(own, p);
+                g.put_counters(io, own, p)?;
             }
         }
         Ok(())
@@ -767,13 +767,13 @@ impl Act for Either {
                 }
             }
         }
-        g.put_counters(puts, p);
+        g.put_counters(io, puts, p)?;
         Ok(())
     }
 }
 
 impl Act for Multiply {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let mut puts: Puts = Vec::new();
         for t in g.defined(&self.what, ctx, steps) {
             if matches!(t, Target::Card(o) if !g.is_current(o)) {
@@ -783,7 +783,7 @@ impl Act for Multiply {
             let has = g.counters_on(t).iter().filter(|(k, _)| fits(k));
             puts.extend(has.map(|(k, n)| (t, k.clone(), n * (self.times - 1))));
         }
-        g.put_counters(puts, ctx.you);
+        g.put_counters(io, puts, ctx.you)?;
         Ok(())
     }
 }
@@ -796,7 +796,7 @@ impl Act for Proliferate {
             let open: Vec<_> = players.chain(cards).filter(|t| !g.counters_on(*t).is_empty()).collect();
             let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (0, open.len()))?;
             let puts = chosen.iter().flat_map(|t| g.counters_on(*t).iter().map(|(k, _)| (*t, k.clone(), 1)));
-            g.put_counters(puts.collect(), ctx.you);
+            g.put_counters(io, puts.collect(), ctx.you)?;
             g.player_event(TriggerType::Proliferate, ctx.you, 0, None);
         }
         Ok(())

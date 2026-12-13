@@ -41,6 +41,14 @@ else reads them.
   turns them over. Other ways to cast a card are `AltCast`, read and offered in `ways.rs`. An effect
   that lets a player cast something while it resolves goes through `effects/play.rs`.
 - If a group of keywords or statics needs more than a few lines, give it a file too.
+- Replacement effects are an `Occasion` (what a script waits for) and a `What` (what is about to
+  happen) in `replace.rs`. Whatever can be replaced has to ask `Game::replace` first, so anything that
+  moves cards, deals damage, changes life or puts counters takes `io` and returns a `Result`.
+- `CantX`, `MustX` and similar statics are `Rule` in `statics.rs`.
+- What a resolved spell leaves behind is a card in the command zone, made by `Game::add_effect`. How
+  long it lasts is a `Span` in `lasting.rs`.
+- Events go through `Game::happen`. Their triggers are found and put on the stack later, when Java
+  does it: see `triggers.rs`.
 - `Card::rules` and `Card::now` are what a card is now; `Card::printed` is what it says. Whatever
   changes that is a `What` in `layers.rs`, where `Game::refresh` applies all of them in Java's order.
   A spell or ability that resolves uses `Game::alter` with what `Game::until` says about its

@@ -133,11 +133,14 @@ impl Game {
         self.tap(helper);
         let (by, card) = (self.snap(id), self.snap(helper));
         self.used_event(Use::Enlist, &by, &card);
-        let event = Event::Phase { phase: Phase::DeclareAttackers, player: Filter(Vec::new()) };
-        let trigger = Trigger::new(event, simple(Op::Act(named::enlisted())), ENLISTED);
+        let trigger = Trigger::new(
+            Event::Phase { phases: vec![Phase::DeclareAttackers], player: Filter(Vec::new()), second_main: false },
+            simple(Op::Act(named::enlisted())),
+            ENLISTED.to_owned(),
+        );
         let cause = Cause { card: Some(self.snap(helper)), ..Cause::default() };
         let ctx = Ctx { cause: Some(Arc::new(cause)), ..ctx.clone() };
-        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ask_first: false });
+        self.pending.push(PendingTrigger { trigger: Arc::new(trigger), ctx, ability: None, ask_first: false });
         Ok(())
     }
 }

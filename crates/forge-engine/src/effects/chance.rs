@@ -9,8 +9,8 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Effect, Op};
 use crate::state::{Ctx, Game, PlayerId, Step, Target};
-use crate::triggers::Flag;
 use crate::turn::Stop;
+use crate::watched::Flag;
 
 /// Java: `RollDiceEffect`.
 #[derive(Debug)]

@@ -226,7 +226,7 @@ impl Draw {
                 let choices = (0..=n).map(Choice::Number).collect();
                 n = g.ask(io, p, Question::DrawUpTo, source, choices, 1, 1)?.first().map_or(0, |i| *i as i32);
             }
-            let drawn = g.draw(p, n);
+            let drawn = g.draw(io, p, n)?;
             if self.remember {
                 g.remember(ctx, drawn.into_iter().map(Target::Card));
             }
@@ -250,7 +250,7 @@ impl Act for Discard {
         // Forge keeps them in a map, so not in turn order
         discards.sort_by_key(|(p, _)| *p);
         for (_, cards) in discards {
-            let gone = g.discard(&cards);
+            let gone = g.discard(io, &cards)?;
             if self.remember {
                 g.remember(ctx, gone.into_iter().map(Target::Card));
             }
@@ -361,11 +361,11 @@ impl Act for Mill {
             }
             g.say(|g| format!("{} mills {} cards", g.player(p).name, top.len()));
             let how = Arrival { how: Some(Moved::Milled), ..Arrival::default() };
-            milled.extend(g.move_cards_with(&top, self.to, how));
+            milled.extend(g.move_cards_with(io, &top, self.to, &how)?);
         }
         let cards: Vec<_> = milled.iter().map(|o| g.snap(o.id)).collect();
         if let Some(first) = cards.first() {
-            g.deed_event(Deed::MillAll, first.owner, &cards, cards.len() as i32);
+            g.deed_event(Deed::MillAll, first.owner, cards.clone(), cards.len() as i32);
         }
         if self.remember {
             g.remember(ctx, milled.iter().copied().map(Target::Card).collect::<Vec<_>>());
@@ -408,21 +408,21 @@ impl Act for LookAtTop {
             let stay: Vec<_> = kept.iter().rev().copied().collect();
             if self.surveil {
                 let how = Arrival { how: Some(Moved::Surveilled), ..Arrival::default() };
-                let moved = g.move_cards_with(&away, Zone::Graveyard, how);
+                let moved = g.move_cards_with(io, &away, Zone::Graveyard, &how)?;
                 if self.remember_moved {
                     g.remember(ctx, moved.into_iter().map(Target::Card));
                 }
-                g.move_cards(&stay, Zone::Library);
+                g.move_cards(io, &stay, Zone::Library)?;
                 if self.remember_kept {
                     let kept: Vec<_> = stay.iter().map(|id| Target::Card(g.obj(*id))).collect();
                     g.remember(ctx, kept);
                 }
-                g.deed_event(Deed::Surveil, p, &[], 0);
+                g.deed_event(Deed::Surveil, p, Vec::new(), 0);
                 g.player_mut(p).surveilled += 1;
             } else {
-                g.move_cards(&stay, Zone::Library);
-                g.move_cards_with(&away, Zone::Library, Arrival { position: -1, ..Arrival::default() });
-                g.deed_event(Deed::Scry, p, &[], top.len() as i32);
+                g.move_cards(io, &stay, Zone::Library)?;
+                g.move_cards_with(io, &away, Zone::Library, &Arrival { position: -1, ..Arrival::default() })?;
+                g.deed_event(Deed::Scry, p, Vec::new(), top.len() as i32);
             }
             g.say(|g| format!("{} {name}s {n}", g.player(p).name));
         }
@@ -452,21 +452,21 @@ impl Act for Explore {
                 if let Some(id) = top {
                     g.say(|g| format!("{} explores and reveals {}", g.name(o.id), g.name(id)));
                     if land {
-                        g.move_cards(&[id], Zone::Hand);
+                        g.move_cards(io, &[id], Zone::Hand)?;
                     } else {
                         let question = Question::May(format!("put {} into the graveyard", g.name(id)));
                         if g.ask_yes(io, p, question, Some(ctx.source.obj.id))? {
-                            g.move_cards(&[id], Zone::Graveyard);
+                            g.move_cards(io, &[id], Zone::Graveyard)?;
                         }
                     }
                 }
                 if !land && g.on_battlefield(o) {
-                    g.add_counters(o.id, &CounterKind::P1P1, 1, p);
+                    g.add_counters(io, ctx.you, o.id, &CounterKind::P1P1, 1)?;
                     g.refresh();
                 }
                 if let Some(explorer) = g.known(o) {
                     let found = top.map(|id| g.snap(id));
-                    g.explore_event(&explorer, found.as_deref());
+                    g.explore_event(&explorer, found);
                 }
             }
         }
@@ -486,11 +486,11 @@ impl Act for Seek {
                 };
                 pool.retain(|id| g.matches(kind, &g.snap(*id), ctx));
                 let found = g.at_random(io, p, &pool, n);
-                sought.extend(g.move_cards(&found, Zone::Hand));
+                sought.extend(g.move_cards(io, &found, Zone::Hand)?);
             }
             let cards: Vec<_> = sought.iter().map(|o| g.snap(o.id)).collect();
             if !cards.is_empty() {
-                g.deed_event(Deed::Seek, p, &cards, 0);
+                g.deed_event(Deed::Seek, p, cards.clone(), 0);
             }
             if self.remember {
                 g.remember(ctx, sought.iter().copied().map(Target::Card).collect::<Vec<_>>());

@@ -1,0 +1,809 @@
+//! Replacement effects. Java: `replacement/ReplacementHandler` and the classes next to it.
+//!
+//! Before something happens it is an [`Attempt`]. Every replacement effect that applies to it gets
+//! one chance to change it, or to do something else instead ([`Game::replace`]).
+
+use std::sync::{Arc, LazyLock};
+
+use forge_cards::ability::Replacement as Script;
+use forge_cards::{ApiType, CoreType, ReplacementType};
+
+use crate::damage::{Damage, can_take};
+use crate::decide::{Choice, Question};
+use crate::effects::Io;
+use crate::events::Arrival;
+use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind, phases};
+use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
+use crate::state::{Card, CardId, Ctx, Game, Moved, PlayerId, Snap, Target};
+use crate::turn::Stop;
+
+/// In the order they are applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// Nothing happens at all, and nobody is asked.
+    CantHappen,
+    Control,
+    Copy,
+    Transform,
+    Other,
+}
+
+impl Layer {
+    pub const ALL: [Self; 5] = [Self::CantHappen, Self::Control, Self::Copy, Self::Transform, Self::Other];
+}
+
+/// What a replacement effect applies to. Everything left out does not matter to it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Occasion {
+    Moved {
+        card: Option<Filter>,
+        /// The card as it last was, instead of as what it becomes.
+        was: Option<Filter>,
+        from: Option<Vec<Zone>>,
+        to: Option<Vec<Zone>>,
+        not_to: Option<Vec<Zone>>,
+        fizzled: Option<bool>,
+        discarded: Option<bool>,
+    },
+    /// `shield` is for regeneration.
+    Destroyed {
+        card: Option<Filter>,
+        shield: bool,
+    },
+    /// `own_step` also asks whose untap step it is, from the point of view of who controls the card.
+    Untapped {
+        card: Option<Filter>,
+        own_step: Option<Filter>,
+    },
+    Countered {
+        card: Option<Filter>,
+    },
+    Damaged {
+        source: Option<Filter>,
+        target: Option<Filter>,
+        combat: Option<bool>,
+        amount: Option<(Cmp, Amount)>,
+        /// Where the damage would go instead. That has to be possible.
+        to: Option<Defined>,
+    },
+    Draws {
+        player: Option<Filter>,
+        /// Not the first card in the draw step of whoever draws.
+        not_first: bool,
+    },
+    GainsLife {
+        player: Option<Filter>,
+    },
+    LosesLife {
+        player: Option<Filter>,
+        damage: Option<bool>,
+        /// What the life total would become.
+        result: Option<(Cmp, i32)>,
+    },
+    CountersPut {
+        on_card: Option<Filter>,
+        kind: Option<CounterKind>,
+        by: Option<Filter>,
+    },
+    TokensMade {
+        player: Option<Filter>,
+        token: Option<Filter>,
+    },
+    PhaseBegins {
+        player: Option<Filter>,
+        phases: Vec<Phase>,
+    },
+    TurnBegins {
+        player: Option<Filter>,
+        extra: Option<bool>,
+    },
+    LosesGame {
+        player: Option<Filter>,
+        why: Option<Loss>,
+    },
+    WinsGame {
+        player: Option<Filter>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It still happens, but not necessarily in the same way.
+    Updated,
+    Replaced,
+    Prevented,
+    Skipped,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Replacement {
+    pub on: Occasion,
+    /// For damage only: what happens besides changing it, once all of it is settled.
+    pub after: Option<Arc<Effect>>,
+    /// That happens once for each source, or each target, instead of once for everything.
+    pub per_source: bool,
+    pub per_target: bool,
+    /// Whether it counts as preventing damage, which some damage does not allow.
+    pub prevents: bool,
+    /// Whether it does its other effects even if the damage can't be prevented.
+    pub always: bool,
+    /// How much damage it can take care of altogether.
+    pub shield: Option<Amount>,
+    pub split: Split,
+    pub layer: Layer,
+    /// Where the card has to be. `None` is anywhere.
+    pub zones: Option<Vec<Zone>>,
+    pub conditions: Vec<Condition>,
+    /// Who may decide not to apply it.
+    pub optional: Option<Defined>,
+    pub effect: Option<Arc<Effect>>,
+    /// What becomes of the event, unless the effect says so itself.
+    pub outcome: Outcome,
+    pub text: String,
+}
+
+/// Which special way to change damage an effect uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Split {
+    Neither,
+    /// Some of it does not happen.
+    Prevention,
+    /// Some of it goes elsewhere.
+    Damage,
+}
+
+/// A replacement effect of one card.
+pub type Applied = (CardId, Arc<Replacement>);
+
+impl Replacement {
+    /// Something that can't happen.
+    pub fn never(on: Occasion, text: String) -> Self {
+        Self { layer: Layer::CantHappen, outcome: Outcome::Replaced, ..Self::new(on, text) }
+    }
+
+    pub fn new(on: Occasion, text: String) -> Self {
+        Self {
+            on,
+            after: None,
+            per_source: false,
+            per_target: false,
+            prevents: false,
+            always: false,
+            shield: None,
+            split: Split::Neither,
+            layer: Layer::Other,
+            zones: None,
+            conditions: Vec::new(),
+            optional: None,
+            effect: None,
+            outcome: Outcome::Replaced,
+            text,
+        }
+    }
+
+    /// How a card itself enters the battlefield.
+    pub fn entering(card: Filter, effect: Arc<Effect>, conditions: Vec<Condition>, text: String) -> Self {
+        let on = Occasion::Moved {
+            card: Some(card),
+            was: None,
+            from: None,
+            to: Some(vec![Zone::Battlefield]),
+            not_to: None,
+            fizzled: None,
+            discarded: None,
+        };
+        Self { conditions, effect: Some(effect), outcome: Outcome::Updated, ..Self::new(on, text) }
+    }
+
+    fn only_for_itself(&self) -> bool {
+        let Occasion::Moved { card: Some(f), .. } = &self.on else { return false };
+        f.0.first().is_some_and(|a| a.props.first().is_some_and(|p| p.1 == Prop::SelfCard))
+    }
+}
+
+/// Why a player loses the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loss {
+    NoLife,
+    NoCards,
+    Poison,
+    Effect,
+}
+
+/// What is about to happen.
+#[derive(Clone, Debug)]
+pub enum What {
+    Move {
+        /// The card as it is or last was.
+        was: Arc<Snap>,
+        from: Zone,
+        to: Zone,
+        how: Box<Arrival>,
+    },
+    Destroy {
+        regenerate: bool,
+    },
+    /// In whose untap step, if it is one.
+    Untap(Option<PlayerId>),
+    Counter,
+    Damage(Damage),
+    Draw,
+    GainLife(i32),
+    LoseLife {
+        amount: i32,
+        damage: bool,
+    },
+    Counters {
+        by: PlayerId,
+        list: Vec<(CounterKind, i32)>,
+    },
+    /// Each token with who gets it and how many.
+    Tokens(Vec<(Arc<CardRules>, PlayerId, i32)>),
+    Phase(Phase),
+    Turn {
+        extra: bool,
+    },
+    LoseGame(Loss),
+    WinGame,
+}
+
+/// An event that has not happened yet.
+#[derive(Clone, Debug)]
+pub struct Attempt {
+    pub what: What,
+    pub affected: Target,
+    /// The affected card, as what it would be.
+    pub card: Option<Arc<Snap>>,
+    /// Set by effects that decide it themselves.
+    pub outcome: Option<Outcome>,
+    /// While it is being changed: how many counters of one kind this is about.
+    pub counting: Option<i32>,
+}
+
+impl Attempt {
+    pub fn about_player(p: PlayerId, what: What) -> Self {
+        Self { what, affected: Target::Player(p), card: None, outcome: None, counting: None }
+    }
+
+    /// How much of whatever it is.
+    pub fn amount(&self) -> i32 {
+        match &self.what {
+            What::Damage(d) => d.amount,
+            What::GainLife(n) | What::LoseLife { amount: n, .. } => *n,
+            What::Counters { list, .. } => list.iter().map(|(_, n)| n).sum(),
+            What::Tokens(list) => list.iter().map(|(.., n)| n).sum(),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn set_amount(&mut self, n: i32) {
+        match &mut self.what {
+            What::Damage(d) => d.amount = n,
+            What::GainLife(old) | What::LoseLife { amount: old, .. } => *old = n,
+            _ => {}
+        }
+    }
+}
+
+/// What protection and "prevent all damage" do: one for damage that a card would deal, one for damage
+/// that would be dealt to it. They are always the same, so that each has its one chance at some damage.
+static PREVENTION: LazyLock<[Arc<Replacement>; 2]> = LazyLock::new(|| {
+    ["deals no damage", "is protected from damage"].map(|text| {
+        let on = Occasion::Damaged { source: None, target: None, combat: None, amount: None, to: None };
+        let text = format!("CARDNAME: {text}");
+        Arc::new(Replacement { prevents: true, outcome: Outcome::Prevented, ..Replacement::new(on, text) })
+    })
+});
+
+/// A replacement effect and the card it is on.
+type Replacer = (Arc<Snap>, Arc<Replacement>);
+
+impl Game {
+    /// Lets replacement effects change what is about to happen. `None` if none did.
+    pub(crate) fn replace(&mut self, io: Io<'_, '_>, event: &mut Attempt) -> Result<Option<Outcome>, Stop> {
+        // most events have nothing to do with any
+        if !self.could_be_replaced(&event.what) {
+            return Ok(None);
+        }
+        for layer in Layer::ALL {
+            let outcome = self.replace_in(io, event, layer)?;
+            if outcome.is_some() {
+                return Ok(outcome);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether any card has something to do with this kind of event.
+    pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
+        let shielded = |c: &Card| matches!(what, What::Damage(_)) && c.zone == Zone::Battlefield && c.rules.shields();
+        let counters = |c: &Card| {
+            matches!(what, What::Damage(_) | What::Destroy { .. })
+                && c.zone == Zone::Battlefield
+                && c.counters(&crate::counters::shield()) > 0
+        };
+        let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
+        self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
+    }
+
+    /// Whether something says that this can't happen.
+    pub(crate) fn cant_happen(&self, event: &Attempt) -> bool {
+        !self.replacers(event, Layer::CantHappen).is_empty()
+    }
+
+    fn replace_in(&mut self, io: Io<'_, '_>, event: &mut Attempt, layer: Layer) -> Result<Option<Outcome>, Stop> {
+        let mut possible = self.replacers(event, layer);
+        if possible.is_empty() {
+            return Ok(None);
+        }
+        let decider = self.decider(event);
+        let chosen = if layer == Layer::CantHappen {
+            0
+        } else {
+            let choices = possible.iter().map(|(host, r)| Choice::Replacement {
+                source: host.obj.id,
+                text: r.text.replace("CARDNAME", &host.rules.name),
+            });
+            let picked = self.ask(io, decider, Question::Replacement, None, choices.collect(), 1, 1)?;
+            picked.first().copied().unwrap_or(0)
+        };
+        let (host, r) = possible.remove(chosen);
+        self.applying.push((host.obj.id, Arc::clone(&r)));
+        let mut outcome = self.apply(io, event, &host, &r, decider)?;
+        if outcome.is_none() && !possible.is_empty() {
+            outcome = self.replace(io, event)?;
+        } else if outcome == Some(Outcome::Updated) {
+            // others can still change what it has become
+            let mut updated = Attempt { outcome: None, ..event.clone() };
+            match self.replace(io, &mut updated)? {
+                None | Some(Outcome::Updated) => *event = updated,
+                other => outcome = other,
+            }
+        }
+        self.applying.retain(|(id, a)| !(*id == host.obj.id && Arc::ptr_eq(a, &r)));
+        Ok(outcome)
+    }
+
+    /// The affected player, or who controls the affected card.
+    fn decider(&self, event: &Attempt) -> PlayerId {
+        match (event.affected, &event.card) {
+            (Target::Player(p), _) => p,
+            (Target::Card(_), Some(card)) => card.controller,
+            (Target::Card(o), None) => self.card(o.id).controller,
+        }
+    }
+
+    pub(crate) fn replacers(&self, event: &Attempt, layer: Layer) -> Vec<Replacer> {
+        let mut out = Vec::new();
+        let wanted = |r: &Replacement| r.layer == layer && r.on.is_about(&event.what);
+        let mut look = |host: &dyn Fn() -> Arc<Snap>, list: &[Arc<Replacement>], zone: Zone| {
+            for r in list.iter().filter(|r| wanted(r)) {
+                let applying =
+                    |host: &Snap| self.applying.iter().any(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, r));
+                if r.zones.as_ref().is_some_and(|z| !z.contains(&zone)) {
+                    continue;
+                }
+                let host = host();
+                if applying(&host) {
+                    continue;
+                }
+                let ctx = self.replacing(&host, event);
+                if self.applies(r, event, &ctx) && self.all_hold(&r.conditions, &ctx) {
+                    out.push((host, Arc::clone(r)));
+                }
+            }
+        };
+        // a move is judged by the battlefield before everything that moves together with it did
+        let batch = self.open_batch.as_ref().filter(|_| matches!(event.what, What::Move { .. }));
+        for (i, c) in self.cards.iter().enumerate() {
+            if c.rules.replacements.is_empty() && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
+                continue;
+            }
+            let id = CardId(i as u32);
+            if let Some(batch) = batch {
+                if let Some(then) = batch.field.iter().find(|s| s.obj.id == id) {
+                    look(&|| Arc::clone(then), &then.rules.replacements, Zone::Battlefield);
+                    continue;
+                }
+                if c.zone == Zone::Battlefield && !batch.there.contains(&self.obj(id)) {
+                    continue;
+                }
+            }
+            // destroying only counts if a spell or ability does it
+            let by_effect = !matches!(event.what, What::Destroy { .. }) || self.resolving.is_some();
+            if c.zone == Zone::Battlefield && by_effect && c.counters(&crate::counters::shield()) > 0 {
+                look(&|| self.snap(id), &*crate::counters::SHIELD, Zone::Battlefield);
+            }
+            let entering = matches!(event.what, What::Move { to: Zone::Battlefield, .. });
+            if entering && event.affected == Target::Card(self.obj(id)) {
+                // CR 614.12: what counts is what it will be there
+                let rules = event.card.as_ref().map_or(&c.rules, |c| &c.rules);
+                look(&|| self.snap(id), &rules.replacements, Zone::Battlefield);
+            } else if c.zone != Zone::Nowhere {
+                look(&|| self.snap(id), &c.rules.replacements, c.zone);
+            }
+        }
+        if let (What::Damage(d), Layer::Other) = (&event.what, layer) {
+            self.shields(d, event, &mut out);
+        }
+        out
+    }
+
+    /// Keywords that prevent damage to or by the permanent that has them.
+    fn shields(&self, d: &Damage, event: &Attempt, out: &mut Vec<Replacer>) {
+        let source = &d.sources[0];
+        let hosts = [(self.known(source.obj), true), (event.card.clone(), false)];
+        for ((host, by), shield) in hosts.into_iter().zip(&*PREVENTION) {
+            let Some(host) = host.filter(|h| self.prevents(h, by, source, d.combat)) else { continue };
+            if !self.applying.iter().any(|(id, a)| *id == host.obj.id && Arc::ptr_eq(a, shield)) {
+                out.push((host, Arc::clone(shield)));
+            }
+        }
+    }
+
+    /// The context of a replacement effect, which is also that of the filters and amounts in it.
+    pub(crate) fn replacing(&self, host: &Arc<Snap>, event: &Attempt) -> Ctx {
+        // something that enters already belongs to whoever will control it
+        let itself = event.card.as_ref().filter(|c| c.obj == host.obj);
+        let mut ctx = self.ctx_of(Arc::clone(host));
+        ctx.you = itself.map_or(host.controller, |c| c.controller);
+        ctx.attempt = Some(Box::new(event.clone()));
+        ctx
+    }
+
+    fn applies(&self, r: &Replacement, event: &Attempt, ctx: &Ctx) -> bool {
+        let card = |f: &Option<Filter>| match (f, &event.card) {
+            (None, _) => true,
+            (Some(f), Some(card)) => self.matches(f, card, ctx),
+            (Some(_), None) => false,
+        };
+        let player = |f: &Option<Filter>| match (f, event.affected) {
+            (None, _) => true,
+            (Some(f), Target::Player(p)) => self.player_matches(f, p, ctx),
+            (Some(_), Target::Card(_)) => false,
+        };
+        let has = |zones: &Option<Vec<Zone>>, z: &Zone| zones.as_ref().is_none_or(|l| l.contains(z));
+        match (&r.on, &event.what) {
+            (
+                Occasion::Moved { card: f, was: w, from, to, not_to, fizzled, discarded },
+                What::Move { was, from: here, to: there, how },
+            ) => {
+                // nothing that affects others applies while its own card enters
+                let itself = event.affected == Target::Card(ctx.source.obj);
+                has(from, here)
+                    && has(to, there)
+                    && not_to.as_ref().is_none_or(|l| !l.contains(there))
+                    && card(f)
+                    && w.as_ref().is_none_or(|f| self.matches(f, was, ctx))
+                    && fizzled.is_none_or(|f| how.fizzled == Some(f))
+                    && discarded.is_none_or(|d| (how.how == Some(Moved::Discarded)) == d)
+                    && (*there != Zone::Battlefield || r.only_for_itself() || !itself)
+            }
+            (Occasion::Destroyed { card: f, shield }, What::Destroy { regenerate }) => {
+                let can_shield = |c: &Arc<Snap>| {
+                    *regenerate && !self.cant_regenerate(c) && !(c.rules.is(CoreType::Creature) && c.now.toughness <= 0)
+                };
+                card(f) && (!shield || event.card.as_ref().is_some_and(can_shield))
+            }
+            (Occasion::Untapped { card: f, own_step }, What::Untap(step)) => {
+                let theirs = |f: &Filter| {
+                    let Some(card) = &event.card else { return false };
+                    step.is_some_and(|p| self.player_matches(f, p, &Ctx { you: card.controller, ..ctx.clone() }))
+                };
+                card(f) && own_step.as_ref().is_none_or(theirs)
+            }
+            (Occasion::Countered { card: f }, What::Counter) => card(f),
+            (Occasion::Damaged { source, target, combat, amount, to }, What::Damage(d)) => {
+                d.amount > 0
+                    && combat.is_none_or(|c| c == d.combat)
+                    && source.as_ref().is_none_or(|f| self.matches(f, &d.sources[0], ctx))
+                    && target.as_ref().is_none_or(|f| match (event.affected, &event.card) {
+                        (Target::Player(p), _) => self.player_matches(f, p, ctx),
+                        (_, Some(card)) => self.matches(f, card, ctx),
+                        _ => false,
+                    })
+                    && amount.as_ref().is_none_or(|(cmp, n)| cmp.test(d.amount, self.amount(n, ctx, &[])))
+                    && to.as_ref().is_none_or(|to| self.defined(to, ctx, &[]).iter().all(|t| can_take(self, *t)))
+            }
+            (Occasion::Draws { player: f, not_first }, What::Draw) => {
+                let Target::Player(p) = event.affected else { return false };
+                let first = self.phase == Phase::Draw && self.active == p && self.player(p).drawn_in_step == 0;
+                player(f) && !(*not_first && first)
+            }
+            (Occasion::GainsLife { player: f }, What::GainLife(n)) => *n > 0 && player(f),
+            (Occasion::LosesLife { player: f, damage, result }, What::LoseLife { amount, damage: is }) => {
+                let Target::Player(p) = event.affected else { return false };
+                *amount > 0
+                    && player(f)
+                    && damage.is_none_or(|d| d == *is)
+                    && result.is_none_or(|(cmp, n)| cmp.test(self.player(p).life - amount, n))
+            }
+            (Occasion::CountersPut { on_card, kind, by }, what) => {
+                let (who, list) = match what {
+                    What::Counters { by, list } => (*by, list),
+                    // counters a permanent enters with count too, but not for what enters with it
+                    What::Move { to: Zone::Battlefield, how, .. } if event.affected != Target::Card(ctx.source.obj) => {
+                        (event.card.as_ref().map_or(ctx.you, |c| c.controller), &how.counters)
+                    }
+                    _ => return false,
+                };
+                card(on_card)
+                    && by.as_ref().is_none_or(|f| self.player_matches(f, who, ctx))
+                    && list.iter().any(|(k, n)| *n > 0 && kind.as_ref().is_none_or(|kind| kind == k))
+            }
+            (Occasion::TokensMade { player: f, token }, What::Tokens(list)) => {
+                player(f) && list.iter().any(|(rules, p, n)| *n > 0 && self.token_fits(token, rules, *p, ctx))
+            }
+            (Occasion::PhaseBegins { player: f, phases }, What::Phase(phase)) => player(f) && phases.contains(phase),
+            (Occasion::TurnBegins { player: f, extra }, What::Turn { extra: is }) => {
+                player(f) && extra.is_none_or(|e| e == *is)
+            }
+            (Occasion::LosesGame { player: f, why }, What::LoseGame(loss)) => {
+                player(f) && why.is_none_or(|w| w == *loss)
+            }
+            (Occasion::WinsGame { player: f }, What::WinGame) => player(f),
+            _ => false,
+        }
+    }
+
+    /// Whether a token that does not exist yet matches.
+    pub(crate) fn token_fits(&self, f: &Option<Filter>, rules: &Arc<CardRules>, p: PlayerId, ctx: &Ctx) -> bool {
+        f.as_ref().is_none_or(|f| self.matches(f, &Snap::imagined(rules, p), ctx))
+    }
+
+    /// Java: `executeReplacement`.
+    pub(crate) fn apply(
+        &mut self,
+        io: Io<'_, '_>,
+        event: &mut Attempt,
+        host: &Arc<Snap>,
+        r: &Arc<Replacement>,
+        decider: PlayerId,
+    ) -> Result<Option<Outcome>, Stop> {
+        let ctx = self.replacing(host, event);
+        if let Some(who) = &r.optional {
+            let who = match who {
+                Defined::You => ctx.you,
+                _ => decider,
+            };
+            let question = Question::May(r.text.replace("CARDNAME", &host.rules.name));
+            if !self.ask_yes(io, who, question, Some(host.obj.id))? {
+                return Ok(None);
+            }
+        }
+        if r.prevents
+            && let What::Damage(d) = &mut event.what
+            && !d.preventable
+        {
+            d.prevented = if r.always { d.amount } else { 0 };
+            return Ok(None);
+        }
+        self.say(|_| format!("{}: {}", host.rules.name, r.text));
+        let Some(effect) = &r.effect else { return Ok(Some(r.outcome)) };
+        let ctx = self.run_now(io, effect, Ctx { before_event: true, ..ctx })?;
+        if let Some(after) = ctx.attempt {
+            *event = *after;
+        }
+        Ok(Some(event.outcome.unwrap_or(r.outcome)))
+    }
+}
+
+impl Occasion {
+    /// Whether this kind of event could be replaced. Only there to rule out most of them quickly.
+    fn is_about(&self, what: &What) -> bool {
+        matches!(
+            (self, what),
+            (Self::Moved { .. }, What::Move { .. })
+                | (Self::Destroyed { .. }, What::Destroy { .. })
+                | (Self::Untapped { .. }, What::Untap(_))
+                | (Self::Countered { .. }, What::Counter)
+                | (Self::Damaged { .. }, What::Damage(_))
+                | (Self::Draws { .. }, What::Draw)
+                | (Self::GainsLife { .. }, What::GainLife(_))
+                | (Self::LosesLife { .. }, What::LoseLife { .. })
+                | (Self::CountersPut { .. }, What::Counters { .. } | What::Move { to: Zone::Battlefield, .. })
+                | (Self::TokensMade { .. }, What::Tokens(_))
+                | (Self::PhaseBegins { .. }, What::Phase(_))
+                | (Self::TurnBegins { .. }, What::Turn { .. })
+                | (Self::LosesGame { .. }, What::LoseGame(_))
+                | (Self::WinsGame { .. }, What::WinGame)
+        )
+    }
+}
+
+impl Lower<'_> {
+    /// `K:ETBReplacement:LAYER:EFFECT:HOW:ZONE:VALID`. Java: `CardFactoryUtil.createETBReplacement`.
+    pub(crate) fn enters_as(
+        self,
+        layer: &str,
+        name: &str,
+        how: Option<&str>,
+        zone: Option<&str>,
+        valid: Option<&str>,
+    ) -> Lowered<Replacement> {
+        let valid = valid.unwrap_or("Card.Self");
+        let cx = Self {
+            replacing: Some(ReplacementType::Moved),
+            replaces_self: valid.starts_with("Card.Self"),
+            trigger: None,
+            ..self
+        };
+        if layer != "Other" {
+            return Err(format!("keyword line ETBReplacement:{layer}"));
+        }
+        let effect = cx.sub(name)?;
+        if effect.chain().any(|e| e.target.is_some()) {
+            return Err("replacement Moved with targets".to_owned());
+        }
+        let text = format!("{}: as it enters", self.face.name);
+        Ok(Replacement {
+            optional: how.is_some_and(|h| h.contains("Optional")).then_some(Defined::Players),
+            zones: zone.filter(|z| !z.is_empty()).map(any_zones).transpose()?,
+            ..Replacement::entering(cx.filter(valid)?, effect, Vec::new(), text)
+        })
+    }
+
+    /// An `R:` line, or an SVar like it.
+    pub(crate) fn replacement(self, script: &Script) -> Lowered<Replacement> {
+        use ReplacementType as T;
+        let replaces_self =
+            script.params.get("ValidCard").is_some_and(|f| !f.contains(',') && f.starts_with("Card.Self"));
+        let cx = Self { replacing: Some(script.event), replaces_self, trigger: None, ..self };
+        let r = Reader::new(script.event.name(), &script.params);
+        r.get("Event");
+        let filter = |key: &str| r.get(key).map(|f| cx.filter(f)).transpose();
+        let zones = |key: &str| r.get(key).map(any_zones).transpose();
+        let only = |key: &str| r.get(key).map(|v| v.eq_ignore_ascii_case("True"));
+        let compare = |key: &str| r.get(key).map(|t| cx.compare(t)).transpose();
+        let mut layer = Layer::Other;
+        let on = match script.event {
+            T::Moved => Occasion::Moved {
+                card: filter("ValidCard")?,
+                was: filter("ValidLKI")?,
+                from: zones("Origin")?,
+                to: zones("Destination")?,
+                not_to: zones("ExcludeDestination")?,
+                fizzled: only("Fizzle"),
+                discarded: only("Discard"),
+            },
+            T::Destroy => Occasion::Destroyed { card: filter("ValidCard")?, shield: r.flag("Regeneration")? },
+            T::Untap => {
+                Occasion::Untapped { card: filter("ValidCard")?, own_step: filter("ValidStepTurnToController")? }
+            }
+            T::Counter => {
+                Occasion::Countered { card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)? }
+            }
+            T::DamageDone => Occasion::Damaged {
+                source: filter("ValidSource")?,
+                target: filter("ValidTarget")?,
+                combat: only("IsCombat"),
+                amount: compare("DamageAmount")?,
+                to: r.get("DamageTarget").map(|d| cx.defined(d)).transpose()?,
+            },
+            T::Draw => Occasion::Draws { player: filter("ValidPlayer")?, not_first: r.flag("NotFirstCardInDrawStep")? },
+            T::GainLife => Occasion::GainsLife { player: filter("ValidPlayer")? },
+            T::LifeReduced => Occasion::LosesLife {
+                player: filter("ValidPlayer")?,
+                damage: only("IsDamage"),
+                result: match compare("Result")? {
+                    None => None,
+                    Some((cmp, Amount::Fixed(n))) => Some((cmp, n)),
+                    Some(_) => return Err("value LifeReduced Result".to_owned()),
+                },
+            },
+            T::AddCounter => Occasion::CountersPut {
+                on_card: filter("ValidCard")?,
+                kind: r.get("ValidCounterType").map(counter_kind).transpose()?,
+                by: filter("ValidSource")?,
+            },
+            T::CreateToken => Occasion::TokensMade { player: filter("ValidPlayer")?, token: filter("ValidToken")? },
+            T::BeginPhase => {
+                layer = Layer::Control;
+                let phases = phases(r.need("Phase")?)?;
+                Occasion::PhaseBegins { player: filter("ValidPlayer")?, phases }
+            }
+            T::BeginTurn => Occasion::TurnBegins { player: filter("ValidPlayer")?, extra: only("ExtraTurn") },
+            T::GameWin => Occasion::WinsGame { player: filter("ValidPlayer")? },
+            T::GameLoss => Occasion::LosesGame {
+                player: filter("ValidPlayer")?,
+                why: match r.get("ValidLoseReason") {
+                    None => None,
+                    Some("LifeReachedZero") => Some(Loss::NoLife),
+                    Some("Milled") => Some(Loss::NoCards),
+                    Some(v) => return Err(r.bad("ValidLoseReason", v)),
+                },
+            },
+            e => return Err(format!("replacement {e}")),
+        };
+        if let Some(name) = r.get("Layer") {
+            layer = match name {
+                "CantHappen" => Layer::CantHappen,
+                "Control" => Layer::Control,
+                "Copy" => Layer::Copy,
+                "Transform" => Layer::Transform,
+                "Other" => Layer::Other,
+                _ => return Err(r.bad("Layer", name)),
+            };
+        }
+        let effect = r.get("ReplaceWith").map(|name| cx.sub(name)).transpose()?;
+        if matches!(script.event, T::Untap | T::Counter) && (effect.is_some() || layer != Layer::CantHappen) {
+            return Err(format!("replacement {} with an effect", script.event));
+        }
+        if effect.as_ref().is_some_and(|e| e.chain().any(|e| e.target.is_some())) {
+            return Err(format!("replacement {} with targets", script.event));
+        }
+        let optional = match (r.flag("Optional")?, r.get("OptionalDecider")) {
+            (false, None) => None,
+            (true, None) => Some(Defined::Players),
+            (true, Some("You")) => Some(Defined::You),
+            (_, d) => return Err(format!("value {} OptionalDecider$ {}", script.event, d.unwrap_or_default())),
+        };
+        let first = r.get("ReplaceWith").and_then(|name| self.api_of(name));
+        let damage = script.event == T::DamageDone;
+        let split = match first {
+            Some(ApiType::ReplaceDamage) if damage => Split::Prevention,
+            Some(ApiType::ReplaceSplitDamage) if damage => Split::Damage,
+            _ => Split::Neither,
+        };
+        let prevent = r.flag("Prevent")?;
+        let changes = matches!(first, Some(ApiType::ReplaceEffect | ApiType::ReplaceToken));
+        let outcome = match r.get("ReplacementResult") {
+            Some("Updated") => Outcome::Updated,
+            Some("Replaced") => Outcome::Replaced,
+            Some(v) => return Err(r.bad("ReplacementResult", v)),
+            None if prevent => Outcome::Prevented,
+            None if r.flag("Skip")? => Outcome::Skipped,
+            None if changes => Outcome::Updated,
+            None => Outcome::Replaced,
+        };
+        // what changes the damage does so at once, the rest waits
+        let (now, after) = match effect {
+            Some(e) if damage && (changes || split != Split::Neither) => {
+                (Some(Arc::new(Effect { next: None, ..Effect::clone(&e) })), e.next.clone())
+            }
+            Some(e) if damage => (None, Some(e)),
+            e => (e, None),
+        };
+        let shield = match (r.get("PreventionEffect"), split) {
+            (Some("NextN"), _) | (_, Split::Damage) => now.as_ref().and_then(|e| crate::effects::shield_of(&e.op)),
+            _ => None,
+        };
+        let replacement = Replacement {
+            on,
+            after,
+            per_source: r.get("ExecuteMode") == Some("PerSource"),
+            per_target: r.get("ExecuteMode") == Some("PerTarget"),
+            prevents: prevent || r.get("PreventionEffect").is_some(),
+            always: r.get("AlwaysReplace").is_some(),
+            shield,
+            split,
+            layer,
+            zones: zones("ActiveZones")?,
+            conditions: cx.conditions(&r, "")?,
+            optional,
+            effect: now,
+            outcome,
+            text: r.get("Description").unwrap_or_default().to_owned(),
+        };
+        r.finish()?;
+        Ok(replacement)
+    }
+}
+
+/// Cards that match both, for parameters that only differ in how they name things.
+fn both(a: Option<Filter>, b: Option<Filter>) -> Lowered<Option<Filter>> {
+    match (a, b) {
+        (Some(_), Some(_)) => Err("param Counter ValidCard and ValidSA".to_owned()),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
+/// Filters of spells, as filters of the cards they are.
+fn spell_filter(l: Lower<'_>, text: Option<&str>) -> Lowered<Option<Filter>> {
+    match text {
+        // everything that can be countered is a spell so far
+        None | Some("Spell") => Ok(None),
+        Some(text) if text.split(',').all(|f| f.starts_with("Spell.")) => Ok(Some(l.filter(text)?)),
+        Some(text) => Err(format!("value Counter ValidSA$ {text}")),
+    }
+}

@@ -125,7 +125,7 @@ impl Act for GainControl {
             let time = g.tick();
             g.alter_at(time, vec![o], vec![What::Control(who)], until);
             if self.untap {
-                g.untap(o.id);
+                g.untap(o.id, None);
             }
             if *self.gain != AbilityChange::default() {
                 let what = vec![What::Abilities(Arc::clone(&self.gain))];

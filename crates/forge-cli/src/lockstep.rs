@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
 use forge_cards::CoreType;
+use forge_engine::replace::Occasion;
 use forge_engine::rules::{Alt, Amount, Cmp, Face, Kw, Op, Permit, Phase, Prop, Way, Zone};
 use forge_engine::state::{CardId, Obj, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question, Wanted};
@@ -59,6 +60,10 @@ struct Follower {
     ids: HashMap<JavaId, CardId>,
     states: usize,
     problem: Option<String>,
+    /// How high on the stack a triggered ability is for which Forge's AI chose X again.
+    other_x: Option<usize>,
+    /// Something odd that Forge's AI did since the last state, in case the next one differs.
+    suspect: Option<String>,
 }
 
 fn player(text: &str) -> Option<PlayerId> {
@@ -137,7 +142,8 @@ impl Follower {
         while self.records.get(end).is_some_and(|r| STATE[1..].contains(&r.kind())) {
             end += 1;
         }
-        self.match_made(g);
+        self.until = start;
+        self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         self.match_effects(g, start, end);
         let mut differences = Vec::new();
@@ -158,14 +164,8 @@ impl Follower {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
         }
         if self.records.iter().take(500).any(|r| r.kind() == "writes") {
-            // Forge keeps the keywords of a player on a card there. It also makes an effect for what happens
-            // to a spell that another one let be cast, and for whom a creature made by encore attacks.
-            // Both only last for the turn, and show in what then happens.
-            // The type that amass gives is a change to the card itself here.
-            let own = |r: &&Record| {
-                let other = ["Keyword Effects", "Amass Effect"].contains(&r.get(2)) || r.get(2).ends_with("'s Effect");
-                r.kind() == "effect" && !other
-            };
+            // Forge keeps the keywords of a player on a card there, and the type that amass gives
+            let own = |r: &&Record| r.kind() == "effect" && !["Keyword Effects", "Amass Effect"].contains(&r.get(2));
             let java = self.records[start..end].iter().filter(own);
             let mut java: Vec<_> = java.map(|r| format!("{} of {}", r.get(2), r.get(3))).collect();
             let here = g.cards_in(Zone::Command).into_iter();
@@ -174,10 +174,38 @@ impl Follower {
             java.sort_unstable();
             here.sort_unstable();
             if java != here {
-                differences.push(format!("effects: Java {java:?}, here {here:?}"));
+                let mut only_java = java.clone();
+                let mut only_here = here.clone();
+                only_here.retain(|e| {
+                    let at = only_java.iter().position(|j| j == e);
+                    at.map(|i| only_java.remove(i)).is_none()
+                });
+                only_java.retain(|e| !has_no_effect_here(g, e));
+                if !only_java.is_empty() || !only_here.is_empty() {
+                    differences.push(format!("effects: Java {java:?}, here {here:?}"));
+                }
             }
         }
         self.compare_stack(g, start, end, &mut differences);
+        // AttachAi answers nothing at all if it no longer likes the target, which no person could
+        let unattached = |r: &Record| {
+            let what = self.ids.get(&r.id(2)).map(|id| format!("{} attached to:", g.name(*id)));
+            (r.kind() == "picks" && r.get(3) == "refused" || r.kind() == "choose" && r.get(3) == "-")
+                && what.is_some_and(|w| differences.iter().any(|d| d.starts_with(&w)))
+        };
+        if self.records[self.at..start].iter().any(unattached) {
+            self.fail(format!("{AI_ODDITY}it did not choose what to attach something to"));
+            return;
+        }
+        if let Some(odd) = self.suspect.take().filter(|_| !differences.is_empty()) {
+            self.fail(odd);
+            return;
+        }
+        if self.other_x.is_some() && !differences.is_empty() {
+            self.fail(format!("{AI_ODDITY}it chose X again for a triggered ability"));
+            return;
+        }
+        self.other_x = self.other_x.filter(|height| g.stack.len() >= *height);
         if differences.is_empty() {
             self.states += 1;
             self.at = end;
@@ -643,8 +671,20 @@ impl Follower {
                 let (a, b) = (self.java(*a)?, self.java(*b)?.to_string());
                 let i = self.find("damage", |r| r.id(1) == a)?;
                 let shares = self.records[i].get(2).split(',').filter_map(|s| s.split_once('='));
-                let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok());
-                let share = share.unwrap_or(0);
+                let share = shares.filter(|(id, _)| *id == b).find_map(|(_, n)| n.parse().ok()).unwrap_or(0);
+                // ComputerUtilCombat.getEnoughDamageToKill counts what would change the damage, but how
+                // much is lethal does not depend on that
+                let least =
+                    d.choices.iter().filter_map(|c| if let Choice::Number(n) = c { Some(*n) } else { None }).min();
+                let changes = |c: &forge_engine::state::Card| {
+                    c.zone == Zone::Battlefield
+                        && c.rules.replacements.iter().any(|r| matches!(r.on, Occasion::Damaged { .. }))
+                };
+                if least.is_some_and(|least| share < least) && g.cards.iter().any(changes) {
+                    self.fail(format!(
+                        "{AI_ODDITY}it assigned less than lethal damage to a blocker and the rest past it"
+                    ));
+                }
                 if number(share).is_none() && share > 0 && g.battlefield.iter().any(|id| destroys_the_damaged(g, *id)) {
                     self.fail(UNDERASSIGNED.to_owned());
                 }
@@ -759,20 +799,54 @@ impl Follower {
                 }
                 order.iter().map(|id| cards.iter().position(|c| c == id)).collect()
             }
-            Question::ManaColor => {
-                let mask: u8 = self.next("color", |r| player(r.get(1)) == Some(d.player))?.get(2).parse().ok()?;
-                let names = ["white", "blue", "black", "red", "green"];
-                let name = names.get(mask.trailing_zeros() as usize)?;
-                Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
-            }
+            Question::ManaColor => self.one_color(d),
             Question::Choose(wanted) => {
-                let i = self.find("choose", |r| self.chose(r, *wanted, d))?;
+                let Some(i) = self.find("choose", |r| self.chose(r, *wanted, d)) else {
+                    return match wanted {
+                        Wanted::Type => self.entering_type(d),
+                        Wanted::Colors => self.one_color(d),
+                        _ => None,
+                    };
+                };
                 let answer = self.chosen(&self.records[i], *wanted, d);
                 if answer.is_some() {
                     self.done(i);
                 }
                 answer
             }
+            Question::Replacement => {
+                let who = d.player;
+                let r = self.next("replace", |r| player(r.get(1)) == Some(who)).map(|r| (r.id(2), r.get(3).to_owned()));
+                let Some((host, text)) = r else { return Some(vec![0]) };
+                let of = |c: &Choice, same: bool| match c {
+                    Choice::Replacement { source, text: t } => {
+                        self.is(host, *source) && (!same || same_text(g, *source, t, &text))
+                    }
+                    _ => false,
+                };
+                let find = |same| d.choices.iter().position(|c| of(c, same));
+                Some(vec![find(true).or_else(|| find(false))?])
+            }
+            // what it decided is written down with the next state
+            Question::Untap => {
+                let id = source?;
+                let next = self.records[self.until..].iter();
+                let tapped = next.filter(|r| r.kind() == "permanent").find(|r| r.id(1) == id)?.get(5) == "tapped";
+                yes_no(!tapped)
+            }
+            // only the next state tells
+            Question::UntapSome => {
+                if let Some(answer) = self.picked(d) {
+                    return answer;
+                }
+                let next = self.records[self.until..].iter().skip(1).take_while(|r| r.kind() != "state");
+                let untapped: Vec<_> =
+                    next.filter(|r| r.kind() == "permanent" && r.get(5) == "untapped").map(|r| r.id(1)).collect();
+                let picked =
+                    |c: &Choice| matches!(c, Choice::Card(id) if untapped.iter().any(|java| self.is(*java, *id)));
+                Some((0..d.choices.len()).filter(|i| picked(&d.choices[*i])).take(d.max).collect())
+            }
+            Question::DamageSource | Question::Source => self.chosen_one(d),
             Question::Protection => {
                 let r = self.next("protection", |r| player(r.get(1)) == Some(d.player))?;
                 let chosen = Choice::Text(r.get(2).to_owned());
@@ -925,14 +999,16 @@ impl Follower {
             // a choice between other things is for another question
             let offered = |r: &Record| {
                 let open = |t: &str| self.target(t).is_some_and(|t| d.choices.iter().any(|c| is_choice(c, t)));
-                r.get(4).split(',').all(|t| t.is_empty() || open(t))
+                r.get(4).split(',').filter(|t| !t.is_empty()).all(open)
             };
             let same = |r: &Record| {
+                // what was picked for something else that the same card does is left for that
+                let nothing = r.get(4).is_empty() && d.min > 0 && r.get(3) == "one";
                 player(r.get(1)) == Some(d.player)
                     && (r.get(2) == "-" || Some(r.id(2)) == source)
                     && (player_too || !r.get(4).starts_with('p'))
-                    // a discarded card is not always picked, and then this is about something else
-                    && (d.question != Question::Discard || offered(r))
+                    && !nothing
+                    && offered(r)
             };
             let alone = (self.at..self.until).find(|i| {
                 let r = &self.records[*i];
@@ -963,7 +1039,51 @@ impl Follower {
                 break;
             }
         }
+        // Forge's AI can get a list together one by one, and then the list is recorded as well
+        let whole = |r: &Record| {
+            let picked: Option<Vec<_>> = list(r.get(4)).map(|id| self.ids.get(&id).copied()).collect();
+            let same = |ids: &Vec<CardId>| {
+                let chosen = |i: &usize| matches!(d.choices[*i], Choice::Card(id) if ids.contains(&id));
+                ids.len() == out.len() && out.iter().all(chosen)
+            };
+            r.get(3) == "all" && Some(r.id(2)) == source && picked.as_ref().is_some_and(same)
+        };
+        if out.len() > 1
+            && let Some(i) = self.find("picks", whole)
+        {
+            self.records[i].used = true;
+        }
         found.then_some(Some(out))
+    }
+
+    /// One colour. Some recordings have that in a line of its own, whatever it is for.
+    fn one_color(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let mask: u8 = self.next("color", |r| player(r.get(1)) == Some(d.player))?.get(2).parse().ok()?;
+        let name = ["white", "blue", "black", "red", "green"].get(mask.trailing_zeros() as usize)?.to_string();
+        Some(vec![d.choices.iter().position(|c| *c == Choice::Text(name.clone()))?])
+    }
+
+    /// The type chosen for something that is entering, which is recorded in the same way.
+    fn entering_type(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        let source = d.source.and_then(|id| self.java(id));
+        // a token that is only just entering is not known yet
+        let new = |id: JavaId| source.is_none() && !self.ids.contains_key(&id);
+        let i = self.find("type", |r| Some(r.id(2)) == source || new(r.id(2)))?;
+        self.records[i].used = true;
+        let wanted = self.records[i].get(3).to_owned();
+        Some(vec![d.choices.iter().position(|c| *c == Choice::Text(wanted.clone()))?])
+    }
+
+    /// The one card or player that was chosen. Older recordings call that `choose`.
+    fn chosen_one(&mut self, d: &Decision) -> Option<Vec<usize>> {
+        if let Some(answer) = self.picked(d) {
+            return answer;
+        }
+        let source = d.source.and_then(|id| self.java(id));
+        let r = self.next("choose", |r| Some(r.id(2)) == source)?;
+        let wanted = if r.get(3) == "entity" { r.get(4) } else { r.get(3) }.to_owned();
+        let target = self.target(&wanted)?;
+        d.choices.iter().position(|c| is_choice(c, target)).map(|i| vec![i])
     }
 
     /// Whether a triggered ability with a cost was paid for: wanted first, and then possible.
@@ -1166,8 +1286,19 @@ impl Follower {
         for i in self.at..self.until {
             let r = &self.records[i];
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield" && !self.ids.contains_key(&r.id(1)) {
-                let (java, Some(id)) = (r.id(1), new.next()) else { return };
+                let (java, Some(id)) = (r.id(1), new.next()) else { break };
                 self.ids.insert(java, id);
+            }
+        }
+        // effects that resolved spells leave behind, some of which may be over already
+        let mut new: Vec<_> = (0..g.cards.len()).map(|i| CardId(i as u32)).collect();
+        new.retain(|id| g.card(*id).effect_of.is_some() && !taken.contains(id));
+        for i in self.at..self.until {
+            let r = &self.records[i];
+            if r.kind() == "move" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {
+                let Some(at) = new.iter().position(|id| g.name(*id) == r.get(4)) else { continue };
+                let java = r.id(1);
+                self.ids.insert(java, new.remove(at));
             }
         }
     }
@@ -1214,6 +1345,17 @@ impl Follower {
         }
         Some(picked)
     }
+}
+
+/// Whether this is an effect that Forge makes and the engine does not: for what happens to a spell that a
+/// card lets be cast and then exiles (`PlayEffect.addReplaceGraveyardEffect`), or for whom the creatures
+/// made by encore attack. Both only last for the turn, and show in what then happens.
+fn has_no_effect_here(g: &Game, effect: &str) -> bool {
+    let Some((name, _)) = effect.rsplit_once("'s Effect of p") else { return false };
+    g.cards.iter().filter(|c| c.whole.name == name || c.whole.faces.iter().any(|f| f.name == name)).any(|c| {
+        let rules = format!("{:?}", c.whole);
+        rules.contains("exile: true") || rules.contains("Encore(")
+    })
 }
 
 fn is_choice(c: &Choice, t: Target) -> bool {
@@ -1357,7 +1499,22 @@ impl Agent for Seat {
         let wanted = match d.question {
             Question::Choose(wanted) => wanted,
             _ if d.choices.is_empty() || d.max == 0 => return,
-            Question::Discard | Question::Find(_) | Question::Reveal | Question::Who => {
+            Question::CombatDamage(..) => {
+                // only one amount is possible here, which need not be what Forge's AI assigned
+                let before = f.problem.take();
+                f.answer(g, d);
+                let odd = f.problem.take();
+                f.problem = before;
+                f.suspect = f.suspect.take().or(odd);
+                return;
+            }
+            Question::Discard
+            | Question::Find(_)
+            | Question::Reveal
+            | Question::Who
+            | Question::DamageSource
+            | Question::Source
+            | Question::UntapSome => {
                 f.picked(d);
                 return;
             }
@@ -1436,7 +1593,9 @@ impl Agent for Seat {
                 order.push(id);
             }
         }
-        (order.len() == cards.len()).then_some(order)
+        // what did not leave after all can go anywhere
+        order.extend(cards.iter().filter(|id| !order.contains(id)).copied().collect::<Vec<_>>());
+        Some(order)
     }
 
     fn mana_left(&mut self, _: &Game, p: PlayerId) -> Option<[i32; 6]> {
@@ -1449,6 +1608,7 @@ impl Agent for Seat {
 
     fn stacked(&mut self, g: &Game, p: PlayerId) {
         let mut f = self.0.borrow_mut();
+        // the source can be an effect that has just been made
         f.match_new_tokens(g);
         let Some(top) = g.stack.last() else { return };
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
@@ -1457,6 +1617,13 @@ impl Agent for Seat {
         };
         // what was just made can have triggered already
         f.match_made(g);
+        // DamageDealAi, for example, calls setXManaCostPaid while it thinks about a triggered ability that
+        // uses the X of its spell, and so gets to choose X again without paying anything
+        let x: i32 = r[4].parse().unwrap_or(0);
+        let uses_x = || top.trigger.as_ref().is_some_and(|t| format!("{:?}", t.effect).contains("XPaid"));
+        if r[1] == "trigger" && x != 0 && x != top.ctx.x && uses_x() {
+            f.other_x = Some(g.stack.len());
+        }
         let mut differences = Vec::new();
         f.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);
         if !differences.is_empty() {
@@ -1629,7 +1796,8 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     }
     game.active = player(records[first].get(3)).ok_or("bad active player")?;
     let cut_short = records.last().is_some_and(|r| r.get(1) != "done");
-    let follower = Follower { records, at: first, until: first, ids, states: 0, problem: None };
+    let follower =
+        Follower { records, at: first, until: first, ids, states: 0, problem: None, other_x: None, suspect: None };
     let follower = Rc::new(RefCell::new(follower));
     let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);
@@ -1642,7 +1810,9 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         Err(stop) => Some(format!("{stop:?}")),
     });
     // Java stopping in the middle is not a difference
-    let problem = problem.filter(|p| left > 0 || !cut_short && !p.starts_with("Java's game was already over"));
+    let unfinished =
+        |p: &String| p.starts_with("Java's game was already over") || cut_short && p.starts_with("question");
+    let problem = problem.filter(|p| !(left == 0 && unfinished(p)));
     let problem = problem.map(|p| {
         let log = game.log.as_deref().unwrap_or_default();
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();

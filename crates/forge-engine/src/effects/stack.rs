@@ -11,8 +11,8 @@ use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Amount, Defined, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, StackItem, Step, Target};
-use crate::triggers::Thing;
 use crate::turn::Stop;
+use crate::watched::Thing;
 
 /// Java: `CopySpellAbilityEffect`.
 #[derive(Debug)]
@@ -116,7 +116,7 @@ impl Game {
     /// Spells an effect refers to, as they were on the stack.
     fn spells(&self, what: &What, ctx: &Ctx, steps: &[Step]) -> Vec<StackItem> {
         let d = match what {
-            What::Itself => return self.resolving.iter().map(|i| StackItem::clone(i)).collect(),
+            What::Itself => return self.resolving_item.iter().map(|i| StackItem::clone(i)).collect(),
             What::Spells(d) => d,
         };
         let event = match d {
@@ -184,16 +184,12 @@ impl Game {
         Ok(())
     }
 
-    /// Takes a spell off the stack. A copy stops existing instead of going anywhere.
-    pub(crate) fn taken_off_stack(&mut self, id: CardId, to: Zone, bottom: bool) {
+    /// A copy of a spell stops existing instead of going anywhere.
+    pub(crate) fn end_spell_copy(&mut self, id: CardId) {
         self.stack.retain(|s| s.spell != Some(id));
-        if self.card(id).token {
-            let card = self.card_mut(id);
-            card.zone = Zone::Nowhere;
-            card.stay += 1;
-        } else {
-            self.move_cards_with(&[id], to, Arrival { position: if bottom { -1 } else { 0 }, ..Arrival::default() });
-        }
+        let card = self.card_mut(id);
+        card.zone = Zone::Nowhere;
+        card.stay += 1;
     }
 }
 
@@ -253,15 +249,9 @@ impl Act for Counter {
                 g.remember(ctx, [card]);
             }
             let there = g.stack.iter().any(|s| s.spell == Some(id));
-            if !there || g.card(id).rules.cant_be_countered {
+            let how = Arrival { position: if self.bottom { -1 } else { 0 }, ..Arrival::default() };
+            if !there || !g.counter_spell(io, g.obj(id), self.to, &how)? {
                 continue;
-            }
-            g.say(|g| format!("{} is countered", g.name(id)));
-            if self.to == Zone::Graveyard && !g.card(id).token {
-                g.stack.retain(|s| s.spell != Some(id));
-                g.leave_stack(io, id, Zone::Graveyard, true)?;
-            } else {
-                g.taken_off_stack(id, self.to, self.bottom);
             }
             if self.remember {
                 let card = Target::Card(g.obj(id));

@@ -89,6 +89,16 @@ pub enum Question {
     ManaColor,
     /// Any other choice an effect asks for.
     Choose(Wanted),
+    /// Something that could deal damage, for the card that asks.
+    Source,
+    /// Which permanents to untap.
+    UntapSome,
+    /// Whether to untap a permanent that may stay tapped.
+    Untap,
+    /// Whose damage a shield that can't take all of it takes first.
+    DamageSource,
+    /// Which of several replacement effects is applied first.
+    Replacement,
     /// Which keyword an effect gives.
     Keyword,
     /// Which of several legendary permanents with one name to keep.
@@ -138,6 +148,11 @@ pub enum Choice {
         source: CardId,
         /// What the event was about.
         about: Vec<Target>,
+        text: String,
+    },
+    /// A replacement effect and the card it is on.
+    Replacement {
+        source: CardId,
         text: String,
     },
     Yes,

@@ -1,0 +1,518 @@
+//! Damage and what is done about it before it is dealt. Java: `GameAction.dealDamage` and
+//! `ReplacementHandler.runReplaceDamage`.
+
+use std::sync::Arc;
+
+use forge_cards::{CoreType, TriggerType};
+
+use crate::decide::{Choice, Question};
+use crate::effects::Io;
+use crate::events::Happened;
+use crate::replace::{Applied, Attempt, Layer, Outcome, Replacement, Split, What};
+use crate::rules::{CounterKind, Event, Kw, Zone};
+use crate::state::{CardId, Cause, Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::turn::Stop;
+use crate::watched::{Key, Thing};
+
+/// Damage from one source to one target.
+pub type Hit = (Arc<Snap>, Target, i32);
+
+/// The same once it has been dealt, with the permanent as it was before.
+type Dealt = (Arc<Snap>, Target, Option<Arc<Snap>>, i32);
+
+/// One amount for each source and target.
+struct Table(Vec<Hit>);
+
+impl Table {
+    fn add(&mut self, source: &Arc<Snap>, target: Target, n: i32) {
+        match self.0.iter_mut().find(|h| h.0.obj == source.obj && h.1 == target) {
+            Some(same) => same.2 += n,
+            None => self.0.push((Arc::clone(source), target, n)),
+        }
+    }
+
+    fn remove(&mut self, source: &Arc<Snap>, target: Target) {
+        self.0.retain(|h| !(h.0.obj == source.obj && h.1 == target));
+    }
+}
+
+/// A replacement effect that could still be applied, and the damage it is about.
+struct Candidate {
+    host: Arc<Snap>,
+    effect: Arc<Replacement>,
+    blows: Vec<usize>,
+}
+
+impl Candidate {
+    fn is(&self, (id, r): &Applied) -> bool {
+        self.host.obj.id == *id && Arc::ptr_eq(&self.effect, r)
+    }
+}
+
+/// Damage that is about to be dealt.
+struct Blow {
+    event: Attempt,
+    /// The replacement effects that had their chance, and what came of it.
+    tried: Vec<(Applied, Option<Outcome>)>,
+}
+
+impl Blow {
+    fn amount(&self) -> i32 {
+        if let What::Damage(d) = &self.event.what { d.amount } else { 0 }
+    }
+
+    fn source(&self) -> Arc<Snap> {
+        match &self.event.what {
+            What::Damage(d) => Arc::clone(&d.sources[0]),
+            _ => unreachable!("a blow is always damage"),
+        }
+    }
+
+    fn preventable(&self) -> bool {
+        matches!(&self.event.what, What::Damage(d) if d.preventable)
+    }
+}
+
+/// Damage as replacement effects see it.
+#[derive(Clone, Debug)]
+pub struct Damage {
+    pub amount: i32,
+    /// More than one only for what happens once everything is settled.
+    pub sources: Vec<Arc<Snap>>,
+    pub more_targets: Vec<Target>,
+    pub combat: bool,
+    pub preventable: bool,
+    pub prevented: i32,
+}
+
+impl Game {
+    /// Deals damage now, or together with what else is being gathered. Says what was damaged and by
+    /// which card, if that happened right away.
+    pub(crate) fn deal(
+        &mut self,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        hits: Vec<Hit>,
+    ) -> Result<Vec<(CardId, Target)>, Stop> {
+        match &mut ctx.gathered {
+            Some(list) => {
+                list.extend(hits);
+                Ok(Vec::new())
+            }
+            None => self.deal_damage(io, &hits, false),
+        }
+    }
+
+    /// Deals damage from several sources at once.
+    pub(crate) fn deal_damage(
+        &mut self,
+        io: Io<'_, '_>,
+        hits: &[Hit],
+        combat: bool,
+    ) -> Result<Vec<(CardId, Target)>, Stop> {
+        let mut table = Table(Vec::new());
+        for (source, target, n) in hits.iter().filter(|h| h.2 > 0) {
+            table.add(source, *target, *n);
+        }
+        let sample = table.0.first().map(|(source, target, n)| self.blow(source, *target, *n, combat).event.what);
+        if sample.is_some_and(|what| self.could_be_replaced(&what)) {
+            self.replace_damage(io, &mut table, combat)?;
+        }
+
+        let mut sources: Vec<Arc<Snap>> = Vec::new();
+        for (source, ..) in &table.0 {
+            if sources.iter().all(|s| s.obj != source.obj) {
+                sources.push(Arc::clone(source));
+            }
+        }
+        let mut dealt: Vec<Dealt> = Vec::new();
+        // how much it took to destroy each permanent before
+        let mut lethal: Vec<(Obj, i32)> = Vec::new();
+        self.last_excess.clear();
+        let mut lost = vec![0; self.players.len()];
+        // counters come after everything else
+        let (mut poisoned, mut withered) = (Vec::new(), Vec::new());
+        for source in sources {
+            let mut sum = 0;
+            for (_, target, n) in table.0.iter().filter(|h| h.0.obj == source.obj && h.2 > 0) {
+                let snap = match target {
+                    Target::Player(p) if !self.player(*p).lost => {
+                        // CR 120.3b
+                        let infects = source.now.kws.has(Kw::Infect);
+                        let toxic = if combat { source.rules.toxic() } else { 0 };
+                        poisoned.push((*p, toxic + if infects { *n } else { 0 }, source.controller));
+                        if !infects {
+                            lost[usize::from(p.0)] += n;
+                        }
+                        self.player_mut(*p).damage_taken += n;
+                        None
+                    }
+                    Target::Card(o) if self.on_battlefield(*o) && self.card(o.id).rules.can_be_damaged() => {
+                        let snap = self.snap(o.id);
+                        if lethal.iter().all(|(l, _)| l != o) {
+                            lethal.push((*o, self.takes(o.id)));
+                        }
+                        if snap.types().is(CoreType::Creature) {
+                            let wither = source.now.kws.has(Kw::Wither) || source.now.kws.has(Kw::Infect);
+                            if wither {
+                                withered.push((source.controller, o.id, *n));
+                            }
+                            let card = self.card_mut(o.id);
+                            card.damage += if wither { 0 } else { *n };
+                            card.deathtouched |= source.now.kws.has(Kw::Deathtouch);
+                        }
+                        self.card_mut(o.id).damaged_by.push(source.obj);
+                        Some(snap)
+                    }
+                    _ => continue,
+                };
+                sum += n;
+                self.say(|g| format!("{} deals {n} damage to {}", source.rules.name, g.target_name(*target)));
+                self.damage_this_turn.push((source.obj, *target, *n));
+                let cause = Cause {
+                    card: Some(Arc::clone(&source)),
+                    target: Some(*target),
+                    target_snap: snap.clone(),
+                    player: Some(source.controller),
+                    defender: self.defender_of(&source),
+                    amount: *n,
+                    combat,
+                    copies: true,
+                    ..Cause::default()
+                };
+                let event =
+                    Happened::Damage { source: Arc::clone(&source), target: *target, snap: snap.clone(), combat };
+                if combat || matches!(target, Target::Card(_)) {
+                    self.happen_later(event, cause, Arc::default());
+                } else {
+                    self.happen(event, cause);
+                }
+                if let Target::Card(o) = target
+                    && self.card(o.id).rules.is(CoreType::Planeswalker)
+                {
+                    self.remove_counters(o.id, &CounterKind::Loyalty, *n);
+                }
+                dealt.push((Arc::clone(&source), *target, snap, *n));
+            }
+            // lifelink is one gain for everything a source dealt
+            if sum > 0 && source.now.kws.has(Kw::Lifelink) {
+                self.gain_life(io, source.controller, sum)?;
+            }
+        }
+        for (o, n) in lethal {
+            let n = if self.card(o.id).deathtouched { 1 } else { n };
+            let total: i32 = dealt.iter().filter(|d| d.1 == Target::Card(o)).map(|d| d.3).sum();
+            self.last_excess.push((o, total - n));
+        }
+        for p in self.player_ids() {
+            self.reduce_life(io, p, lost[usize::from(p.0)], true)?;
+        }
+        for (p, n, by) in poisoned {
+            self.add_player_counters(io, p, &crate::poison::poison(), n, by)?;
+        }
+        for (by, id, n) in withered {
+            self.add_counters(io, by, id, &CounterKind::M1M1, n)?;
+        }
+        self.damaged_once_events(&dealt, combat);
+        if combat {
+            self.run_waiting(io)?;
+        }
+        Ok(dealt.iter().map(|d| (d.0.obj.id, d.1)).collect())
+    }
+
+    /// Damage it takes to destroy a permanent. Java: `Card.getExcessDamageValue`.
+    pub(crate) fn takes(&self, id: CardId) -> i32 {
+        let c = self.card(id);
+        let creature = c.rules.is(CoreType::Creature).then(|| {
+            let left = (c.now.toughness - c.damage).max(0);
+            if c.deathtouched { 0 } else { left }
+        });
+        let walker = c.rules.is(CoreType::Planeswalker);
+        let walker = walker.then(|| self.count_on(Target::Card(self.obj(id)), &CounterKind::Loyalty));
+        creature.into_iter().chain(walker).min().unwrap_or(0)
+    }
+
+    /// The same damage again, once for each source and once for everything that was damaged.
+    fn damaged_once_events(&mut self, dealt: &[Dealt], combat: bool) {
+        let once = |e: &Event| {
+            matches!(
+                e,
+                Event::Watched(TriggerType::DamageDealtOnce | TriggerType::DamageDoneOnce | TriggerType::DamageAll)
+            )
+        };
+        if dealt.is_empty() || !self.anything_triggers(once) {
+            return;
+        }
+        let thing = |t: &Target, snap: &Option<Arc<Snap>>| match (t, snap) {
+            (Target::Player(p), _) => Some(Thing::Player(*p)),
+            (Target::Card(_), snap) => snap.clone().map(Thing::Card),
+        };
+        let mut sources: Vec<&Arc<Snap>> = Vec::new();
+        let mut targets: Vec<(Target, &Option<Arc<Snap>>)> = Vec::new();
+        for (source, target, snap, _) in dealt {
+            if sources.iter().all(|s| s.obj != source.obj) {
+                sources.push(source);
+            }
+            if targets.iter().all(|(t, _)| t != target) {
+                targets.push((*target, snap));
+            }
+        }
+        let pairs = dealt.iter().filter_map(|(s, t, snap, n)| Some((Arc::clone(s), thing(t, snap)?, *n)));
+        let all = Cause { combat, copies: true, damage: pairs.collect(), ..Cause::default() };
+        for source in sources {
+            let hit = dealt.iter().filter(|d| d.0.obj == source.obj);
+            let hit = hit.filter_map(|(_, t, snap, n)| Some((thing(t, snap)?, *n))).collect();
+            let cause = Cause { combat, ..Cause::default() }
+                .with(Key::Source, [Thing::Card(Arc::clone(source))])
+                .weighted(Key::Targets, hit);
+            self.happen_watched(TriggerType::DamageDealtOnce, cause);
+        }
+        for (target, snap) in targets {
+            let by = dealt.iter().filter(|d| d.1 == target);
+            let by: Vec<_> = by.map(|(s, .., n)| (Thing::Card(Arc::clone(s)), *n)).collect();
+            let attacker = dealt.iter().find(|d| d.1 == target).map(|d| Thing::Player(d.0.controller));
+            let cause = Cause { combat, copies: true, ..Cause::default() }
+                .with(Key::Target, thing(&target, snap))
+                .with(Key::AttackingPlayer, attacker)
+                .weighted(Key::Sources, by);
+            self.happen_watched(TriggerType::DamageDoneOnce, cause);
+        }
+        self.happen_watched(TriggerType::DamageAll, all);
+    }
+
+    fn blow(&self, source: &Arc<Snap>, target: Target, amount: i32, combat: bool) -> Blow {
+        let preventable = !self.cant_prevent_damage(source, target, combat);
+        let damage = Damage {
+            amount,
+            sources: vec![Arc::clone(source)],
+            more_targets: Vec::new(),
+            combat,
+            preventable,
+            prevented: 0,
+        };
+        let card = match target {
+            Target::Card(o) => Some(self.snap(o.id)),
+            Target::Player(_) => None,
+        };
+        let event = Attempt { what: What::Damage(damage), affected: target, card, outcome: None, counting: None };
+        Blow { event, tried: Vec::new() }
+    }
+
+    fn candidates_for(&self, blow: &Blow) -> Vec<(Arc<Snap>, Arc<Replacement>)> {
+        self.replacers(&blow.event, Layer::Other)
+    }
+
+    /// Whose replacement effects and decisions come first for damage to this.
+    fn seat(&self, players: &[PlayerId], target: Target) -> Option<usize> {
+        let who = match target {
+            Target::Player(p) => p,
+            Target::Card(o) => self.card(o.id).controller,
+        };
+        players.iter().position(|p| *p == who)
+    }
+
+    fn replace_damage(&mut self, io: Io<'_, '_>, table: &mut Table, combat: bool) -> Result<(), Stop> {
+        let players = self.alive();
+        let mut lists: Vec<Vec<Candidate>> = players.iter().map(|_| Vec::new()).collect();
+        let mut blows: Vec<Blow> = Vec::new();
+        for (source, target, n) in table.0.iter().filter(|h| h.2 > 0) {
+            let Some(seat) = self.seat(&players, *target) else { continue };
+            let blow = self.blow(source, *target, *n, combat);
+            offer(&mut lists[seat], self.candidates_for(&blow), blows.len());
+            blows.push(blow);
+        }
+
+        // what was applied, to which damage
+        let mut applied: Vec<Candidate> = Vec::new();
+        while let Some(seat) = lists.iter().position(|l| !l.is_empty()) {
+            let decider = players[seat];
+            let choices = lists[seat].iter().map(|c| Choice::Replacement {
+                source: c.host.obj.id,
+                text: c.effect.text.replace("CARDNAME", &c.host.rules.name),
+            });
+            let picked = self.ask(io, decider, Question::Replacement, None, choices.collect(), 1, 1)?;
+            let chosen = &lists[seat][picked.first().copied().unwrap_or(0)];
+            let (host, r, mut mine) = (Arc::clone(&chosen.host), Arc::clone(&chosen.effect), chosen.blows.clone());
+            let key: Applied = (host.obj.id, Arc::clone(&r));
+            if !applied.iter().any(|a| a.is(&key)) {
+                applied.push(Candidate { host: Arc::clone(&host), effect: Arc::clone(&r), blows: Vec::new() });
+            }
+            self.applying.push(key.clone());
+
+            // a shield that is too small for everything is used up in an order its owner chooses
+            if let Some(shield) = &r.shield {
+                let mut left = self.amount(shield, &self.ctx_of(Arc::clone(&host)), &[]);
+                let counts = |b: &&usize| r.split == Split::Damage || blows[**b].preventable();
+                let total: i32 = mine.iter().filter(counts).map(|b| blows[*b].amount()).sum();
+                let mut sources: Vec<CardId> = Vec::new();
+                for b in mine.iter().filter(counts) {
+                    let id = blows[*b].source().obj.id;
+                    if !sources.contains(&id) {
+                        sources.push(id);
+                    }
+                }
+                if total > left && sources.len() > 1 {
+                    let mut order = Vec::new();
+                    while left > 0 && !sources.is_empty() {
+                        let choices = sources.iter().copied().map(Choice::Card).collect();
+                        let question = Question::DamageSource;
+                        let picked = self.ask(io, decider, question, Some(host.obj.id), choices, 1, 1)?;
+                        let id = sources.remove(picked.first().copied().unwrap_or(0));
+                        for b in mine.iter().filter(|b| blows[**b].source().obj.id == id) {
+                            left -= blows[*b].amount();
+                            order.push(*b);
+                        }
+                    }
+                    mine = order;
+                }
+            }
+
+            for b in mine {
+                let (target, amount, source) = (blows[b].event.affected, blows[b].amount(), blows[b].source());
+                let outcome = self.apply(io, &mut blows[b].event, &host, &r, decider)?;
+                let (new_target, new_amount) = (blows[b].event.affected, blows[b].amount());
+                let split = r.split == Split::Damage;
+                let mut rest = None;
+                if outcome.is_some() {
+                    for other in lists[seat].iter_mut().filter(|c| !c.is(&key)) {
+                        other.blows.retain(|x| *x != b);
+                    }
+                    lists[seat].retain(|c| c.is(&key) || !c.blows.is_empty());
+                    if outcome == Some(Outcome::Updated) || split {
+                        let seat = if target == new_target { Some(seat) } else { self.seat(&players, new_target) };
+                        let mut found = self.candidates_for(&blows[b]);
+                        found.retain(|(h, r)| {
+                            let again = (h.obj.id, Arc::clone(r));
+                            !applied.iter().any(|a| a.is(&again) && a.blows.contains(&b))
+                        });
+                        if let Some(seat) = seat {
+                            offer(&mut lists[seat], found, b);
+                        }
+                    }
+                    if split && outcome == Some(Outcome::Updated) {
+                        let blow = self.blow(&source, target, amount - new_amount, combat);
+                        let found = self.candidates_for(&blow);
+                        offer(&mut lists[seat], found, blows.len());
+                        rest = Some(blows.len());
+                        blows.push(blow);
+                    }
+                }
+                blows[b].tried.push((key.clone(), outcome));
+                let shrinks = r.split == Split::Prevention;
+                let mut prevented = None;
+                match outcome {
+                    None => {}
+                    Some(Outcome::Updated) => {
+                        if target == new_target {
+                            table.add(&source, target, new_amount - amount);
+                        } else {
+                            if split {
+                                table.add(&source, target, -new_amount);
+                            } else {
+                                table.remove(&source, target);
+                            }
+                            table.add(&source, new_target, new_amount);
+                        }
+                        prevented = shrinks.then_some(amount - new_amount);
+                    }
+                    Some(_) => {
+                        table.remove(&source, target);
+                        prevented = (shrinks || r.prevents).then_some(amount);
+                        if split {
+                            table.add(&source, new_target, new_amount);
+                        }
+                    }
+                }
+                if let (Some(n), What::Damage(d)) = (prevented, &mut blows[b].event.what) {
+                    d.prevented = n;
+                }
+                if let Some(done) = applied.iter_mut().find(|a| a.is(&key)) {
+                    done.blows.push(b);
+                    done.blows.extend(rest);
+                }
+            }
+            self.applying.pop();
+            lists[seat].retain(|c| !c.is(&key));
+        }
+        self.after_replacing_damage(io, &applied, &blows, combat)
+    }
+
+    /// What replacement effects do besides changing the damage. Java: `executeReplaceDamageBufferedSA`.
+    fn after_replacing_damage(
+        &mut self,
+        io: Io<'_, '_>,
+        applied: &[Candidate],
+        blows: &[Blow],
+        combat: bool,
+    ) -> Result<(), Stop> {
+        for a in applied {
+            let Some(after) = &a.effect.after else { continue };
+            let mut left = a.blows.clone();
+            while !left.is_empty() {
+                let mut sum = 0;
+                let (mut sources, mut targets) = (Vec::<Arc<Snap>>::new(), Vec::<Target>::new());
+                let mut later = Vec::new();
+                for b in left {
+                    let blow = &blows[b];
+                    let key = |t: &&(Applied, Option<Outcome>)| a.is(&t.0);
+                    let nothing = blow.tried.iter().rev().find(key).is_none_or(|t| t.1.is_none());
+                    if nothing && !(a.effect.prevents && !blow.preventable()) {
+                        continue;
+                    }
+                    let (source, target) = (blow.source(), blow.event.affected);
+                    let known = sources.iter().any(|s| s.obj == source.obj);
+                    if a.effect.per_source && !sources.is_empty() && !known
+                        || a.effect.per_target && !targets.is_empty() && !targets.contains(&target)
+                    {
+                        later.push(b);
+                        continue;
+                    }
+                    if let What::Damage(d) = &blow.event.what {
+                        sum += if a.effect.prevents { d.prevented } else { d.amount };
+                    }
+                    if !known {
+                        sources.push(source);
+                    }
+                    if !targets.contains(&target) {
+                        targets.push(target);
+                    }
+                }
+                left = later;
+                if sum > 0 {
+                    let affected = targets.remove(0);
+                    let card = match affected {
+                        Target::Card(o) => Some(self.snap(o.id)),
+                        Target::Player(_) => None,
+                    };
+                    let what =
+                        Damage { amount: sum, sources, more_targets: targets, combat, preventable: true, prevented: 0 };
+                    let event = Attempt { what: What::Damage(what), affected, card, outcome: None, counting: None };
+                    let host = self.known(a.host.obj).unwrap_or_else(|| Arc::clone(&a.host));
+                    let ctx = self.replacing(&host, &event);
+                    self.run_now(io, after, ctx)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn offer(list: &mut Vec<Candidate>, found: Vec<(Arc<Snap>, Arc<Replacement>)>, blow: usize) {
+    for (host, effect) in found {
+        let key = (host.obj.id, Arc::clone(&effect));
+        match list.iter_mut().find(|c| c.is(&key)) {
+            Some(c) => c.blows.push(blow),
+            None => list.push(Candidate { host, effect, blows: vec![blow] }),
+        }
+    }
+}
+
+/// Whether something is where it can be dealt damage.
+pub(crate) fn can_take(g: &Game, t: Target) -> bool {
+    match t {
+        Target::Player(p) => !g.player(p).lost,
+        Target::Card(o) => {
+            g.is_current(o) && g.card(o.id).zone == Zone::Battlefield && g.card(o.id).rules.can_be_damaged()
+        }
+    }
+}
