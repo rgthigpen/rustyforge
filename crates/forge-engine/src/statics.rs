@@ -9,7 +9,7 @@ use crate::cost::{Bill, Of};
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
 use crate::rules::{
-    Activated, Amount, Condition, CounterKind, Defined, Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
+    Activated, Amount, Condition, CounterKind, Defined, Face, Filter, Kw, SaFilter, Static, Trigger, Way, Zone,
 };
 use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
@@ -707,7 +707,8 @@ impl Game {
 
     /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.
     pub fn barred_from_zone(&self, p: PlayerId, id: CardId) -> bool {
-        let card = self.snap(id);
+        // it can be face down there
+        let card = self.as_face(id, Face::Original);
         self.any_law(Some(id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, from: Some(from), .. } => {
                 from.contains(&card.zone) && self.fits(c, &card, ctx) && self.fits_player(who, p, ctx)

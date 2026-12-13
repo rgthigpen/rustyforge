@@ -85,6 +85,7 @@ and worth keeping.
 | Chooses one target for several modes that each need a different one: Chaos Balor | `DamageAllAi.doTriggerNoCost`: if it has to choose and `SpellAbility.canTarget` does not allow the opponent, it leaves the target there that an earlier try without the other modes had set, and says yes | Read in Java |
 | Keeps the target that a mode had the last time the ability was used, or only thought about, even if that has left the battlefield since: Aetheric Amplifier | `CountersMultiplyAi.setTargets` never calls `resetTargets` before it looks for others, finds that it cannot add one and is content. The mode itself is kept from one use to the next, because `CharmEffect.chainAbilities` only copies it | Read in Java |
 | Chooses a second target for a trigger that is on the stack already, seen after Ward was paid | | Traced |
+| Targets a land with "target creature you control explores", if that land is the only permanent it has: Enter the Unknown on turn 1. The spell is cancelled, and the card is lost | `ExploreAi.canPlay` gives all its permanents to `ComputerUtilCard.getBestCreatureAI`, which returns the only card of a list without looking whether it is a creature, and targets it without asking `canTarget` | Read in Java |
 
 **In Rust:** choose X, then modes, then targets, in the order the rules ask for them, and keep none of
 it afterwards.
@@ -95,7 +96,7 @@ it afterwards.
 |---|---|---|
 | Equip resolves, but its target is tapped by now and will not untap. The only target has to be chosen, and it chooses nothing, so the Equipment stays where it was. It can be tapped in response (Team Pennant, with Chill of the Grave), but the AI also does it to itself, by tapping and exerting the target for the mana that equip costs (Gorgon Flail on Oasis Ritualist) | `AttachAi.isUsefulAttachAction`, called from `AttachEffect`, asks `ComputerUtilCard.isUselessCreature` | Read in Java |
 | Told to return, find or choose a permanent or card, it does nothing because it likes none of them: Aviary Mechanic, Ambrosia Whiteheart | the AI returns `null` from a choice that is not optional | Read in recordings |
-| Casts a modal spell without choosing any of its modes, so the spell does nothing | `PlayerControllerAi.chooseModeForAbility` can return no mode at all, and `CharmEffect.makeChoices` only gives up on that for triggered abilities | Read in Java |
+| Casts a modal spell without choosing any of its modes, so the spell does nothing: Confusticate and Bebother and Pinecone Strike, both cast for free because of Omen Machine | `PlayerControllerAi.chooseModeForAbility` can return no mode at all, and `CharmEffect.makeChoices` only gives up on that for triggered abilities | Read in Java |
 
 **In Rust:** "none of them is worth it" belongs in the decision to play the card. After that, the least
 bad choice has to be made.

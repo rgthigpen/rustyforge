@@ -1033,15 +1033,18 @@ impl Game {
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
         let rules = &self.card(id).rules;
-        // only worth trying if something could take abilities away
+        // only worth trying if something could take abilities away, or make it something else
         let takes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
-                m.types.as_ref().is_some_and(|t| t.clear.lands)
-                    || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+                m.types.is_some()
+                    || !rules.replacements.is_empty() && m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
             }
             _ => false,
         };
-        if rules.replacements.is_empty() || !self.cards.iter().any(|c| c.rules.statics.iter().any(takes)) {
+        let counts = |(i, c): (usize, &Card)| {
+            i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
+        };
+        if !self.cards.iter().enumerate().filter(|c| counts(*c)).any(|(_, c)| c.rules.statics.iter().any(takes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();
