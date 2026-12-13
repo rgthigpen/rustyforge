@@ -8,7 +8,7 @@ use forge_cards::cost::{Cost as ScriptCost, CostKind, CostPart};
 use forge_cards::expr::Amount as ScriptAmount;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 
-use super::{Lower, Lowered, Reader, activated, counter_kind, list, zone};
+use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
@@ -303,8 +303,11 @@ impl Lower<'_> {
             Pay::ToLibrary { from, what: What::Source, .. } => Some(*from),
             _ => None,
         });
+        // Java: `SpellAbilityEffect.buildSpellAbility`
+        let forecast = r.flag("Forecast")?;
         let zone = match r.get("ActivationZone") {
             Some(z) => zone(z)?,
+            None if forecast => Zone::Hand,
             None => Zone::Battlefield,
         };
         if from.is_some_and(|z| z != zone) || !matches!(zone, Zone::Battlefield | Zone::Hand | Zone::Graveyard) {
@@ -324,7 +327,7 @@ impl Lower<'_> {
             zone,
             is_mana,
             sorcery_speed: r.flag("SorcerySpeed")?,
-            your_turn: r.flag("PlayerTurn")?,
+            your_turn: r.flag("PlayerTurn")? || forecast,
             opponents_turn: r.flag("OpponentTurn")?,
             first_combat: r.flag("ActivationFirstCombat")?,
             per_game: match (r.get("GameActivationLimit"), r.flag("Exhaust")?) {
@@ -334,11 +337,12 @@ impl Lower<'_> {
             activator: r.get("Activator").filter(|a| *a != "You").map(|a| self.filter(a)).transpose()?,
             not_while_paying: r.flag("InstantSpeed")?,
             per_turn: match r.get("ActivationLimit") {
-                None => None,
+                None => forecast.then_some(1),
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
             conditions: {
                 let mut all = self.conditions(r, "")?;
+                all.extend(forecast.then(|| during("Upkeep")).transpose()?);
                 all.extend(r.get("Activation").map(|name| self.named_condition(name)).transpose()?);
                 all
             },
@@ -547,6 +551,7 @@ impl Lower<'_> {
                 Some("Ability") => SaBase::Activated,
                 Some(t) => return Err(r.bad("Type", t)),
             },
+            first: r.flag("OnlyFirstSpell")? && r.get("Type") == Some("Spell"),
             from: r.get("AffectedZone").map(|z| z.split(',').map(zone).collect()).transpose()?,
             target: filter("ValidTarget")?.map(|f| Ok::<_, String>((f, !r.flag("UnlessValidTarget")?))).transpose()?,
             zones: match r.get("EffectZone") {

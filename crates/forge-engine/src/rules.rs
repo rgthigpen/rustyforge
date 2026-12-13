@@ -447,6 +447,8 @@ pub enum Count {
     SpentOnThis(Spent),
     /// One of two amounts, depending on whether the first is at least that much.
     AtLeast(Amount, i32, Amount, Amount),
+    /// Whether it is one of your main phases.
+    OwnMain,
     Energy(Defined),
     /// Different card types in the graveyard.
     TypesInGraveyard(Defined),
@@ -1788,6 +1790,8 @@ pub struct PriceChange {
     pub activator: Option<Filter>,
     /// Only spells, or only activated abilities.
     pub base: SaBase,
+    /// Only the first such spell that a player casts each turn.
+    pub first: bool,
     /// Where the card has to be. A spell is judged by where it is cast from.
     pub from: Option<Vec<Zone>>,
     /// Something it has to target, or must not target if this is false.

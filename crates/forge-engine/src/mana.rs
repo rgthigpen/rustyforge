@@ -414,7 +414,7 @@ impl Game {
         let this = AbilityRef::activated(&self.card(id).rules, index);
         let used = self.uses(id, this);
         let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == this);
-        if a.sorcery_speed && !self.sorcery_time(p)
+        if a.sorcery_speed && !self.sorcery_time(p) && !self.used_as_instant(p, id, a)
             || a.your_turn && self.active != p
             || a.opponents_turn && self.active == p
             || a.first_combat && self.combats_over > 0

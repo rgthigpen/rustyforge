@@ -463,6 +463,22 @@ impl<'a> Lower<'a> {
                     let name = what[..1].to_lowercase() + &what[1..];
                     let filter = self.filter(&format!("Card.{name}"))?;
                     count(Count::SourceIs(filter, self.amount(yes)?, self.amount(no)?))
+                } else if let Some((name @ ("AltCost" | "Emerged"), rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let cast = Prop::CastFor(if name == "AltCost" { Alt::AltCost } else { Alt::Emerge });
+                    let filter = self.filter_with("Card", cast)?;
+                    count(Count::SourceIs(filter, self.amount(yes)?, self.amount(no)?))
+                } else if let Some((name @ ("IfCastInOwnMainPhase" | "InOwnMainPhase"), rest)) = e.body.split_once('.')
+                {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let (yes, no) = (self.amount(yes)?, self.amount(no)?);
+                    let main = Amount::Count(Box::new(Count::OwnMain));
+                    let now = Count::AtLeast(main, 1, yes, no.clone());
+                    if name == "InOwnMainPhase" {
+                        count(now)
+                    } else {
+                        count(Count::SourceIs(self.filter("Card.wasCast")?, Amount::Count(Box::new(now)), no))
+                    }
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {

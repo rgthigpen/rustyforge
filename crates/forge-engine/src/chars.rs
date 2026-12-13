@@ -445,6 +445,9 @@ impl Game {
             }
             Count::CombatsOver => self.combats_over,
             Count::YourTurn => i32::from(self.active == ctx.you),
+            Count::OwnMain => i32::from(
+                self.active == ctx.you && matches!(self.phase, crate::rules::Phase::Main1 | crate::rules::Phase::Main2),
+            ),
             Count::Kicked(yes, no) => self.amount(if ctx.extras.times_kicked() > 0 { yes } else { no }, ctx, steps),
             Count::TimesKicked => ctx.extras.times_kicked(),
             Count::SpentToCast(what) => self.count_mana(what, &source().spent, ctx),

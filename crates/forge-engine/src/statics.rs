@@ -74,10 +74,13 @@ pub enum Rule {
     CantPlayLand {
         card: Option<Filter>,
         who: Option<Filter>,
+        from: Option<Vec<Zone>>,
     },
     CastWithFlash {
         card: Option<Filter>,
         who: Option<Filter>,
+        /// Activated abilities instead of spells.
+        abilities: Vec<SaFilter>,
     },
     CantActivate {
         card: Option<Filter>,
@@ -326,13 +329,19 @@ impl Lower<'_> {
                 }
                 M::MustBlock => vec![Rule::MustBlock(filter("ValidCreature")?)],
                 M::CastWithFlash => {
-                    if r.get("ValidSA").is_some_and(|v| v != "Spell") {
-                        return Err("param CastWithFlash ValidSA".to_owned());
-                    }
-                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")? }]
+                    let abilities = match r.get("ValidSA") {
+                        None | Some("Spell") => Vec::new(),
+                        Some(f) if f.starts_with("Activated.") => vec![self.sa_filter(f)?],
+                        Some(_) => return Err("param CastWithFlash ValidSA".to_owned()),
+                    };
+                    vec![Rule::CastWithFlash { card: filter("ValidCard")?, who: filter("Caster")?, abilities }]
                 }
                 M::CantPlayLand => {
-                    vec![Rule::CantPlayLand { card: filter("ValidCard")?, who: filter("Player")? }]
+                    vec![Rule::CantPlayLand {
+                        card: filter("ValidCard")?,
+                        who: filter("Player")?,
+                        from: zones("Origin")?,
+                    }]
                 }
                 M::CantBeActivated => vec![Rule::CantActivate {
                     card: filter("ValidCard")?,
@@ -760,7 +769,27 @@ impl Game {
             return false;
         }
         self.any_law(Some(card.obj.id), |rule, ctx| match rule {
-            Rule::CastWithFlash { card: c, who } => self.fits(c, card, ctx) && self.fits_player(who, p, ctx),
+            Rule::CastWithFlash { card: c, who, abilities } => {
+                abilities.is_empty() && self.fits(c, card, ctx) && self.fits_player(who, p, ctx)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether this ability can be used whenever an instant could be cast.
+    pub(crate) fn used_as_instant(&self, p: PlayerId, id: CardId, a: &Activated) -> bool {
+        if !self.knows(|r| matches!(r, Rule::CastWithFlash { abilities, .. } if !abilities.is_empty())) {
+            return false;
+        }
+        let card = self.snap(id);
+        let own = Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) };
+        let bill = Bill { ctx: &own, payer: p, of: Of::Ability(a), steps: None };
+        self.any_law(Some(id), |rule, ctx| match rule {
+            Rule::CastWithFlash { card: c, who, abilities } => {
+                abilities.iter().any(|f| self.sa_matches(f, &bill, ctx))
+                    && self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+            }
             _ => false,
         })
     }
@@ -822,7 +851,11 @@ impl Game {
         }
         let card = self.snap(id);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPlayLand { card: c, who } => self.fits(c, &card, ctx) && self.fits_player(who, p, ctx),
+            Rule::CantPlayLand { card: c, who, from } => {
+                self.fits(c, &card, ctx)
+                    && self.fits_player(who, p, ctx)
+                    && from.as_ref().is_none_or(|zones| zones.contains(&card.zone))
+            }
             _ => false,
         })
     }

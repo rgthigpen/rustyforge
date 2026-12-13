@@ -1751,3 +1751,63 @@ fn a_splice_cost_can_be_something_else_than_mana() {
     assert_eq!((p.zone(ray), p.zone(stone), p.zone(bear)), (Zone::Graveyard, Zone::Hand, Zone::Graveyard));
     assert_eq!(p.board(ME).into_iter().filter(|n| *n == "Mountain").count(), mountains - 2, "{}", p.log());
 }
+
+#[test]
+fn forecast_works_from_the_hand_once_in_the_upkeep() {
+    let mut p = with_lands();
+    p.field(ME, &["Plains"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let stance = p.hand(ME, &["Steeling Stance"])[0];
+    p.moves(ME, &["use Steeling Stance", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(stance), p.zone(bear), p.life(YOU)), (Zone::Hand, Zone::Battlefield, 17), "{}", p.log());
+}
+
+#[test]
+fn equipment_can_move_at_instant_speed() {
+    for (shikari, life) in [(true, 18 - 4), (false, 18)] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears", "Vulshok Morningstar"]);
+        if shikari {
+            p.field(ME, &["Leonin Shikari"]);
+        }
+        p.hand(ME, &["Shock"]);
+        p.moves(ME, &["attack Grizzly Bears", "cast Shock", "you"]);
+        if shikari {
+            p.moves(ME, &["use Vulshok Morningstar", "Grizzly Bears"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), if shikari { life } else { life - 2 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn only_the_first_spell_costs_less() {
+    let mut p = Position::new();
+    // without one in the graveyard it would be 0/0
+    p.put(ME, Zone::Graveyard, &["Shock"]);
+    p.field(ME, &["Melek, Reforged Researcher", "Swamp", "Swamp"]);
+    let rots = p.hand(ME, &["Mind Rot", "Mind Rot"]);
+    p.moves(ME, &["cast Mind Rot", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(rots[0]), p.zone(rots[1])), (Zone::Graveyard, Zone::Hand), "{}", p.log());
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped).count();
+    assert_eq!(tapped, 1, "{}", p.log());
+}
+
+#[test]
+fn a_spell_can_do_more_in_a_main_phase() {
+    for (moves, life) in [
+        (["cast Might of Old Krosa", "Grizzly Bears", "attack Grizzly Bears"], 14),
+        (["attack Grizzly Bears", "cast Might of Old Krosa", "Grizzly Bears"], 16),
+    ] {
+        let mut p = with_lands();
+        p.field(ME, &["Grizzly Bears"]);
+        p.hand(ME, &["Might of Old Krosa"]);
+        // in the second case it waits for combat
+        p.moves(ME, if life == 14 { &["main1"] } else { &[] });
+        p.moves(ME, &moves);
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{}", p.log());
+    }
+}

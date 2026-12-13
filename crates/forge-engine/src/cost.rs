@@ -323,7 +323,7 @@ impl Game {
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))
             && p.from.as_ref().is_none_or(|zones| zones.contains(&self.cast_from(bill)))
             && self.all_hold(&p.conditions, &ctx);
-        if !holds {
+        if !holds || p.first && self.cast_one_before(p, bill.payer, &ctx) {
             return false;
         }
         let Some((filter, wanted)) = &p.target else { return true };
@@ -333,6 +333,16 @@ impl Game {
             Target::Card(o) => self.known(*o).is_some_and(|c| self.matches(filter, &c, &ctx)),
         });
         hit == *wanted
+    }
+
+    /// Whether the player already cast a spell this turn that the change is about.
+    fn cast_one_before(&self, p: &PriceChange, player: PlayerId, ctx: &Ctx) -> bool {
+        self.cast_this_turn.iter().filter(|s| s.controller == player).any(|s| {
+            let as_cast = self.ctx_of(std::sync::Arc::clone(s));
+            let bill = Bill { ctx: &as_cast, payer: player, of: Of::Spell, steps: None };
+            p.card.as_ref().is_none_or(|f| self.matches(f, s, ctx))
+                && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, &bill, ctx)))
+        })
     }
 
     /// The card that a bill is about. One that is being cast can show another face than where it is.
