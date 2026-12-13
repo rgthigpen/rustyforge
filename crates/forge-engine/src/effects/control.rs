@@ -138,7 +138,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 optional: r.flag("RepeatOptional")?.then_some(decider),
             })
         }
-        ApiType::GenericChoice => {
+        ApiType::GenericChoice | ApiType::VillainousChoice => {
             r.get("ShowChoice");
             let who = match r.get("Defined") {
                 Some(d) => {
@@ -156,7 +156,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 choices: choices.collect::<Lowered<_>>()?,
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
-                remember_chooser: r.get("TempRemember").is_some(),
+                remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
                 together: together(r)?,
             })
         }

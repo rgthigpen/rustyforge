@@ -1,0 +1,181 @@
+//! Keyword actions: connive, clash, endure.
+
+use std::sync::Arc;
+
+use forge_cards::{ApiType, CoreType, TriggerType};
+
+use super::{Act, Io};
+use crate::chars::mana_value;
+use crate::decide::{Choice, Question, Wanted};
+use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Effect, Op};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::triggers::Flag;
+use crate::turn::Stop;
+
+/// Java: `ConniveEffect`.
+#[derive(Debug)]
+struct Connive {
+    who: Defined,
+    amount: Amount,
+}
+
+/// Java: `EndureEffect`.
+#[derive(Debug)]
+struct Endure {
+    who: Defined,
+    amount: Amount,
+    spirit: Arc<CardRules>,
+}
+
+/// Java: `ClashEffect`.
+#[derive(Debug)]
+struct Clash {
+    with: Option<Defined>,
+    won: Option<Arc<Effect>>,
+    otherwise: Option<Arc<Effect>>,
+    remember: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
+    let op: Arc<dyn Act> = match api {
+        ApiType::Connive => {
+            Arc::new(Connive { who: aim.who("Self")?, amount: l.amount(r.get("ConniveNum").unwrap_or("1"))? })
+        }
+        ApiType::Endure => Arc::new(Endure {
+            who: aim.who("Self")?,
+            amount: l.amount(r.get("Num").unwrap_or("1"))?,
+            spirit: l.token("w_x_x_spirit")?,
+        }),
+        ApiType::Clash => {
+            aim.mark();
+            Arc::new(Clash {
+                with: r.get("Defined").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                won: nested("WinSubAbility")?,
+                otherwise: nested("OtherwiseSubAbility")?,
+                remember: r.flag("RememberClasher")?,
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Act for Connive {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj.id;
+        let n = g.amount(&self.amount, ctx, steps).max(0);
+        // Java goes by who controlled them last, even if they are gone
+        let all: Vec<_> =
+            g.as_they_were(&self.who, ctx, steps).into_iter().map(|s| (s.controller, s.obj)).collect();
+        for p in g.in_turn_order(g.alive(), Some(g.active)) {
+            let mut left: Vec<_> = all.iter().filter(|(c, _)| *c == p).map(|(_, o)| Target::Card(*o)).collect();
+            while !left.is_empty() {
+                let chosen = g.choose_objects(io, p, source, &left, (1, 1))?;
+                let Some(&Target::Card(o)) = chosen.first() else { break };
+                left.retain(|t| *t != Target::Card(o));
+                g.draw(p, n);
+                g.moves_event();
+                let hand = g.player(p).hand.clone();
+                if !hand.is_empty() {
+                    let n = usize::try_from(n).unwrap_or(0).min(hand.len());
+                    let choices = hand.into_iter().map(Choice::Card).collect();
+                    let gone = g.ask_cards(io, p, Question::Discard, Some(source), choices, n, n)?;
+                    let land = |id: &CardId| g.card(*id).rules.is(CoreType::Land);
+                    let spells = gone.iter().filter(|id| !land(id)).count() as i32;
+                    let still_there = g.on_battlefield(o);
+                    g.discard(&gone);
+                    if still_there && g.on_battlefield(o) {
+                        g.add_counters(o.id, &CounterKind::P1P1, spells, p);
+                    }
+                    g.moves_event();
+                }
+                if let Some(snap) = g.known(o) {
+                    g.card_event(TriggerType::Connives, snap, None);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Endure {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.amount, ctx, steps);
+        if n < 1 {
+            return Ok(());
+        }
+        let (mut puts, mut spirits) = (Vec::new(), Vec::new());
+        for s in g.as_they_were(&self.who, ctx, steps) {
+            let p = s.controller;
+            let question = Question::May(format!("Put {n} +1/+1 counters on {}", s.rules.name));
+            if g.on_battlefield(s.obj) && g.ask_yes(io, p, question, Some(ctx.source.obj.id))? {
+                puts.push((s.obj.id, p));
+            } else {
+                spirits.push(p);
+            }
+        }
+        for (id, p) in puts {
+            g.add_counters(id, &CounterKind::P1P1, n, p);
+        }
+        let mut spirit = CardRules::clone(&self.spirit);
+        (spirit.power, spirit.toughness) = (n, n);
+        let spirit = Arc::new(spirit);
+        for p in spirits {
+            g.make_tokens(&spirit, p, 1, Arrival::default());
+        }
+        g.moves_event();
+        Ok(())
+    }
+}
+
+impl Act for Clash {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // Java asks the controller of the card, not of the ability
+        let you = g.known(ctx.source.obj).map_or(ctx.you, |s| s.controller);
+        let other = match &self.with {
+            Some(d) => g.defined_players(d, ctx, steps).first().copied(),
+            None => {
+                let open: Vec<_> = g.opponents(you).into_iter().map(Target::Player).collect();
+                match g.choose_objects(io, ctx.you, ctx.source.obj.id, &open, (1, 1))?.first() {
+                    Some(Target::Player(p)) => Some(*p),
+                    _ => None,
+                }
+            }
+        };
+        let Some(other) = other else { return Ok(()) };
+        if self.remember {
+            g.remember(ctx, [Target::Player(other)]);
+        }
+        let top = |g: &Game, p: PlayerId| g.player(p).library.first().copied();
+        let tops = [(you, top(g, you)), (other, top(g, other))];
+        let cost = |g: &Game, id: Option<CardId>| id.map_or(-1, |id| mana_value(&g.snap(id)));
+        let (mine, theirs) = (cost(g, tops[0].1), cost(g, tops[1].1));
+        let winner = match mine.cmp(&theirs) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(you),
+            std::cmp::Ordering::Less => Some(other),
+        };
+        for (p, id) in tops {
+            let Some(id) = id else { continue };
+            g.say(|g| format!("{} reveals {}", g.player(p).name, g.name(id)));
+            let choices = vec![Choice::Text("top".to_owned()), Choice::Text("bottom".to_owned())];
+            let bottom = g.ask(io, p, Question::Choose(Wanted::Either), Some(id), choices, 1, 1)? == [1];
+            if bottom {
+                let library = &mut g.player_mut(p).library;
+                library.retain(|c| *c != id);
+                library.push(id);
+            }
+        }
+        let then = if winner == Some(you) { &self.won } else { &self.otherwise };
+        if let Some(effect) = then {
+            g.run_nested(io, effect, ctx, steps)?;
+        }
+        for p in [you, other] {
+            g.player_event(TriggerType::Clashed, p, 0, (winner == Some(p)).then_some(Flag::Won));
+        }
+        Ok(())
+    }
+}

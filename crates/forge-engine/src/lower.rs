@@ -904,7 +904,13 @@ impl<'a> Lower<'a> {
                 aim.mark();
                 Op::Nothing
             }
-            ApiType::DealDamage | ApiType::DamageAll | ApiType::Tap | ApiType::Untap
+            ApiType::DealDamage
+            | ApiType::DamageAll
+            | ApiType::Tap
+            | ApiType::Untap
+            | ApiType::Sacrifice
+            | ApiType::Destroy
+            | ApiType::DestroyAll
                 if let Some(op) = crate::effects::richer(self, api, r, &aim)? =>
             {
                 op

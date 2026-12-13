@@ -11,6 +11,7 @@ use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
+mod actions;
 mod attach;
 mod chance;
 mod choose;
@@ -18,6 +19,7 @@ mod control;
 mod counters;
 mod damage;
 mod fight;
+mod gone;
 mod life;
 mod stack;
 mod tokens;
@@ -39,6 +41,7 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
+    actions::lower,
     attach::lower,
     chance::lower,
     choose::lower,
@@ -48,6 +51,7 @@ const FAMILIES: &[Family] = &[
     damage::lower,
     damage::lower_tap,
     fight::lower,
+    gone::lower,
     life::lower,
     stack::lower,
     tokens::lower,
@@ -67,6 +71,7 @@ pub(crate) fn richer(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '
     match api {
         ApiType::Counter => stack::lower(l, api, r, aim),
         ApiType::DealDamage | ApiType::DamageAll => damage::lower(l, api, r, aim),
+        ApiType::Sacrifice | ApiType::Destroy | ApiType::DestroyAll => gone::lower(l, api, r, aim),
         ApiType::Tap | ApiType::Untap => damage::lower_tap(l, api, r, aim),
         _ => counters::lower(l, api, r, aim),
     }

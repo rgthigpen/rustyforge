@@ -467,6 +467,15 @@ public final class Record {
         }
 
         @Override
+        public boolean willPutCardOnTop(Card c) {
+            boolean top = super.willPutCardOnTop(c);
+            if (inside == 0) {
+                out.line("choose", Recorder.who(player), c.getId(), "binary", top ? "yes" : "no");
+            }
+            return top;
+        }
+
+        @Override
         public ColorSet chooseColors(String message, SpellAbility sa, int min, int max, ColorSet options) {
             return chose(sa, "colors", () -> super.chooseColors(message, sa, min, max, options), ColorSet::getColor);
         }
