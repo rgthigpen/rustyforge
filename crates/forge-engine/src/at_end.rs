@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use crate::effects::{Act, Io};
-use crate::lower::{Lowered, Reader, simple};
-use crate::rules::{Event, Filter, Op, Phase, Trigger, Zone};
+use crate::lower::{Lowered, Reader, alternative, simple};
+use crate::rules::{Base, Event, Filter, Op, Phase, Trigger, Zone};
 use crate::state::{Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Step};
 use crate::turn::Stop;
 
@@ -63,6 +63,49 @@ pub(crate) fn lower(r: &Reader<'_>) -> Lowered<Option<AtEnd>> {
         text: format!("{text} at {phase:?}"),
     };
     Ok(Some(AtEnd { phase, yours, trigger: Arc::new(trigger) }))
+}
+
+/// The ability of a token to give itself up, from `AtEOTTrig$`. Java looks for `ValidPlayer$` but
+/// writes `Player$`, so "your next end step" is any end step.
+///
+/// Java: `SpellAbilityEffect.addSelfTrigger`.
+pub(crate) fn own_trigger(r: &Reader<'_>) -> Lowered<Option<Trigger>> {
+    let Some(text) = r.get("AtEOTTrig") else { return Ok(None) };
+    let fate = match text.strip_prefix("You_").unwrap_or(text) {
+        "Sacrifice" => Own(Fate::Sacrifice),
+        "Exile" => Own(Fate::Move(Zone::Exile)),
+        _ => return Err(r.bad("AtEOTTrig", text)),
+    };
+    Ok(Some(Trigger {
+        event: Event::Phase { phase: Phase::End, player: anybody() },
+        effect: simple(Op::Act(Arc::new(fate))),
+        optional: false,
+        conditions: Vec::new(),
+        per_turn: None,
+        text: format!("{text} at the end step"),
+    }))
+}
+
+fn anybody() -> Filter {
+    Filter(vec![alternative(Base::Player)])
+}
+
+/// The same for the source of the ability.
+#[derive(Debug)]
+struct Own(Fate);
+
+impl Act for Own {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.on_battlefield(o) {
+            match self.0 {
+                Fate::Move(to) => drop(g.move_cards(&[o.id], to)),
+                _ if g.card(o.id).controller == ctx.you => g.sacrifice(&[o.id]),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Act for Fate {

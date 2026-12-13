@@ -6,7 +6,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 
 use crate::decide::{Agent, Choice, Question};
-use crate::rules::{Kw, Zone};
+use crate::rules::{Kw, Static, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
@@ -35,6 +35,7 @@ impl Game {
             && !b.tapped
             && !self.is_under(blocker, Kw::CantBlock)
             && !self.is_under(attacker, Kw::Unblockable)
+            && (!self.is_under(blocker, Kw::NotBlockingAlone) || self.creatures_of(b.controller) > 1)
             && (!has(Kw::Flying) || can(Kw::Flying) || can(Kw::Reach))
             && has(Kw::Shadow) == can(Kw::Shadow)
             && (!has(Kw::Horsemanship) || can(Kw::Horsemanship))
@@ -42,6 +43,11 @@ impl Game {
             && (!has(Kw::Intimidate) || artifact || b.rules.colors.intersects(a.rules.colors))
             && (!has(Kw::Skulk) || b.now.power <= a.now.power)
             && !self.block_forbidden(&a, &b)
+    }
+
+    fn creatures_of(&self, p: PlayerId) -> usize {
+        let creature = |id: &&CardId| self.card(**id).controller == p && self.card(**id).rules.is(CoreType::Creature);
+        self.battlefield.iter().filter(creature).count()
     }
 
     pub(crate) fn declare_attackers(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
@@ -75,6 +81,7 @@ impl Game {
                 attacks.push((id, options.iter().find(|(o, _)| *o == id).map_or(first, |(_, d)| *d)));
             }
         }
+        self.keep_attackers_with_company(&mut attacks);
         let alone = attacks.len() == 1;
         let bands = self.form_bands(io, p, &attacks)?;
         // those in a band follow the first of them
@@ -101,6 +108,20 @@ impl Game {
         Ok(())
     }
 
+    /// Whether these can be a band, or share damage like one, if at least `banding` of them need that
+    /// keyword. Java: `AttackingBand.isValidBand`.
+    fn is_band(&self, all: &[CardId], banding: usize) -> bool {
+        let with_other = |id: &CardId| {
+            let ctx = || self.ctx(*id);
+            self.card(*id).rules.statics.iter().any(|s| match &**s {
+                Static::BandsWith(f) => all.iter().all(|o| self.matches(f, &self.snap(*o), &ctx())),
+                _ => false,
+            })
+        };
+        !all.is_empty()
+            && (all.iter().filter(|id| self.has(**id, Kw::Banding)).count() >= banding || all.iter().any(with_other))
+    }
+
     /// CR 702.22: the number of the band each attacker is in, which is that of its first member.
     fn form_bands(&self, io: Io<'_, '_>, p: PlayerId, attacks: &[(CardId, PlayerId)]) -> Result<Vec<usize>, Stop> {
         let mut bands: Vec<_> = (0..attacks.len()).collect();
@@ -113,8 +134,11 @@ impl Game {
             let fits = |j: &usize| {
                 let mut all = members(&bands, *j);
                 all.push(i);
-                let banding = all.iter().filter(|m| self.has(attacks[**m].0, Kw::Banding)).count();
-                *j != i && bands[*j] == *j && attacks[*j].1 == attacks[i].1 && banding + 1 >= all.len()
+                let all: Vec<_> = all.iter().map(|m| attacks[*m].0).collect();
+                *j != i
+                    && bands[*j] == *j
+                    && attacks[*j].1 == attacks[i].1
+                    && self.is_band(&all, all.len().saturating_sub(1))
             };
             let open: Vec<_> = (0..attacks.len()).filter(fits).collect();
             let choices = open.iter().map(|j| Choice::Card(attacks[*j].0)).collect();
@@ -160,6 +184,9 @@ impl Game {
                     self.require_block(id, &mut combat);
                 }
             }
+        }
+        for p in self.opponents(self.active) {
+            self.keep_blockers_with_company(p, &mut combat);
         }
         for a in &mut combat.attacks {
             // CR 702.111: a lone block on a creature with menace is not allowed
@@ -211,6 +238,15 @@ impl Game {
             };
             a.defender == player && self.on_battlefield(a.attacker) && self.can_block(blocker, a.attacker.id) && enough
         };
+        // one that cannot block alone does not have to if nothing can block with it
+        let helps = |id: &CardId| {
+            *id != blocker
+                && self.card(*id).controller == player
+                && combat.attacks.iter().any(|a| self.can_block(*id, a.attacker.id))
+        };
+        if self.is_under(blocker, Kw::NotBlockingAlone) && !self.battlefield.iter().any(helps) {
+            return;
+        }
         let wanted: Vec<_> = combat
             .attacks
             .iter()
@@ -326,8 +362,9 @@ impl Game {
         if left <= 0 {
             return Ok(Vec::new());
         }
-        let banding = blockers.iter().find(|b| self.has(b.id, Kw::Banding));
-        let player = self.card(banding.map_or(source.obj.id, |b| b.id)).controller;
+        let ids: Vec<_> = blockers.iter().map(|b| b.id).collect();
+        let band = blockers.first().filter(|_| self.is_band(&ids, 1));
+        let player = self.card(band.map_or(source.obj.id, |b| b.id)).controller;
         let mut out = Vec::new();
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {

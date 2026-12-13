@@ -4,8 +4,8 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::layers::Until;
-use crate::rules::{CounterKind, Kw, Phase, Zone};
-use crate::state::{CardId, Game, PlayerId, Winner};
+use crate::rules::{CounterKind, Kw, Phase, UntapLimit, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Winner};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -106,13 +106,14 @@ impl Game {
         self.end(|u| *u == Until::Turn(p));
         self.phase = Phase::Untap;
         self.refresh();
-        for id in self.battlefield.clone() {
-            if self.card(id).controller == p {
-                if !self.has(id, Kw::StaysTapped) {
-                    self.untap(id);
-                }
-                self.card_mut(id).settled = true;
-            }
+        let own = |g: &Self| g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p).collect::<Vec<_>>();
+        let mut untaps = own(self);
+        untaps.retain(|id| self.card(*id).tapped && !self.has(*id, Kw::StaysTapped));
+        for id in self.within_untap_limits(io, p, untaps)? {
+            self.untap(id);
+        }
+        for id in own(self) {
+            self.card_mut(id).settled = true;
         }
 
         self.untapped(p);
@@ -129,6 +130,41 @@ impl Game {
         self.step(io, Phase::Main2)?;
         self.step(io, Phase::End)?;
         self.cleanup(io)
+    }
+
+    /// What a player untaps out of this, if there are limits. Java: `Untap.doUntap`.
+    fn within_untap_limits(&self, io: Io<'_, '_>, p: PlayerId, untaps: Vec<CardId>) -> Result<Vec<CardId>, Stop> {
+        let mut limits = self.player(p).untap_limits.clone();
+        // the filters are about the player, so it does not matter whose context this is
+        let Some(any) = untaps.first() else { return Ok(untaps) };
+        let ctx = Ctx { you: p, ..self.ctx(*any) };
+        let is = |l: &UntapLimit, id: CardId| self.matches(&l.kind, &self.snap(id), &ctx);
+        let (mut limited, mut free): (Vec<_>, Vec<_>) =
+            untaps.into_iter().partition(|id| limits.iter().any(|l| is(l, *id)));
+        loop {
+            for l in limits.iter().filter(|l| l.number <= 0) {
+                limited.retain(|id| !is(l, *id));
+            }
+            limits.retain(|l| l.number > 0);
+            if limited.is_empty() {
+                return Ok(free);
+            }
+            let chosen = self.ask_cards(
+                io,
+                p,
+                Question::Find("a permanent to untap".to_owned()),
+                None,
+                limited.iter().copied().map(Choice::Card).collect(),
+                1,
+                1,
+            )?;
+            let Some(&id) = chosen.first() else { return Ok(free) };
+            for l in limits.iter_mut().filter(|l| is(l, id)) {
+                l.number -= 1;
+            }
+            limited.retain(|o| *o != id);
+            free.push(id);
+        }
     }
 
     /// A step in which players get priority.

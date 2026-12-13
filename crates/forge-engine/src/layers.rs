@@ -52,11 +52,15 @@ pub struct Gained {
     pub activated: Vec<Arc<Activated>>,
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
+    /// What it can enchant, if that makes it an Aura that works.
+    pub enchant: Option<Filter>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AbilityChange {
     pub lose: Losing,
+    /// Only this ability, the same one and not just one like it.
+    pub lose_this: Option<Arc<Activated>>,
     pub lose_kws: KwSet,
     /// How the names of other keywords that it loses begin.
     pub lose_named: Vec<String>,
@@ -72,8 +76,10 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, enchant } = &self.gain;
         self.lose != Losing::Nothing
+            || self.lose_this.is_some()
+            || enchant.is_some()
             || !self.lose_named.is_empty()
             || !(named.is_empty() && activated.is_empty() && triggers.is_empty() && statics.is_empty())
     }
@@ -99,6 +105,16 @@ pub struct Modifiers {
     pub max_hand: Option<MaxHand>,
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
+    pub untap_limit: Option<UntapLimit>,
+}
+
+/// Affected players untap only so many permanents of a kind in their untap step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UntapLimit {
+    /// The kind as the script has it. Only the lowest limit of each counts.
+    pub name: String,
+    pub kind: Filter,
+    pub number: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +188,7 @@ impl Modifiers {
                     || self.goad
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
+                    || self.untap_limit.is_some()
             }
         }
     }
@@ -347,7 +364,10 @@ impl CardRules {
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics } = gain;
+        let Gained { kws, named, activated, triggers, statics, enchant } = gain;
+        if enchant.is_some() {
+            self.enchant.clone_from(enchant);
+        }
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
         self.triggers.extend(triggers.iter().cloned());
@@ -432,6 +452,9 @@ impl Card {
         for a in self.in_order() {
             if let What::Abilities(change) = &a.what {
                 rules.lose_abilities(change.lose);
+                if let Some(gone) = &change.lose_this {
+                    rules.activated.retain(|a| !Arc::ptr_eq(a, gone));
+                }
                 rules.kws = rules.kws.without(change.lose_kws);
                 rules.lose_named(|name| change.lose_named.iter().any(|lost| name.starts_with(lost)));
                 rules.gain(&change.gain);
@@ -544,6 +567,7 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(HAND_SIZE), Some(1));
+            p.untap_limits.clear();
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
@@ -699,6 +723,13 @@ impl Game {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
                 continue;
+            }
+            if let Some(limit) = &m.untap_limit {
+                let limits = &mut self.player_mut(p).untap_limits;
+                match limits.iter_mut().find(|l| l.name == limit.name) {
+                    Some(l) => l.number = l.number.min(limit.number),
+                    None => limits.push(limit.clone()),
+                }
             }
             match &m.land_plays {
                 Some(LandPlays::Any) => self.player_mut(p).land_plays = None,
@@ -1016,6 +1047,13 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// Ends what was changed at this time.
+    pub(crate) fn end_changes_of(&mut self, time: u64) {
+        let (over, kept) = std::mem::take(&mut self.lasting).into_iter().partition(|l| l.time == time);
+        self.lasting = kept;
+        self.forget_copies(over);
     }
 
     /// At the end of a turn, "until the end of your next turn" starts to count.

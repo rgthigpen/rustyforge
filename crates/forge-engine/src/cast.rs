@@ -186,6 +186,11 @@ impl Game {
             self.discard(&[id]);
         }
         self.count_use(id, used);
+        if ability.immediate {
+            self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
+            self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            return Ok(true);
+        }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         self.stack.push(StackItem { spell: None, ctx, steps, trigger: None, text: ability.text.clone() });

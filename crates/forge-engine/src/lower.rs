@@ -1373,6 +1373,7 @@ impl<'a> Lower<'a> {
                 let conditions = self.conditions(&r, "")?;
                 let text = self.text(a.params.get("SpellDescription"));
                 let ability = Activated {
+                    immediate: false,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: match r.get("ActivationZone") {
                         Some(z @ ("Battlefield" | "Hand" | "Graveyard")) => zone(z)?,
@@ -1654,6 +1655,10 @@ impl<'a> Lower<'a> {
             (Keyword::Partner | Keyword::ChooseABackground | Keyword::DoctorsCompanion, _) => {}
             (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
             (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
+            (Keyword::Bandswith, _) => {
+                let filter = self.filter(k.details.split(':').next().unwrap_or_default())?;
+                rules.statics.push(Arc::new(Static::BandsWith(filter)));
+            }
             (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
             (Keyword::Changeling | Keyword::Devoid, KeywordArgs::None) => {
                 let mut types = TypeChange::new(self.types);
@@ -1702,7 +1707,8 @@ impl<'a> Lower<'a> {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
             // only matters when a deck is put together
-            "CARDNAME can be your commander." => {}
+            "CARDNAME can be your commander." | "A deck can have any number of cards named CARDNAME." | "DeckLimit" => {
+            }
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
             name if prevention(name).is_some() => {
                 rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));
@@ -1755,6 +1761,7 @@ pub(crate) fn simple(op: Op) -> Arc<Effect> {
 
 pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activated {
     Activated {
+        immediate: false,
         cost,
         effect,
         zone: Zone::Battlefield,
@@ -1915,6 +1922,15 @@ pub(crate) fn special_flags(text: &str) -> Option<KwSet> {
         "CARDNAME must be blocked if able." => &[Kw::MustBeBlocked],
         "All creatures able to block CARDNAME do so." => &[Kw::Lure],
         "This card doesn't untap during your next untap step." => &[Kw::StaysTapped],
+        "CARDNAME can only attack alone." => &[Kw::AttacksOnlyAlone],
+        "CARDNAME can't attack alone." => &[Kw::NotAttackingAlone],
+        "CARDNAME can't block alone." => &[Kw::NotBlockingAlone],
+        "CARDNAME can't attack or block alone." => &[Kw::NotAttackingAlone, Kw::NotBlockingAlone],
+        "CARDNAME can't attack unless at least two other creatures attack." => &[Kw::AttacksWithTwo],
+        "CARDNAME can't block unless at least two other creatures block." => &[Kw::BlocksWithTwo],
+        "CARDNAME can't attack unless a creature with greater power also attacks." => &[Kw::AttacksWithStronger],
+        "CARDNAME can't block unless a creature with greater power also blocks." => &[Kw::BlocksWithStronger],
+        "CARDNAME can't attack unless a black or green creature also attacks." => &[Kw::AttacksWithBlackOrGreen],
         _ => return None,
     };
     Some(flags.iter().fold(KwSet::EMPTY, |all, k| all.with(*k)))

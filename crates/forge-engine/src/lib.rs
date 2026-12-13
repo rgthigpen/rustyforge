@@ -7,6 +7,7 @@ mod cast;
 mod chars;
 mod combat;
 pub mod commander;
+mod company;
 mod continuous;
 pub mod decide;
 pub mod effects;

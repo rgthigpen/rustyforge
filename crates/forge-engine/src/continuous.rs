@@ -10,7 +10,7 @@ use forge_cards::types::{Cleared, TypeChange};
 use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, special_flags, zone};
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, ColorChange, Condition, CopiedAbilities,
-    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, Zone,
+    Cost, Count, Duration, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Static, UntapLimit, Zone,
 };
 
 /// Keywords that an effect gives, as it has them.
@@ -94,6 +94,14 @@ impl<'a> Lower<'a> {
                 Some("Unlimited") => Some(LandPlays::Any),
                 Some(n) => Some(LandPlays::More(self.amount(n)?)),
             },
+            untap_limit: match r.get("AddKeyword").and_then(|k| k.strip_prefix("UntapAdjust:")) {
+                None => None,
+                Some(text) => {
+                    let (name, n) = text.split_once(':').unwrap_or_default();
+                    let number = n.parse().map_err(|_| r.bad("AddKeyword", text))?;
+                    Some(UntapLimit { name: name.to_owned(), kind: self.filter(name)?, number })
+                }
+            },
             max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
                 (None, None) => None,
                 (Some("Unlimited"), None) => Some(MaxHand::Unlimited),
@@ -118,7 +126,9 @@ impl<'a> Lower<'a> {
     }
 
     fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
-        let granted = r.get("AddKeyword").map(|text| self.granted(text)).transpose()?.unwrap_or_default();
+        // limits for players are no keywords here
+        let keywords = r.get("AddKeyword").filter(|k| !k.starts_with("UntapAdjust:"));
+        let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
             return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
@@ -130,6 +140,7 @@ impl<'a> Lower<'a> {
                 (false, true) => Losing::NonMana,
                 (false, false) => Losing::Nothing,
             },
+            lose_this: None,
             lose_kws,
             lose_named,
             cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
@@ -249,11 +260,11 @@ impl<'a> Lower<'a> {
         add(self.giving()?, &mut rules)?;
         let CardRules { kws, named, spell, extra_cost, kicker, activated, triggers, statics, enters, enchant, .. } =
             rules;
-        if spell.is_some()
+        // an Aura also has that as a spell, which does not matter any more
+        if spell.is_some() && enchant.is_none()
             || extra_cost != Cost::default()
             || kicker.is_some()
             || !enters.is_empty()
-            || enchant.is_some()
             || rules.cant_be_countered
         {
             return Err("ability that only matters before it is on the battlefield".to_owned());
@@ -261,7 +272,7 @@ impl<'a> Lower<'a> {
         Ok(match named.into_iter().next() {
             // what belongs to a keyword is listed with it
             Some(named) => Gained { kws, named: vec![named], ..Gained::default() },
-            None => Gained { kws, named: Vec::new(), activated, triggers, statics },
+            None => Gained { kws, named: Vec::new(), activated, triggers, statics, enchant },
         })
     }
 
@@ -275,6 +286,7 @@ impl<'a> Lower<'a> {
             activated: rules.activated[before.0..].to_vec(),
             triggers: rules.triggers[before.1..].to_vec(),
             statics: rules.statics[before.2..].to_vec(),
+            enchant: None,
         };
         if gain != Gained::default() || rules.kws == before.3 && evergreen(&k.raw).is_none() {
             let redundant = k.keyword.is_some_and(|k| k.is_redundant());
@@ -318,6 +330,7 @@ impl Gained {
         self.activated.extend(more.activated);
         self.triggers.extend(more.triggers);
         self.statics.extend(more.statics);
+        self.enchant = more.enchant.or(self.enchant.take());
     }
 }
 
@@ -335,13 +348,13 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         _ => false,
     };
     if !players {
-        let for_player = m.max_hand.is_some() || m.land_plays.is_some();
+        let for_player = m.max_hand.is_some() || m.land_plays.is_some() || m.untap_limit.is_some();
         return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
     if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
         return Err("granted keyword to a player".to_owned());
     }
-    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, ..m.clone() };
+    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, untap_limit: None, ..m.clone() };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
 }
 

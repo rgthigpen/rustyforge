@@ -12,6 +12,7 @@ use forge_cards::{CoreType, Supertype};
 use crate::effects::Act;
 pub use crate::layers::{
     AbilityChange, Blocks, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    UntapLimit,
 };
 use crate::protection::Guard;
 
@@ -61,6 +62,14 @@ evergreen! {
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
     StaysTapped = "doesn't untap during your next untap step",
+    AttacksOnlyAlone = "can only attack alone",
+    NotAttackingAlone = "can't attack alone",
+    NotBlockingAlone = "can't block alone",
+    AttacksWithTwo = "can't attack unless two others do",
+    BlocksWithTwo = "can't block unless two others do",
+    AttacksWithStronger = "can't attack unless one with greater power does",
+    BlocksWithStronger = "can't block unless one with greater power does",
+    AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -713,6 +722,8 @@ pub struct Cost {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
+    /// Happens as soon as it is paid for instead of using the stack.
+    pub immediate: bool,
     pub cost: Cost,
     pub effect: Arc<Effect>,
     pub zone: Zone,
@@ -853,6 +864,8 @@ pub enum Static {
     },
     /// Keeps something away from the card that has it.
     Guard(Guard),
+    /// Can be in a band in which all are like this.
+    BandsWith(Filter),
 }
 
 /// Something that happens to a permanent as it enters.

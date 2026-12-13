@@ -6,10 +6,10 @@ use forge_cards::ApiType;
 
 use super::pump::On;
 use super::{Act, Io};
-use crate::decide::Question;
+use crate::decide::{Choice, Question};
 use crate::layers::{Until, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{AbilityChange, Defined, Duration, Op, Zone};
+use crate::rules::{AbilityChange, Defined, Duration, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -36,8 +36,24 @@ struct Lose {
     at: Option<Duration>,
 }
 
+/// Several players get control of several permanents. Java: `ControlGainVariantEffect`.
+#[derive(Debug)]
+struct Shuffle {
+    these: Filter,
+    /// Each gets one that the next player has, or else everybody what they own.
+    one_each: bool,
+}
+
 /// Java: `ControlGainEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    if api == ApiType::GainControlVariant {
+        let one_each = match r.need("ChangeController")? {
+            "CardOwner" => false,
+            "ChooseFromPlayerToTheirRight" => true,
+            how => return Err(r.bad("ChangeController", how)),
+        };
+        return Ok(Some(Op::Act(Arc::new(Shuffle { these: l.filter(r.need("AllValid")?)?, one_each }))));
+    }
     if api != ApiType::GainControl {
         return Ok(None);
     }
@@ -88,6 +104,36 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         remember: r.flag("RememberControlled")?,
         lose,
     }))))
+}
+
+impl Act for Shuffle {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        // they are the source's controller's, whoever uses the ability
+        let you = g.known(ctx.source.obj).map_or(ctx.you, |s| s.controller);
+        let these = g.find(Zone::Battlefield, &self.these, &Ctx { you, ..ctx.clone() });
+        let mut gains = Vec::new();
+        for p in g.player_ids().filter(|p| !g.player(*p).lost).collect::<Vec<_>>() {
+            if self.one_each {
+                // to the right is against the order of turns
+                let alive: Vec<_> = g.player_ids().filter(|p| !g.player(*p).lost).collect();
+                let at = alive.iter().position(|a| *a == p).unwrap_or(0);
+                let right = alive[(at + alive.len() - 1) % alive.len()];
+                let open = these.iter().copied().filter(|id| g.card(*id).controller == right).map(Choice::Card);
+                let question = Question::Find(format!("a permanent for {}", g.player(p).name));
+                let source = Some(ctx.source.obj.id);
+                let open: Vec<_> = open.collect();
+                let min = open.len().min(1);
+                gains.extend(g.ask_cards(io, ctx.you, question, source, open, min, 1)?.into_iter().map(|id| (id, p)));
+            } else {
+                gains.extend(these.iter().filter(|id| g.card(**id).owner == p).map(|id| (*id, p)));
+            }
+        }
+        let time = g.tick();
+        for (id, p) in gains {
+            g.alter_at(time, vec![g.obj(id)], vec![What::Control(p)], Vec::new());
+        }
+        Ok(())
+    }
 }
 
 impl Act for GainControl {

@@ -399,7 +399,7 @@ impl Game {
     /// Whom this card, or what it is attached to, is attacking.
     ///
     /// Java: `Combat.getDefendingPlayerRelatedTo`.
-    fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
+    pub(crate) fn defender_of(&self, card: &Snap) -> Option<PlayerId> {
         let attacks = self.combat.iter().flat_map(|c| &c.attacks);
         let attacker = card.attached_to.unwrap_or(card.obj.id);
         attacks.into_iter().find(|a| a.attacker.id == attacker).map(|a| a.defender)

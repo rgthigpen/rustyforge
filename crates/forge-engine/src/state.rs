@@ -10,7 +10,7 @@ use crate::at_end::Waiting;
 use crate::layers::Applied;
 pub use crate::layers::Lasting;
 use crate::rng::JavaRandom;
-use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
+use crate::rules::{Activated, CardRules, CounterKind, Effect, KwSet, Phase, Trigger, UntapLimit, Zone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CardId(pub u32);
@@ -205,6 +205,7 @@ pub struct Player {
     pub max_hand: Option<i32>,
     /// Lands the player can play each turn. `None` if any number.
     pub land_plays: Option<i32>,
+    pub untap_limits: Vec<UntapLimit>,
 }
 
 /// What an ability remembers about the event that triggered it.
