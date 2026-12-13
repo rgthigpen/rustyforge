@@ -252,8 +252,8 @@ impl<'a> Lower<'a> {
             note(self.replacement(r, &mut rules));
         }
         self.basic_land_mana(&mut rules);
-        if let Some((cost, eternal)) = rules.mummy.take() {
-            let ability = crate::ways::mummy(&rules, cost, eternal);
+        if let Some((cost, kind)) = rules.mummy.take() {
+            let ability = crate::ways::mummy(&rules, cost, kind);
             rules.activated.push(Arc::new(ability));
         }
         if let Some(small) = rules.prototype.take() {

@@ -12,7 +12,8 @@ use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
-    Alt, Amount, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Op, Phase, Trigger, Way, Zone,
+    Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Duration, Event, Face, Filter, Kw, KwSet, Op, Phase,
+    Trigger, Way, Zone,
 };
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -384,27 +385,25 @@ pub(crate) enum Departure {
 }
 
 #[derive(Debug)]
-struct Depart(Obj, Departure);
+struct Depart(Vec<Obj>, Departure);
 
 impl Act for Depart {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        let Self(o, how) = *self;
-        if !g.on_battlefield(o) {
-            return Ok(());
-        }
-        match how {
+        let mut cards: Vec<_> = self.0.iter().filter(|o| g.on_battlefield(**o)).map(|o| o.id).collect();
+        match self.1 {
             Departure::Hand => {
-                g.move_cards(&[o.id], Zone::Hand);
+                g.move_cards(&cards, Zone::Hand);
             }
             Departure::Sacrifice => {
-                if g.card(o.id).controller == ctx.you {
-                    g.sacrifice(&[o.id]);
-                }
+                cards.retain(|id| g.card(*id).controller == ctx.you);
+                g.sacrifice(&cards);
             }
             Departure::Exile | Departure::Warp => {
-                g.move_cards(&[o.id], Zone::Exile);
-                let card = g.card_mut(o.id);
-                card.warped = how == Departure::Warp && card.zone == Zone::Exile;
+                g.move_cards(&cards, Zone::Exile);
+                for id in cards {
+                    let card = g.card_mut(id);
+                    card.warped = self.1 == Departure::Warp && card.zone == Zone::Exile;
+                }
             }
         }
         Ok(())
@@ -447,8 +446,27 @@ impl Act for Unearth {
         g.move_cards(&[o.id], Zone::Battlefield);
         if g.card(o.id).zone == Zone::Battlefield {
             g.card_mut(o.id).unearthed = true;
-            g.leave_later(o.id, Departure::Exile, ctx.you);
+            g.leave_later(&[o.id], Departure::Exile, ctx.you);
         }
+        Ok(())
+    }
+}
+
+/// Makes a copy of the exiled source for each opponent, which has to attack them this turn.
+#[derive(Debug)]
+pub(crate) struct Encore(pub Arc<CardRules>);
+
+impl Act for Encore {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let opponents = g.opponents(ctx.you);
+        let new = opponents.iter().map(|_| g.create(Arc::clone(&self.0), ctx.you, Zone::Nowhere, true));
+        let tokens: Vec<_> = new.collect();
+        let made = g.move_cards(&tokens, Zone::Battlefield);
+        for (o, opponent) in made.iter().zip(opponents) {
+            g.card_mut(o.id).must_attack = Some(opponent);
+        }
+        g.change(made, 0, 0, KwSet::EMPTY.with(Kw::Haste), Duration::EndOfTurn);
+        g.leave_later(&tokens, Departure::Sacrifice, ctx.you);
         Ok(())
     }
 }
@@ -480,15 +498,21 @@ impl Game {
     }
 
     /// Java: `SpellAbilityEffect.registerDelayedTrigger`.
-    fn leave_later(&mut self, id: CardId, how: Departure, you: PlayerId) {
-        let name = self.name(id);
+    fn leave_later(&mut self, cards: &[CardId], how: Departure, you: PlayerId) {
+        let Some(&id) = cards.first() else { return };
+        let name = cards.iter().map(|id| self.name(*id)).collect::<Vec<_>>().join(" and ");
         let text = match how {
             Departure::Hand => format!("Return {name} to your hand at the beginning of the next end step."),
             Departure::Sacrifice => format!("Sacrifice {name} at the beginning of the next end step."),
             Departure::Exile | Departure::Warp => format!("Exile {name} at the beginning of the next end step."),
         };
         let ctx = Ctx { you, ..self.ctx(id) };
-        self.later.push(Later { act: Arc::new(Depart(self.obj(id), how)), ctx, text, upkeep: false });
+        self.later.push(Later {
+            act: Arc::new(Depart(cards.iter().map(|id| self.obj(*id)).collect(), how)),
+            ctx,
+            text,
+            upkeep: false,
+        });
     }
 
     /// What happens after a permanent spell that was cast in a special way has resolved. Java:
@@ -501,7 +525,7 @@ impl Game {
             _ => return,
         };
         if self.card(id).zone == Zone::Battlefield {
-            self.leave_later(id, how, you);
+            self.leave_later(&[id], how, you);
         }
     }
 

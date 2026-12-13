@@ -93,6 +93,7 @@ impl Game {
         self.creature_died = false;
         self.resolved = 0;
         for card in &mut self.cards {
+            card.must_attack = None;
             card.uses.clear();
         }
 

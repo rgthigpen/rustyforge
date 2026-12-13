@@ -162,6 +162,7 @@ impl Game {
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
+        card.must_attack = None;
         card.discarded = how.discarded;
         card.entered_turn = turn;
         if to == Zone::Battlefield {

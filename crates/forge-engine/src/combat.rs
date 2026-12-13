@@ -63,6 +63,10 @@ impl Game {
             }
         }
         for id in able {
+            if let Some(whom) = self.card(id).must_attack.filter(|p| defenders.contains(p)) {
+                attacks.retain(|(a, _)| *a != id);
+                attacks.push((id, whom));
+            }
             if self.is_under(id, Kw::MustAttack) && attacks.iter().all(|(a, _)| *a != id) {
                 attacks.push((id, first));
             }

@@ -783,6 +783,17 @@ pub struct AltCast {
     pub conditions: Vec<Condition>,
 }
 
+/// Tokens made of a card in the graveyard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mummy {
+    /// A white Zombie.
+    Embalm,
+    /// A black 4/4 Zombie.
+    Eternalize,
+    /// A copy for each opponent to attack.
+    Encore,
+}
+
 /// What allows playing a card that its owner could not play otherwise. Java: `CardPlayOption`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Permit {
@@ -866,9 +877,8 @@ pub struct CardRules {
     pub madness: Option<Cost>,
     pub miracle: Option<Cost>,
     pub rebound: bool,
-    /// What it costs to make a Zombie of it from the graveyard, and whether that is a black 4/4
-    /// instead of a white one.
-    pub mummy: Option<(Cost, bool)>,
+    /// What it costs to make a token of it from the graveyard.
+    pub mummy: Option<(Cost, Mummy)>,
     /// The mana cost, power and toughness of its smaller version.
     pub prototype: Option<(ManaCost, i32, i32)>,
     /// Time counters and cost.

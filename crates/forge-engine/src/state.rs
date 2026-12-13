@@ -86,6 +86,8 @@ pub struct Card {
     pub warped: bool,
     /// Back from the graveyard for one turn, and then exiled wherever it would go.
     pub unearthed: bool,
+    /// Whom it has to attack this turn if it can.
+    pub must_attack: Option<PlayerId>,
     /// Put onto the battlefield face down by an effect.
     pub manifested: bool,
     /// Discarded into the zone it is in.
@@ -365,6 +367,7 @@ impl Game {
             plotted: false,
             warped: false,
             unearthed: false,
+            must_attack: None,
             manifested: false,
             discarded: false,
             prepared: None,

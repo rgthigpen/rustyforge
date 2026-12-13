@@ -13,7 +13,7 @@ use crate::effects::play::{Price, Terms};
 use crate::lower::{Lower, Lowered, Reader, activated, simple};
 use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
-    Event, Face, Kw, MayPlay, Op, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
+    Event, Face, Kw, MayPlay, Mummy, Op, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
 use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
 use crate::turn::Stop;
@@ -92,8 +92,13 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let discard = Cost { mana, discard: Some((1, l.filter(what)?)), ..Cost::default() };
             way(alt, discard, Pays::WithExtras, Zone::Graveyard)
         }
-        Keyword::Embalm | Keyword::Eternalize => {
-            rules.mummy = Some((cost()?, keyword == Keyword::Eternalize));
+        Keyword::Embalm | Keyword::Eternalize | Keyword::Encore => {
+            let kind = match keyword {
+                Keyword::Embalm => Mummy::Embalm,
+                Keyword::Eternalize => Mummy::Eternalize,
+                _ => Mummy::Encore,
+            };
+            rules.mummy = Some((cost()?, kind));
             return Ok(true);
         }
         Keyword::Ninjutsu => {
@@ -416,26 +421,30 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
     })
 }
 
-/// Exiles the card from the graveyard for a token that is a copy of it, but a Zombie. Java: `Embalm`
-/// and `Eternalize` in `CardFactoryUtil.addSpellAbility`.
-pub(crate) fn mummy(card: &CardRules, cost: Cost, eternal: bool) -> Activated {
-    let mut types = (*card.types).clone();
-    if !types.has_subtype("Zombie") {
-        types.subtypes.push("Zombie".to_owned());
-    }
-    let (power, toughness) = if eternal { (4, 4) } else { (card.power, card.toughness) };
-    let token = CardRules {
-        mana_cost: None,
-        colors: if eternal { Colors::BLACK } else { Colors::WHITE },
-        types: Arc::new(types),
-        power,
-        toughness,
-        ..card.clone()
+/// Exiles the card from the graveyard for tokens that are copies of it. Java: `Embalm`, `Eternalize` and
+/// `Encore` in `CardFactoryUtil.addSpellAbility`.
+pub(crate) fn mummy(card: &CardRules, cost: Cost, kind: Mummy) -> Activated {
+    let effect = if kind == Mummy::Encore {
+        Op::Act(Arc::new(crate::effects::play::Encore(Arc::new(card.clone()))))
+    } else {
+        let mut types = (*card.types).clone();
+        if !types.has_subtype("Zombie") {
+            types.subtypes.push("Zombie".to_owned());
+        }
+        let eternal = kind == Mummy::Eternalize;
+        let (power, toughness) = if eternal { (4, 4) } else { (card.power, card.toughness) };
+        let token = CardRules {
+            mana_cost: None,
+            colors: if eternal { Colors::BLACK } else { Colors::WHITE },
+            types: Arc::new(types),
+            power,
+            toughness,
+            ..card.clone()
+        };
+        Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false }
     };
-    let make = Op::Token { token: Arc::new(token), amount: Amount::Fixed(1), owner: Defined::You, tapped: false };
-    let text = if eternal { "Eternalize" } else { "Embalm" };
     let cost = Cost { exile_from_grave: true, ..cost };
-    let ability = activated(cost, simple(make), text.to_owned());
+    let ability = activated(cost, simple(effect), format!("{kind:?}"));
     Activated { zone: Zone::Graveyard, sorcery_speed: true, ..ability }
 }
 
