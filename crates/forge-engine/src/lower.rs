@@ -19,6 +19,7 @@ use forge_cards::types::TypeLists;
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
 use crate::amounts::{Group, Measure, Measured};
+use crate::filters::Fact;
 use crate::rules::{
     ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
     CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Fresh, Kw, KwSet, MathOp, Modifiers,
@@ -373,6 +374,17 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some((word, rest)) = e.body.split_once('.')
+                    && let Some(c) = self.word_condition(word)?
+                {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    count(Count::Compare {
+                        a: c.value,
+                        cmp: c.cmp,
+                        b: c.to,
+                        yes: self.amount(yes)?,
+                        no: self.amount(no)?,
+                    })
                 } else if let Some(rest) = e.body.strip_prefix("Compare ") {
                     let mut parts = rest.splitn(3, '.');
                     let (Some(test), Some(yes), Some(no)) = (parts.next(), parts.next(), parts.next()) else {
@@ -392,7 +404,6 @@ impl<'a> Lower<'a> {
                         "ResolvedThisTurn" => count(Count::Resolved),
                         "RememberedSize" => count(Count::RememberedSize),
                         "RememberedNumber" => count(Count::RememberedNumber),
-                        "CommittedCrimeThisTurn" => count(Count::Crimes),
                         "ChosenSize" => count(Count::ChosenSize),
                         "ImprintedSize" => count(Count::ImprintedSize),
                         "CardPower" => count(Count::SourcePower),
@@ -484,7 +495,57 @@ impl<'a> Lower<'a> {
         if parsed.0.is_empty() {
             return Err("filter (empty)".to_owned());
         }
+        // Java then asks everything of the target, or of what is remembered, instead of the source
+        let first = parsed.0[0].base.as_str();
+        let other = match first {
+            "Targeted" | "TargetedCard" => Some(Defined::First(Box::new(Defined::AllTargets))),
+            "Remembered" => Some(Defined::First(Box::new(Defined::Remembered))),
+            _ => None,
+        };
+        if let Some(other) = other {
+            return self.filter_about(&parsed, &other).map(Filter);
+        }
         parsed.0.iter().map(|a| self.alternative(a)).collect::<Lowered<_>>().map(Filter)
+    }
+
+    /// Java: `AbilityUtils.filterListByType`.
+    fn filter_about(self, parsed: &ScriptFilter, other: &Defined) -> Lowered<Vec<Alternative>> {
+        let one = |a: &ScriptAlternative| {
+            let mut plain = a.clone();
+            plain.props.clear();
+            if ["Targeted", "TargetedCard", "Remembered"].contains(&a.base.as_str()) {
+                if a.props.is_empty() {
+                    return Err(format!("filter base {}", a.base));
+                }
+                plain.base = "Card".to_owned();
+            }
+            let mut props = Vec::new();
+            for p in &a.props {
+                let name = p.name.as_str();
+                let fact = match name {
+                    "Self" => Some((false, Fact::OneOf(other.clone()))),
+                    "Other" => Some((true, Fact::OneOf(other.clone()))),
+                    "sameName" => Some((false, Fact::SameNameAs(other.clone()))),
+                    "Attached" | "AttachedTo Card.Self" => Some((false, Fact::AttachedTo(other.clone()))),
+                    _ => None,
+                };
+                let apart = ["YouCtrl", "YouOwn", "OppCtrl", "OppOwn", "token", "AttachedTo Targeted"].contains(&name)
+                    || name.starts_with("NotDefined")
+                    || name.starts_with("sharesNameWith Targeted")
+                    || name.starts_with("ControlledBy Targeted")
+                    || self.type_or_color(name.strip_prefix("non").unwrap_or(name)).is_some();
+                let (negated, prop) = match fact {
+                    Some((negated, fact)) => (negated, Prop::Fact(fact)),
+                    None if apart => self.prop(name)?,
+                    None => return Err(format!("filter {}.{name}", a.base)),
+                };
+                props.push((negated != p.negated, prop));
+            }
+            let mut out = self.alternative(&plain)?;
+            out.props.extend(props);
+            Ok(out)
+        };
+        parsed.0.iter().map(one).collect()
     }
 
     pub(crate) fn alternative(self, a: &ScriptAlternative) -> Lowered<Alternative> {
@@ -602,11 +663,17 @@ impl<'a> Lower<'a> {
         if let Some(k) = name.strip_prefix("with").and_then(evergreen) {
             return yes(Prop::Kw(k));
         }
+        if name == "Permanent" {
+            return yes(Prop::Fact(Fact::Permanent));
+        }
         if let Some(p) = self.type_or_color(name) {
             return yes(p);
         }
         if let Some(p) = name.strip_prefix("non").and_then(|n| self.type_or_color(n)) {
             return no(p);
+        }
+        if let Some(d) = name.strip_prefix("NotDefined") {
+            return no(Prop::Fact(Fact::OneOf(self.defined(d)?)));
         }
         if let Some(fact) = self.fact(name)? {
             return yes(Prop::Fact(fact));
@@ -1249,6 +1316,28 @@ impl<'a> Lower<'a> {
         Ok(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(n) })
     }
 
+    /// What `Count$Threshold.4.2` and the like ask. Java: `AbilityUtils.xCount`.
+    fn word_condition(self, word: &str) -> Lowered<Option<Condition>> {
+        let (value, cmp, n) = match word {
+            "Threshold" | "Metalcraft" | "Delirium" | "Hellbent" => return self.ability_word(word, true).map(Some),
+            "FatefulHour" => (Count::Life(Defined::You), Cmp::Le, 5),
+            "CommittedCrimeThisTurn" => (Count::Crimes, Cmp::Ge, 1),
+            "StartingPlayer" => (Count::Measured(Measured::First), Cmp::Ge, 1),
+            "Landfall" => {
+                let lands = self.filter("Land.YouCtrl")?;
+                let entered = Group::Entered { to: Zone::Battlefield, from: None, filter: lands };
+                (Count::Measured(Measured::Cards(entered, Measure::Amount)), Cmp::Ge, 1)
+            }
+            "Void" => {
+                // spells cast for their warp cost count as well, and there are none
+                let left = Group::Left(Zone::Battlefield, self.filter("Card.nonLand")?);
+                (Count::Measured(Measured::Cards(left, Measure::Amount)), Cmp::Ge, 1)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Condition { value: Amount::Count(Box::new(value)), cmp, to: Amount::Fixed(n) }))
+    }
+
     // --- abilities ---
 
     pub(crate) fn ability(self, a: &Ability, rules: &mut CardRules) -> Lowered<()> {
@@ -1762,6 +1851,9 @@ pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
             Ok(Prop::ControlledBy(Box::new(Defined::ControllerOf(host))))
         }
         "Active" => Ok(Prop::Active),
+        "descended" => Ok(Prop::Fact(Fact::Descended)),
+        "LostLifeThisTurn" => Ok(Prop::Fact(Fact::LostLife)),
+        "committedCrimeThisTurn" => Ok(Prop::Fact(Fact::Criminal)),
         _ => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
     }
 }

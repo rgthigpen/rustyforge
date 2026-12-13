@@ -21,6 +21,13 @@ pub enum Measured {
     Domain,
     /// Mana symbols of these colours among permanents you control.
     Devotion(Colors),
+    /// Cleric, Rogue, Warrior and Wizard, each a different creature you control.
+    Party,
+    StartingLife,
+    /// Turns you have begun.
+    Turns,
+    /// Whether you played first.
+    First,
     /// Different creatures you attacked with this turn.
     Attackers,
 }
@@ -37,6 +44,8 @@ pub enum Group {
         filter: Filter,
     },
     Cast(Filter),
+    /// Cards that left a zone this turn.
+    Left(Zone, Filter),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +125,13 @@ impl Lower<'_> {
                 if let Some(filter) = what.strip_prefix("ThisTurnCast_") {
                     return cards(Group::Cast(self.filter(filter)?), measure);
                 }
+                for (word, from) in
+                    [("LeftBattlefieldThisTurn ", Zone::Battlefield), ("LeftGraveyardThisTurn ", Zone::Graveyard)]
+                {
+                    if let Some(filter) = what.strip_prefix(word) {
+                        return cards(Group::Left(from, self.filter(filter)?), measure);
+                    }
+                }
                 if let Some(rest) = what.strip_prefix("Valid") {
                     let (zones, filter) = rest.split_once(' ').ok_or_else(missing)?;
                     let zones = if zones.is_empty() { "Battlefield" } else { zones };
@@ -135,6 +151,9 @@ impl Lower<'_> {
                 }
                 match what {
                     "Domain" => Ok(Some(Measured::Domain)),
+                    "Party" => Ok(Some(Measured::Party)),
+                    "YourStartingLife" => Ok(Some(Measured::StartingLife)),
+                    "YourTurns" => Ok(Some(Measured::Turns)),
                     "AttackersDeclared" => Ok(Some(Measured::Attackers)),
                     "LifeYouGainedThisTurn" => you(PlayerStat::LifeGained),
                     "LifeYouLostThisTurn" => you(PlayerStat::LifeLost),
@@ -305,6 +324,10 @@ impl Game {
                 let symbols = own.filter_map(|c| c.rules.mana_cost.as_ref()).flat_map(|m| &m.symbols);
                 symbols.filter(|s| s.kinds() & colors.0 != 0).count() as i32
             }
+            Measured::Party => self.party(ctx.you),
+            Measured::StartingLife => self.player(ctx.you).starting_life,
+            Measured::Turns => self.player(ctx.you).turns,
+            Measured::First => i32::from(self.first == Some(ctx.you)),
             Measured::Attackers => {
                 let mut seen = Vec::new();
                 for s in self.attacked_this_turn.iter().filter(|(s, _)| s.controller == ctx.you) {
@@ -330,6 +353,51 @@ impl Game {
         }
     }
 
+    /// Java's way of finding the largest party, which is not always the largest.
+    fn party(&self, p: PlayerId) -> i32 {
+        // in the order Java's hash map has them, though the last two share a place there
+        const ROLES: [&str; 4] = ["Warrior", "Cleric", "Rogue", "Wizard"];
+        let mut chosen = [false; 4];
+        let mut wild = 0;
+        let mut several: [Vec<usize>; 4] = Default::default();
+        let mut wizard_first = None;
+        let own = self.battlefield.iter().map(|id| self.card(*id)).filter(|c| c.controller == p);
+        for (n, c) in own.filter(|c| c.rules.is(CoreType::Creature)).enumerate() {
+            let roles: Vec<_> = (0..4).filter(|i| c.rules.types.has_subtype(ROLES[*i])).collect();
+            match roles[..] {
+                [] => continue,
+                [one] => chosen[one] = true,
+                [_, _, _, _] => wild += 1,
+                _ => {
+                    if wizard_first.is_none() && (roles.contains(&2) || roles.contains(&3)) {
+                        let named = c.rules.types.subtypes.iter().find(|t| [ROLES[2], ROLES[3]].contains(&t.as_str()));
+                        wizard_first = named.map(|t| t == ROLES[3]);
+                    }
+                    roles.into_iter().for_each(|i| several[i].push(n));
+                }
+            }
+            if chosen.iter().filter(|c| **c).count() + wild >= 4 {
+                return 4;
+            }
+        }
+        let mut left: Vec<_> = (0..4).filter(|i| !chosen[*i] && !several[*i].is_empty()).collect();
+        if wizard_first == Some(true)
+            && let [.., 2, 3] = left[..]
+        {
+            let n = left.len();
+            left.swap(n - 2, n - 1);
+        }
+        left.sort_by_key(|i| several[*i].len());
+        let mut used = Vec::new();
+        for i in left {
+            if let Some(n) = several[i].iter().find(|n| !used.contains(*n)) {
+                chosen[i] = true;
+                used.push(*n);
+            }
+        }
+        (chosen.iter().filter(|c| **c).count() + wild).min(4) as i32
+    }
+
     fn group(&self, group: &Group, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         match group {
             Group::In(zones, f) => {
@@ -342,6 +410,10 @@ impl Game {
                 let moves =
                     self.moved_this_turn.iter().filter(|(f, t, _)| t == to && from.is_none_or(|from| from == *f));
                 moves.map(|(.., s)| s).filter(|s| self.matches(filter, s, ctx)).cloned().collect()
+            }
+            Group::Left(zone, f) => {
+                let left = self.left_this_turn.iter().filter(|s| s.zone == *zone);
+                left.filter(|s| self.matches(f, s, ctx)).cloned().collect()
             }
             Group::Cast(f) => self.cast_this_turn.iter().filter(|s| self.matches(f, s, ctx)).cloned().collect(),
         }

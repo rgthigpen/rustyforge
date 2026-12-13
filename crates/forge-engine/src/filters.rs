@@ -2,10 +2,13 @@
 //!
 //! Java: `CardProperty`.
 
+use std::sync::Arc;
+
 use forge_cards::CoreType;
+use forge_cards::mana::ManaSymbol;
 
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Defined, Zone};
+use crate::rules::{Defined, Filter, Zone};
 use crate::state::{Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +16,23 @@ pub enum Fact {
     /// Attached to the source, or to one of these.
     AttachedToSource,
     AttachedTo(Defined),
+    AttachedToAny(Filter),
+    /// One of these is attached to it.
+    AttachedBy(Defined),
+    OneOf(Defined),
+    Permanent,
+    SharesColor(Defined),
+    SharesCardType(Defined),
+    SharesCreatureType(Defined),
+    /// Its controller has not controlled it since the turn began.
+    New,
+    /// There is X in its mana cost.
+    CostsX,
+    Monstrous,
+    /// These three are about players. A permanent card was put into their graveyard this turn.
+    Descended,
+    LostLife,
+    Criminal,
     DealtDamageThisTurn,
     /// Damaged this turn by one of these.
     DamagedBy(Defined),
@@ -47,6 +67,13 @@ impl Lower<'_> {
         let of = |text: &str| self.defined(text.trim());
         Ok(Some(match name {
             "Attached" => Fact::AttachedToSource,
+            "targetedBy" => Fact::OneOf(Defined::AllTargets),
+            "SharesColorWith" => Fact::SharesColor(Defined::Source),
+            "sharesCardTypeWith" => Fact::SharesCardType(Defined::Source),
+            "sharesCreatureTypeWith" => Fact::SharesCreatureType(Defined::Source),
+            "firstTurnControlled" => Fact::New,
+            "hasXCost" => Fact::CostsX,
+            "IsMonstrous" => Fact::Monstrous,
             "wasDealtDamageThisTurn" => Fact::DealtDamageThisTurn,
             "attackedThisTurn" => Fact::AttackedThisTurn,
             "attackingYou" => Fact::AttackingYou,
@@ -64,7 +91,21 @@ impl Lower<'_> {
             "sharesNameWith YourGraveyard" => return Ok(None),
             _ => {
                 if let Some(d) = name.strip_prefix("AttachedTo ") {
-                    Fact::AttachedTo(of(d)?)
+                    // a filter or cards of which it is one; Java tries both
+                    match of(d) {
+                        Ok(d) if d != Defined::You => Fact::AttachedTo(d),
+                        Ok(_) => return Ok(None),
+                        Err(_) if d.starts_with("Player") => return Ok(None),
+                        Err(_) => Fact::AttachedToAny(self.filter(d)?),
+                    }
+                } else if let Some(d) = name.strip_prefix("AttachedBy ").or_else(|| name.strip_prefix("EquippedBy ")) {
+                    Fact::AttachedBy(of(d)?)
+                } else if let Some(d) = name.strip_prefix("SharesColorWith ") {
+                    Fact::SharesColor(of(d)?)
+                } else if let Some(d) = name.strip_prefix("sharesCardTypeWith ") {
+                    Fact::SharesCardType(of(d)?)
+                } else if let Some(d) = name.strip_prefix("sharesCreatureTypeWith ") {
+                    Fact::SharesCreatureType(of(d)?)
                 } else if let Some(d) = name.strip_prefix("DamagedBy") {
                     Fact::DamagedBy(if d.is_empty() { Defined::Source } else { of(d)? })
                 } else if let Some(d) = name.strip_prefix("blocking").filter(|d| d.starts_with("Triggered")) {
@@ -114,6 +155,35 @@ impl Game {
                 let hosts = these(d);
                 card.attached_to.is_some_and(|h| hosts.iter().any(|o| o.id == h))
             }
+            Fact::AttachedToAny(f) => {
+                let host = card.attached_to.filter(|id| self.card(*id).zone == Zone::Battlefield);
+                host.is_some_and(|id| self.matches(f, &self.snap(id), ctx))
+            }
+            Fact::AttachedBy(d) => {
+                let on = |o: &Obj| self.known(*o).is_some_and(|s| s.attached_to == Some(card.obj.id));
+                these(d).iter().any(on)
+            }
+            Fact::OneOf(d) => these(d).contains(&card.obj),
+            Fact::Permanent => {
+                let types = card.types();
+                !types.is(CoreType::Instant) && !types.is(CoreType::Sorcery)
+            }
+            Fact::SharesColor(d) => {
+                these(d).iter().any(|o| self.known(*o).is_some_and(|s| s.rules.colors.0 & card.rules.colors.0 != 0))
+            }
+            Fact::SharesCardType(d) => {
+                let shared = |s: Arc<Snap>| CoreType::ALL.iter().any(|t| s.types().is(*t) && card.types().is(*t));
+                these(d).iter().any(|o| self.known(*o).is_some_and(shared))
+            }
+            Fact::SharesCreatureType(d) => {
+                let has = |s: &Snap| s.types().is(CoreType::Creature) || s.types().is(CoreType::Kindred);
+                let shared = |s: Arc<Snap>| has(&s) && s.types().subtypes.iter().any(|t| card.types().has_subtype(t));
+                has(card) && these(d).iter().any(|o| self.known(*o).is_some_and(shared))
+            }
+            Fact::New => card.new,
+            Fact::Descended | Fact::LostLife | Fact::Criminal => false,
+            Fact::CostsX => card.rules.mana_cost.as_ref().is_some_and(|m| m.symbols.contains(&ManaSymbol::X)),
+            Fact::Monstrous => card.monstrous,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
             Fact::DamagedBy(d) => these(d).iter().any(|o| card.damaged_by.contains(o)),
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,

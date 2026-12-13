@@ -88,6 +88,8 @@ impl Game {
     fn take_turn(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
         self.turn += 1;
         let p = self.active;
+        self.first = self.first.or(Some(p));
+        self.player_mut(p).turns += 1;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             p.lands_played = 0;
@@ -100,6 +102,7 @@ impl Game {
         self.cast_this_turn.clear();
         self.attacked_this_turn.clear();
         self.moved_this_turn.clear();
+        self.left_this_turn.clear();
         self.creature_died = false;
         self.abilities_resolved.clear();
         self.resolved = 0;

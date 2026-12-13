@@ -76,6 +76,9 @@ impl Game {
             let to = goes(old);
             let kept = if to == Zone::Battlefield { self.snap(new.id) } else { Arc::clone(old) };
             self.moved_this_turn.push((old.zone, to, kept));
+            if matches!(old.zone, Zone::Battlefield | Zone::Graveyard) {
+                self.left_this_turn.push(Arc::clone(old));
+            }
         }
         for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
             let to = goes(old);

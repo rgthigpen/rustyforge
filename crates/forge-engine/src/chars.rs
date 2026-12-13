@@ -300,6 +300,12 @@ impl Game {
                     Prop::IsYou => p == ctx.you,
                     Prop::ControlledBy(d) => self.defined_players(d, ctx, &[]).contains(&p),
                     Prop::Fact(Fact::DealtDamageThisTurn) => self.player(p).damaged_this_turn,
+                    Prop::Fact(Fact::LostLife) => self.player(p).life_lost_this_turn > 0,
+                    Prop::Fact(Fact::Criminal) => self.player(p).crimes > 0,
+                    Prop::Fact(Fact::Descended) => self.moved_this_turn.iter().any(|(_, to, s)| {
+                        let spell = s.types().is(CoreType::Instant) || s.types().is(CoreType::Sorcery);
+                        *to == Zone::Graveyard && s.owner == p && !s.token && !spell
+                    }),
                     Prop::Chosen => self.chosen(ctx).player == Some(p),
                     Prop::Active => p == self.active,
                     Prop::IsOpponent => p != ctx.you,
@@ -622,6 +628,10 @@ impl Game {
             }
             Defined::Cards(zone, f) => {
                 self.find(*zone, f, ctx).into_iter().map(|id| Target::Card(self.obj(id))).collect()
+            }
+            Defined::First(d) => {
+                let mut all = self.defined(d, ctx, steps).into_iter();
+                all.find(|t| matches!(t, Target::Card(_))).into_iter().collect()
             }
             Defined::Several(list) => list.iter().flat_map(|d| self.defined(d, ctx, steps)).collect(),
             Defined::ControllerOf(d) | Defined::OwnerOf(d) if matches!(**d, Defined::Event(_)) => {

@@ -126,6 +126,9 @@ pub struct Snap {
     pub attacking: bool,
     pub blocking: bool,
     pub fight: Fight,
+    /// Not under its controller's control since the turn began.
+    pub new: bool,
+    pub monstrous: bool,
     /// Controllers of the Auras on it.
     pub enchanted_by: Vec<PlayerId>,
     pub damaged_by: Vec<Obj>,
@@ -182,6 +185,9 @@ pub struct Player {
     /// An effect said so. The rules look at it the next time they check.
     pub wins: bool,
     pub loses: bool,
+    pub starting_life: i32,
+    /// Turns begun.
+    pub turns: i32,
     /// Crimes committed this turn.
     pub crimes: i32,
     pub counters: Vec<(CounterKind, i32)>,
@@ -329,6 +335,10 @@ pub struct Game {
     pub attacked_this_turn: Vec<(Arc<Snap>, Target)>,
     /// Cards that moved this turn: from where, to where, and how Java remembers them.
     pub moved_this_turn: Vec<(Zone, Zone, Arc<Snap>)>,
+    /// Cards that left the battlefield or a graveyard this turn, as they were.
+    pub left_this_turn: Vec<Arc<Snap>>,
+    /// Who took the first turn.
+    pub first: Option<PlayerId>,
     /// Cards that moved during the current effect.
     pub batch: Batch,
     /// Above zero while several effects move cards as one.
@@ -367,6 +377,8 @@ impl Game {
             cast_this_turn: Vec::new(),
             attacked_this_turn: Vec::new(),
             moved_this_turn: Vec::new(),
+            left_this_turn: Vec::new(),
+            first: None,
             batch: Batch::default(),
             holding_moves: 0,
             held_damage: None,
@@ -380,7 +392,7 @@ impl Game {
         for (i, (name, deck)) in decks.into_iter().enumerate() {
             let owner = PlayerId(u8::try_from(i).expect("at most 256 players"));
             let library = deck.into_iter().map(|rules| game.create(rules, owner, Zone::Library, false)).collect();
-            game.players.push(Player { name, life: 20, library, ..Player::default() });
+            game.players.push(Player { name, life: 20, starting_life: 20, library, ..Player::default() });
         }
         game
     }
@@ -517,6 +529,8 @@ impl Game {
             equipped: attached("Equipment"),
             attacking: attacks().any(|a| a.attacker == obj),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
+            new: !c.settled,
+            monstrous: c.monstrous,
             fight: Fight {
                 defender: attacks().find(|a| a.attacker == obj).map(|a| a.defender),
                 blocked: attacks()

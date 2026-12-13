@@ -358,6 +358,8 @@ pub enum Defined {
     Only(Box<Defined>, Filter),
     Cards(Zone, Filter),
     Several(Vec<Defined>),
+    /// The first card among them.
+    First(Box<Defined>),
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
