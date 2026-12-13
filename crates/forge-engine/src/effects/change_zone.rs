@@ -127,12 +127,16 @@ pub(super) struct Memory {
     pub imprint_last: bool,
     pub forget_others: bool,
     pub unimprint: bool,
+    /// Only cards like this are remembered.
+    pub only: Option<Filter>,
 }
 
 impl Memory {
-    pub fn read(r: &Reader<'_>) -> Lowered<Self> {
+    pub fn read(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
+        let only = r.peek("RememberChanged").filter(|f| f.starts_with("Card."));
         Ok(Self {
-            remember: r.flag("RememberChanged")?,
+            remember: r.get("RememberChanged").is_some() && only.is_some() || r.flag("RememberChanged")?,
+            only: only.map(|f| l.filter(f)).transpose()?,
             remember_before: r.flag("RememberLKI")?,
             forget: r.flag("ForgetChanged")?,
             imprint: r.flag("Imprint")?,
@@ -159,7 +163,8 @@ impl Memory {
             g.remember(ctx, [Target::Card(before)]);
         }
         let others = g.other_parts(after);
-        if self.remember {
+        let like = |f: &Filter| g.known(before).is_some_and(|s| g.matches(f, &s, ctx));
+        if self.remember && self.only.as_ref().is_none_or(like) {
             g.remember(ctx, [Target::Card(after)]);
             g.remember(ctx, others.iter().copied().map(Target::Card));
         }
@@ -283,7 +288,7 @@ impl Landing {
             },
             ends_spell: true,
             other,
-            memory: Memory::read(r)?,
+            memory: Memory::read(l, r)?,
             face_down: match r.flag("FaceDown")? {
                 true if r.get("Destination") != Some("Battlefield") => {
                     return Err("value ChangeZone FaceDown".to_owned());
@@ -370,6 +375,7 @@ impl Landing {
                 self.counters.iter().map(|k| (k.clone(), amount)).collect()
             },
             exiled_with: g.exiling(ctx, to),
+            exiled_by: Some(ctx.you),
             spell_goes_on: !self.ends_spell,
             face: match (self.transformed, self.face_down) {
                 (true, _) => Some(Face::Backside),
@@ -636,7 +642,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let hidden =
                 r.flag("Hidden")? || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
             // only matters to what people are asked or shown
-            for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
+            // Java only looks at `ETB$` in effects about how something enters
+            for key in ["ETB", "SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
                 r.get(key);
             }
             if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }

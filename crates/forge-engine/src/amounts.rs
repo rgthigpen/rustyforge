@@ -161,6 +161,7 @@ pub enum PlayerStat {
     LifeLost,
     LifeGained,
     Counters(CounterKind),
+    AllCounters,
     LandsPlayed,
     Drawn,
     Discarded,
@@ -454,7 +455,7 @@ impl Lower<'_> {
             filter.map(|f| self.filter(f)).transpose().map(PlayerStat::Sacrificed)
         } else if let Some(kind) = text.strip_prefix("Counters.") {
             match kind.to_uppercase().as_str() {
-                // nobody gets any here
+                "ALL" => return Some(Ok(Measured::Players(who, over, PlayerStat::AllCounters))),
                 "POISON" => Ok(CounterKind::Named("POISON".into())),
                 "ENERGY" => Ok(CounterKind::Named("ENERGY".into())),
                 "EXPERIENCE" => Ok(CounterKind::Named("EXPERIENCE".into())),
@@ -781,6 +782,7 @@ impl Game {
             PlayerStat::Life => me.life,
             PlayerStat::LifeLost => me.life_lost,
             PlayerStat::LifeGained => me.life_gained_this_turn,
+            PlayerStat::AllCounters => me.counters.iter().map(|(_, n)| n).sum(),
             PlayerStat::Counters(kind) => self.count_on(Target::Player(p), kind),
             PlayerStat::LandsPlayed => size(me.lands_played as usize),
             PlayerStat::Drawn => me.drawn,

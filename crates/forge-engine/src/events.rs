@@ -41,6 +41,7 @@ pub struct Arrival {
     /// The card that let the land be played or the spell be cast.
     pub thanks_to: Option<CardId>,
     pub exiled_with: Option<Obj>,
+    pub exiled_by: Option<PlayerId>,
     /// Whether it makes a copy of its spell as it enters.
     pub prepared: bool,
     /// Set for a spell on its way from the stack to the graveyard: whether it had no legal target.
@@ -713,6 +714,7 @@ impl Game {
         card.got_counters.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
+        card.exiled_by = how.exiled_by.filter(|_| to == Zone::Exile && !card.token);
         card.came_from = Some(old.zone);
         card.how = how.how;
         card.marks = how.marks.iter().find(|(c, _)| *c == id).map(|(_, m)| m.clone()).unwrap_or_default();

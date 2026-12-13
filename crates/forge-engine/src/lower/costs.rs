@@ -272,6 +272,15 @@ impl Lower<'_> {
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
+                _ if matches!(part.kind, CostKind::Discard | CostKind::Sacrifice) && text.contains("+With") => {
+                    if let Some(of) = text.strip_suffix("+WithDifferentNames") {
+                        What::Named(self.filter(&list(of))?, false)
+                    } else if let Some(of) = text.strip_suffix("+WithSameName") {
+                        What::Named(self.filter(&list(of))?, true)
+                    } else {
+                        What::Cards(self.filter(&list(text))?)
+                    }
+                }
                 _ => What::Cards(self.filter(&list(text))?),
             })
         };

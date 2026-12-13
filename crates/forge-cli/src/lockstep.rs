@@ -2425,7 +2425,8 @@ impl Follower {
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
         // it can want to pay, find nothing to do that with that it does not need, and leave it
-        let wanted = wanted && self.next("cost", mine)?.get(3) == "yes";
+        // there is no such line for one that costs nothing
+        let wanted = wanted && self.next("cost", mine).is_none_or(|r| r.get(3) == "yes");
         Some(wanted && (!self.has_payments || self.find("paying", mine).is_some()))
     }
 

@@ -1538,6 +1538,8 @@ pub enum What {
     /// Every card there.
     All,
     Cards(Filter),
+    /// Cards like this that all have the same name, or none of them the same as another.
+    Named(Filter, bool),
 }
 
 /// Owners cards a part of a cost can be paid with.
@@ -2493,6 +2495,8 @@ pub enum Viewer {
     Everyone,
     /// Whoever controls the permanent that made the effect.
     ControllerOfSource,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// Who may play cards because of a [`MayPlay`].
@@ -2503,6 +2507,8 @@ pub enum Permitted {
     Owner,
     /// Whoever has the turn.
     Active,
+    /// Whoever exiled the card.
+    Exiler,
 }
 
 /// One way to play a card. The default is to cast its front for its mana cost.
@@ -2751,7 +2757,9 @@ impl Event {
         match self {
             Self::Sacrificed { .. } | Self::Used { how: Use::Exploit, .. } => true,
             Self::ZoneChange { from, to, .. } | Self::Moves { from, to } => {
-                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| l.contains(&z));
+                // all zones without some are not what Java looks for here, and only then no zone is among them
+                let named = |l: &Vec<Zone>, z| l.contains(&z) && !l.contains(&Zone::Nowhere);
+                let has = |zones: &Option<Vec<Zone>>, z| zones.as_ref().is_some_and(|l| named(l, z));
                 has(from, Zone::Battlefield)
                     || has(from, Zone::Graveyard) && to.as_deref() != Some(&[Zone::Battlefield])
                     || has(to, Zone::Library)

@@ -584,6 +584,8 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
             let with = |key: &str| r.get(key).map(|d| l.defined_with(d, aim.targets)).transpose();
             let pool = match (r.get("DefinedPiles"), with("DefinedCards")?) {
                 (Some(piles), _) => {
+                    // Java knows where they are
+                    r.get("Zone");
                     let (a, b) = piles.split_once(',').ok_or_else(|| r.bad("DefinedPiles", piles))?;
                     Pool::Piles(l.defined_with(a, aim.targets)?, l.defined_with(b, aim.targets)?)
                 }
@@ -840,6 +842,7 @@ impl Act for Piles {
         if !self.keep && !self.remember {
             g.forget_all(ctx);
         }
+        g.piles_this_turn += 1;
         Ok(())
     }
 }

@@ -21,6 +21,8 @@ pub enum Rare {
     EventTargets,
     /// How often this triggered ability has triggered, without this time if it does not use the stack.
     TimesTriggered,
+    /// Piles that were chosen, and guesses, in this turn.
+    Piles,
     /// Whether this is a game with commanders.
     Commanders,
     /// Something about the event that led to a delayed trigger.
@@ -57,6 +59,7 @@ impl Lower<'_> {
                         let all = colors.try_fold(Colors::NONE, |all, c| Some(all.union(c?)));
                         Rare::PaidUpkeep(all.ok_or_else(missing)?)
                     }
+                    "NumPiledGuessedSA" => Rare::Piles,
                     "ColorsColorIdentity" => Rare::IdentityColors,
                     "ActivatedThisGame" if self.in_trigger() => Rare::TimesTriggered,
                     _ => return Ok(None),
@@ -119,6 +122,7 @@ impl Game {
                 let spent = cause.into_iter().flat_map(|c| &c.spent);
                 count(spent.filter(|kind| **kind < 5 && colors.0 & (1 << **kind) != 0).count())
             }
+            Rare::Piles => self.piles_this_turn,
             Rare::Commanders => i32::from(self.players.iter().any(|p| !p.commanders.is_empty())),
             Rare::IdentityColors => self.commander_identity(ctx.you).map_or(0, |c| c.count() as i32),
             Rare::EventTargets => {

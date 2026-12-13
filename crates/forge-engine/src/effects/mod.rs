@@ -57,6 +57,7 @@ mod poison;
 mod protect;
 mod pump;
 mod put_kinds;
+mod reorder;
 mod replacing;
 mod retarget;
 mod reveal;
@@ -90,6 +91,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 
     /// What is divided among its targets, if anything is.
     fn divided(&self) -> Option<&Amount> {
+        None
+    }
+
+    /// For effects that destroy permanents: which, and whether they can be regenerated.
+    fn destroys(&self, _g: &Game, _ctx: &Ctx, _steps: &[Step]) -> Option<(Vec<CardId>, bool)> {
         None
     }
 
@@ -156,6 +162,7 @@ const FAMILIES: &[Family] = &[
     choose::lower,
     dig::lower,
     dungeon::lower,
+    reorder::lower,
     reveal::lower,
     set_state::lower,
     stack::lower,

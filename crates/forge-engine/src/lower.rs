@@ -1744,6 +1744,7 @@ impl<'a> Lower<'a> {
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
+            "RememberedFirst" => Defined::First(Box::new(Defined::Remembered)),
             "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
             "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
             "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
@@ -2255,6 +2256,8 @@ impl<'a> Lower<'a> {
                     "RememberCountered",
                     "RememberForCounter",
                     "RememberCounteredCMC",
+                    "RememberCounteredSA",
+                    "ConditionWouldDestroy",
                     "DestroyPermanent",
                     "DestinationChoice",
                 ]
@@ -3345,7 +3348,7 @@ impl<'a> Lower<'a> {
                         continue;
                     }
                     // Java: `CardFactoryUtil.addTriggerAbility`, for which it is this kind of trigger
-                    let effect = Self { trigger: Some(TriggerType::CounterAdded), ..self }.sub(name)?;
+                    let (effect, cost) = Self { trigger: Some(TriggerType::CounterAdded), ..self }.executed(name)?;
                     let of = |n: &usize| names[*n] == *name;
                     let chapters: Vec<_> = (0..names.len()).filter(of).map(|n| n as i32 + 1).collect();
                     let roman = chapters.iter().map(|n| ROMAN[*n as usize - 1]).collect::<Vec<_>>().join(", ");
@@ -3358,6 +3361,9 @@ impl<'a> Lower<'a> {
                         let trigger = Trigger {
                             tests: vec![itself, Test::Counter(CounterKind::Lore), Test::Amount(Cmp::Eq, n)],
                             chapter: Some(n),
+                            // as for any trigger with a cost
+                            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
+                            cost: cost.clone(),
                             ..Trigger::new(event, Arc::clone(&effect), &text)
                         };
                         rules.triggers.push(Arc::new(trigger));
@@ -3386,7 +3392,7 @@ impl<'a> Lower<'a> {
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                let on = Occasion::Countered { card: itself };
+                let on = Occasion::Countered { card: itself, by: None };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`
@@ -3712,6 +3718,7 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "DEFENSE" => CounterKind::Defense,
         "STUN" | "Stun" => CounterKind::Stun,
+        "Shield" => CounterKind::Named("SHIELD".into()),
         // these change the rules for whatever has them, or go on players
         "Any" | "ALL" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "EachFromSource" | "AllColors" => {
             return Err(format!("counter {name}"));

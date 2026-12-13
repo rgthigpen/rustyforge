@@ -16,6 +16,7 @@ use crate::lower::{Lower, Lowered, Reader, any_counter_kind, any_zones, phases};
 use crate::rules::{Amount, CardRules, Cmp, Condition, CounterKind, Defined, Effect, Filter, Phase, Prop, Zone};
 use crate::state::{Card, CardId, Chars, Ctx, Game, Moved, PlayerId, Snap, Target};
 use crate::turn::Stop;
+use crate::watched::Spell;
 
 /// In the order they are applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +58,10 @@ pub enum Occasion {
         card: Option<Filter>,
         own_step: Option<Filter>,
     },
+    /// `by` is the spell or ability that does it.
     Countered {
         card: Option<Filter>,
+        by: Option<crate::watched::SpellFilter>,
     },
     Damaged {
         source: Option<Filter>,
@@ -630,7 +633,10 @@ impl Game {
                 };
                 card(f) && own_step.as_ref().is_none_or(theirs)
             }
-            (Occasion::Countered { card: f }, What::Counter) => card(f),
+            (Occasion::Countered { card: f, by }, What::Counter) => {
+                let cause = || self.resolving_item.as_ref().map(|i| Spell::of(i, Arc::clone(&i.ctx.source)));
+                card(f) && by.as_ref().is_none_or(|f| cause().is_some_and(|s| self.spell_matches(f, &s, ctx)))
+            }
             (Occasion::Damaged { source, target, combat, amount, to }, What::Damage(d)) => {
                 d.amount > 0
                     && combat.is_none_or(|c| c == d.combat)
@@ -871,9 +877,10 @@ impl Lower<'_> {
             T::Untap => {
                 Occasion::Untapped { card: filter("ValidCard")?, own_step: filter("ValidStepTurnToController")? }
             }
-            T::Counter => {
-                Occasion::Countered { card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)? }
-            }
+            T::Counter => Occasion::Countered {
+                card: both(filter("ValidCard")?, spell_filter(cx, r.get("ValidSA"))?)?,
+                by: r.get("ValidCause").map(|f| cx.spell_filter(f)).transpose()?,
+            },
             T::DamageDone => Occasion::Damaged {
                 source: filter("ValidSource")?,
                 target: filter("ValidTarget")?,

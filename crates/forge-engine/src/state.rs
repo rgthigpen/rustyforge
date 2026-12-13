@@ -214,6 +214,8 @@ pub struct Card {
     pub imprinted: Vec<Target>,
     /// What exiled it, for abilities about the cards exiled with something.
     pub exiled_with: Option<Obj>,
+    /// The player who did that. Java: `Card.getExiledBy`.
+    pub exiled_by: Option<PlayerId>,
     /// The zone it came from when it last moved, and how.
     pub came_from: Option<Zone>,
     pub how: Option<Moved>,
@@ -851,6 +853,8 @@ pub struct Game {
     pub(crate) exits: Vec<(CardId, Arc<crate::replace::Replacement>)>,
     /// What is resolving right now.
     pub resolving_item: Option<Arc<StackItem>>,
+    /// Piles that were chosen, and guesses, in this turn. Java: `Game.getNumPiledGuessedSA`.
+    pub piles_this_turn: i32,
     /// What has been countered since something began to resolve.
     pub countered: Vec<Arc<StackItem>>,
     /// What is being paid for.
@@ -979,6 +983,7 @@ impl Game {
             exits: Vec::new(),
             resolving_item: None,
             countered: Vec::new(),
+            piles_this_turn: 0,
             paying_item: None,
             turn: 0,
             active: PlayerId(0),
@@ -1167,6 +1172,7 @@ impl Game {
             got_counters: Vec::new(),
             imprinted: Vec::new(),
             exiled_with: None,
+            exiled_by: None,
             came_from: None,
             how: None,
             uses: Vec::new(),

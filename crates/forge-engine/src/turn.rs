@@ -199,6 +199,7 @@ impl Game {
             card.settled |= card.controller == p;
         }
         self.gone_uses.clear();
+        self.piles_this_turn = 0;
         for card in &mut self.cards {
             card.detained.retain(|by| *by != p);
             card.must_attack = None;

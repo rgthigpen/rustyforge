@@ -9,7 +9,7 @@ use forge_cards::CoreType;
 use crate::chars::mana_value;
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::lower::{Lower, Lowered};
-use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
+use crate::rules::{Amount, Cmp, CounterKind, Defined, Face, Filter, KwSet, Zone};
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,11 @@ pub enum Fact {
     Monstrous,
     Renowned,
     EnchantedByAny(Filter),
+    /// Both doors of this Room are open.
+    FullyUnlocked,
+    /// Such counters can be put on it.
+    Accepts(CounterKind),
+    ExiledByYou,
     BlockedThisTurn,
     SameController(Defined),
     /// The creature card that went to its owner's graveyard last.
@@ -180,6 +185,15 @@ impl Lower<'_> {
             _ if name.starts_with("EnteredUnder ") => Fact::EnteredUnder(of(&name["EnteredUnder ".len()..])?),
             _ if name.starts_with("CastSa ") => Fact::CastAs(self.spell_filter(&name["CastSa ".len()..])?),
             "NamedCard" => Fact::Named,
+            "FullyUnlocked" => Fact::FullyUnlocked,
+            "ExiledByYou" => Fact::ExiledByYou,
+            _ if name.starts_with("canReceiveCounters ") => {
+                Fact::Accepts(crate::lower::counter_kind(name["canReceiveCounters ".len()..].trim())?)
+            }
+            // Java looks for such cards on the battlefield and whether one of them is attached
+            _ if name.starts_with("AttachedByValid ") => {
+                Fact::EnchantedByAny(self.filter(&name["AttachedByValid ".len()..])?)
+            }
             "IsGoaded" => Fact::Goaded,
             "blockedThisTurn" => Fact::BlockedThisTurn,
             "TopGraveyardCreature" => Fact::TopCreature,
@@ -387,6 +401,11 @@ impl Game {
                 let grave = self.player(card.owner).graveyard.iter().rev();
                 let mut creatures = grave.filter(|id| self.card(**id).rules.is(CoreType::Creature));
                 creatures.next() == Some(&card.obj.id)
+            }
+            Fact::FullyUnlocked => card.types().has_subtype("Room") && card.rules.face == Face::Original,
+            Fact::Accepts(kind) => self.can_have_counters(Target::Card(card.obj), kind),
+            Fact::ExiledByYou => {
+                self.is_current(card.obj) && self.card(card.obj.id).exiled_by == Some(ctx.source.controller)
             }
             Fact::Monstrous => card.monstrous,
             Fact::Renowned => card.renowned,
