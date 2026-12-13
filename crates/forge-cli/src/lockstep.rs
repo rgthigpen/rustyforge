@@ -439,8 +439,12 @@ impl Follower {
                 };
                 let here = &self.records[self.at.min(start)..start];
                 let moved = |id: JavaId| here.iter().any(|m| m.kind() == "move" && m.id(1) == id);
-                let again =
-                    |s: &Record| s.used && s.kind() == "sacrifice" && (s.get(1), s.id(2)) == (r.get(1), r.id(2));
+                // what was tried out is excused only if all of it that has gone went for what was used
+                let again = |s: &Record| {
+                    let named = |id: JavaId| list(s.get(3)).any(|other| other == id);
+                    let same = s.kind() == "sacrifice" && (s.get(1), s.id(2)) == (r.get(1), r.id(2));
+                    s.used && same && list(r.get(3)).filter(|id| moved(*id)).all(named)
+                };
                 !list(r.get(3)).any(moved) || here.iter().any(|s| paid(s) || again(s))
             }
             // Java asks first and only then finds out whether it is possible at all. Whoever wanted to play a card
