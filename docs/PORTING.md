@@ -136,6 +136,8 @@ Copied all the same, because Java decides. Paths are under `forge-game/src/main/
 
 - "Battle Cry" with a capital C has no trigger: `card/CardFactoryUtil.java` 678 looks for
   `keyword.equals("Battle cry")`. Only Syr Joshua and Syr Saxon gives it with that spelling.
+- Brazen Bluff always exiles the spell, although its controller may say no:
+  `ability/effects/ChangeZoneEffect.java`, `removeFromStack`, does not look at `Optional$`.
 
 ## Refused for a reason
 
