@@ -99,6 +99,7 @@ fn join(mut left: CardRules, right: CardRules) -> CardRules {
         enters: all(&left.enters, &right.enters),
         replacements: all(&left.replacements, &right.replacements),
         spell: None,
+        cast_only: Vec::new(),
         extra_cost: Cost::default(),
         ways: Vec::new(),
         face: Face::Original,

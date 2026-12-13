@@ -14,7 +14,7 @@ use std::{fs, io};
 
 use forge_cards::CoreType;
 use forge_engine::replace::Occasion;
-use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Permit, Phase, Prop, Way, Zone};
+use forge_engine::rules::{Alt, Amount, Cmp, CounterKind, Face, Kw, Op, Permit, Phase, Prop, Way, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
 
@@ -911,6 +911,18 @@ impl Follower {
         {
             self.records[i].used = true;
         }
+        // an empty list too
+        if found
+            && out.is_empty()
+            && d.max > 1
+            && let Some(next) = self.find("picks", |r| Some(r.id(2)) == source)
+            && self.records[next].get(3) == "all"
+            && self.records[next].get(4).is_empty()
+            && self.records[next - 1].used
+            && self.records[next - 1].get(3) == "one"
+        {
+            self.records[next].used = true;
+        }
         found.then_some(Some(out))
     }
 
@@ -1168,10 +1180,19 @@ fn effect_name(name: &str) -> String {
     if name.starts_with("Static Effect #") {
         return "Static Effect".to_owned();
     }
-    let of_card = ["'s Effect", "'s Boon"].into_iter().find_map(|kind| Some((name.strip_suffix(kind)?, kind)));
-    let without_id =
-        of_card.and_then(|(card, kind)| Some(format!("{}{kind}", card.strip_suffix(')')?.rsplit_once(" (")?.0)));
-    without_id.unwrap_or_else(|| name.to_owned())
+    if !["'s Effect", "'s Boon", "'s Regeneration"].iter().any(|kind| name.ends_with(kind)) {
+        return name.to_owned();
+    }
+    // an effect made by an effect has the names of both
+    let mut parts = name.split(" (");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once(')') {
+            Some((id, rest)) if id.parse::<u32>().is_ok() => out.push_str(rest),
+            _ => out = format!("{out} ({part}"),
+        }
+    }
+    out
 }
 
 /// Whether this is an effect that Forge makes and the engine does not: for what happens to a spell that a
@@ -1329,7 +1350,7 @@ impl Agent for Seat {
         false
     }
 
-    fn graveyard_order(&mut self, _: &Game, _: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
+    fn graveyard_order(&mut self, g: &Game, _: PlayerId, cards: &[CardId]) -> Option<Vec<CardId>> {
         let f = self.0.borrow();
         let moved = f.records[f.at..f.until].iter().filter(|r| r.kind() == "move" && r.get(2) == "Battlefield");
         let mut order: Vec<CardId> = Vec::new();
@@ -1337,6 +1358,18 @@ impl Agent for Seat {
             if cards.contains(&id) && !order.contains(&id) {
                 order.push(id);
             }
+        }
+        // umbra armor went in the place of what it was on
+        for (i, r) in f.records[f.at..f.until].iter().enumerate().filter(|(_, r)| r.kind() == "move") {
+            let Some(aura) = f.ids.get(&r.id(1)).copied().filter(|_| r.get(2) == "Battlefield") else { continue };
+            let Some(host) = g.card(aura).attached_to else { continue };
+            if cards.contains(&aura) || !cards.contains(&host) || order.contains(&host) {
+                continue;
+            }
+            let before = f.records[f.at..f.at + i].iter().filter(|r| r.kind() == "move");
+            let before: Vec<_> = before.filter_map(|r| f.ids.get(&r.id(1)).copied()).collect();
+            let at = order.iter().position(|id| !before.contains(id)).unwrap_or(order.len());
+            order.insert(at, host);
         }
         // what did not leave after all can go anywhere
         order.extend(cards.iter().filter(|id| !order.contains(id)).copied().collect::<Vec<_>>());
@@ -1367,6 +1400,15 @@ impl Agent for Seat {
         let chosen = (r[1] == "trigger" && x != 0 && x != top.ctx.x && uses_x()).then_some(x);
         if chosen.is_some() && f.other_x.is_none() {
             f.other_x = Some(format!("{}, {x} instead of {}", top.ctx.source.rules.name, top.ctx.x));
+        }
+        // `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing
+        let spell = &g.card(top.ctx.source.obj.id).rules.spell;
+        let modal = spell.as_ref().is_some_and(|e| matches!(e.op, Op::Charm { min, .. } if min > 0));
+        let source = r[2].parse::<JavaId>().unwrap_or_default();
+        let said = f.records[f.at..f.until].iter().any(|r| r.kind() == "modes" && r.id(1) == source);
+        if modal && !said && r[1] == "spell" && r.get(11..).is_some_and(|m| m.iter().all(String::is_empty)) {
+            f.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+            return None;
         }
         let mut differences = Vec::new();
         f.compare_item(g, &r[1], r[2].parse().unwrap_or(0), &r[3], &r[6], top, &mut differences);

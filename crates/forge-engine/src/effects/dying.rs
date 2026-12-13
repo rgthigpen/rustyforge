@@ -9,7 +9,7 @@ use super::shield::forget_on_moved;
 use super::{Act, Io, effect_rules};
 use crate::lower::{Lower, Lowered, Reader};
 use crate::replace::{Occasion, Replacement};
-use crate::rules::{CardRules, Condition, Defined, Filter, Op, Zone};
+use crate::rules::{Amount, CardRules, Condition, Defined, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -42,6 +42,10 @@ impl Act for Unpreventable {
 
     fn is_harmful(&self) -> bool {
         true
+    }
+
+    fn divided(&self) -> Option<&Amount> {
+        self.0.divided()
     }
 }
 
@@ -116,6 +120,10 @@ impl Act for Then {
         g.run(io, &self.first, ctx, steps)?;
         self.dying.begin(g, ctx, steps);
         Ok(())
+    }
+
+    fn divided(&self) -> Option<&Amount> {
+        self.first.divided()
     }
 
     fn is_harmful(&self) -> bool {

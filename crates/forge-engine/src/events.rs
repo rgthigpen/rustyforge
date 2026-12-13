@@ -233,6 +233,8 @@ pub struct Batch {
     pub there: Vec<Obj>,
     /// What each card was, what it has become, and where.
     pub(crate) moved: Vec<(Arc<Snap>, Obj, Zone)>,
+    /// What was resolving when each of them did, as in [`Game::resolving`].
+    by: Vec<Option<u64>>,
 }
 
 impl Game {
@@ -278,7 +280,7 @@ impl Game {
             }
             None => {
                 let there = self.battlefield.iter().map(|id| self.obj(*id)).collect();
-                self.open_batch = Some(Batch { field: Arc::new(field), there, moved: Vec::new() });
+                self.open_batch = Some(Batch { field: Arc::new(field), there, moved: Vec::new(), by: Vec::new() });
                 true
             }
         }
@@ -298,7 +300,7 @@ impl Game {
         if !arrived.is_empty() {
             self.note_worlds(&arrived);
         }
-        for (old, new, to) in batch.moved {
+        for ((old, new, to), by) in batch.moved.into_iter().zip(batch.by) {
             // what left is judged by how it was, everything else by how it is
             let left = old.zone == Zone::Battlefield;
             let card = if left { Arc::clone(&old) } else { self.snap(new.id) };
@@ -306,7 +308,7 @@ impl Game {
                 card: Some(Arc::clone(&card)),
                 moved: Some(new),
                 player: Some(card.controller),
-                by: self.resolving,
+                by,
                 ..Cause::default()
             };
             let creature = card.types().is(forge_cards::CoreType::Creature);
@@ -316,6 +318,12 @@ impl Game {
                 self.moves.push(MoveNote { before: Arc::clone(&old), after, from: old.zone, to });
             }
             self.happen_later(Happened::Moved { from: old.zone, to, card }, cause, Arc::clone(&batch.field));
+            // it went to its owner's side
+            if left && old.controller != old.owner {
+                let (card, from) = (Arc::clone(&old), old.controller);
+                let cause = Cause { card: Some(Arc::clone(&card)), player: Some(from), ..Cause::default() };
+                self.happen_later(Happened::ChangedSides { card, from }, cause, Arc::clone(&batch.field));
+            }
             if left {
                 self.watch_leaving(old.obj, new, to);
             }
@@ -515,6 +523,7 @@ impl Game {
         }
         if let Some(batch) = &mut self.open_batch {
             batch.moved.push((Arc::clone(old), new, to));
+            batch.by.push(self.resolving);
         }
         if prepared {
             self.prepare(id, self.card(id).controller);

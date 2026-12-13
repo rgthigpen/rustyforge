@@ -161,7 +161,7 @@ impl Act for EndTurn {
         }
         g.pending.clear();
         g.end(|u| *u == Until::EndOfCombat);
-        g.combat = None;
+        g.combats_over += i32::from(g.combat.take().is_some());
         g.state_actions(io)?;
         g.turn_over = true;
         Ok(())

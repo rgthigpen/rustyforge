@@ -473,3 +473,25 @@ fn what_returns_is_changed_as_long_as_it_stays() {
     assert!(p.zone(bears) == Zone::Graveyard && p.game.cards_in(Zone::Command).is_empty(), "{}", p.log());
     assert!(!p.game.card(bears).rules.types.has_subtype("Skeleton"));
 }
+
+/// `SpellAbilityRestriction.canPlay`.
+#[test]
+fn some_spells_can_only_be_cast_at_certain_times() {
+    let mut p = with_lands();
+    p.hand(ME, &["Before the Fight"]);
+    p.moves(ME, &["cast Before the Fight"]);
+    p.run(2);
+    let log = p.log();
+    let (turn, cast) = (log.find("Turn 2").unwrap(), log.find("casts Before the Fight").unwrap());
+    assert!(turn < cast && p.life(ME) == 23, "{log}");
+}
+
+#[test]
+fn a_spell_may_only_come_from_a_hand() {
+    let mut p = with_lands();
+    p.field(YOU, &["Drannith Magistrate"]);
+    p.hand(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}

@@ -183,6 +183,9 @@ impl Game {
         if self.cant_cast(p, &source, self.sorcery_time(p)) {
             return false;
         }
+        if !self.can_be_cast_now(p, &source) {
+            return false;
+        }
         let terms = self.permit_terms(way.permit);
         let priced = way.alt.is_some_and(|i| listed.rules.ways[i].pays != Pays::Adds)
             || terms.as_ref().is_some_and(|t| t.price != Price::Usual);
@@ -223,6 +226,12 @@ impl Game {
     }
 
     /// Whether some X allows both paying the cost and choosing targets.
+    /// "Cast this spell only if ..."
+    pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+        spell.rules.cast_only.is_empty()
+            || self.all_hold(&spell.rules.cast_only, &Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) })
+    }
+
     fn can_start(&self, p: PlayerId, cost: &Cost, effect: Option<&Effect>, ctx: &Ctx) -> bool {
         let targets = |ctx: &Ctx| effect.is_none_or(|e| self.has_targets(e, ctx));
         if !cost.mana.symbols.contains(&ManaSymbol::X) {
@@ -656,10 +665,7 @@ impl Game {
         let ctx = &Ctx { targets: steps.iter().flat_map(|s| &s.targets).copied().collect(), ..ctx.clone() };
         let size = |a| usize::try_from(self.amount(a, ctx, steps)).unwrap_or(0);
         let (min, mut max) = (size(&spec.min), size(&spec.max).min(legal.len()));
-        let total = match &effect.op {
-            Op::Damage { amount, divided: true, .. } => Some(self.amount(amount, ctx, steps).max(0)),
-            _ => None,
-        };
+        let total = effect.op.divided().map(|n| self.amount(n, ctx, steps).max(0));
         if let Some(total) = total {
             // everything chosen gets at least one
             max = max.min(total as usize);

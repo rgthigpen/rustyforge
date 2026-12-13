@@ -400,7 +400,7 @@ pub(crate) fn fuse(left: &CardRules, right: &CardRules) -> Option<AltCast> {
         from: Zone::Hand,
         face: None,
         instead: Some(spell),
-        conditions: Vec::new(),
+        conditions: [&left.cast_only[..], &right.cast_only].concat(),
     })
 }
 

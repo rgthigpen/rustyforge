@@ -552,6 +552,8 @@ pub struct Game {
     pub later: Vec<crate::effects::play::Later>,
     /// Main phases of this turn that have begun.
     pub mains: u32,
+    /// Combat phases that are over.
+    pub combats_over: i32,
     /// Spells cast this turn, as they were on the stack.
     pub cast_this_turn: Vec<Arc<Snap>>,
     /// Cards that changed zones this turn.
@@ -605,6 +607,7 @@ impl Game {
             departed: Vec::new(),
             creature_died: false,
             mains: 0,
+            combats_over: 0,
             cast_this_turn: Vec::new(),
             later: Vec::new(),
             moves: Vec::new(),

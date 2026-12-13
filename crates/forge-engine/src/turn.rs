@@ -147,6 +147,7 @@ impl Game {
         self.cast_this_turn.clear();
         self.moves.clear();
         self.mains = 0;
+        self.combats_over = 0;
         self.resolved = 0;
         // also what is phased out
         for id in [self.cards_in(Zone::Battlefield), self.cards_in(Zone::PhasedOut)].concat() {
@@ -238,6 +239,7 @@ impl Game {
                 self.frozen = true;
                 self.declare_attackers(io)?;
                 self.unfreeze(io)?;
+                self.phase_event(phase);
                 self.priority(io)?;
                 // with nothing attacking, the block and damage steps are skipped
                 let there = |c: &crate::state::Combat| c.attacks.iter().any(|a| self.on_battlefield(a.attacker));
@@ -247,6 +249,7 @@ impl Game {
                 self.frozen = true;
                 self.declare_blockers(io)?;
                 self.unfreeze(io)?;
+                self.phase_event(phase);
                 self.priority(io)?;
             }
             Phase::CombatDamage if *attacked => {
@@ -264,6 +267,7 @@ impl Game {
                 }
                 self.end(|u| *u == Until::EndOfCombat);
                 self.combat = None;
+                self.combats_over += 1;
             }
             Phase::Cleanup => self.cleanup(io)?,
             Phase::Upkeep | Phase::Main1 | Phase::BeginCombat | Phase::Main2 | Phase::End => self.step(io, phase)?,

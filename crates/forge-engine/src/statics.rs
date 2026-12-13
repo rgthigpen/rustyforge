@@ -7,8 +7,8 @@ use forge_cards::StaticMode;
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
-use crate::rules::{Amount, Condition, CounterKind, Defined, Filter, Kw, Static, Trigger, Zone};
-use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
+use crate::rules::{Amount, Condition, CounterKind, Defined, Filter, Kw, Static, Trigger, Way, Zone};
+use crate::state::{AbilityKind, CardId, Cast, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Law {
@@ -635,7 +635,8 @@ impl Game {
             return false;
         }
         // Java has already put it on the stack when it asks
-        let card = Snap { controller: p, zone: Zone::Stack, ..Snap::clone(spell) };
+        let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p };
+        let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
         self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
             Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
