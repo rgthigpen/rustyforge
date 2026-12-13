@@ -13,7 +13,9 @@ use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod animate;
+mod copy;
 mod fight;
+mod gain_control;
 mod pump;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -32,7 +34,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[animate::lower, fight::lower, pump::lower];
+const FAMILIES: &[Family] = &[animate::lower, copy::lower, fight::lower, gain_control::lower, pump::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -387,7 +389,7 @@ impl Game {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
-                    && self.can_attach(ctx.source.obj.id, host)
+                    && self.can_attach(ctx.source.obj.id, host, false)
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     let time = self.tick();
@@ -411,7 +413,7 @@ impl Game {
 
     /// Moves cards. An Aura that enters without being cast is attached to something its controller
     /// chooses. Without anything to choose it still enters, and then does not stay.
-    fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
+    pub(crate) fn arrive(&mut self, io: Io<'_, '_>, ids: &[CardId], to: Zone, how: Arrival) -> Result<Vec<Obj>, Stop> {
         if to != Zone::Battlefield || ids.iter().all(|id| self.card(*id).rules.enchant.is_none()) {
             return Ok(self.move_cards_with(ids, to, how));
         }
@@ -425,7 +427,10 @@ impl Game {
             let you = how.controller.unwrap_or(self.card(id).owner);
             let mut ctx = self.ctx(id);
             ctx.you = you;
-            let hosts = before.iter().copied().filter(|h| self.matches(&enchant, &self.snap(*h), &ctx));
+            let fits = |h: &CardId| {
+                self.matches(&enchant, &self.snap(*h), &ctx) && !self.guarded_from_attachment(*h, id, false)
+            };
+            let hosts = before.iter().copied().filter(fits);
             let choices: Vec<_> = hosts.map(Choice::Card).collect();
             let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?.first().copied();
             moved.extend(self.move_cards_with(&[id], to, Arrival { attach_to: host, ..how }));

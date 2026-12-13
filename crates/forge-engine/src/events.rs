@@ -111,7 +111,6 @@ impl Game {
         card.zone = to;
         card.timestamp = time;
         (card.controller, card.own_controller, card.controlled_since) = (owner, owner, 0);
-        card.copied.clear();
         card.changes.clear();
         card.altered = false;
         card.rules = Arc::clone(&card.printed);
@@ -326,7 +325,7 @@ impl Game {
     pub(crate) fn deal_damage(&mut self, hits: &[(Arc<Snap>, Target, i32)], combat: bool) {
         let mut dealt = Vec::new();
         for (source, target, n) in hits {
-            if *n <= 0 {
+            if *n <= 0 || self.is_prevented(source, *target, combat) {
                 continue;
             }
             let snap = match target {

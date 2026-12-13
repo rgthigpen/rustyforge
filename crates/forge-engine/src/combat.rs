@@ -10,6 +10,9 @@ use crate::rules::{Kw, Zone};
 use crate::state::{Attack, CardId, Combat, Game, Obj, PlayerId, Snap, Target};
 use crate::turn::Stop;
 
+/// Who deals damage to whom, and how much.
+type Hit = (Arc<Snap>, Target, i32);
+
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
 impl Game {
@@ -212,11 +215,16 @@ impl Game {
         };
         // a blocked attacker without blockers left assigns its damage to nothing, but it does assign
         let (mut hits, mut assigned) = (Vec::new(), false);
-        for a in combat.attacks.iter().filter(|a| deals(self, a.attacker)) {
-            let blockers: Vec<_> = a.blockers.iter().copied().filter(|b| self.on_battlefield(*b)).collect();
-            assigned |= self.card(a.attacker.id).now.power > 0;
-            hits.extend(self.attacker_damage(io, a, &blockers)?);
+        let attacks: Vec<_> = combat.attacks.iter().filter(|a| deals(self, a.attacker)).collect();
+        // tramplers last, because what others do to a shared blocker counts for what is lethal
+        for trample in [false, true] {
+            for a in attacks.iter().filter(|a| self.has(a.attacker.id, Kw::Trample) == trample) {
+                let blockers: Vec<_> = a.blockers.iter().copied().filter(|b| self.on_battlefield(*b)).collect();
+                assigned |= self.card(a.attacker.id).now.power > 0;
+                hits.extend(self.attacker_damage(io, a, &blockers, &hits)?);
+            }
         }
+        hits.sort_by_key(|(source, ..)| attacks.iter().position(|a| a.attacker == source.obj));
         let mut blockers: Vec<(Obj, Vec<Obj>)> = Vec::new();
         for a in combat.attacks.iter().filter(|a| self.on_battlefield(a.attacker)) {
             for b in a.blockers.iter().filter(|b| deals(self, **b)) {
@@ -228,7 +236,7 @@ impl Game {
         }
         for (b, attackers) in blockers {
             assigned = true;
-            hits.extend(self.divide_damage(io, &self.snap(b.id), &attackers, None)?);
+            hits.extend(self.divide_damage(io, &self.snap(b.id), &attackers, None, &[])?);
         }
         if first_strike {
             let dealt: Vec<_> = self.fighters().filter(|o| deals(self, *o)).collect();
@@ -241,12 +249,7 @@ impl Game {
 
     /// Divides an attacker's damage. Everything goes somewhere; a trampler has to give every
     /// blocker lethal damage before the defender gets any.
-    fn attacker_damage(
-        &self,
-        io: Io<'_, '_>,
-        a: &Attack,
-        blockers: &[Obj],
-    ) -> Result<Vec<(Arc<Snap>, Target, i32)>, Stop> {
+    fn attacker_damage(&self, io: Io<'_, '_>, a: &Attack, blockers: &[Obj], so_far: &[Hit]) -> Result<Vec<Hit>, Stop> {
         let source = self.snap(a.attacker.id);
         let power = source.now.power;
         let trample = source.now.kws.has(Kw::Trample);
@@ -254,7 +257,7 @@ impl Game {
         if power > 0 && (!a.blocked || blockers.is_empty()) {
             return Ok(if !a.blocked || trample { vec![(source, player, power)] } else { Vec::new() });
         }
-        self.divide_damage(io, &source, blockers, trample.then_some(player))
+        self.divide_damage(io, &source, blockers, trample.then_some(player), so_far)
     }
 
     /// Divides a creature's damage among others, and gives what is more than lethal to `rest`.
@@ -264,7 +267,8 @@ impl Game {
         source: &Arc<Snap>,
         blockers: &[Obj],
         rest: Option<Target>,
-    ) -> Result<Vec<(Arc<Snap>, Target, i32)>, Stop> {
+        so_far: &[Hit],
+    ) -> Result<Vec<Hit>, Stop> {
         let mut left = source.now.power;
         let trample = rest.is_some();
         if left <= 0 {
@@ -274,8 +278,15 @@ impl Game {
         let mut all_lethal = true;
         for (i, b) in blockers.iter().enumerate() {
             let card = self.card(b.id);
-            let toughness = (card.now.toughness - card.damage).max(0);
-            let lethal = if source.now.kws.has(Kw::Deathtouch) { toughness.min(1) } else { toughness };
+            let assigned = so_far.iter().filter(|(_, t, _)| *t == Target::Card(*b)).map(|(.., n)| n).sum::<i32>();
+            let toughness = (card.now.toughness - card.damage - assigned).max(0);
+            let dead = so_far.iter().any(|(s, t, _)| *t == Target::Card(*b) && s.now.kws.has(Kw::Deathtouch));
+            let most = match (dead, source.now.kws.has(Kw::Deathtouch)) {
+                (true, _) => 0,
+                (false, true) => 1,
+                (false, false) => i32::MAX,
+            };
+            let lethal = toughness.min(most);
             let last = i + 1 == blockers.len();
             let least = match (last, trample && all_lethal) {
                 (false, _) => 0,

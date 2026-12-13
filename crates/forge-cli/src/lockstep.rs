@@ -260,8 +260,8 @@ impl Follower {
         field("attached to", r.get(10), &host);
         let names =
             |text: &str| text.split(',').filter(|k| !k.is_empty()).map(str::to_lowercase).collect::<BTreeSet<_>>();
-        // the engine keeps some rules that are not keywords with them
-        let own = |k: &Kw| !matches!(k, Kw::CantBlock | Kw::CantAttack | Kw::MustAttack | Kw::Unblockable);
+        // the engine keeps some rules that are not keywords with them, described in lower case
+        let own = |k: &Kw| k.name().starts_with(char::is_uppercase);
         let here: BTreeSet<_> = c.now.kws.iter().filter(own).map(|k| k.name().to_lowercase()).collect();
         let java = names(r.get(11));
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));

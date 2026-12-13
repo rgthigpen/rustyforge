@@ -11,6 +11,7 @@ use forge_cards::{CoreType, Supertype};
 
 use crate::effects::Act;
 pub use crate::layers::{AbilityChange, Blocks, ColorChange, Gained, Losing, MaxHand, Modifiers, Named};
+use crate::protection::Guard;
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -596,6 +597,8 @@ pub enum Static {
         blocker: Filter,
         conditions: Vec<Condition>,
     },
+    /// Keeps something away from the card that has it.
+    Guard(Guard),
 }
 
 /// Something that happens to a permanent as it enters.
@@ -614,6 +617,8 @@ pub struct CardRules {
     pub types: Arc<TypeLine>,
     pub power: i32,
     pub toughness: i32,
+    /// Whether it has a power and toughness at all.
+    pub sized: bool,
     pub kws: KwSet,
     /// Keywords that stand for abilities in the lists below.
     pub named: Vec<Named>,

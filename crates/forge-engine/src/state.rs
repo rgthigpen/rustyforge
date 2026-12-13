@@ -35,6 +35,8 @@ pub enum Target {
 pub struct Chars {
     pub power: i32,
     pub toughness: i32,
+    /// Without counters and what only adds to them.
+    pub own_size: (i32, i32),
     pub kws: KwSet,
     /// How many creatures it can block in addition to the usual one.
     pub more_blocks: i32,
@@ -45,8 +47,6 @@ pub struct Chars {
 pub struct Card {
     /// What the card itself says, before anything changes it.
     pub printed: Arc<CardRules>,
-    /// What it copies and since when. The last one counts instead of `printed`.
-    pub copied: Vec<(u64, Arc<CardRules>)>,
     /// What it is now: types, colours and abilities after continuous effects. [`Game::refresh`]
     /// starts over from `printed`, so a change has to be applied there.
     pub rules: Arc<CardRules>,
@@ -113,6 +113,8 @@ impl AbilityRef {
 pub struct Snap {
     pub obj: Obj,
     pub rules: Arc<CardRules>,
+    /// What a copy of it would be.
+    pub base: Arc<CardRules>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -307,7 +309,6 @@ impl Game {
         let now = Chars::of(&rules);
         self.cards.push(Card {
             printed: Arc::clone(&rules),
-            copied: Vec::new(),
             rules,
             changes: Vec::new(),
             altered: false,
@@ -418,6 +419,7 @@ impl Game {
         Arc::new(Snap {
             obj,
             rules: Arc::clone(&c.rules),
+            base: Arc::clone(c.base()),
             owner: c.owner,
             controller: c.controller,
             zone: c.zone,

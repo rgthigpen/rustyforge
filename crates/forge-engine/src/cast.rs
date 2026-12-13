@@ -256,7 +256,9 @@ impl Game {
                 }
                 let protected = card.zone == Zone::Battlefield
                     && (card.now.kws.has(Kw::Shroud) || card.now.kws.has(Kw::Hexproof) && card.controller != ctx.you);
-                !protected && self.matches(&spec.filter, &card, ctx)
+                !protected
+                    && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
+                    && self.matches(&spec.filter, &card, ctx)
             }
         }
     }

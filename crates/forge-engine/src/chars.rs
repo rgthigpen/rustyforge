@@ -45,15 +45,18 @@ impl Game {
 
     /// Whether a static on the battlefield stops `blocker` from blocking `attacker`.
     pub(crate) fn block_forbidden(&self, attacker: &Snap, blocker: &Snap) -> bool {
-        self.battlefield.iter().any(|id| {
-            self.card(*id).rules.statics.iter().any(|s| match &**s {
-                Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
-                    let ctx = self.ctx(*id);
-                    self.matches(a, attacker, &ctx) && self.matches(b, blocker, &ctx) && self.all_hold(conditions, &ctx)
-                }
-                _ => false,
+        self.guarded_from_blocks(attacker, blocker)
+            || self.battlefield.iter().any(|id| {
+                self.card(*id).rules.statics.iter().any(|s| match &**s {
+                    Static::CantBlockBy { attacker: a, blocker: b, conditions } => {
+                        let ctx = self.ctx(*id);
+                        self.matches(a, attacker, &ctx)
+                            && self.matches(b, blocker, &ctx)
+                            && self.all_hold(conditions, &ctx)
+                    }
+                    _ => false,
+                })
             })
-        })
     }
 
     // --- filters ---

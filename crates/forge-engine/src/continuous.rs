@@ -93,13 +93,15 @@ impl<'a> Lower<'a> {
             // Java looks for the text with "HIDDEN" in it
             return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
         }
+        let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeyword"))?;
         let mut change = AbilityChange {
             lose: match (r.flag("RemoveAllAbilities")?, r.flag("RemoveNonManaAbilities")?) {
                 (true, _) => Losing::All,
                 (false, true) => Losing::NonMana,
                 (false, false) => Losing::Nothing,
             },
-            lose_kws: r.get("RemoveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
+            lose_kws,
+            lose_named,
             cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
             gain: granted.gain,
         };
@@ -254,11 +256,16 @@ impl<'a> Lower<'a> {
     // --- durations ---
 
     pub(crate) fn duration(self, r: &Reader<'_>) -> Lowered<Duration> {
-        Ok(match r.get("Duration") {
+        self.duration_of(r, "Duration")
+    }
+
+    pub(crate) fn duration_of(self, r: &Reader<'_>, key: &str) -> Lowered<Duration> {
+        Ok(match r.get(key) {
             None => Duration::EndOfTurn,
             Some("Permanent") => Duration::Permanent,
             Some("UntilEndOfCombat") => Duration::EndOfCombat,
             Some("UntilNextEndStep") => Duration::NextEndStep,
+            Some("UntilEndOfTurn") => Duration::EndOfTurn,
             Some("UntilYourNextTurn") => Duration::YourNextTurn,
             Some("UntilYourNextUpkeep") => Duration::YourNextUpkeep,
             Some("UntilYourNextEndStep") => Duration::YourNextEndStep,
@@ -268,7 +275,7 @@ impl<'a> Lower<'a> {
             Some("UntilLoseControlOfHost" | "AsLongAsControl") => Duration::WhileControlled,
             Some("UntilUntaps") => Duration::WhileTapped,
             Some("UntilUnattached") => Duration::WhileAttached,
-            Some(d) => return Err(r.bad("Duration", d)),
+            Some(d) => return Err(r.bad(key, d)),
         })
     }
 }
@@ -302,6 +309,20 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
     }
     let rest = Modifiers { abilities: None, max_hand: None, ..m.clone() };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
+}
+
+/// Keywords that something loses: those that are only a yes or no, and how the others begin.
+pub(crate) fn lost_keywords(text: Option<&str>) -> Lowered<(KwSet, Vec<String>)> {
+    let (mut flags, mut names) = (KwSet::EMPTY, Vec::new());
+    for name in text.into_iter().flat_map(|t| t.split(" & ")) {
+        match (evergreen(name), KeywordLine::split(name).0) {
+            (Some(flag), _) => flags = flags.with(flag),
+            (None, Some(_)) => {}
+            (None, None) => return Err(format!("removed keyword {name}")),
+        }
+        names.push(name.to_owned());
+    }
+    Ok((flags, names))
 }
 
 /// Keywords that are only a yes or no.

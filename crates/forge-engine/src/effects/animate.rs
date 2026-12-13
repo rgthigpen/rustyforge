@@ -7,7 +7,7 @@ use forge_cards::types::TypeChange;
 
 use super::pump::On;
 use super::{Act, Io};
-use crate::continuous::{colors, hidden_keywords, plain_keywords};
+use crate::continuous::{colors, hidden_keywords, lost_keywords, plain_keywords};
 use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
@@ -43,13 +43,15 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         _ => return Ok(None),
     };
     let granted = l.granted(r.get("Keywords").unwrap_or_default())?;
+    let (lose_kws, lose_named) = lost_keywords(r.get("RemoveKeywords"))?;
     let mut change = AbilityChange {
         lose: match (r.flag("RemoveAllAbilities")?, r.flag("RemoveNonManaAbilities")?) {
             (true, _) => Losing::All,
             (false, true) => Losing::NonMana,
             (false, false) => Losing::Nothing,
         },
-        lose_kws: r.get("RemoveKeywords").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
+        lose_kws,
+        lose_named,
         cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
         gain: granted.gain,
     };

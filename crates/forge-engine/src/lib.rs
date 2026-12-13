@@ -13,6 +13,7 @@ pub mod layers;
 pub mod library;
 pub mod lower;
 mod pay;
+pub mod protection;
 pub mod rng;
 pub mod rules;
 pub mod state;

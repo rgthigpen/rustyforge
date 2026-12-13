@@ -15,13 +15,14 @@ use forge_cards::keyword::{KeywordArgs, KeywordCost, KeywordLine};
 use forge_cards::mana::{Colors, ManaSymbol};
 use forge_cards::params::Params;
 use forge_cards::script::Layout;
-use forge_cards::types::TypeLists;
+use forge_cards::types::{TypeChange, TypeLists};
 use forge_cards::{ApiType, CoreType, Keyword, ReplacementType, StaticMode, Supertype, TriggerType};
 
+use crate::protection::prevention;
 use crate::rules::{
-    ANY_COLOR, Activated, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, Condition, Cost, Count,
-    CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp, Op, Phase, Produced,
-    Prop, Static, TargetSpec, Trigger, Unless, Zone,
+    ANY_COLOR, Activated, Affected, Alternative, Amount, Base, COLORLESS_MANA, CardRules, Cmp, ColorChange, Condition,
+    Cost, Count, CounterKind, Defined, DiscardMode, Duration, Effect, Enters, Event, Filter, Kw, KwSet, MathOp,
+    Modifiers, Op, Phase, Produced, Prop, Static, TargetSpec, Trigger, Unless, Zone,
 };
 
 /// Why a card cannot be used yet, as `kind detail`.
@@ -191,6 +192,7 @@ impl<'a> Lower<'a> {
             types: Arc::new(f.types.clone()),
             power: f.power.as_ref().map_or(0, |s| s.base),
             toughness: f.toughness.as_ref().map_or(0, |s| s.base),
+            sized: f.power.is_some() || f.toughness.is_some(),
             kws: KwSet::EMPTY,
             named: Vec::new(),
             spell: None,
@@ -246,11 +248,7 @@ impl<'a> Lower<'a> {
         for r in &f.replacements {
             note(self.replacement(r, &mut rules));
         }
-        rules.add_land_mana();
-        rules.works_elsewhere = rules
-            .statics
-            .iter()
-            .any(|s| matches!(&**s, Static::Continuous { zones, cda, .. } if *cda || zones[..] != [Zone::Battlefield]));
+        rules.complete();
         if missing.is_empty() { Ok(rules) } else { Err(missing) }
     }
 
@@ -1149,6 +1147,27 @@ impl<'a> Lower<'a> {
                     text: "Prowess".to_owned(),
                 }));
             }
+            (Keyword::Protection, _) => self.protection(&k.raw, rules)?,
+            (Keyword::Hexproof, _) => self.hexproof_from(&k.details, rules)?,
+            (Keyword::Landwalk, _) => self.landwalk(&k.details, rules)?,
+            (Keyword::Changeling | Keyword::Devoid, KeywordArgs::None) => {
+                let mut types = TypeChange::new(self.types);
+                types.every_creature = true;
+                let changeling = keyword == Keyword::Changeling;
+                let modifiers = Modifiers {
+                    types: changeling.then(|| Arc::new(types)),
+                    colors: (!changeling).then_some(ColorChange { colors: Colors::NONE, add: false }),
+                    ..Modifiers::default()
+                };
+                rules.statics.push(Arc::new(Static::Continuous {
+                    affected: Affected::Source(None),
+                    modifiers: Box::new(modifiers),
+                    conditions: Vec::new(),
+                    zones: vec![Zone::Battlefield],
+                    affected_zones: vec![Zone::Battlefield],
+                    cda: true,
+                }));
+            }
             _ => return Err(format!("keyword {keyword}")),
         }
         Ok(())
@@ -1177,6 +1196,9 @@ impl<'a> Lower<'a> {
                 rules.enters.push(Enters::Tapped(Vec::new()));
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => rules.cant_be_countered = true,
+            name if prevention(name).is_some() => {
+                rules.statics.extend(prevention(name).map(|g| Arc::new(Static::Guard(g))));
+            }
             name => match special_flags(name) {
                 Some(flags) => rules.kws = rules.kws.union(flags),
                 None => return Err(format!("keyword line {name}")),
