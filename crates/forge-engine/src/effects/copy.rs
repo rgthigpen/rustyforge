@@ -15,8 +15,8 @@ use crate::events::Arrival;
 use crate::layers::{Memory, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{
-    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Face, Filter, Gained, KwSet, Op,
-    Static, Trigger, Zone,
+    AbilityChange, Affected, Amount, CardRules, ColorChange, Defined, Duration, Enters, Face, Filter, Gained, KwSet,
+    Op, Static, Trigger, Zone,
 };
 use crate::state::{Ctx, Game, Obj, Root, Snap, Step, Target};
 use crate::turn::Stop;
@@ -132,6 +132,8 @@ impl Except {
             types.add(t.name());
         }
         self.types.subtypes.iter().for_each(|t| types.add(t));
+        // Java: `CardState.addType` does this even if there is nothing to add
+        types.drop_unfit_subtypes(&self.lists);
         types.core.sort();
         types.supertypes.sort();
         if let Some(list) = &self.creature_types
@@ -405,7 +407,7 @@ impl Act for Become {
             }
             g.refresh();
             if entering == Some(o) {
-                self.arrives(g, ctx, o, &rules);
+                self.arrives(g, io, ctx, o, &rules)?;
                 continue;
             }
             if self.tapped {
@@ -425,17 +427,23 @@ impl Act for Become {
 
 impl Become {
     /// From here on it is judged as what it will be, so that what it copies can enter in its own way.
-    fn arrives(&self, g: &mut Game, ctx: &mut Ctx, o: Obj, rules: &Arc<CardRules>) {
-        let Some(event) = ctx.attempt.as_deref_mut() else { return };
-        if let Some(card) = &mut event.card {
-            let rules = g.rules_as_it_arrives(o.id, card.controller, rules);
-            let card = Arc::make_mut(card);
-            card.now = crate::state::Chars::of(&rules);
-            card.rules = rules;
-        }
-        if let crate::replace::What::Move { how, .. } = &mut event.what {
-            how.tapped |= self.tapped;
-        }
+    fn arrives(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, o: Obj, rules: &Arc<CardRules>) -> Result<(), Stop> {
+        let Some(event) = ctx.attempt.as_deref_mut() else { return Ok(()) };
+        let Some(card) = &mut event.card else { return Ok(()) };
+        let rules = g.rules_as_it_arrives(o.id, card.controller, rules);
+        let card = Arc::make_mut(card);
+        card.now = crate::state::Chars::of(&rules);
+        card.rules = Arc::clone(&rules);
+        let you = card.controller;
+        let crate::replace::What::Move { how, .. } = &mut event.what else { return Ok(()) };
+        how.tapped |= self.tapped;
+        how.prepared |= rules.enters.contains(&Enters::Prepared);
+        // Java has replacement effects for these, which it finds now
+        let marks = how.marks.iter().position(|(id, _)| *id == o.id).map(|i| how.marks.remove(i).1);
+        g.choose_entry_of(io, &[o.id], o.id, &rules, marks.unwrap_or_default(), you, how)?;
+        let own = std::mem::take(&mut how.own_counters);
+        how.counters.extend(own.into_iter().map(|(_, kind, n)| (kind, n)));
+        Ok(())
     }
 }
 

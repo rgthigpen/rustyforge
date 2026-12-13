@@ -82,6 +82,31 @@ fn a_clone_enters_like_what_it_copies() {
     assert_eq!((p.game.name(clone), p.life(ME)), ("Growing Hydra", 21), "{}", p.log());
 }
 
+/// What the copied card chooses as it enters is chosen for the copy as well.
+#[test]
+fn a_clone_devours_like_what_it_copies() {
+    let mut p = with_lands();
+    p.field(ME, &["Island", "Forest", "Grizzly Bears"]);
+    p.field(YOU, &["Gorger Wurm"]);
+    let clone = p.hand(ME, &["Body Double"])[0];
+    p.moves(ME, &["cast Body Double", "yes", "Gorger Wurm", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.game.name(clone), p.game.card(clone).now.power), ("Gorger Wurm", 6), "{}", p.log());
+}
+
+/// Java: `CardType.sanisfySubtypes`, which takes away the types that only creatures have.
+#[test]
+fn a_clone_without_card_types_keeps_only_fitting_subtypes() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    let likeness = p.hand(ME, &["Idle Likeness"])[0];
+    p.moves(ME, &["cast Idle Likeness", "yes"]);
+    p.run(1);
+    let card = p.game.snap(likeness);
+    assert_eq!(p.game.name(likeness), "Grizzly Bears", "{}", p.log());
+    assert!(!card.types().has_subtype("Bear") && card.types().is(forge_cards::CoreType::Artifact));
+}
+
 #[test]
 fn a_clone_that_copies_nothing_is_itself() {
     let mut p = with_lands();

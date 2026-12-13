@@ -201,7 +201,8 @@ impl Follower {
             let java: BTreeMap<_, _> = java.rev().map(|r| (r.id(1), r)).collect();
             let mut java: Vec<_> =
                 java.values().map(|r| format!("{} of {}", effect_name(r.get(2)), r.get(3))).collect();
-            let here = g.cards_in(Zone::Command).into_iter();
+            let dungeon = |id: &CardId| g.card(*id).rules.is(CoreType::Dungeon);
+            let here = g.cards_in(Zone::Command).into_iter().filter(|id| !dungeon(id));
             let mut here: Vec<_> = here.map(|id| format!("{} of p{}", g.name(id), g.card(id).controller.0)).collect();
             here.extend((0..g.cards.len()).filter_map(|i| self.kept_on_card(g, CardId(i as u32))));
             // `applyPayingManaEffects`: what mana does to the spell it was spent on waits there
@@ -218,6 +219,22 @@ impl Follower {
             here.sort_unstable();
             if java != here {
                 differences.push(format!("effects: Java {java:?}, here {here:?}"));
+            }
+        }
+        // the first recordings with dungeons did not say where players are
+        if self.records.iter().any(|r| r.kind() == "dungeon") {
+            let java = self.records[start..end].iter().filter(|r| r.kind() == "dungeon");
+            let mut java: Vec<_> = java.map(|r| format!("{} of {} in {}", r.get(2), r.get(3), r.get(4))).collect();
+            let here = g.cards_in(Zone::Command).into_iter().map(|id| g.card(id));
+            let here = here.filter(|c| c.rules.is(CoreType::Dungeon)).map(|c| {
+                let room = c.marks.room.map_or("null", |r| &c.rules.rooms[r].name);
+                format!("{} of p{} in {room}", c.rules.name, c.controller.0)
+            });
+            let mut here: Vec<_> = here.collect();
+            java.sort_unstable();
+            here.sort_unstable();
+            if java != here {
+                differences.push(format!("dungeons: Java {java:?}, here {here:?}"));
             }
         }
         self.compare_stack(g, start, end, &mut differences);
@@ -1985,9 +2002,11 @@ impl Follower {
     /// Cards chosen to be moved are the ones that moved next.
     fn moved(&mut self, g: &Game, d: &Decision) -> Option<Vec<usize>> {
         let mut picked = Vec::new();
+        // all but the one that stays
+        let most = if d.question == Question::KeepLegend { d.choices.len() - 1 } else { d.max };
         for i in self.at..self.until {
             let r = &self.records[i];
-            if r.used || r.kind() != "move" || picked.len() == d.max {
+            if r.used || r.kind() != "move" || picked.len() == most {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {

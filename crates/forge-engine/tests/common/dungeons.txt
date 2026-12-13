@@ -126,3 +126,9 @@ ManaCost:1
 Types:Enchantment
 T:Mode$ SpellCast | ValidCard$ Instant | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever you cast an instant spell, copy it for each other creature it could target.
 SVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Controller$ You | CopyForEachCanTarget$ Creature
+
+Name:Idle Likeness
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Creature | AddTypes$ Artifact | RemoveCardTypes$ True | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it's an artifact. (It's not a creature.)

@@ -376,6 +376,9 @@ public final class Record {
                 if (c.isImmutable()) {
                     line("effect", c.getId(), c.getName(), who(c.getController()));
                 }
+                if (c.getType().isDungeon()) {
+                    line("dungeon", c.getId(), c.getName(), who(c.getController()), c.getCurrentRoom());
+                }
             }
             for (SpellAbilityStackInstance si : game.getStack()) {
                 line("onstack", kind(si), si.getSourceCard().getId(), who(si.getActivatingPlayer()), targets(si.getSpellAbility()));
