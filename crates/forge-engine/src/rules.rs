@@ -309,6 +309,8 @@ pub enum Prop {
     Descended,
     Tributed,
     RingBearer,
+    /// It has an activated ability that makes mana, or one that does not.
+    ActivatedForMana(bool),
     Saddled,
     Suspected,
     Solved,
@@ -888,6 +890,8 @@ pub enum Duration {
 pub struct Produced {
     pub kinds: Kinds,
     pub amount: Amount,
+    /// Each choice is this much mana of that kind.
+    pub each: Option<Amount>,
     pub who: Defined,
     /// What is special about this mana, if anything.
     pub spec: Option<Arc<ManaSpec>>,
@@ -1134,6 +1138,10 @@ pub struct Cost {
     /// The largest X, if there is one, and the kind of mana that X has to be paid with.
     pub x_max: Option<Amount>,
     pub x_kind: Option<ManaSymbol>,
+    /// The mana cost of this card as well, with so much less generic mana.
+    pub mana_of: Option<(Defined, i32)>,
+    /// X is announced, and only other parts of the cost depend on it.
+    pub announced: bool,
     /// Something has to be sacrificed that makes it cost less.
     pub offer: Option<Offer>,
 }
@@ -1166,6 +1174,8 @@ pub struct Part {
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Source,
+    /// The card that gives this ability to its source.
+    Giver,
     /// The whole hand.
     Hand,
     Random,
@@ -1232,6 +1242,8 @@ pub enum Pay {
     Forage,
     /// It does not untap in its controller's next untap step.
     Exert(What),
+    /// Takes an Equipment off what it is attached to.
+    Unattach(What),
 }
 
 impl Pay {
@@ -1245,6 +1257,9 @@ impl Pay {
         match self {
             Self::Tap => -1,
             Self::Reveal(from, _) if from[0] != Zone::Hand => -1,
+            // beheld and then exiled
+            Self::Exile { from, .. } if from[..] == [Zone::Hand, Zone::Battlefield] => 5,
+            Self::Unattach(_) => 5,
             Self::TapOthers { .. } | Self::GainLife(..) | Self::Reveal(..) | Self::Forage | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
@@ -1314,6 +1329,7 @@ impl Cost {
         let chosen = |a: &Amount| *a == Amount::Count(Box::new(Count::XPaid));
         self.x.is_none() && self.mana.symbols.contains(&ManaSymbol::X)
             || self.times_x.is_some()
+            || self.announced
             || self.parts.iter().any(|p| chosen(&p.amount))
     }
 
@@ -1322,6 +1338,7 @@ impl Cost {
             && self.mana.generic <= 0
             && self.mana.symbols.is_empty()
             && self.times_x.is_none()
+            && self.mana_of.is_none()
             && self.offer.is_none()
     }
 
@@ -1340,6 +1357,8 @@ impl Cost {
         }
         self.mandatory |= other.mandatory;
         self.times_x = self.times_x.take().or_else(|| other.times_x.clone());
+        self.mana_of = self.mana_of.take().or_else(|| other.mana_of.clone());
+        self.announced |= other.announced;
         self.x_max = self.x_max.take().or_else(|| other.x_max.clone());
         self.x_kind = self.x_kind.or(other.x_kind);
         self.offer = self.offer.take().or_else(|| other.offer.clone());

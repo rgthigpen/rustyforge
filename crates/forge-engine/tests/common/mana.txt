@@ -207,3 +207,61 @@ K:etbCounter:REPR:5
 T:Mode$ ChangesZone | ValidCard$ Creature.Other+YouCtrl+!token+cmcGE1 | Origin$ Battlefield | Destination$ Graveyard | TriggerZones$ Battlefield | Execute$ TrigChangeZone | TriggerDescription$ Whenever another nontoken creature you control dies, if its mana value was 1 or greater, you may remove that many reprieve counters from CARDNAME. If you do, return that card to the battlefield under its owner's control.
 SVar:TrigChangeZone:AB$ ChangeZone | Cost$ SubCounter<X/REPR> | Defined$ TriggeredNewCardLKICopy | Origin$ Graveyard | Destination$ Battlefield
 SVar:X:TriggeredCard$CardManaCost
+
+Name:Leonin Bola
+ManaCost:1
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddAbility$ BolaTap | Description$ Equipped creature has "{T}, Unattach CARDNAME: Tap target creature."
+SVar:BolaTap:AB$ Tap | Cost$ T Unattach<OriginalHost/Leonin Bola> | ValidTgts$ Creature | SpellDescription$ Tap target creature.
+K:Equip:1
+SVar:NonStackingAttachEffect:True
+
+Name:Deconstruction Hammer
+ManaCost:W
+Types:Artifact Equipment
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 1 | AddToughness$ 1 | AddAbility$ ABDestroy | Description$ Equipped creature gets +1/+1 and has "{3}, {T}, Sacrifice CARDNAME: Destroy target artifact or enchantment."
+SVar:ABDestroy:AB$ Destroy | Cost$ 3 T Sac<1/OriginalHost/Deconstruction Hammer> | ValidTgts$ Artifact,Enchantment | TgtPrompt$ Select target artifact or enchantment | SpellDescription$ Destroy target artifact or enchantment.
+K:Equip:1
+
+Name:Essence Leak
+ManaCost:U
+Types:Enchantment Aura
+K:Enchant:Permanent
+SVar:AttachAITgts:Card.cmcGE1+Green,Card.cmcGE1+Red
+SVar:AttachAILogic:Curse
+S:Mode$ Continuous | Affected$ Permanent.AttachedBy+Red,Permanent.AttachedBy+Green | AddTrigger$ TrigEssencePhase | AddSVar$ TrigEssenceLeak | Description$ As long as enchanted permanent is red or green, it has "At the beginning of your upkeep, sacrifice this permanent unless you pay its mana cost."
+SVar:TrigEssencePhase:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ TrigEssenceLeak | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, sacrifice this permanent unless you pay its mana cost.
+SVar:TrigEssenceLeak:DB$ Sacrifice | UnlessCost$ DefinedCost_Self | UnlessPayer$ You
+SVar:NonStackingAttachEffect:True
+
+Name:Blazing Shoal
+ManaCost:X R R
+Types:Instant Arcane
+S:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ ExileFromHand<1/Card.Red+Other+cmcEQX/red card> | Announce$ X | Description$ You may exile a red card with mana value X from your hand rather than pay this spell's mana cost.
+A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +X | SpellDescription$ Target creature gets +X/+0 until end of turn.
+SVar:X:Count$xPaid
+
+Name:Myr Superion
+ManaCost:2
+Types:Artifact Creature Myr
+PT:5/6
+S:Mode$ ManaRestriction | ValidSource$ Creature.inZoneBattlefield | EffectZone$ All | Description$ Spend only mana produced by creatures to cast this spell.
+
+Name:Canyon Vaulter
+ManaCost:1 W
+Types:Creature Kor Pilot
+PT:3/1
+T:Mode$ Saddled | ValidCrew$ Card.Self | Execute$ TrigPump | TriggerZones$ Battlefield | PlayerTurn$ True | Phase$ Main1,Main2 | TriggerDescription$ Whenever this creature saddles a Mount or crews a Vehicle during your main phase, that Mount or Vehicle gains flying until end of turn.
+T:Mode$ Crewed | ValidCrew$ Card.Self | Execute$ TrigPump | TriggerZones$ Battlefield | Secondary$ True | PlayerTurn$ True | Phase$ Main1,Main2 | TriggerDescription$ Whenever this creature saddles a Mount or crews a Vehicle during your main phase, that Mount or Vehicle gains flying until end of turn.
+SVar:TrigPump:DB$ Pump | Defined$ TriggeredCardLKICopy | KW$ Flying
+
+Name:Champion of the Path
+ManaCost:3 R
+Types:Creature Elemental Sorcerer
+PT:7/3
+S:Mode$ RaiseCost | ValidCard$ Card.Self | Activator$ You | Type$ Spell | Cost$ BeholdExile<1/Elemental> | EffectZone$ All | Description$ As an additional cost to cast this spell, behold an Elemental and exile it. (Exile an Elemental you control or an Elemental card from your hand.)
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Elemental.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigDamage | TriggerDescription$ Whenever another Elemental you control enters, it deals damage equal to its power to each opponent.
+SVar:TrigDamage:DB$ DealDamage | Defined$ Opponent | NumDmg$ X | DamageSource$ TriggeredCard
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigChangeZone | TriggerDescription$ When this creature leaves the battlefield, return the exiled card to its owner's hand.
+SVar:TrigChangeZone:DB$ ChangeZone | Defined$ ExiledWith | Origin$ Exile | Destination$ Hand
+SVar:X:TriggeredCard$CardPower

@@ -267,3 +267,81 @@ fn a_permanent_that_is_gone_pays_with_the_counters_it_had() {
     p.run(1);
     assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
 }
+
+fn attach(p: &mut Position, what: &str, to: &str) -> (forge_engine::state::CardId, forge_engine::state::CardId) {
+    let find = |p: &Position, name: &str| *p.game.battlefield.iter().find(|id| p.game.name(**id) == name).unwrap();
+    let (what, to) = (find(p, what), find(p, to));
+    p.game.card_mut(what).attached_to = Some(to);
+    (what, to)
+}
+
+#[test]
+fn a_creature_pays_with_the_equipment_that_gives_the_ability() {
+    let mut p = with(&["Leonin Bola", "Grizzly Bears"]);
+    let goblin = p.field(YOU, &["Raging Goblin"])[0];
+    let (bola, bears) = attach(&mut p, "Leonin Bola", "Grizzly Bears");
+    p.moves(ME, &["use Grizzly Bears", "Raging Goblin"]);
+    p.run(1);
+    assert_eq!(p.game.card(bola).attached_to, None, "{}", p.log());
+    assert!(p.game.card(goblin).tapped && p.game.card(bears).tapped);
+
+    let mut p = with(&["Plains", "Plains", "Plains", "Deconstruction Hammer", "Grizzly Bears"]);
+    let signet = p.field(YOU, &["Gruul Signet"])[0];
+    let (hammer, bears) = attach(&mut p, "Deconstruction Hammer", "Grizzly Bears");
+    p.moves(ME, &["use Grizzly Bears", "Gruul Signet"]);
+    p.run(1);
+    assert_eq!((p.zone(hammer), p.zone(signet)), (Zone::Graveyard, Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.zone(bears), Zone::Battlefield);
+}
+
+#[test]
+fn a_cost_can_be_the_mana_cost_of_a_card() {
+    for (pays, zone, lands) in [("yes", Zone::Battlefield, 2), ("no", Zone::Graveyard, 0)] {
+        let mut p = with(&["Forest", "Forest", "Forest", "Grizzly Bears"]);
+        p.field(YOU, &["Essence Leak"]);
+        let (_, bears) = attach(&mut p, "Essence Leak", "Grizzly Bears");
+        p.moves(ME, &[pays]);
+        p.run(1);
+        assert_eq!((p.zone(bears), tapped(&p, ME)), (zone, lands), "{}", p.log());
+    }
+}
+
+#[test]
+fn x_can_be_the_mana_value_of_what_is_exiled() {
+    let mut p = with(&["Grizzly Bears"]);
+    p.hand(ME, &["Blazing Shoal", "Stoke the Flames", "Shock"]);
+    let moves = ["attack Grizzly Bears", "cast Blazing Shoal with AltCost", "4", "Grizzly Bears"];
+    p.moves(ME, &moves);
+    p.run(1);
+    assert_eq!(p.life(YOU), 14, "{}", p.log());
+    assert_eq!(p.game.player(ME).exile.len(), 1);
+}
+
+#[test]
+fn some_spells_only_take_mana_from_creatures() {
+    let mut p = with(&["Forest", "Forest", "Orochi Sustainer", "Orochi Sustainer"]);
+    p.hand(ME, &["Myr Superion"]);
+    p.moves(ME, &["cast Myr Superion"]);
+    p.run(1);
+    let lands = p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Forest" && p.game.card(**id).tapped);
+    assert_eq!((lands.count(), tapped(&p, ME)), (0, 2), "{}", p.log());
+}
+
+#[test]
+fn triggers_can_be_limited_to_phases() {
+    // it only flies if it was crewed in a main phase
+    for (when, flies) in [("main1", true), ("upkeep", false)] {
+        let mut p = with(&["Mighty Servant of Leuk-o", "Canyon Vaulter", "Grizzly Bears"]);
+        let servant = p.game.battlefield[0];
+        let mut moves = vec!["use Mighty Servant of Leuk-o", "Canyon Vaulter", "Grizzly Bears"];
+        if when == "main1" {
+            moves.insert(0, when);
+        }
+        moves.push("attack Mighty Servant of Leuk-o");
+        p.moves(ME, &moves);
+        p.run(1);
+        let known = p.log().contains("saddles a Mount or crews a Vehicle");
+        assert_eq!(known, flies, "{}", p.log());
+        assert_eq!((p.life(YOU), p.zone(servant)), (14, Zone::Battlefield));
+    }
+}

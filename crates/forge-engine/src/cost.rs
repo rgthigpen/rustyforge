@@ -230,6 +230,14 @@ impl Game {
             owed.symbols.sort_by_key(|s| s.rank());
         }
         owed.as_kinds = self.mana_spent_as(bill);
+        if let Some((of, less)) = &cost.mana_of {
+            let card = self.defined_cards(of, bill.ctx, bill.steps.unwrap_or_default()).first().copied();
+            if let Some(mana) = card.and_then(|o| self.known(o)).and_then(|c| c.rules.mana_cost.clone()) {
+                let more = Owed::new(&mana, 0);
+                owed.generic += (more.generic - less).max(0);
+                owed.symbols.extend(more.symbols);
+            }
+        }
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return owed;
         }

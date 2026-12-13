@@ -151,7 +151,8 @@ impl Mana {
 impl Game {
     /// Whether this mana may be spent on that (Java: `meetsManaRestrictions`).
     pub(crate) fn may_spend(&self, mana: &Mana, bill: &Bill<'_>) -> bool {
-        mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
+        self.takes_mana_from(&mana.source, bill)
+            && mana.spec.as_ref().is_none_or(|spec| self.spec_allows(spec, &mana.source, bill))
     }
 
     fn spec_allows(&self, spec: &ManaSpec, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
@@ -469,13 +470,13 @@ impl Game {
             });
             let made: Vec<_> = made.collect();
             let (mut different, mut flags) = (false, if is_snow(self, id) { SNOW } else { 0 });
-            let mut usable = true;
+            let mut usable = self.takes_mana_from(&ctx.source, bill);
             for m in &made {
                 if let Some(spec) = &m.spec {
                     usable &= self.spec_allows(spec, &ctx.source, bill);
                     flags |= LAST_ONLY;
                 }
-                different |= matches!(m.kinds, Kinds::Different(_));
+                different |= matches!(m.kinds, Kinds::Different(_)) && m.each.is_none();
             }
             let mut outputs: Vec<Output> = Vec::new();
             let colors: Vec<_> = match picks {
@@ -530,6 +531,20 @@ impl Game {
         };
         match &m.kinds {
             Kinds::One(set) => one(*set),
+            Kinds::Each(set) | Kinds::Different(set) if m.each.is_some() => {
+                let each = m.each.as_ref().map_or(0, |n| self.amount(n, ctx, &[]));
+                let each = usize::try_from(each).unwrap_or(0);
+                let mut out: Vec<Output> = vec![Vec::new()];
+                for _ in 0..n {
+                    let kinds = (0..6).map(|k| 1 << k).filter(|k| set & k != 0);
+                    out = kinds
+                        .flat_map(|k| out.iter().map(move |o| (k, o)))
+                        .filter(|(k, o)| !matches!(m.kinds, Kinds::Different(_)) || !o.contains(k))
+                        .map(|(k, o)| [&o[..], &vec![k; each]].concat())
+                        .collect();
+                }
+                out
+            }
             Kinds::Each(set) | Kinds::Different(set) => vec![vec![*set; n]],
             Kinds::Identity => Vec::new(),
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
@@ -714,7 +729,10 @@ impl Game {
                 };
                 for _ in 0..n {
                     let Some(kind) = self.choose_kind(io, p, set, id, ctx)? else { break };
-                    kinds.push(kind);
+                    let each = made.each.as_ref().map_or(1, |n| self.amount(n, ctx, steps));
+                    let each = usize::try_from(each).unwrap_or(0);
+                    ctx.choose.drain(..each.saturating_sub(1).min(ctx.choose.len()));
+                    kinds.extend(std::iter::repeat_n(kind, each));
                     if matches!(made.kinds, Kinds::Different(_)) {
                         set &= !(1 << kind);
                     }

@@ -157,6 +157,11 @@ pub enum Rule {
         extra: Extra,
         cost: Box<Cost>,
     },
+    /// This spell can only be paid for with mana from sources like this, or unlike this.
+    ManaFrom {
+        source: Filter,
+        unlike: bool,
+    },
     CantRegenerate(Option<Filter>),
     CantCrew(Option<Filter>),
     CantBeSuspected(Option<Filter>),
@@ -433,6 +438,15 @@ impl Lower<'_> {
                     },
                     cost: Box::new(self.extra(r.need("Cost")?)?),
                 }],
+                M::ManaRestriction => {
+                    if r.get("EffectZone") != Some("All") {
+                        return Err("param ManaRestriction EffectZone".to_owned());
+                    }
+                    vec![Rule::ManaFrom {
+                        source: self.filter(r.need("ValidSource")?)?,
+                        unlike: r.flag("InvertValidSource")?,
+                    }]
+                }
                 M::CantCrew => vec![Rule::CantCrew(filter("ValidCard")?)],
                 M::CantBeSuspected => vec![Rule::CantBeSuspected(filter("ValidCard")?)],
                 M::TapPowerValue => vec![Rule::TapPower {
@@ -927,6 +941,21 @@ impl Game {
         let mut rules = Arc::unwrap_or_clone(rules);
         rules.optional.splice(0..0, more);
         Arc::new(rules)
+    }
+
+    /// Whether mana from this source can be spent on this at all. Only the spell itself limits that.
+    pub(crate) fn takes_mana_from(&self, source: &Arc<Snap>, bill: &Bill<'_>) -> bool {
+        if !bill.is_spell() {
+            return true;
+        }
+        let spell = self.card_of(bill);
+        spell.rules.statics.iter().all(|s| match &**s {
+            Static::Law(Law { rule: Rule::ManaFrom { source: f, unlike }, conditions, .. }) => {
+                let ctx = self.ctx_of(Arc::clone(&spell));
+                !self.all_hold(conditions, &ctx) || self.matches(f, source, &ctx) != *unlike
+            }
+            _ => true,
+        })
     }
 
     pub(crate) fn cant_crew(&self, id: CardId) -> bool {

@@ -9,8 +9,8 @@ use forge_cards::{CoreType, Supertype};
 use crate::poison::poison;
 use crate::replace::{Attempt, What};
 use crate::rules::{
-    ANY_COLOR, Alternative, Amount, Base, Condition, Count, Defined, Face, Filter, Fold, Group, Kw, MathOp, Measure,
-    Milestone, OfCards, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Whose, Zone,
+    ANY_COLOR, Alternative, Amount, Base, Condition, Count, Defined, Event, Face, Filter, Fold, Group, Kw, MathOp,
+    Measure, Milestone, OfCards, Op, PlayerFold, PlayerTrait, Prop, Shared, Spent, Trait, Trigger, Whose, Zone,
 };
 use crate::state::{AbilityKind, CardId, Chosen, Ctx, Game, Mana, Moved, Obj, PlayerId, Snap, Step, Target};
 
@@ -110,6 +110,14 @@ impl Game {
             }
             Prop::Gifted => card.marks.gift.is_some(),
             Prop::RingBearer => card.marks.ring_bearer,
+            Prop::ActivatedForMana(mana) => {
+                // an ability that triggers on mana and makes more is one of mana too
+                let more = |t: &Arc<Trigger>| {
+                    matches!(t.event, Event::TappedForMana { .. })
+                        && t.effect.chain().any(|e| matches!(e.op, Op::Mana(_)))
+                };
+                card.rules.activated.iter().any(|a| a.is_mana == *mana) || *mana && card.rules.triggers.iter().any(more)
+            }
             Prop::Saddled => card.marks.saddled.times > 0,
             Prop::Suspected => card.marks.suspected,
             Prop::Solved => card.marks.solved,

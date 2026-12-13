@@ -248,6 +248,12 @@ pub(crate) fn alternative_cost(l: Lower<'_>, s: &StaticAbility) -> Lowered<AltCa
     let conditions = l.static_conditions(&r)?;
     let text = r.need("Cost")?;
     let cost = l.cost(&ScriptCost::parse(text).map_err(|_| format!("value AlternativeCost Cost$ {text}"))?)?;
+    let announced = match r.get("Announce") {
+        None => false,
+        Some("X") => true,
+        Some(name) => return Err(r.bad("Announce", name)),
+    };
+    let cost = Cost { announced, ..cost };
     r.get("StackDescription");
     r.finish()?;
     Ok(AltCast { alt: Alt::AltCost, cost, pays: Pays::WithExtras, from, face: None, instead: None, conditions })

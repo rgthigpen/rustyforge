@@ -933,6 +933,9 @@ impl<'a> Lower<'a> {
                 return yes(Prop::ControlledBy(Whose::Defined(Defined::EnchantedPlayer)));
             }
             "IsRingbearer" => return yes(Prop::RingBearer),
+            "hasManaAbility" => return yes(Prop::ActivatedForMana(true)),
+            "hasNonManaActivatedAbility" => return yes(Prop::ActivatedForMana(false)),
+            "TriggeredCrew" => return yes(Prop::In(Defined::TriggerTarget)),
             "IsSaddled" => return yes(Prop::Saddled),
             "IsSuspected" => return yes(Prop::Suspected),
             "IsSolved" => return yes(Prop::Solved),
@@ -1945,6 +1948,8 @@ impl<'a> Lower<'a> {
         // the turn cannot change before the ability resolves
         let turn = [("PlayerTurn", true), ("OpponentTurn", false)].into_iter();
         let turn: Vec<_> = turn.filter(|(key, _)| r.get(key).is_some()).map(|(_, yes)| your_turn(yes)).collect();
+        // a phase is what the event of this one is about
+        let during = if mode == T::Phase { None } else { r.get("Phase").map(phases).transpose()? };
         let immediate = r.get("Static").is_some();
         let zones = match (r.get("TriggerZones"), mode) {
             (Some(z), _) => Some(any_zones(z)?),
@@ -1964,6 +1969,11 @@ impl<'a> Lower<'a> {
         };
         let mut conditions = cx.conditions(r, "")?;
         conditions.extend(turn);
+        conditions.extend(during.map(|phases| Condition {
+            value: Amount::Count(Box::new(Count::During(phases))),
+            cmp: Cmp::Eq,
+            to: Amount::Fixed(1),
+        }));
         match r.get("Condition") {
             None => {}
             Some("Evolve") => conditions.push(Condition {

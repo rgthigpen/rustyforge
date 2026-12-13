@@ -150,6 +150,16 @@ impl Lower<'_> {
 
     /// `UnlessCost$`, which can also be a plain amount (Java: `calculateUnlessCost`).
     pub(crate) fn unless_cost(self, text: &str, r: &Reader<'_>) -> Lowered<Cost> {
+        if let Some(of) = text.strip_prefix("DefinedCost_") {
+            let (card, less) = of.split_once('_').unwrap_or((of, "Minus0"));
+            let less = match (less.strip_prefix("Minus"), less.strip_prefix("Plus")) {
+                (Some(n), _) => n.parse().ok(),
+                (_, Some(n)) => n.parse::<i32>().ok().map(|n| -n),
+                _ => None,
+            };
+            let less = less.ok_or_else(|| r.bad("UnlessCost", text))?;
+            return Ok(Cost { mana_of: Some((self.defined(card)?, less)), ..Cost::default() });
+        }
         if text != "X" && self.face.svars.get(text).is_some() {
             let x = self.amount(text).map_err(|e| format!("cost unless {e}"))?;
             let symbol = match r.get("UnlessColor") {
@@ -196,6 +206,7 @@ impl Lower<'_> {
             let text = part.arg(type_at).unwrap_or("CARDNAME");
             Ok(match text {
                 "CARDNAME" | "NICKNAME" => What::Source,
+                "OriginalHost" if matches!(part.kind, CostKind::Sacrifice | CostKind::Unattach) => What::Giver,
                 "OriginalHost" | "All" | "LastDrawn" | "SameColor" => {
                     return Err(format!("cost {} {text}", part.kind.token()));
                 }
@@ -303,6 +314,12 @@ impl Lower<'_> {
                 _ => return Err(missing()),
             }),
             CostKind::CollectEvidence => Pay::Evidence,
+            CostKind::BeholdExile => exile(vec![Zone::Hand, Zone::Battlefield], Owners::Payer)?,
+            CostKind::Unattach => Pay::Unattach(match part.arg(0) {
+                Some("CARDNAME" | "NICKNAME") => What::Source,
+                Some("OriginalHost") => What::Giver,
+                _ => return Err(missing()),
+            }),
             _ => return Err(missing()),
         };
         // `Discard<0/Hand>` and `Discard<1/Hand>` are the same
@@ -373,7 +390,6 @@ impl Lower<'_> {
         let who = match r.get("Defined") {
             None if targets => Defined::Targets,
             None => Defined::You,
-            Some(_) if targets => return Err("param Mana Defined with targets".to_owned()),
             Some(d) => self.defined(d)?,
         };
         let mut spec =
@@ -416,7 +432,11 @@ impl Lower<'_> {
         }
         let amount = self.amount(r.get("Amount").unwrap_or("1"))?;
         let spec = (spec != ManaSpec::default()).then(|| Arc::new(spec));
-        Ok(Produced { kinds, amount, who, spec })
+        let each = r.get("Each").map(|n| self.amount(n)).transpose()?;
+        if each.is_some() && !matches!(kinds, Kinds::Each(_) | Kinds::Different(_)) {
+            return Err("param Mana Each".to_owned());
+        }
+        Ok(Produced { kinds, amount, each, who, spec })
     }
 
     fn reflected(self, r: &Reader<'_>, property: &str) -> Lowered<Kinds> {

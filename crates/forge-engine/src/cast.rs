@@ -273,6 +273,9 @@ impl Game {
                 if found(x) {
                     return true;
                 }
+            } else if cost.announced {
+                // another X can ask for something else
+                continue;
             } else if !in_mana || !self.can_pay_mana(cost, &bill) {
                 break;
             }

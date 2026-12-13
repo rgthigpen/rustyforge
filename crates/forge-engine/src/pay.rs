@@ -11,8 +11,8 @@ use crate::events::Arrival;
 use crate::lasting::Until;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::replace::{Attempt, What as About};
-use crate::rules::{Amount, Cost, CounterKind, Deed, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
-use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Snap, Target};
+use crate::rules::{Amount, Cost, CounterKind, Deed, Gained, Kw, Owners, Part, Pay, Phase, Static, Tag, What, Zone};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, Target};
 use crate::turn::Stop;
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
@@ -76,6 +76,10 @@ impl Game {
             return !self.sacrifice_offers(cost, bill).is_empty();
         }
         let cost = self.raised(cost, bill);
+        let steps = bill.steps.unwrap_or_default();
+        if cost.mana_of.as_ref().is_some_and(|(of, _)| self.defined_cards(of, bill.ctx, steps).is_empty()) {
+            return false;
+        }
         cost.parts.iter().all(|p| self.can_pay_part(p, bill))
             && self.adds_up(&cost, bill)
             && self.plan_cost(&cost, bill).is_some()
@@ -153,7 +157,8 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 self.alive().into_iter().any(|p| cards.iter().filter(|id| self.card(**id).owner == p).count() >= count)
             }
-            Pay::Sacrifice(What::Source)
+            Pay::Sacrifice(What::Source | What::Giver)
+            | Pay::Unattach(_)
             | Pay::Discard(What::Source)
             | Pay::Return(What::Source)
             | Pay::Reveal(_, What::Source)
@@ -174,6 +179,25 @@ impl Game {
 
     fn counters_on(&self, id: CardId, kind: &Option<CounterKind>) -> i32 {
         counters_of(&self.snap(id), kind)
+    }
+
+    /// The permanent that gives an ability to its source, such as an Equipment. Java: `getOriginalHost`.
+    fn giver(&self, bill: &Bill<'_>) -> Option<CardId> {
+        let gives = |gain: &Gained| match (bill.of, &bill.ctx.root) {
+            (Of::Ability(a), _) => gain.activated.iter().any(|g| std::ptr::eq(&raw const **g, a)),
+            (_, Some(Root::Trigger(t))) => gain.triggers.iter().any(|g| Arc::ptr_eq(g, t)),
+            _ => false,
+        };
+        let has = |id: &CardId| {
+            self.card(*id).rules.statics.iter().any(|s| match &**s {
+                Static::Continuous { modifiers, .. } => modifiers.abilities.as_ref().is_some_and(|a| gives(&a.gain)),
+                _ => false,
+            })
+        };
+        // several can give the same ability, and then each gives its own
+        let on_it = |id: &CardId| self.card(*id).attached_to == Some(bill.source());
+        let all = || self.battlefield.iter().copied().filter(has);
+        all().find(on_it).or_else(|| all().next())
     }
 
     /// The cards a part of a cost can be paid with.
@@ -201,6 +225,12 @@ impl Game {
                 let all = self.battlefield.iter().copied();
                 fit(&mut all.filter(|id| self.card(*id).tapped && (*source_too || *id != source)), what)
             }
+            Pay::Sacrifice(What::Giver) => field().filter(|id| self.giver(bill) == Some(*id)).collect(),
+            Pay::Unattach(what) => {
+                let what = if *what == What::Giver { self.giver(bill) } else { Some(source) };
+                let on = |id: &CardId| self.card(*id).attached_to.is_some() && self.card(*id).zone == Zone::Battlefield;
+                what.filter(on).into_iter().collect()
+            }
             Pay::Sacrifice(What::Source) | Pay::Return(What::Source) => field().filter(|id| *id == source).collect(),
             Pay::Sacrifice(What::Cards(f))
             | Pay::SacrificeAll(f)
@@ -210,7 +240,7 @@ impl Game {
             Pay::Discard(what) => {
                 let hand = self.player(p).hand.iter().copied();
                 match what {
-                    What::Source => here(Zone::Hand),
+                    What::Source | What::Giver => here(Zone::Hand),
                     What::Hand => hand.collect(),
                     What::Random => hand.filter(|id| *id != source).collect(),
                     What::Cards(f) => fit(&mut hand.filter(|id| *id != source), f),
@@ -339,7 +369,7 @@ impl Game {
                         continue;
                     }
                     Pay::Discard(What::Hand) | Pay::SacrificeAll(_) => continue,
-                    Pay::Sacrifice(What::Source)
+                    Pay::Sacrifice(What::Source | What::Giver)
                     | Pay::Discard(What::Source)
                     | Pay::Return(What::Source)
                     | Pay::Exile { what: What::Source, .. }
@@ -654,9 +684,14 @@ impl Game {
                     self.untap(*id, None);
                 }
             }
+            Pay::Unattach(_) => {
+                for id in self.payable_with(part, bill) {
+                    self.detach(id);
+                }
+            }
             Pay::Sacrifice(what) => {
                 let mut cards = self.payable_with(part, bill);
-                if *what != What::Source {
+                if !matches!(what, What::Source | What::Giver) {
                     cards = self.pick(io, bill, Question::Sacrifice, cards, n, None)?;
                 }
                 note(self, Paid::Sacrificed, &cards);
@@ -693,7 +728,7 @@ impl Game {
             Pay::Discard(what) => {
                 let mut cards = self.payable_with(part, bill);
                 match what {
-                    What::Source => {}
+                    What::Source | What::Giver => {}
                     What::Hand => cards = self.in_graveyard_order(io, &cards),
                     What::Random => {
                         cards = match io[usize::from(p.0)].random_cards(self, p, &cards, count) {

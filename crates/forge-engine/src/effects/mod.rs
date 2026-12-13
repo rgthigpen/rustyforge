@@ -15,6 +15,7 @@ use crate::state::{CardId, Ctx, Game, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
 mod animate;
+mod assimilate;
 pub(crate) mod attributes;
 mod cards;
 mod cascade;
@@ -94,6 +95,7 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
     animate::lower,
+    assimilate::lower,
     attributes::lower,
     cards::lower,
     cascade::lower,
