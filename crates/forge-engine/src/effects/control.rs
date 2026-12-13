@@ -654,10 +654,12 @@ impl Act for Store {
 impl Act for Vote {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
-        let objects = match &self.options {
+        let mut objects = match &self.options {
             Options::Effects(_) => Vec::new(),
             Options::Objects(d) => g.defined(d, ctx, steps),
         };
+        // players are offered as they sit (`Game.getPlayersInTurnOrder`), whoever's turn it is
+        objects.sort_by_key(|t| if let Target::Player(p) = t { p.0 } else { 0 });
         let choices: Vec<_> = match &self.options {
             Options::Effects(list) => list.iter().map(|(_, text)| Choice::Mode(text.clone())).collect(),
             Options::Objects(_) => {

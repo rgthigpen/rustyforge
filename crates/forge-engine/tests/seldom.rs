@@ -4728,3 +4728,14 @@ fn an_eleventh_doctor_suspends_a_card_from_the_hand() {
     p.run(1);
     assert_eq!(p.zone(bears), Zone::Battlefield, "{}", p.log());
 }
+
+/// `Game.getPlayersInTurnOrder` does not start with whose turn it is, and nobody here chooses anything but the first.
+#[test]
+fn a_cirdan_offers_players_as_they_sit() {
+    let mut p = with_lands();
+    p.hand(YOU, &["Círdan the Shipwright"]);
+    p.run(1);
+    p.moves(YOU, &["cast Círdan the Shipwright"]);
+    p.run(1);
+    assert_eq!(p.log().matches("me draws a card").count(), 2, "{}", p.log());
+}
