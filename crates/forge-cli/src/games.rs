@@ -358,7 +358,8 @@ pub fn random_deck(Pool { all: pool, focus, basics }: &Pool, aim: Option<usize>,
     let any: Vec<_> = pool.iter().filter(|c| colors.len() > 2 && ANY_COLOR.contains(&c.name.as_str())).collect();
     let basic: Deck = (0..basic)
         .map(|i| match (any.len(), wastes) {
-            (n, _) if n > 0 && i % 2 == 0 => Arc::clone(any[rng.below(n)]),
+            // all of them if the deck is about a card with that many colours, so that it can be cast in time
+            (n, _) if n > 0 && (i % 2 == 0 || aimed.is_some()) => Arc::clone(any[rng.below(n)]),
             (_, Some(wastes)) if i % 4 == 1 => Arc::clone(wastes),
             _ => land(colors[i / 2 % colors.len()]),
         })
