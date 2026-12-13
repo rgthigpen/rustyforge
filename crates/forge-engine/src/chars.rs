@@ -44,6 +44,7 @@ impl Game {
             gathered: None,
             recalled: Vec::new(),
             recalled_amount: 0,
+            votes: Vec::new(),
             attempt: None,
             counters_paid: 0,
             if_chosen: None,
@@ -1205,6 +1206,20 @@ impl Game {
             Defined::Now(d) => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
+            }
+            Defined::Voters { same } => {
+                // Java: `TriggerVote.getVoters`
+                let votes = cause.map(|c| &c.votes[..]).unwrap_or_default();
+                let groups = votes.iter().filter(|by| by.contains(&ctx.you) == *same).flatten();
+                let mut who: Vec<_> = groups.copied().filter(|p| self.opponents(ctx.you).contains(p)).collect();
+                let mut seen = Vec::new();
+                who.retain(|p| {
+                    !seen.contains(p) && {
+                        seen.push(*p);
+                        true
+                    }
+                });
+                players(who)
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
             Defined::OriginalHost => {

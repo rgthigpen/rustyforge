@@ -454,8 +454,15 @@ impl Act for CopyTokens {
             let mut made_for = Vec::new();
             for id in &made {
                 let original = copies.iter().find(|(rules, ..)| Arc::ptr_eq(rules, &g.card(*id).whole));
-                let (face, other) = original.map_or((Face::default(), None), |(_, face, other)| (*face, *other));
+                let (added, (face, other)) =
+                    (original.is_none(), original.map_or((Face::default(), None), |(_, face, other)| (*face, *other)));
                 g.show_face(*id, face);
+                // what something else adds to them ends with them. Java: `TokenEffectBase.makeTokenTable`
+                if let Some(end) = self.end.as_ref().filter(|_| added) {
+                    let mut rules = CardRules::clone(&g.card(*id).whole);
+                    rules.triggers.push(Arc::clone(end));
+                    g.becomes(*id, Arc::new(rules));
+                }
                 // Java has each remember its player until it is there, which devour counts
                 g.card_mut(*id).remembered.extend(other.map(Target::Player));
                 made_for.push(other);
@@ -490,7 +497,7 @@ impl Act for CopyTokens {
                 }
                 let (rules, controller) = (Arc::clone(&g.card(o.id).rules), g.card(o.id).controller);
                 if let Some(defender) = g.attack_on_arrival(io, ctx, &rules, controller, whom)? {
-                    g.enter_attacking(&[(o.id, defender)]);
+                    g.add_attacker(o.id, defender);
                 }
             }
             tokens.extend(&moved);

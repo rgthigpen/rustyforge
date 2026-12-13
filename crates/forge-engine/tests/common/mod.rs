@@ -11,13 +11,13 @@ use forge_cards::types::TypeLists;
 use forge_engine::decide::Refusal;
 use forge_engine::lower::lower;
 use forge_engine::rules::{CardRules, Zone};
-use forge_engine::state::{CardId, Target};
+use forge_engine::state::{Attack, CardId, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\n[WalkerTypes]\nJace\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\n[WalkerTypes]\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
 const CARDS: [&str; 11] = [
@@ -63,6 +63,8 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "g_3_3_beast" => "Beast Token",
             "w_2_2_knight_vigilance" | "w_2_2_knight" => "Knight Token",
             "w_2_2_soldier" => "Soldier Token",
+            "c_a_gold_sac" => "Gold Token",
+            "cordyceps_infected" => "Cordyceps Infected",
             "b_2_2_zombie" => "Zombie Token",
             "g_2_2_wolf" => "Wolf Token",
             "b_5_5_demon_flying" => "Goblin Token",
@@ -94,12 +96,15 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
 /// as possible. A move waits until it is offered. Anything else on the list answers the question
 /// that comes after a move; the engine does not ask when there is only one answer.
-struct Scripted(Rc<RefCell<VecDeque<String>>>, Option<Rc<RefCell<Vec<String>>>>);
+struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>);
+
+/// Who was told what about an attack or blocks that are not allowed.
+pub type Told = Rc<RefCell<Vec<(PlayerId, String)>>>;
 
 /// Declares no attack, or no block for one creature, and goes on to the next move.
 const NO_FIGHT: &str = "stay back";
 
-const WAITS: [&str; 4] = ["respond", "main1", "main2", "end"];
+const WAITS: [&str; 6] = ["respond", "main1", "declareattackers", "declareblockers", "main2", "end"];
 
 fn is_move(text: &str) -> bool {
     // `then ...` waits for a question that is not asked right after a move
@@ -139,13 +144,27 @@ fn describe(g: &Game, c: &Choice) -> String {
 }
 
 impl Agent for Scripted {
+    /// Also there if passing is all that can be done, when nobody asks for a decision.
+    fn has_priority(&mut self, g: &Game, _: PlayerId, _: &[Choice]) -> bool {
+        if let Some(combat) = &g.combat {
+            let blocked = |a: &Attack| if a.blocked { " blocked" } else { "" };
+            let by = |a: &Attack| a.blockers.iter().map(|b| g.name(b.id)).collect::<Vec<_>>().join(", ");
+            let fights = combat.attacks.iter().map(|a| format!("{}{} [{}]", g.name(a.attacker.id), blocked(a), by(a)));
+            let fights = format!("{:?}: {}", g.phase, fights.collect::<Vec<_>>().join("; "));
+            if self.3.borrow().last() != Some(&fights) {
+                self.3.borrow_mut().push(fights);
+            }
+        }
+        false
+    }
+
     fn refused(&mut self, g: &Game, why: &Refusal) -> bool {
-        self.1.iter().for_each(|told| told.borrow_mut().push(why.text(g)));
-        self.1.is_some()
+        self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
+        self.2.is_some()
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
-        let mut moves = self.0.borrow_mut();
+        let mut moves = self.1.borrow_mut();
         if matches!(d.question, Question::Priority | Question::Attack | Question::Block(_)) {
             while moves.front().is_some_and(|m| !is_move(m)) {
                 moves.pop_front();
@@ -199,8 +218,10 @@ impl Agent for Scripted {
 pub struct Position {
     pub game: Game,
     /// What they were told about attacks and blocks that are not allowed, if they want to be asked again.
-    pub told: Option<Rc<RefCell<Vec<String>>>>,
+    pub told: Option<Told>,
     moves: Vec<Rc<RefCell<VecDeque<String>>>>,
+    /// Who was fighting each time that changed and somebody had priority.
+    pub fights: Rc<RefCell<Vec<String>>>,
 }
 
 impl Position {
@@ -210,9 +231,14 @@ impl Position {
     }
 
     pub fn with_players(n: usize) -> Self {
-        let names = ["me", "you", "third"].into_iter().take(n);
+        let names = ["me", "you", "third", "fourth"].into_iter().take(n);
         let decks = names.map(|name| (name.to_owned(), vec![rules("Forest"); 10])).collect();
-        Self { game: Game::new(decks, 1, true), told: None, moves: (0..n).map(|_| Rc::default()).collect() }
+        Self {
+            game: Game::new(decks, 1, true),
+            told: None,
+            moves: (0..n).map(|_| Rc::default()).collect(),
+            fights: Rc::default(),
+        }
     }
 
     pub fn put(&mut self, p: PlayerId, zone: Zone, names: &[&str]) -> Vec<CardId> {
@@ -233,8 +259,15 @@ impl Position {
 
     /// Plays this many more turns. Every move must have been used by then.
     pub fn run(&mut self, turns: u32) -> Outcome {
-        let mut agents: Vec<Box<dyn Agent>> =
-            self.moves.iter().map(|m| Box::new(Scripted(Rc::clone(m), self.told.clone())) as Box<dyn Agent>).collect();
+        let mut agents: Vec<Box<dyn Agent>> = self
+            .moves
+            .iter()
+            .zip(0..)
+            .map(|(m, p)| {
+                Box::new(Scripted(PlayerId(p), Rc::clone(m), self.told.clone(), Rc::clone(&self.fights)))
+                    as Box<dyn Agent>
+            })
+            .collect();
         let until = self.game.turn + turns;
         let shown = std::env::var_os("FORGE_SHOWN");
         if shown.is_some() {

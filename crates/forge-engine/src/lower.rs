@@ -180,7 +180,7 @@ impl Aim<'_, '_> {
                 self.radiant(Ok(Defined::Targets)).map(Some)
             }
             // some effects ask for `Defined$` first; the others would ignore it
-            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife") => {
+            (true, Some(d)) if matches!(self.r.what.as_str(), "Draw" | "GainLife" | "Goad") => {
                 self.lower.defined_with(d, true).map(Some)
             }
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
@@ -511,7 +511,7 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
-        if matches!(text, "Wins" | "Losses" | "VoteNum") {
+        if matches!(text, "Wins" | "Losses" | "VoteNum" | "Votes") {
             return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
         }
         // effects write their results to these, whatever the script says
@@ -1495,6 +1495,9 @@ impl<'a> Lower<'a> {
             "IsPoisoned" => Prop::HasPoison(1),
             "IsCorrupted" => Prop::HasPoison(3),
             "EnchantedBy" => Prop::Is(Box::new(Defined::EnchantedPlayer)),
+            "TriggeredTarget" | "TriggeredDefendingPlayer" if self.trigger.is_some() => {
+                Prop::Is(Box::new(self.defined(name)?))
+            }
             _ if name.starts_with("HasCardsIn") => Prop::HasCardsIn(zone(&name["HasCardsIn".len()..])?),
             _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
         })
@@ -1642,6 +1645,11 @@ impl<'a> Lower<'a> {
                 let n = text.split('_').nth(1).unwrap_or_default();
                 Defined::TopOfLibrary(Box::new(self.amount(n)?))
             }
+            _ if text.starts_with("ValidAll ") => {
+                let filter = self.filter(&text["ValidAll ".len()..])?;
+                let places = zones("All")?.into_iter().chain([Zone::Command]);
+                Defined::All(places.map(|z| Defined::Valid(z, filter.clone())).collect())
+            }
             _ if text.starts_with("Valid") && text.contains(' ') => {
                 let (place, filter) = text.split_once(' ').unwrap_or_default();
                 let place = match &place["Valid".len()..] {
@@ -1671,6 +1679,10 @@ impl<'a> Lower<'a> {
                 let base = if players { "Player" } else { "Card" };
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();
                 Defined::Where(Box::new(of), self.filter(&parts.join(","))?)
+            }
+            // players by what is true of them, even if that is about other players
+            _ if text.starts_with("Player.") && !text.contains(" & ") => {
+                Defined::Where(Box::new(Defined::Players), self.filter(text)?)
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,

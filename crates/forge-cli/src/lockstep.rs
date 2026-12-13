@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
@@ -287,6 +288,7 @@ impl Follower {
                 differences.push(format!("dungeons: Java {java:?}, here {here:?}"));
             }
         }
+        self.compare_combat(g, start, end, &mut differences);
         self.compare_stack(g, start, end, &mut differences);
         if differences.len() == 1 && self.targeted_again(g, start, end) {
             self.fail(format!("{AI_ODDITY}it chose another target for a trigger that was on the stack"));
@@ -330,6 +332,45 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}it did not choose what to attach an equipment to"));
         } else {
             self.fail(differences.join("\n"));
+        }
+    }
+
+    /// Who attacks whom, and who blocks them.
+    fn compare_combat(&self, g: &Game, start: usize, end: usize, differences: &mut Vec<String>) {
+        let fight = |attacker: String, defender: String, mut blockers: Vec<String>| {
+            blockers.sort_unstable();
+            format!("{attacker} > {defender} < {}", blockers.join("+"))
+        };
+        let named = |id: CardId| self.java(id).map_or_else(|| g.name(id).to_owned(), |id| id.to_string());
+        let java = self.records[start..end].iter().filter(|r| r.kind() == "fight");
+        let mut java: Vec<_> = java
+            .map(|r| {
+                let blockers = r.get(3).split(',').filter(|b| !b.is_empty()).map(str::to_owned).collect();
+                fight(r.get(1).to_owned(), r.get(2).to_owned(), blockers)
+            })
+            .collect();
+        let attacks = g.combat.iter().flat_map(|c| &c.attacks).filter(|a| g.snap(a.attacker.id).obj == a.attacker);
+        let mut here: Vec<_> = attacks
+            .map(|a| {
+                let defender = match a.defender {
+                    Target::Player(p) => format!("p{}", p.0),
+                    // Java: `Combat.removeFromCombat` leaves a card that does not exist in its place, also
+                    // when it phases out
+                    Target::Card(o) if g.snap(o.id).obj != o || g.card(o.id).zone != Zone::Battlefield => {
+                        "-1".to_owned()
+                    }
+                    Target::Card(o) => named(o.id),
+                    Target::Ability(_) => String::new(),
+                };
+                let blockers = a.blockers.iter().filter(|b| g.snap(b.id).obj == **b).map(|b| named(b.id));
+                fight(named(a.attacker.id), defender, blockers.collect())
+            })
+            .collect();
+        java.sort_unstable();
+        here.sort_unstable();
+        if java != here {
+            java.retain(|f| here.iter().position(|h| h == f).map(|i| here.remove(i)).is_none());
+            differences.push(format!("combat: Java {java:?}, here {here:?}"));
         }
     }
 
@@ -400,21 +441,30 @@ impl Follower {
     }
 
     /// `AnimateAi.becomeAnimated` tries an effect out on a copy of each permanent that it could target, and with
-    /// `RememberAnimated$` the spell then remembers all of them. Whether more got counters than it should.
+    /// `RememberAnimated$` the spell then remembers all of them. Whether that is all that is different: permanents
+    /// that Forge's AI controls got counters from its own spell as it resolved, and it could have targeted them.
     fn animated_in_thought(&self, g: &Game, until: usize, differences: &[String]) -> bool {
-        let resolved = |id: &CardId| {
-            let Some(java) = self.java(*id) else { return false };
-            let mut now = self.records[self.at..until].iter();
-            now.any(|r| r.kind() == "move" && r.id(1) == java && r.get(2) == "Stack")
-        };
-        let remembers = |id: &CardId| {
-            let spell = g.card(*id).rules.spell.as_ref().map(|e| format!("{:?}", e.op));
+        let now = &self.records[self.at..until];
+        let remembers = |id: CardId| {
+            let spell = g.card(id).rules.spell.as_ref().map(|e| format!("{:?}", e.op));
             spell.is_some_and(|op| op.contains("Animate {") && op.contains("remember: true"))
         };
-        let more = |l: &str| l.contains(" counters: Java ") && l.ends_with(", here -");
-        !self.acting.is_some_and(|p| self.is_random(p))
-            && differences.iter().flat_map(|d| d.lines()).all(more)
-            && self.ids.values().any(|id| resolved(id) && remembers(id))
+        let mut resolved = now.iter().filter(|r| r.kind() == "move" && r.get(2) == "Stack").map(|r| r.id(1));
+        let spell = resolved.find_map(|java| Some((java, *self.ids.get(&java)?)).filter(|(_, id)| remembers(*id)));
+        let Some((java, spell)) = spell else { return false };
+        let cast = self.records[..self.at].iter().rev().find(|r| r.kind() == "stack" && r.id(2) == java);
+        let Some(you) = cast.and_then(|r| player(r.get(3))).filter(|p| !self.is_random(*p)) else { return false };
+        let thought_about = |name: &str| {
+            let own = g.battlefield.iter().filter(|id| g.name(**id) == name && g.card(**id).controller == you);
+            own.copied().any(|id| {
+                let got = |r: &Record| r.kind() == "counters" && self.is(r.id(1), id) && r.get(3) == "0";
+                now.iter().any(got) && g.could_target(you, spell, Target::Card(g.obj(id)))
+            })
+        };
+        differences.iter().flat_map(|d| d.lines()).all(|l| {
+            let name = l.strip_suffix(", here -").and_then(|l| l.split_once(" counters: Java "));
+            name.is_some_and(|(name, _)| thought_about(name))
+        })
     }
 
     /// Forge's AI chooses the cards for every part of a cost before it pays any, and can choose the
@@ -707,6 +757,9 @@ impl Follower {
         field("keywords", &format!("{java:?}"), &format!("{here:?}"));
         if r.fields.len() > 12 {
             let face = match &c.specialized {
+                // it has been face down, and is its front again or stays like that
+                Some((_, front)) if Arc::ptr_eq(front, &c.whole) => format!("{:?}", java_face(c.rules.face)),
+                Some(_) if c.whole.name.is_empty() => "FaceDown".to_owned(),
                 Some((color, _)) => format!("Specialize{}", ["W", "U", "B", "R", "G"][usize::from(*color)]),
                 None => format!("{:?}", java_face(c.rules.face)),
             };
@@ -2586,7 +2639,17 @@ impl Follower {
                 return;
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
-                let Some(i) = new.iter().position(|id| g.card(*id).whole.name == r.get(4)) else { return };
+                // Java can call a card by the name of a special printing here, and only here
+                let shown = || {
+                    let mut later = self.records[self.at..].iter();
+                    later.find(|l| l.kind() == "permanent" && l.id(1) == r.id(1)).map(|l| l.get(2))
+                };
+                // by its front if it is face down already
+                let called = |name: &str| {
+                    let named = |id: &CardId| g.card(*id).whole.name == name || g.card(*id).printed.name == name;
+                    new.iter().position(named)
+                };
+                let Some(i) = called(r.get(4)).or_else(|| called(shown()?)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Command" && !self.ids.contains_key(&r.id(1)) {

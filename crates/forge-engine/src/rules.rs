@@ -17,7 +17,7 @@ use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, CopiedKind, Gained, LandPlays, Losing, MaxHand,
-    Modifiers, Named, SharedKeywords, UntapLimit,
+    Modifiers, Named, SharedKeywords, UntapLimit, Votes,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
@@ -984,6 +984,10 @@ pub enum Defined {
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
     Recalled,
+    /// Opponents who voted for something that you voted for, or for something else.
+    Voters {
+        same: bool,
+    },
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -1200,6 +1204,8 @@ pub struct ManaSpec {
     pub trigger: Option<Arc<Trigger>>,
     /// A matching spell it is spent on cannot be countered.
     pub no_counter: Option<Filter>,
+    /// It counts as made by whatever something has to be paid with. No card makes any; see `Game::allowed`.
+    pub from_anything: bool,
 }
 
 /// A filter for spells and abilities (Java: `SpellAbility.isValid`).

@@ -247,7 +247,12 @@ impl Game {
             return false;
         }
         card.face = face;
-        if !face.is_down() {
+        if face.is_down() {
+            // Java: `Card.turnFaceUp` goes back to the first state, whatever the card has specialized into
+            if let Some((_, front)) = &card.specialized {
+                card.whole = Arc::clone(front);
+            }
+        } else {
             card.look_as_usual();
         }
         card.printed = Arc::clone(card.whole.face(face).unwrap_or(&card.whole));
@@ -354,12 +359,26 @@ impl Game {
 
     pub(crate) fn unspecialize(&mut self, id: CardId) -> bool {
         let Some((_, front)) = self.card_mut(id).specialized.take() else { return false };
+        // it is the front already if it has been face down since
+        if Arc::ptr_eq(&front, &self.card(id).whole) {
+            return false;
+        }
         self.say(|g| format!("{} unspecializes", g.name(id)));
         self.becomes(id, front);
         true
     }
 
-    fn becomes(&mut self, id: CardId, whole: Arc<CardRules>) {
+    /// A specialized card that leaves face down is nothing but a nameless 2/2 creature from then on, and
+    /// nothing turns that up. Java: `GameAction.changeZone` gives the new card the state that the old one
+    /// had (`isSpecialized`), but not that it is face down.
+    pub(crate) fn lose_itself(&mut self, id: CardId) {
+        let card = self.card_mut(id);
+        if card.specialized.is_some() && card.face.is_down() {
+            card.whole = Arc::new(CardRules { face: Face::Original, ..CardRules::clone(&FACE_DOWN) });
+        }
+    }
+
+    pub(crate) fn becomes(&mut self, id: CardId, whole: Arc<CardRules>) {
         let card = self.card_mut(id);
         card.whole = whole;
         card.printed = Arc::clone(card.whole.face(card.face).unwrap_or(&card.whole));

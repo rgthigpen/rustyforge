@@ -148,10 +148,11 @@ impl Game {
                 }
             }
             if let Some(kind) = self.card(id).needs_counter.clone() {
-                // Java: `addForgetCounterTrigger`
+                // Java: `addForgetCounterTrigger`. It goes on if what it remembered left with a player who lost
                 let mut memory = self.card(id).remembered.clone();
+                let before = memory.len();
                 memory.retain(|t| self.still_has(*t, &kind));
-                let over = memory.is_empty();
+                let over = memory.is_empty() && before > 0;
                 self.card_mut(id).remembered = memory;
                 if over {
                     self.end_effect(id);
