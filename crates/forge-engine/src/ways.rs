@@ -627,9 +627,11 @@ fn overload(l: Lower<'_>) -> Lowered<Arc<Effect>> {
     let spell = l.script().abilities.iter().find(|a| a.kind == AbilityKind::Spell);
     let spell = spell.ok_or("keyword Overload without a spell")?;
     let Some(valid) = spell.params.get("ValidTgts") else { return Err("keyword Overload without targets".to_owned()) };
-    let zone = match spell.params.get("TgtZone") {
-        None => "",
-        Some(_) => return Err("keyword Overload outside the battlefield".to_owned()),
+    let zone = match (spell.params.get("TgtZone"), spell.params.get("Origin")) {
+        // where the cards are moved from is also where they are targeted
+        (None, Some(origin)) if spell.api == ApiType::ChangeZone && origin != "Battlefield" => origin,
+        (None, _) => "",
+        (Some(_), _) => return Err("keyword Overload outside the battlefield".to_owned()),
     };
     if spell.api == ApiType::Counter || spell.params.contains("TargetType") {
         return Err("keyword Overload of spells".to_owned());
@@ -908,7 +910,11 @@ impl Game {
     fn special_cost(&self, id: CardId, kind: Special) -> Option<Cost> {
         let rules = &self.card(id).whole;
         match kind {
-            Special::TurnUp => rules.turn_up.as_ref().map(|(cost, _)| cost.clone()),
+            // Java: `CardState.getNonManaAbilities` of the front, which can have lost them
+            Special::TurnUp => {
+                let front = self.as_face(id, Face::Original);
+                front.rules.turn_up.as_ref().map(|(cost, _)| cost.clone())
+            }
             Special::Unmanifest => {
                 let mana = rules.mana_cost.clone().filter(|_| self.card(id).manifested && rules.is(CoreType::Creature));
                 mana.map(|mana| Cost { mana, ..Cost::default() })
