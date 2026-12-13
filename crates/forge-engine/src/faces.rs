@@ -285,7 +285,8 @@ impl Game {
         let card = self.card(id);
         let (owner, controller, rules) = (card.owner, card.controller, Arc::clone(&card.rules));
         let alt = card.cast.and_then(|c| c.alt);
-        let spent = rules.aftermath || card.exile_after || matches!(alt, Some(Alt::Flashback | Alt::JumpStart));
+        let spent =
+            rules.aftermath || card.exile_after || matches!(alt, Some(Alt::BeamMeUp | Alt::Flashback | Alt::JumpStart));
         let from_hand = card.cast.is_some_and(|c| c.from == Zone::Hand);
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));

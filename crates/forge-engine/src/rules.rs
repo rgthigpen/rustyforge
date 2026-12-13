@@ -192,6 +192,8 @@ pub enum Prop {
     /// The same card as the source, even if it has moved since.
     SelfCard,
     Other,
+    /// In exile with suspend and a time counter.
+    Suspended,
     /// Owned by the owner of the source.
     SharesOwner,
     /// Not the very object that the source is.
@@ -1064,6 +1066,7 @@ pub enum Alt {
     /// A static ability of the card itself offers another cost.
     AltCost,
     Awaken,
+    BeamMeUp,
     Bestow,
     Blitz,
     Buyback,

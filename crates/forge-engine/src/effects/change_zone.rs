@@ -38,6 +38,33 @@ struct Landing {
     ends_spell: bool,
     other: Option<OtherPlace>,
     memory: Memory,
+    /// Onto the battlefield face down.
+    face_down: bool,
+    hides: Hides,
+}
+
+/// Cards that are exiled face down.
+#[derive(Debug)]
+pub(super) struct Hides {
+    face_down: bool,
+    /// Whether the player who exiles them may look at them.
+    look: bool,
+}
+
+impl Hides {
+    pub fn read(r: &Reader<'_>) -> Lowered<Self> {
+        Ok(Self { face_down: r.flag("ExileFaceDown")?, look: r.flag("WithMayLook")? })
+    }
+
+    /// Turns a card face down that has moved, unless it went somewhere else.
+    pub fn hide(&self, g: &mut Game, o: Obj, by: PlayerId) {
+        if self.face_down && g.is_current(o) && g.card(o.id).zone == Zone::Exile {
+            g.show_face(o.id, Face::FaceDown);
+        }
+        if self.look {
+            g.card_mut(o.id).seen_by.push(by);
+        }
+    }
 }
 
 /// What cards are attached to as they enter: what the text refers to, or else anything that matches.
@@ -194,6 +221,13 @@ impl Landing {
             ends_spell: true,
             other,
             memory: Memory::read(r)?,
+            face_down: match r.flag("FaceDown")? {
+                true if r.get("Destination") != Some("Battlefield") => {
+                    return Err("value ChangeZone FaceDown".to_owned());
+                }
+                face_down => face_down,
+            },
+            hides: Hides::read(r)?,
         })
     }
 
@@ -254,7 +288,11 @@ impl Landing {
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
             spell_goes_on: !self.ends_spell,
-            face: self.transformed.then_some(Face::Backside),
+            face: match (self.transformed, self.face_down) {
+                (true, _) => Some(Face::Backside),
+                (_, true) => Some(Face::FaceDown),
+                _ => None,
+            },
             ..Arrival::default()
         };
         let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
@@ -293,6 +331,9 @@ impl Landing {
             entering.push(*id);
         }
         let after = g.arrive(io, &entering, to, how)?;
+        for o in &after {
+            self.hides.hide(g, *o, ctx.you);
+        }
         let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
         let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
         if self.attacking && to == Zone::Battlefield {

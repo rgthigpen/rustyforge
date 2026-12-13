@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use forge_cards::ApiType;
 
+use super::change_zone::Hides;
 use super::{Act, Io};
 use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
@@ -50,6 +51,7 @@ struct Dig {
     imprint_revealed: bool,
     imprint_moved: bool,
     forget_others: bool,
+    hides: Hides,
 }
 
 /// One card of each kind. Java: `DigMultipleEffect`.
@@ -176,6 +178,7 @@ fn dig(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
         remember_revealed: r.flag("RememberRevealed")?,
         imprint_revealed: r.flag("ImprintRevealed")?,
         imprint_moved: r.flag("Imprint")?,
+        hides: Hides::read(r)?,
         forget_others: r.flag("ForgetOtherRemembered")?,
     };
     if reader.counters.is_some() && reader.to.0 != Zone::Battlefield {
@@ -326,6 +329,7 @@ impl Act for Dig {
                 if self.attacking {
                     g.joins_attack(io, ctx, o)?;
                 }
+                self.hides.hide(g, o, ctx.you);
                 if self.imprint_moved {
                     g.imprint(ctx, [o]);
                 }

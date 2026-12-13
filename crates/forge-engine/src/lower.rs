@@ -866,6 +866,7 @@ impl<'a> Lower<'a> {
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
             "sharesOwnerWith" => return yes(Prop::SharesOwner),
+            "suspended" => return yes(Prop::Suspended),
             "impended" => return yes(Prop::CastFor(Alt::Impending)),
             "prowled" => return yes(Prop::CastFor(Alt::Prowl)),
             "spectacle" => return yes(Prop::CastFor(Alt::Spectacle)),

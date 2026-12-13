@@ -254,6 +254,7 @@ impl Game {
         (card.adventurer, card.transformed) = (None, 0);
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
+        card.seen_by.clear();
         (card.must_attack, card.changed_sides) = (None, false);
         card.entered_turn = turn;
         if from_stack && to == Zone::Battlefield {
@@ -298,12 +299,17 @@ impl Game {
     }
 
     pub(crate) fn add_counters(&mut self, id: CardId, kind: &CounterKind, n: i32) {
+        let suspended = n < 0 && self.is_suspended(id);
         let counters = &mut self.card_mut(id).counters;
         match counters.iter_mut().find(|(k, _)| k == kind) {
             Some((_, have)) => *have += n,
             None => counters.push((kind.clone(), n)),
         }
         counters.retain(|(_, n)| *n > 0);
+        // whatever took the last one
+        if suspended && !self.is_suspended(id) {
+            self.play_suspended(id);
+        }
     }
 
     /// Counts a use of an ability that has a limit per turn. False if it was used up, which is

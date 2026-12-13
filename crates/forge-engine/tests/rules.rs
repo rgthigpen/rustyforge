@@ -1367,3 +1367,29 @@ fn a_card_without_plot_can_become_plotted() {
     p.run(2);
     assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
 }
+
+#[test]
+fn beaming_up_returns_a_creature_and_exiles_the_spell() {
+    let mut p = with_lands();
+    p.field(ME, &["Mountain", "Mountain"]);
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    let spell = p.put(ME, Zone::Graveyard, &["Transporter Malfunction"])[0];
+    p.moves(ME, &["cast Transporter Malfunction with BeamMeUp", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bear), p.zone(spell)), (17, Zone::Hand, Zone::Exile), "{}", p.log());
+}
+
+#[test]
+fn a_card_exiled_face_down_can_be_played_by_who_may_look() {
+    let mut p = with_lands();
+    p.field(ME, &["Kheru Mind-Eater"]);
+    let bolt = p.hand(YOU, &["Shock"])[0];
+    p.moves(ME, &["attack Kheru Mind-Eater"]);
+    p.run(1);
+    assert_eq!((p.zone(bolt), p.game.card(bolt).face), (Zone::Exile, Face::FaceDown), "{}", p.log());
+    assert_eq!((p.game.shown_to(ME), p.game.shown_to(YOU)), (vec![bolt], vec![]));
+    let before = p.life(YOU);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(2);
+    assert_eq!((before - p.life(YOU), p.zone(bolt)), (2, Zone::Graveyard), "{}", p.log());
+}

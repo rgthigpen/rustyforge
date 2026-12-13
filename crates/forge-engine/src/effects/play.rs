@@ -329,7 +329,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.remove_time(o.id, 1);
+            g.add_counters(o.id, &time(), -1);
         }
         Ok(())
     }
@@ -431,16 +431,13 @@ impl Game {
         }
     }
 
-    fn remove_time(&mut self, id: CardId, n: i32) {
-        let had = self.snap(id).counters(&time());
-        self.add_counters(id, &time(), -n);
-        if had > 0 && had <= n && self.card(id).zone == Zone::Exile {
-            let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
+    /// The last time counter was removed from a suspended card.
+    pub(crate) fn play_suspended(&mut self, id: CardId) {
+        let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
                         without paying its mana cost if able. If you can't, it remains exiled. If you cast a \
                         creature spell this way, it gains haste until you lose control of the spell or the \
                         permanent it becomes.";
-            self.line_up(id, Arc::new(PlaySuspended), text, Vec::new());
-        }
+        self.line_up(id, Arc::new(PlaySuspended), text, Vec::new());
     }
 }
 

@@ -114,6 +114,8 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// Who may look at it while it is face down in exile.
+    pub seen_by: Vec<PlayerId>,
     /// Put onto the battlefield face down by an effect.
     pub manifested: bool,
     /// The cards that make up a melded or mutated permanent, this one included, the one on top first.
@@ -535,6 +537,7 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            seen_by: Vec::new(),
             manifested: false,
             merged: Vec::new(),
             mutated: None,

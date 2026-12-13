@@ -53,6 +53,12 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             let pays = if own_cost { Pays::Same } else { Pays::WithExtras };
             way(Alt::Flashback, cost()?, pays, Zone::Graveyard)
         }
+        Keyword::BeamMeUp => {
+            // what can stop it are static abilities of a kind that is refused
+            let back = ScriptCost::parse("Return<1/Creature.YouCtrl/creature>");
+            let back = l.cost(&back.map_err(|_| "keyword Beam me up".to_owned())?)?;
+            way(Alt::BeamMeUp, cost()?.and(&back), Pays::WithExtras, Zone::Graveyard)
+        }
         Keyword::Escape => way(Alt::Escape, cost()?, Pays::WithExtras, Zone::Graveyard),
         Keyword::Evoke => {
             rules.triggers.push(Arc::new(Trigger {
@@ -646,6 +652,8 @@ impl Game {
                 }
             }
         }
+        let exiled = self.cards_in(Zone::Exile);
+        out.extend(exiled.into_iter().filter(|id| self.card(*id).seen_by.contains(&p)));
         out.sort_unstable();
         out.dedup();
         out
