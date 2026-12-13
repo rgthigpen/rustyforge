@@ -709,6 +709,8 @@ impl Game {
             entering.push(id);
         }
         self.choose_entry(io, &entering, &mut how)?;
+        // what it was to be attached to can have left to pay for how something else enters
+        how.hosts.retain(|(_, host)| self.card(*host).zone == Zone::Battlefield);
         self.move_cards_with(io, &entering, to, &how)?;
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
     }

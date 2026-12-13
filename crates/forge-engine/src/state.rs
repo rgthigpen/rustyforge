@@ -1166,8 +1166,10 @@ impl Game {
             if c.counters.iter().any(|(_, n)| *n <= 0) || c.damage < 0 {
                 return Err(format!("{} has impossible counters or damage", c.rules.name));
             }
-            if c.attached_to.is_some_and(|to| c.zone == Zone::Battlefield && self.card(to).zone != Zone::Battlefield) {
-                return Err(format!("{} is attached to something that left", c.rules.name));
+            let left = |to: &CardId| c.zone == Zone::Battlefield && self.card(*to).zone != Zone::Battlefield;
+            if let Some(to) = c.attached_to.filter(left) {
+                let (host, zone) = (&self.card(to).whole.name, self.card(to).zone);
+                return Err(format!("{} is attached to {host}, which is in {zone:?}", c.rules.name));
             }
         }
         Ok(())
