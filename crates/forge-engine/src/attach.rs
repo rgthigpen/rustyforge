@@ -48,6 +48,12 @@ impl Game {
         self.attachable(you, (what, face), host, stays, false)
     }
 
+    /// Whether a card can enchant a player, if it is an Aura.
+    pub(crate) fn can_enchant_player(&self, id: CardId, p: PlayerId) -> bool {
+        let fits = |f| self.player_matches(f, p, &self.ctx(id));
+        !self.player(p).lost && !self.player(p).untouchable && self.card(id).rules.enchant.as_ref().is_some_and(fits)
+    }
+
     /// The same for an equip ability, which goes by what it can target. That need not be a creature.
     ///
     /// Java: `Card.cantBeEquippedByMsg`.
@@ -117,11 +123,7 @@ impl Game {
                 changed = true;
             }
             let c = self.card(id);
-            let enchants = |p: PlayerId| {
-                let fits = |f| self.player_matches(f, p, &self.ctx(id));
-                !self.player(p).lost && !self.player(p).untouchable && c.rules.enchant.as_ref().is_some_and(fits)
-            };
-            let cursed = c.marks.enchants.is_some_and(enchants);
+            let cursed = c.marks.enchants.is_some_and(|p| self.can_enchant_player(id, p));
             if c.attached_to.is_none() && !cursed && c.rules.types.has_subtype("Aura") {
                 fallen.push(id);
             }

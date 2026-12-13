@@ -33,14 +33,16 @@ enum Where {
     Defined(Defined),
     /// Anything that matches and can have it, with `true` except what it is on now.
     Choose(Zone, Filter, bool),
+    /// A player whom it can enchant.
+    Player(Defined),
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::Attach {
         return Ok(None);
     }
-    if r.peek("SP").is_some() || r.peek("PlayerChoices").is_some() {
-        return Err("value Attach of a spell or to a player".to_owned());
+    if r.peek("SP").is_some() {
+        return Err("value Attach of a spell".to_owned());
     }
     let from = || zone(r.get("ChoiceZone").unwrap_or("Battlefield"));
     let choices = r.get("Choices").map(|f| l.filter(f)).transpose()?;
@@ -52,7 +54,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         None => aim.who("Self").map(Where::Defined),
     };
+    let players = r.get("PlayerChoices").map(|d| l.defined(d)).transpose()?;
+    if players.is_some() && (object.is_none() || choices.is_some()) {
+        return Err(r.bad("PlayerChoices", "without an object"));
+    }
     let (what, to) = match (object, choices) {
+        (Some(d), None) if players.is_some() => {
+            if aim.targets {
+                aim.mark();
+            }
+            (What::Defined(d), Where::Player(players.unwrap_or(Defined::Players)))
+        }
         (Some(d), Some(f)) => {
             if aim.targets {
                 aim.mark();
@@ -96,6 +108,21 @@ impl Game {
             Some(enchant) => self.matches(enchant, &self.snap(host), &self.ctx(id)),
             None => self.could_attach(&c.rules, c.controller, host),
         }
+    }
+
+    /// The same to a player, which no trigger asks for.
+    fn attach_to_player(&mut self, id: CardId, p: PlayerId) {
+        let c = self.card(id);
+        if c.rules.is(CoreType::Creature) || c.marks.enchants == Some(p) || !self.can_enchant_player(id, p) {
+            return;
+        }
+        if let Some(old) = c.attached_to {
+            self.unattached_event(id, self.snap(old));
+        }
+        let time = self.tick();
+        let card = self.card_mut(id);
+        (card.attached_to, card.marks.enchants, card.timestamp) = (None, Some(p), time);
+        self.refresh();
     }
 
     /// Attaches a permanent if that is possible. Java: `Card.attachToEntity`.
@@ -154,18 +181,30 @@ impl Act for Attach {
                 });
                 open
             }
+            Where::Player(whom) => {
+                let players = g.defined_players(whom, ctx, steps).into_iter();
+                let free = |p: &PlayerId| what.iter().all(|o| g.can_enchant_player(o.id, *p));
+                players.filter(free).map(Target::Player).collect()
+            }
         };
         let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
-        let Some(&Target::Card(host)) = chosen.first() else { return Ok(()) };
+        let Some(&to) = chosen.first() else { return Ok(()) };
         for o in what {
             if self.optional && !g.ask_yes(io, p, Question::May("Attach it".to_owned()), Some(source))? {
                 continue;
             }
-            if !g.is_current(host) {
-                continue;
-            }
-            g.attach(o.id, host.id, ctx.you);
-            if self.remember && g.card(o.id).attached_to == Some(host.id) {
+            let there = match to {
+                Target::Card(host) if g.is_current(host) => {
+                    g.attach(o.id, host.id, ctx.you);
+                    g.card(o.id).attached_to == Some(host.id)
+                }
+                Target::Player(host) => {
+                    g.attach_to_player(o.id, host);
+                    g.card(o.id).marks.enchants == Some(host)
+                }
+                _ => false,
+            };
+            if self.remember && there {
                 g.remember(ctx, [Target::Card(o)]);
             }
         }

@@ -13,7 +13,9 @@ use crate::continuous::{adds_chosen_type, color_change, hidden_keywords, lost_ke
 use crate::decide::Question;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, activated, simple, zone};
-use crate::rules::{AbilityChange, Activated, Amount, ColorChange, Cost, Duration, KwSet, Losing, Op, Tag, Zone};
+use crate::rules::{
+    AbilityChange, Activated, Amount, ColorChange, Cost, Defined, Duration, KwSet, Losing, Op, Tag, Zone,
+};
 use crate::state::{Ctx, Game, Paid, Root, Step, Target};
 use crate::turn::Stop;
 
@@ -144,7 +146,11 @@ impl Act for Animate {
         let time = g.tick();
         let amount = |n: &Option<Amount>| n.as_ref().map(|n| g.amount(n, ctx, steps));
         let size = (amount(&self.power), amount(&self.toughness));
-        let cards = self.on.cards(&self.zones, g, ctx, steps);
+        let mut cards = self.on.cards(&self.zones, g, ctx, steps);
+        // Java: `AnimateEffect` asks `equalsWithGameTimestamp`, so not for a source that has moved since
+        if matches!(self.on, On::These(Defined::Source)) && !g.is_current(ctx.source.obj) {
+            cards.clear();
+        }
         if let Some(text) = &self.ask
             && !g.ask_yes(io, ctx.you, Question::May(text.clone()), Some(ctx.source.obj.id))?
         {

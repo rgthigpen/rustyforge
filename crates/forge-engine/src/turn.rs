@@ -589,6 +589,7 @@ impl Game {
             self.return_cards(io)?;
             self.reset_triggers();
             self.refresh();
+            self.as_they_transform(io)?;
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
             }

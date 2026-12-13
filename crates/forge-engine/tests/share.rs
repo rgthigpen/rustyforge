@@ -3,7 +3,8 @@
 mod common;
 
 use common::{ME, Position, THIRD, YOU};
-use forge_engine::rules::{Face, Zone};
+use forge_engine::rules::{CounterKind, Face, Zone};
+use forge_engine::state::CardId;
 
 /// Whether I was able to do this whenever I had priority so far.
 fn could(p: &Position, what: &str) -> bool {
@@ -233,4 +234,144 @@ fn what_is_face_down_can_cost_more_or_less_to_turn_up() {
     assert!(mountains.iter().all(|id| p.game.card(*id).tapped) && tapped == 2, "{tapped}: {}", p.log());
     let card = p.game.card(craghorn);
     assert_eq!((card.rules.name.as_str(), card.counters.len()), ("Battering Craghorn", 1), "{}", p.log());
+}
+
+#[test]
+fn triggers_of_a_player_who_has_lost_wait_for_ever() {
+    let mut p = Position::with_players(3);
+    let garruk = p.field(ME, &["Garruk, Curse Breaker"])[0];
+    p.game.card_mut(garruk).counters = vec![(CounterKind::Loyalty, 5)];
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["use Garruk, Curse Breaker #2"]);
+    p.run(1);
+    assert_eq!(p.game.cards_in(Zone::Command).len(), 1, "{}", p.log());
+    // the effect goes on without me, but nobody puts its trigger on the stack
+    p.game.player_mut(ME).life = 0;
+    p.moves(YOU, &["attack Grizzly Bears at third"]);
+    p.run(1);
+    assert!(p.game.player(ME).lost, "{}", p.log());
+    assert_eq!(p.life(THIRD), 18, "{}", p.log());
+}
+
+#[test]
+fn a_source_that_has_moved_is_not_animated() {
+    for (killed, subtypes) in [(false, 2), (true, 1)] {
+        let mut p = Position::new();
+        p.field(ME, &["Swamp"]);
+        let sleeper = p.field(ME, &["Evolved Sleeper"])[0];
+        p.moves(ME, &["use Evolved Sleeper"]);
+        if killed {
+            p.field(YOU, &["Swamp", "Swamp", "Swamp"]);
+            p.hand(YOU, &["Murder"]);
+            p.moves(YOU, &["cast Murder", "Evolved Sleeper"]);
+        }
+        p.run(1);
+        assert_eq!(p.zone(sleeper) == Zone::Graveyard, killed, "{}", p.log());
+        assert_eq!(p.game.card(sleeper).rules.types.subtypes.len(), subtypes, "{}", p.log());
+    }
+}
+
+#[test]
+fn nothing_on_the_battlefield_changes_what_is_phased_out() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Glorious Anthem"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Slip Out the Back"]);
+    p.moves(ME, &["cast Slip Out the Back", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.game.card(bears).now.power), (Zone::PhasedOut, 3), "{}", p.log());
+    p.run(2);
+    assert_eq!((p.zone(bears), p.game.card(bears).now.power), (Zone::Battlefield, 4), "{}", p.log());
+}
+
+#[test]
+fn a_curse_finds_another_player_as_it_transforms() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp", "Swamp", "Swamp"]);
+    let curse = p.hand(ME, &["Curse of Leeches"])[0];
+    p.moves(ME, &["cast Curse of Leeches", "you"]);
+    p.run(2);
+    assert_eq!(p.game.card(curse).marks.enchants, Some(YOU), "{}", p.log());
+    // nobody cast anything in the last turn
+    p.field(ME, &["Mountain", "Mountain"]);
+    p.hand(ME, &["Shock", "Shock"]);
+    p.moves(ME, &["cast Shock", "you", "cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).rules.name, "Leeching Lurker", "{}", p.log());
+    p.moves(ME, &["me"]);
+    p.run(1);
+    assert_eq!(p.game.card(curse).rules.name, "Curse of Leeches", "{}", p.log());
+    assert_eq!(p.game.card(curse).marks.enchants, Some(ME), "{}", p.log());
+}
+
+/// Zenos enters, and everything but him and the creature that I choose gets -2/-2.
+fn zenos(p: &mut Position, chosen: &str) -> CardId {
+    p.field(ME, &["Swamp"; 8]);
+    let zenos = p.hand(ME, &["Zenos yae Galvus", "Murder"])[0];
+    p.moves(ME, &["cast Zenos yae Galvus", chosen]);
+    zenos
+}
+
+#[test]
+fn whoever_was_chosen_as_it_transformed_loses_and_i_win() {
+    let mut p = Position::with_players(3);
+    p.field(YOU, &["Craw Wurm"]);
+    p.field(THIRD, &["Craw Wurm"]);
+    let zenos = zenos(&mut p, "Craw Wurm");
+    p.run(1);
+    p.run(2);
+    p.moves(ME, &["cast Murder", "Craw Wurm", "third"]);
+    p.run(1);
+    assert_eq!(p.game.card(zenos).rules.name, "Shinryu, Transcendent Rival", "{}", p.log());
+    p.game.player_mut(THIRD).life = 0;
+    p.run(1);
+    assert_eq!(p.game.winner, Some(Some(ME)), "{}", p.log());
+}
+
+#[test]
+fn an_emblem_comes_with_the_fourth_creature_that_died() {
+    let mut p = Position::new();
+    let sephiroth = p.field(ME, &["Sephiroth, Fabled SOLDIER"])[0];
+    p.field(YOU, &["Craw Wurm", "Grizzly Bears", "Grizzly Bears", "Grizzly Bears", "Grizzly Bears"]);
+    zenos(&mut p, "Craw Wurm");
+    p.moves(ME, &["you", "you", "you", "you"]);
+    p.run(1);
+    assert_eq!(p.game.card(sephiroth).rules.name, "Sephiroth, One-Winged Angel", "{}", p.log());
+    assert_eq!((p.life(ME), p.life(YOU)), (24, 16), "{}", p.log());
+    // from now on that is what the emblem does
+    p.field(ME, &["Swamp", "Swamp", "Swamp"]);
+    p.run(1);
+    p.moves(ME, &["cast Murder", "Craw Wurm", "you"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (25, 15), "{}", p.log());
+}
+
+#[test]
+fn ludevic_becomes_a_creature_that_he_exiled() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Swamp", "Swamp", "Swamp"]);
+    let ludevic = p.field(ME, &["Ludevic, Necrogenius"])[0];
+    let wurm = p.put(ME, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Ludevic, Necrogenius", "1", "Craw Wurm"]);
+    p.run(1);
+    let card = p.game.card(ludevic);
+    assert_eq!((card.rules.name.as_str(), p.zone(wurm)), ("Olag, Ludevic's Hubris", Zone::Exile), "{}", p.log());
+    assert_eq!((card.now.power, card.now.toughness), (5, 5), "{}", p.log());
+    let has = |t: &str| card.rules.types.has_subtype(t);
+    assert!(has("Wurm") && has("Zombie"), "{:?}", card.rules.types);
+    assert_eq!(card.rules.colors.count(), 3, "{}", p.log());
+}
+
+#[test]
+fn an_aura_goes_to_the_player_who_attacked() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Island", "Swamp", "Swamp"]);
+    let aura = p.hand(ME, &["Archnemesis"])[0];
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Archnemesis", "third", "yes"]);
+    p.run(1);
+    assert_eq!(p.game.card(aura).marks.enchants, Some(THIRD), "{}", p.log());
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.game.card(aura).marks.enchants, Some(YOU), "{}", p.log());
 }

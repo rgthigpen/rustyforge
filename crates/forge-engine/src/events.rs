@@ -1290,7 +1290,7 @@ impl Game {
         }
         let time = self.tick();
         let card = self.card_mut(id);
-        (card.attached_to, card.timestamp) = (Some(host), time);
+        (card.attached_to, card.marks.enchants, card.timestamp) = (Some(host), None, time);
         self.attached_event(id, host);
     }
 
@@ -1660,6 +1660,10 @@ impl Game {
 
     /// CR 603.3: the active player's triggers go on the stack first. False if there were none.
     pub(crate) fn stack_triggers(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
+        // an effect of a player who has lost goes on, but Java: `MagicStack.chooseOrderOfSimultaneousStackEntry`
+        // has nobody put its triggers on the stack
+        let alive = self.alive();
+        self.pending.retain(|t| alive.contains(&t.ctx.you));
         if self.pending.is_empty() {
             return Ok(false);
         }

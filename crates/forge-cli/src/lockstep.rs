@@ -266,6 +266,8 @@ impl Follower {
                 "state" => priority.into_iter().for_each(|p| self.compare_turn(g, r, p, &mut differences)),
                 "player" => self.compare_player(g, r, &mut differences),
                 "commander" => self.compare_commanders(g, r, &mut differences),
+                // see `compare_details`
+                "permanent" if priority.is_none() && self.is_down(g, r.id(1)) => {}
                 "permanent" => self.compare_permanent(g, r, &mut differences),
                 _ => {}
             }
@@ -331,7 +333,7 @@ impl Follower {
             }
         }
         if self.version >= 2 {
-            self.compare_details(g, start, end, &mut differences);
+            self.compare_details(g, (start, end), priority.is_none(), &mut differences);
         } else {
             self.compare_counters(g, start, &mut differences);
         }
@@ -398,7 +400,7 @@ impl Follower {
                 "confirm" => !r.get(2).starts_with("unless"),
                 kind => ["act", "pass", "stack", "die", "coin", "shuffle", "scry", "sacrifice"].contains(&kind),
             };
-            kind && !r.used
+            kind && !r.used && !self.came_to_nothing(g, r, start)
         })?;
         let what = match left.kind() {
             kind @ "act" => format!("{kind} {}", left.get(2)),
@@ -413,6 +415,38 @@ impl Follower {
         };
         let card = card.parse().ok().and_then(|id| self.ids.get(&id)).map_or("no card", |id| g.name(*id));
         Some(format!("only in Java, {what} of {card}: {}", left.fields.join(" ")))
+    }
+
+    fn is_down(&self, g: &Game, id: JavaId) -> bool {
+        self.ids.get(&id).is_some_and(|id| g.card(*id).face.is_down())
+    }
+
+    /// Whether nothing was decided or done in a line that nobody asked for.
+    fn came_to_nothing(&self, g: &Game, r: &Record, start: usize) -> bool {
+        match r.kind() {
+            // there was no card to look at
+            "scry" => r.get(2).is_empty() && r.get(3).is_empty(),
+            // there was nothing to sacrifice, or Forge's AI only thought about emerge and nothing has moved, or it
+            // was a cost, which is read from what the cost was paid with
+            "sacrifice" => {
+                let paid = |c: &Record| {
+                    let with = c.get(2).split(';').filter_map(|l| l.strip_prefix("Sacrificed="));
+                    c.kind() == "costs" && c.get(1) == r.get(2) && with.into_iter().any(|ids| ids == r.get(3))
+                };
+                let here = &self.records[self.at.min(start)..start];
+                let moved = |id: JavaId| here.iter().any(|m| m.kind() == "move" && m.id(1) == id);
+                !list(r.get(3)).any(moved) || here.iter().any(paid)
+            }
+            // `AiController` returns every way to play a land at once: the other side, or what another effect
+            // allows. `PhaseHandler` tries them all, and by the second one the card is on the battlefield
+            "act" if r.get(2) == "land" => {
+                let before = self.records[self.at.min(start)..start].iter().take_while(|b| !std::ptr::eq(*b, r));
+                let played = before.filter(|b| b.kind() == "act" && b.get(2) == "land" && b.get(3) == r.get(3));
+                let there = self.ids.get(&r.id(3)).is_some_and(|id| g.card(*id).zone == Zone::Battlefield);
+                there && played.count() > 0
+            }
+            _ => false,
+        }
     }
 
     /// Counters on cards that are not on the battlefield, such as the time counters of suspended ones.
@@ -687,6 +721,16 @@ impl Follower {
                     .copied()
                     .find(|id| g.card(*id).token && !taken.contains(id) && g.name(*id) == r.get(2));
                 if let Some(id) = new {
+                    let java = r.id(1);
+                    self.ids.insert(java, id);
+                }
+                continue;
+            }
+            // one that phased out before anybody had priority
+            if r.kind() == "phased" && !self.ids.contains_key(&r.id(1)) {
+                let mut new = g.phased.iter().map(|p| p.card);
+                let is_new = |id: &CardId| g.card(*id).token && !taken.contains(id) && g.name(*id) == r.get(2);
+                if let Some(id) = new.find(is_new) {
                     let java = r.id(1);
                     self.ids.insert(java, id);
                 }
@@ -1388,6 +1432,8 @@ impl Follower {
                 yes_no(r.get(3) == "yes")
             }
             Question::Miracle => {
+                let asked = format!("trigger {}", source?);
+                self.next("confirm", |r| r.get(2) == asked);
                 yes_no(self.find("pending", |r| Some(r.id(2)) == source && r.get(3).ends_with("Miracle")).is_some())
             }
             Question::PlayAs => {

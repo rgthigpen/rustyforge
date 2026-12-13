@@ -144,3 +144,137 @@ PT:2/3
 S:Mode$ ReduceCost | ValidCard$ Enchantment | Type$ Spell | Activator$ You | Amount$ 1 | Description$ Enchantment spells you cast cost {1} less to cast.
 S:Mode$ ReduceCost | ValidSpell$ Static.Unlock | Activator$ You | Amount$ 1 | Description$ Unlock costs you pay cost {1} less.
 DeckHints:Type$Enchantment
+
+Name:Garruk, Curse Breaker
+ManaCost:3 G G
+Types:Legendary Planeswalker Garruk
+Loyalty:5
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.powerGE4+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ Whenever a creature you control with power 4 or greater enters, draw a card.
+SVar:TrigDraw:DB$ Draw
+A:AB$ Untap | Cost$ AddCounter<2/LOYALTY> | Planeswalker$ True | ValidTgts$ Land | TargetMin$ 0 | TargetMax$ 2 | SpellDescription$ Untap up to two target lands.
+A:AB$ Token | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | TokenScript$ g_4_4_beast_trample | TokenOwner$ You | SpellDescription$ Create a 4/4 green Beast creature token with trample.
+A:AB$ Effect | Cost$ SubCounter<4/LOYALTY> | Planeswalker$ True | Triggers$ TrigAttack | Duration$ UntilYourNextTurn | SpellDescription$ Until your next turn, whenever one or more creatures attack one of your opponents, those creatures get +2/+2 and gain trample until end of turn.
+SVar:TrigAttack:Mode$ AttackersDeclaredOneTarget | ValidAttackers$ Creature | AttackedTarget$ Opponent | Execute$ TrigPumpAll | TriggerZones$ Battlefield | TriggerDescription$ Whenever one or more creatures attack one of your opponents, those creatures get +2/+2 and gain trample until end of turn.
+SVar:TrigPumpAll:DB$ Pump | Defined$ TriggeredAttackers | NumAtt$ +2 | NumDef$ +2 | KW$ Trample
+
+Name:Evolved Sleeper
+ManaCost:B
+Types:Creature Human
+PT:1/1
+A:AB$ Animate | Cost$ B | Types$ Human,Cleric | Duration$ Permanent | Power$ 2 | Toughness$ 2 | SpellDescription$ CARDNAME becomes a Human Cleric with base power and toughness 2/2.
+A:AB$ PutCounter | Cost$ 1 B | ConditionPresent$ Card.Self+Cleric | CounterType$ Deathtouch | CounterNum$ 1 | SubAbility$ TrigAnimate | StackDescription$ SpellDescription | SpellDescription$ If CARDNAME is a Cleric, put a deathtouch counter on it and it becomes a Phyrexian Human Cleric with base power and toughness 3/3.
+SVar:TrigAnimate:DB$ Animate | ConditionPresent$ Card.Self+Cleric | Types$ Phyrexian,Human,Cleric | Duration$ Permanent | Power$ 3 | Toughness$ 3
+A:AB$ PutCounter | Cost$ 1 B B | ConditionPresent$ Card.Self+Phyrexian | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ TrigDraw | StackDescription$ SpellDescription | SpellDescription$ If CARDNAME is a Phyrexian, put a +1/+1 counter on it, then you draw a card and you lose 1 life.
+SVar:TrigDraw:DB$ Draw | ConditionPresent$ Card.Self+Phyrexian | NumCards$ 1 | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | LifeAmount$ 1 | ConditionPresent$ Card.Self+Phyrexian
+DeckHas:Type$Cleric|Phyrexian & Ability$Counters
+
+Name:Curse of Leeches
+ManaCost:2 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+R:Event$ Transform | ValidCard$ Card.Self | ReplaceWith$ Attach | Description$ As this permanent transforms into CARDNAME, attach it to a player.
+SVar:Attach:DB$ Attach | Object$ Self | PlayerChoices$ Player | ChoiceTitle$ Choose a player to attach this Curse to | AILogic$ Curse
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Player.EnchantedBy | TriggerZones$ Battlefield | Execute$ TrigDrain | TriggerDescription$ At the beginning of enchanted player's upkeep, they lose 1 life and you gain 1 life.
+SVar:TrigDrain:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 1 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1
+K:Daybound
+DeckHas:Ability$LifeGain
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Leeching Lurker
+ManaCost:no cost
+Colors:black
+Types:Creature Leech Horror
+PT:4/4
+K:Lifelink
+K:Nightbound
+
+Name:Sephiroth, Fabled SOLDIER
+ManaCost:2 B
+Types:Legendary Creature Human Avatar Soldier
+PT:3/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw1 | TriggerDescription$ Whenever NICKNAME enters or attacks, you may sacrifice another creature. If you do, draw a card.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigDraw1 | TriggerZones$ Battlefield | Secondary$ True | TriggerDescription$ Whenever NICKNAME enters or attacks, you may sacrifice another creature. If you do, draw a card.
+SVar:TrigDraw1:AB$ Draw | Cost$ Sac<1/Creature.Other/another creature>
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other | TriggerZones$ Battlefield | Execute$ TrigLoseLife | TriggerDescription$ Whenever another creature dies, target opponent loses 1 life and you gain 1 life. If this is the fourth time this ability has resolved this turn, transform Sephiroth.
+SVar:TrigLoseLife:DB$ LoseLife | ValidTgts$ Opponent | LifeAmount$ 1 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1 | SubAbility$ DBTransform
+SVar:DBTransform:DB$ SetState | Defined$ Self | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ4 | Mode$ Transform
+SVar:X:Count$ResolvedThisTurn
+AlternateMode:DoubleFaced
+SVar:HasAttackEffect:TRUE
+DeckHas:Ability$Sacrifice
+ALTERNATE
+Name:Sephiroth, One-Winged Angel
+ManaCost:no cost
+Colors:black
+Types:Legendary Creature Angel Nightmare Avatar
+PT:5/5
+K:Flying
+R:Event$ Transform | ValidCard$ Card.Self | ReplaceWith$ DBEffect | Description$ Super Nova — As this creature transforms into CARDNAME, you get an emblem with "Whenever a creature dies, target opponent loses 1 life and you gain 1 life."
+SVar:DBEffect:DB$ Effect | Name$ Emblem — Sephiroth, One-Winged Angel | Image$ emblem_sephiroth_one_winged_angel | Triggers$ TrigChangesZone | Duration$ Permanent
+SVar:TrigChangesZone:Mode$ ChangesZone | ValidCard$ Creature | Origin$ Battlefield | Destination$ Graveyard | Execute$ TrigLoseLifeEmblem | TriggerZones$ Command | TriggerDescription$ Whenever a creature dies, target opponent loses 1 life and you gain 1 life.
+SVar:TrigLoseLifeEmblem:DB$ LoseLife | ValidTgts$ Opponent | LifeAmount$ 1 | SubAbility$ DBGainLifeEmblem
+SVar:DBGainLifeEmblem:DB$ GainLife | Defined$ You | LifeAmount$ 1
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigDraw2 | TriggerZones$ Battlefield | TriggerDescription$ Whenever NICKNAME attacks, you may sacrifice any number of other creatures. If you do, draw that many cards.
+SVar:TrigDraw2:AB$ Draw | Cost$ Sac<X/Creature.Other/another creature> | NumCards$ X
+SVar:X:Count$xPaid
+
+Name:Ludevic, Necrogenius
+ManaCost:U B
+Types:Legendary Creature Human Wizard
+PT:2/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigMill | TriggerDescription$ Whenever CARDNAME enters or attacks, mill a card.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigMill | Secondary$ True | TriggerDescription$ Whenever CARDNAME enters or attacks, mill a card.
+SVar:TrigMill:DB$ Mill | NumCards$ 1 | Defined$ You
+A:AB$ SetState | Cost$ XMin1 X U U B B ExileFromGrave<X/Creature/creature cards> | Defined$ Self | Mode$ Transform | SorcerySpeed$ True | SpellDescription$ Transform NICKNAME. X can't be zero. Activate only as a sorcery.
+SVar:X:Count$xPaid
+DeckHas:Ability$Mill|Counters
+DeckHints:Ability$Graveyard
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Olag, Ludevic's Hubris
+ManaCost:no cost
+Colors:blue,black
+Types:Legendary Creature Zombie
+PT:4/4
+R:Event$ Transform | ValidCard$ Card.Self | ReplaceWith$ Copy | Description$ As this creature transforms into CARDNAME, it becomes a copy of a creature card exiled with it, except its name is Olag, Ludevic's Hubris, it's 4/4, and it's a legendary blue and black Zombie in addition to its other colors and types. Put a number of +1/+1 counters on NICKNAME equal to the number of creature cards exiled with it.
+SVar:Copy:DB$ Clone | Choices$ Creature.ExiledWithSource | ChoiceZone$ Exile | NewName$ Olag, Ludevic's Hubris | SetPower$ 4 | SetToughness$ 4 | AddTypes$ Legendary & Zombie | AddColors$ Blue,Black | SubAbility$ DBPutCounter
+SVar:DBPutCounter:DB$ PutCounter | CounterNum$ Y | CounterType$ P1P1
+SVar:Y:Count$ValidExile Creature.ExiledWithSource
+
+Name:Zenos yae Galvus
+ManaCost:3 B B
+Types:Legendary Creature Human Noble Warrior
+PT:4/4
+T:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigChoose | TriggerDescription$ My First Friend — When CARDNAME enters, choose a creature an opponent controls. Until end of turn, creatures other than CARDNAME and the chosen creature get -2/-2.
+SVar:TrigChoose:DB$ ChooseCard | Choices$ Creature.OppCtrl | Mandatory$ True | SubAbility$ DBPumpAll
+SVar:DBPumpAll:DB$ PumpAll | NumAtt$ -2 | NumDef$ -2 | ValidCards$ Creature.Other+!ChosenCardStrict | IsCurse$ True
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.ChosenCardStrict | TriggerZones$ Battlefield | Execute$ TrigTransform | TriggerDescription$ When the chosen creature leaves the battlefield, transform CARDNAME.
+SVar:TrigTransform:DB$ SetState | Defined$ Self | Mode$ Transform
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Shinryu, Transcendent Rival
+ManaCost:no cost
+Colors:black
+Types:Legendary Creature Dragon
+PT:8/8
+K:Flying
+R:Event$ Transform | ValidCard$ Card.Self | ReplaceWith$ DBChoose | Description$ As this creature transforms into NICKNAME, choose an opponent.
+SVar:DBChoose:DB$ ChoosePlayer | Defined$ You | Choices$ Player.Opponent
+T:Mode$ LosesGame | ValidPlayer$ Player.Chosen | Execute$ TrigWinGame | TriggerZones$ Battlefield | TriggerDescription$ Burning Chains — When the chosen player loses the game, you win the game.
+SVar:TrigWinGame:DB$ WinsGame | Defined$ You
+
+Name:Archnemesis
+ManaCost:1 U B
+Types:Enchantment Aura
+K:Enchant:Opponent
+SVar:AttachAILogic:Curse
+T:Mode$ AttackersDeclaredOneTarget | AttackingPlayer$ You | AttackedTarget$ Player.EnchantedBy | Execute$ TrigLoseLife | TriggerZones$ Battlefield | TriggerDescription$ Whenever you attack enchanted player, that player loses 2 life. You draw a card and gain 2 life.
+SVar:TrigLoseLife:DB$ LoseLife | Defined$ TriggeredAttackedTarget | LifeAmount$ 2 | SubAbility$ DBDraw
+SVar:DBDraw:DB$ Draw | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 2
+T:Mode$ AttackersDeclared | AttackedTarget$ You | TriggerZones$ Battlefield | Execute$ TrigAttach | OptionalDecider$ You | TriggerDescription$ Whenever a player attacks you, you may attach this Aura to that player.
+SVar:TrigAttach:DB$ Attach | Object$ Self | Defined$ TriggeredAttackingPlayer

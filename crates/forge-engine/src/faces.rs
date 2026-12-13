@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Keyword, TriggerType};
 
 use crate::decide::Agent;
 use crate::lower::{CARD, Lower, Lowered, Missing, Reader, Tokens};
-use crate::replace::{Attempt, What};
+use crate::replace::{Attempt, Occasion, Replacement, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
 use crate::state::{CardId, Chars, Game, Snap, Target};
 use crate::turn::Stop;
@@ -410,8 +410,30 @@ impl Game {
         let card = self.card_mut(id);
         (card.timestamp, card.transformed) = (time, time);
         self.refresh();
-        self.transformed_event(id);
+        let waits = |r: &Arc<Replacement>| matches!(r.on, Occasion::Transforms { .. });
+        if self.card(id).rules.replacements.iter().any(waits) {
+            self.transformed.push(self.obj(id));
+        } else {
+            self.transformed_event(id);
+        }
         true
+    }
+
+    /// What happens as something transforms. That can need decisions, and day and night do not wait for any.
+    /// Java: `Card.changeCardState` runs `ReplacementType.Transform` before the trigger.
+    pub(crate) fn as_they_transform(&mut self, io: &mut [Box<dyn Agent + '_>]) -> Result<(), Stop> {
+        while !self.transformed.is_empty() {
+            let o = self.transformed.remove(0);
+            if !self.on_battlefield(o) {
+                continue;
+            }
+            let (affected, card) = (Target::Card(o), Some(self.snap(o.id)));
+            let what = What::Transform;
+            self.replace(io, &mut Attempt { what, affected, card, outcome: None, counting: None })?;
+            self.refresh();
+            self.transformed_event(o.id);
+        }
+        Ok(())
     }
 
     /// What daybound and nightbound do all the time. Java: their `Mode$ Always | Static$ True` triggers.

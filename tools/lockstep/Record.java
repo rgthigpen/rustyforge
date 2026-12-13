@@ -325,7 +325,9 @@ public final class Record {
             if (by != null) {
                 line("draw", by, number);
             } else if (started && !callers.isEmpty() && callers.get(0).startsWith("forge.game.") && callers.stream().noneMatch(c -> c.startsWith("forge.ai."))) {
-                line("undrawn", callers.get(0));
+                // and who wanted it, if that is somebody else
+                String next = callers.stream().filter(c -> !c.equals(callers.get(0))).findFirst().orElse("");
+                line("undrawn", callers.get(0) + " for " + next);
             }
         }
 
@@ -448,7 +450,8 @@ public final class Record {
             if (o instanceof Card || o instanceof Player || o instanceof SpellAbility sa && sa.getHostCard() != null) {
                 return target((GameObject) o);
             } else if (o instanceof Number || o instanceof Boolean) {
-                return o.toString();
+                // not to be taken for the id of a card
+                return "#" + o;
             } else if (o instanceof String text) {
                 return text.replaceAll("[\\t\\n,;=]", " ");
             } else if (o instanceof Iterable<?> all) {

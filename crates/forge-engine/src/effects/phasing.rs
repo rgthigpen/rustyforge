@@ -73,6 +73,8 @@ impl Game {
         }
         let card = self.card_mut(id);
         card.zone = Zone::PhasedOut;
+        // nothing on the battlefield changes it any more, and that has to be worked out once
+        card.altered = true;
         let by = card.controller;
         let o = self.obj(id);
         // it stops attacking and blocking at once, and what it blocked stays blocked. Java:

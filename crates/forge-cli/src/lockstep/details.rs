@@ -7,7 +7,7 @@ use forge_cards::CoreType;
 use forge_cards::types::TypeLine;
 use forge_engine::Game;
 use forge_engine::rules::{CardRules, Zone};
-use forge_engine::state::{Card, StackItem};
+use forge_engine::state::{Card, StackItem, Target};
 
 use super::{Follower, Record, lies_with_loser, plain};
 
@@ -16,7 +16,7 @@ const KINDS: &str = " about act attack attackcost block card cardname choose coi
      counters damage die draft draw dungeon effect end exert fight final gift hand heap help is keeps keyword made \
      mana mayattack mayblock modes move named number of offer offers on onstack opening order over paid pass paying \
      pending permanent phased picks player protection random replace retarget reveal sacrifice scry shuffle splice \
-     stack state tap token tryattack tryblock undrawn version waiting writes ";
+     stack state tap token tryattack tryblock type undrawn version waiting writes ";
 
 /// What a recording has that is no difference, but should be known: how often, by what it is.
 pub type Notes = BTreeMap<String, usize>;
@@ -110,7 +110,14 @@ fn counters(c: &Card) -> String {
 }
 
 impl Follower {
-    pub(super) fn compare_details(&mut self, g: &Game, start: usize, end: usize, out: &mut Vec<String>) {
+    /// `last` is whether somebody has won.
+    pub(super) fn compare_details(
+        &mut self,
+        g: &Game,
+        (start, end): (usize, usize),
+        last: bool,
+        out: &mut Vec<String>,
+    ) {
         for r in self.records[start..end].iter().filter(|r| r.kind() == "is") {
             self.types_of.insert(r.id(1), r.get(2).to_owned());
         }
@@ -121,6 +128,10 @@ impl Follower {
             let c = g.card(id);
             let nowhere = matches!(c.zone, Zone::Nowhere | Zone::Library);
             if nowhere || c.effect_of.is_some() || lies_with_loser(g, id) {
+                continue;
+            }
+            // Java: `Game.onPlayerLost` turns everything up if only two players were left
+            if last && c.face.is_down() {
                 continue;
             }
             let there = matches!(c.zone, Zone::Battlefield | Zone::PhasedOut);
@@ -178,11 +189,27 @@ impl Follower {
         let Some(about) = self.about(at).filter(|_| top.trigger.is_some()) else { return };
         let java: Vec<_> = about.fields[2..].iter().filter_map(|f| f.split_once('=')).map(|(_, v)| v).collect();
         let java: Vec<_> = java.join(",").split(',').filter_map(|t| self.target(t)).collect();
-        let only_here: Vec<_> = top.about().into_iter().filter(|t| !java.contains(&plain(g, *t))).collect();
-        if !only_here.is_empty() {
+        let mut unnamed = Vec::new();
+        // which player it is about is only written down by some kinds of triggers
+        let players = java.iter().any(|t| matches!(t, Target::Player(_)));
+        let told = |t: &Target| players || !matches!(t, Target::Player(_));
+        let only_here = top.about().into_iter().filter(|t| told(t) && !java.contains(&plain(g, *t)));
+        let only_here: Vec<_> = only_here.collect();
+        // what Java names and nothing here knows is no difference, but a missing cause would show in this
+        let here: Vec<_> = top.about().into_iter().map(|t| plain(g, t)).collect();
+        for (key, values) in about.fields[2..].iter().filter_map(|f| f.split_once('=')) {
+            let things: Vec<_> = values.split(',').filter_map(|t| self.target(t)).collect();
+            if !things.is_empty() && things.iter().all(|t| !here.contains(t)) {
+                let of = g.name(top.ctx.source.obj.id);
+                unnamed.push(format!("causes that only Java names: {key} for {of}"));
+            }
+        }
+        // what comes from something that has just been done has no event in Java
+        if !only_here.is_empty() && about.fields.len() > 2 {
             let java = about.fields[2..].join(" ");
             self.fail(format!("cause of {}: Java {java}, here also {only_here:?}", g.name(top.ctx.source.obj.id)));
         }
+        unnamed.into_iter().for_each(|what| *self.notes.entry(what).or_default() += 1);
     }
 
     /// Choices that Java had somebody make before this state, out of several possible ones, and that nobody was

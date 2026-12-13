@@ -146,13 +146,18 @@ Where Java seems to be wrong itself, it is followed all the same, and written do
   creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature.
 - A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway.
   Whoever says yes leaves it in exile (`DiscoverEffect`), although it should go to the hand.
+- Paradox Haze never triggers. `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks
+  whether none has been counted yet.
+- Triggers of a player who has lost, from an effect that goes on without them, wait for ever
+  (`MagicStack.chooseOrderOfSimultaneousStackEntry`).
 
 Some rules rest on the Java source alone, because no recording can show them yet:
 
 - Attacks on several players trigger in the order of `Combat.getDefenders` (`PhaseHandler`), whoever was
   declared first. A recording does not say which of several equal triggers is about which player, and a random
   player puts its triggers on the stack in any order. So a game in which one player has such triggers for
-  several players at once can differ in `combat:` without anything being wrong here.
+  several players at once can differ in `combat:` without anything being wrong here. Recordings since version 2 say
+  it in their `about` lines, and their triggers are put in the same order.
 
 ## Done
 
