@@ -7,6 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::at_end::{self, AtEnd};
 use crate::continuous::fits_player;
+use crate::decide::{Choice, Question};
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{AbilityChange, Amount, Blocks, Defined, Duration, Filter, Gained, Kw, KwSet, MathOp, Op, Zone};
@@ -19,6 +20,8 @@ struct Pump {
     power: Size,
     toughness: Size,
     gain: Arc<AbilityChange>,
+    /// One of these instead, which the controller chooses.
+    choice: Vec<(String, Arc<AbilityChange>)>,
     hidden: KwSet,
     switches: usize,
     blocks: Option<Blocks>,
@@ -68,12 +71,20 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         n => l.change(n.unwrap_or("0")).map(Size::By),
     };
     let granted = l.granted(r.get("KW").unwrap_or_default())?;
+    let mut choice = Vec::new();
+    if r.get("KW").is_none() && api == ApiType::Pump {
+        for name in r.get("KWChoice").into_iter().flat_map(|v| v.split(',')) {
+            let gain = l.granted(name)?.gain;
+            choice.push((name.to_owned(), Arc::new(AbilityChange { gain, ..AbilityChange::default() })));
+        }
+    }
     let zones = r.get("PumpZone").unwrap_or("Battlefield").split(',').map(crate::lower::zone);
     let pump = Pump {
         on,
         power: size("NumAtt")?,
         toughness: size("NumDef")?,
         gain: Arc::new(AbilityChange { gain: granted.gain, ..AbilityChange::default() }),
+        choice,
         hidden: granted.hidden,
         switches: granted.switches,
         blocks: if r.flag("CanBlockAny")? {
@@ -93,7 +104,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         On::These(d) => d.is_player(),
         On::All(..) => false,
     };
-    if for_player && (!fits_player(&pump.gain) || pump.hidden != KwSet::EMPTY || pump.switches > 0) {
+    if for_player
+        && (!fits_player(&pump.gain) || !pump.choice.is_empty() || pump.hidden != KwSet::EMPTY || pump.switches > 0)
+    {
         return Err(format!("value {api} KW$ for a player"));
     }
     if pump.duration == Duration::Perpetual
@@ -109,6 +122,7 @@ impl Pump {
     fn simplest(self) -> Op {
         let Gained { kws, .. } = self.gain.gain;
         let plain = AbilityChange::keywords(kws) == *self.gain
+            && self.choice.is_empty()
             && self.hidden == KwSet::EMPTY
             && self.switches == 0
             && self.blocks.is_none()
@@ -128,7 +142,7 @@ impl Pump {
 }
 
 impl Act for Pump {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let Some(until) = g.until(self.duration, ctx) else { return Ok(()) };
         let time = g.tick();
         let affected = self.on.cards(&self.zones, g, ctx, steps);
@@ -137,6 +151,12 @@ impl Act for Pump {
             g.alter_players(players, &self.gain, until.clone());
         }
         let affected: Vec<_> = affected.into_iter().filter(|o| self.zones.contains(&g.card(o.id).zone)).collect();
+        let mut gain = &self.gain;
+        if !self.choice.is_empty() && !affected.is_empty() {
+            let choices = self.choice.iter().map(|(name, _)| Choice::Text(name.clone())).collect();
+            let picked = g.ask(io, ctx.you, Question::Keyword, Some(ctx.source.obj.id), choices, 1, 1)?;
+            gain = picked.first().map_or(gain, |i| &self.choice[*i].1);
+        }
         let size = |s: &Size, own: i32| match s {
             Size::By(n) => g.amount(n, ctx, steps),
             Size::Own(times) => own * times,
@@ -147,8 +167,8 @@ impl Act for Pump {
             .map(|now| (size(&self.power, now.power), size(&self.toughness, now.toughness)))
             .collect();
         let mut shared = Vec::new();
-        if *self.gain != AbilityChange::default() {
-            shared.push(What::Abilities(Arc::clone(&self.gain)));
+        if **gain != AbilityChange::default() {
+            shared.push(What::Abilities(Arc::clone(gain)));
         }
         if self.hidden != KwSet::EMPTY {
             shared.push(What::Hidden(self.hidden));

@@ -48,6 +48,8 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// Which keyword an effect gives.
+    Keyword,
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
 }

@@ -477,6 +477,11 @@ impl Follower {
                 let name = names.get(mask.trailing_zeros() as usize)?;
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
             }
+            Question::Keyword => {
+                let chosen =
+                    Choice::Text(self.next("keyword", |r| player(r.get(1)) == Some(d.player))?.get(2).to_owned());
+                Some(vec![d.choices.iter().position(|c| *c == chosen)?])
+            }
             Question::Mulligan | Question::Bottom => None,
         }
     }

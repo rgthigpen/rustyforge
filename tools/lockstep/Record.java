@@ -450,6 +450,13 @@ public final class Record {
         }
 
         @Override
+        public String chooseKeywordForPump(List<String> options, SpellAbility sa, String prompt, Card card) {
+            String chosen = super.chooseKeywordForPump(options, sa, prompt, card);
+            out.line("keyword", Recorder.who(player), chosen);
+            return chosen;
+        }
+
+        @Override
         public byte chooseColor(String message, SpellAbility sa, forge.card.ColorSet colors) {
             byte c = super.chooseColor(message, sa, colors);
             out.line("color", Recorder.who(player), c);
