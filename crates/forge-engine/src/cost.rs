@@ -12,7 +12,7 @@ use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
     SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
 };
-use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
+use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step};
 use crate::statics::Rule;
 
 /// What is being paid for.
@@ -155,11 +155,23 @@ impl Game {
         out
     }
 
+    /// Whether something makes this mana ability cost more than it says.
+    pub fn mana_costs_more(&self, p: PlayerId, id: CardId, ability: usize) -> bool {
+        let Some(a) = self.card(id).rules.activated.get(ability) else { return false };
+        let ctx = Ctx { you: p, ..self.ctx(id) };
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(a), steps: None };
+        matches!(self.raised(&a.cost, &bill), Cow::Owned(_))
+    }
+
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return out;
+        }
+        if bill.is_spell() && self.cast_from(bill) == Zone::Command {
+            let generic = self.commander_tax(bill.source());
+            out.to_mut().mana.generic += generic;
         }
         for more in &cost.more {
             let extra = match more {
@@ -370,10 +382,7 @@ impl Game {
         }
         let Some((filter, wanted)) = &p.target else { return true };
         let Some(steps) = bill.steps else { return hopeful };
-        let hit = steps.iter().flat_map(|s| &s.targets).any(|t| match t {
-            Target::Player(p) => self.player_matches(filter, *p, &ctx),
-            Target::Card(o) => self.known(*o).is_some_and(|c| self.matches(filter, &c, &ctx)),
-        });
+        let hit = steps.iter().flat_map(|s| &s.targets).any(|t| self.target_matches(filter, *t, &ctx));
         hit == *wanted
     }
 
@@ -416,6 +425,7 @@ impl Game {
         let holds = |p: &SaProp| match p {
             SaProp::Taps => matches!(bill.of, Of::Ability(a) if a.cost.has(&crate::rules::Pay::Tap)),
             SaProp::ManaAbility => matches!(bill.of, Of::Ability(a) if a.is_mana),
+            SaProp::Loyalty => matches!(bill.of, Of::Ability(a) if a.loyalty),
             SaProp::Tag(t) => tag(*t),
             SaProp::Kicked => bill.ctx.extras.times_kicked() > 0,
             SaProp::Paid(extra) => bill.ctx.extras.get(*extra) > 0,

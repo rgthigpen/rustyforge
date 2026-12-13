@@ -19,12 +19,13 @@ use crate::rules::{
     Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, Paid, PlayerId, Root, Snap, StackItem, Step, Target,
+    AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
+    Step, Target,
 };
 use crate::statics::Rule;
 use crate::triggers::{Delayed, Starts};
 use crate::turn::Stop;
-use crate::watched::{Key, Thing};
+use crate::watched::{Key, Spell, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -58,12 +59,13 @@ impl Game {
         let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player));
         let others = others.flat_map(|o| o.hand.iter().chain(&o.graveyard).chain(&o.exile).chain(o.library.first()));
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
+        let commanders = player.command.iter().filter(|id| self.card(**id).commander);
         // what only a permission lets somebody else play
         let permits = |id| self.card(id).rules.statics.iter().any(|s| matches!(&**s, Static::MayPlay(_)));
         let permitted = self.static_sources().any(permits);
         let theirs = self.players.iter().filter(|o| permitted && !std::ptr::eq(*o, player));
         let theirs = theirs.flat_map(|o| o.library.first().into_iter().chain(&o.graveyard).chain(&o.hand));
-        for id in own.chain(others).chain(theirs).copied() {
+        for id in own.chain(others).chain(commanders).chain(theirs).copied() {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
@@ -80,11 +82,12 @@ impl Game {
                 Zone::Battlefield => &self.battlefield,
                 Zone::Hand => &player.hand,
                 Zone::Command => &player.command,
+                Zone::Exile => &player.exile,
                 _ => &player.graveyard,
             }
         };
         out.extend(self.specials(p).into_iter().map(|(id, kind)| Choice::Special(id, kind)));
-        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Command] {
+        for zone in [Zone::Battlefield, Zone::Hand, Zone::Graveyard, Zone::Exile, Zone::Command] {
             for &id in own(zone) {
                 // some abilities are for anyone to use
                 let own = self.card(id).controller == p;
@@ -92,7 +95,7 @@ impl Game {
                 for (i, a) in self.card(id).rules.activated.iter().enumerate().filter(|(_, a)| usable(a)) {
                     let mana = a.is_mana;
                     // these are normally used while paying
-                    if a.zone == zone
+                    if (a.zone == zone || a.also == Some(zone))
                         && (!mana || offer_mana)
                         && (mana || !split_second)
                         && self.can_activate(p, id, i, a)
@@ -132,7 +135,8 @@ impl Game {
             return out;
         }
         let warped = c.zone == Zone::Exile && c.warped && c.owner == p && c.entered_turn < self.turn;
-        let allowed = warped || c.zone == Zone::Exile && c.adventurer == Some(p);
+        let waits = c.commander && c.zone == Zone::Command && c.owner == p;
+        let allowed = waits || warped || c.zone == Zone::Exile && c.adventurer == Some(p);
         for face in faces {
             if c.whole.face(face).is_none() {
                 continue;
@@ -143,7 +147,8 @@ impl Game {
             let halves = face == Face::Original && c.whole.layout == Layout::Split;
             let way = Way { face, alt: None, permit: None };
             let home = if rules.aftermath { Zone::Graveyard } else { Zone::Hand };
-            if c.zone == home && c.owner == p && !halves {
+            // every way to cast a spell is open to a commander. Java: `Player.createCommanderEffect`
+            if (c.zone == home && c.owner == p || waits) && !halves {
                 out.push(way);
             }
             let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
@@ -178,6 +183,9 @@ impl Game {
             }
             let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
+                if waits && alt.is_spell() {
+                    out.push(Way { alt: Some(i), ..way });
+                }
                 if self.offers(p, id, alt) {
                     out.push(Way { alt: Some(i), ..way });
                     // what only adds to the cost goes with something that replaces the rest of it
@@ -416,6 +424,12 @@ impl Game {
                 // another X can ask for something else
                 continue;
             } else if !in_mana || !self.can_pay_mana(cost, &bill) {
+                // what is sacrificed for it, for example, can make it cheaper
+                let next = Ctx { x: x + 1, ..ctx.clone() };
+                let owed = |ctx: &Ctx| self.owed(cost, ctx.x, &bill.with(ctx)).mana_value();
+                if owed(&next) < owed(&ctx) {
+                    continue;
+                }
                 break;
             }
         }
@@ -604,6 +618,10 @@ impl Game {
         let cast = Cast { way, alt, from, by: p, copied: false };
         let mut ctx = Ctx { you: p, kind: AbilityKind::Spell, ..self.ctx_of(Arc::clone(&source)) };
         Arc::make_mut(&mut ctx.source).cast = Some(cast);
+        if rules.remembers_battlefield {
+            let now = self.battlefield.iter().map(|id| self.snap(*id)).collect();
+            self.card_mut(id).battlefield_when_cast = Arc::new(now);
+        }
         let Some(mut cost) = self.choose_costs(io, p, (&listed, &rules), way, terms, &mut ctx)? else {
             return Ok(false);
         };
@@ -676,6 +694,10 @@ impl Game {
         ctx.spent = Arc::new(receipt.mana);
         ctx.source = self.snap(id);
         ctx.paid = receipt.cards;
+        if rules.remembers_battlefield {
+            let shown = ctx.paid.iter().filter(|(how, _)| *how == Paid::Revealed);
+            self.card_mut(id).revealed_when_cast = shown.map(|(_, c)| Arc::clone(c)).collect();
+        }
         ctx.counters_paid = receipt.counters;
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} casts {}{aimed}", g.player(p).name, g.name(id)));
@@ -686,11 +708,17 @@ impl Game {
             steps,
             trigger: None,
             loyalty: false,
+            tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
             text: self.name(id).to_owned(),
         });
         self.show_stacked(io, p);
         let brief = self.may_play(way.permit).is_some_and(|m| m.untimely);
         self.use_permit(way.permit);
+        if from == Zone::Command {
+            self.card_mut(id).commander_casts += 1;
+        }
         self.refresh();
         self.reset_triggers();
         self.dilemma_event();
@@ -709,7 +737,7 @@ impl Game {
 
     /// Tells the controller of what went on the stack last.
     pub(crate) fn show_stacked(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        let x = io[usize::from(p.0)].stacked(self, p);
+        let x = io[self.who_decides(p)].stacked(self, p);
         if let (Some(x), Some(top)) = (x, self.stack.last_mut()) {
             top.ctx.x = x;
         }
@@ -736,6 +764,11 @@ impl Game {
         let riders = ctx.paid.iter().filter(|(how, _)| *how == Paid::Tapped).map(|(_, c)| Arc::clone(c));
         let riders: Vec<_> = riders.collect();
         self.count_use(id, used);
+        if ability.immediate {
+            self.say(|g| format!("{}: {}", g.player(p).name, ability.text));
+            self.run(io, &ability.effect.op, &mut ctx, &[])?;
+            return Ok(true);
+        }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;
@@ -746,6 +779,9 @@ impl Game {
             steps,
             trigger: None,
             loyalty: ability.loyalty,
+            tag: ability.tag,
+            exhaust: ability.exhaust,
+            power_up: ability.power_up,
             text: ability.text.clone(),
         });
         self.rode_event(id, &ability, &riders);
@@ -771,7 +807,7 @@ impl Game {
         let ctx = Ctx { you: p, ..self.ctx(id) };
         let x = self.choose_x(io, p, &ability.cost, Of::Ability(&ability), &ctx)?;
         let mut u = ManaUse { card: id, ability: index, made: Vec::new(), x };
-        io[usize::from(p.0)].mana_use(self, p, &mut u);
+        io[self.who_decides(p)].mana_use(self, p, &mut u);
         self.use_mana(io, p, &u, None)
     }
 
@@ -903,6 +939,9 @@ impl Game {
         for zone in &spec.zones {
             out.extend(self.cards_in(*zone).into_iter().map(|id| Target::Card(self.obj(id))));
         }
+        if spec.spells.is_some() {
+            out.extend(self.stack.iter().filter(|i| i.spell.is_none()).map(|i| i.as_target(self)));
+        }
         out.retain(|t| self.is_legal(*t, spec, ctx, steps, &[]));
         out
     }
@@ -1010,6 +1049,7 @@ impl Game {
                     kws.has(Kw::Shroud) || kws.has(Kw::Hexproof) && p != ctx.you && !self.ignores_hexproof(ctx.you, t);
                 !self.player(p).lost
                     && !protected
+                    && !self.player(p).untouchable
                     && self.player_matches(&spec.filter, p, ctx)
                     && !self.cant_target(t, None, ctx)
             }
@@ -1030,18 +1070,56 @@ impl Game {
                         || card.now.kws.has(Kw::Hexproof)
                             && card.controller != ctx.you
                             && !self.ignores_hexproof(ctx.you, t));
-                let aims = spec.targeting.as_ref().is_none_or(|f| {
-                    let item = self.stack.iter().find(|i| i.spell == Some(o.id));
-                    let mut targets = item.into_iter().flat_map(|i| &i.steps).flat_map(|s| &s.targets);
-                    targets.any(|t| self.target_matches(f, *t, ctx))
-                });
+                let fits = spec.targeting.is_none() && spec.spells.is_none()
+                    || self.stack.iter().find(|i| i.spell == Some(o.id)).is_some_and(|i| self.is_wanted(i, spec, ctx));
                 !protected
                     && !(card.zone == Zone::Battlefield && self.guarded_from_targets(o.id, ctx))
-                    && aims
+                    && fits
                     && self.matches(&spec.filter, &card, ctx)
                     && !self.cant_target(t, Some(&card), ctx)
             }
+            // Java: `SpellAbility.canTargetSpellAbility`
+            Target::Ability(a) => {
+                let item = self.stack.iter().find(|i| i.spell.is_none() && i.ctx.item == a.item);
+                let Some(item) = item.filter(|_| a.item != ctx.item && spec.spells.is_some()) else { return false };
+                if !self.is_wanted(item, spec, ctx) {
+                    return false;
+                }
+                let mut host = self.known(a.source).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+                if host.effect && !host.rules.name.starts_with("Emblem") {
+                    match &self.card(a.source.id).effect_of {
+                        Some(from) => host = self.known(from.obj).unwrap_or_else(|| Arc::clone(from)),
+                        // it could be the monarch, which anything can target that does not ask for a source
+                        None => return spec.filter.0.iter().any(|a| a.base == Base::Card && a.props.is_empty()),
+                    }
+                }
+                self.matches(&spec.filter, &host, ctx)
+            }
         }
+    }
+
+    /// Whether what is on the stack is the kind of thing to target.
+    fn is_wanted(&self, item: &StackItem, spec: &TargetSpec, ctx: &Ctx) -> bool {
+        // CR 115.9b: what it is now counts, so something that is gone does not
+        let there = |t: &Target| if let Target::Card(o) = t { self.is_current(*o) } else { true };
+        let aims = spec.targeting.as_ref().is_none_or(|f| {
+            item.steps.iter().flat_map(|s| &s.targets).any(|t| there(t) && self.target_matches(f, *t, ctx))
+        });
+        aims && spec.spells.as_ref().is_none_or(|f| {
+            let source = item.spell.map_or_else(|| Arc::clone(&item.ctx.source), |id| self.snap(id));
+            self.spell_matches(f, &Spell::of(item, source), ctx)
+        })
+    }
+
+    pub(crate) fn ability_choice(&self, a: OnStack) -> Choice {
+        let below = self.place_on_stack(a).unwrap_or(0);
+        let text = self.stack.get(below).map_or_else(String::new, |i| i.text.clone());
+        Choice::Ability { source: a.source.id, below, text }
+    }
+
+    /// How many spells and abilities are below this one, if it is still there.
+    pub fn place_on_stack(&self, a: OnStack) -> Option<usize> {
+        self.stack.iter().position(|i| i.spell.is_none() && i.ctx.item == a.item)
     }
 
     /// Chooses modes and targets. `None` if a required target does not exist.
@@ -1110,8 +1188,13 @@ impl Game {
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
                 let source = Some(ctx.source.obj.id);
                 // entwined spells have every mode without asking
+                let by_chance =
+                    matches!(&e.op, Op::Charm { random: Some(conditions), .. } if self.all_hold(conditions, ctx));
                 let mut picked = if e.is_all_modes() {
                     (0..min).collect()
+                } else if by_chance {
+                    let all: Vec<_> = (0..open.len()).collect();
+                    self.random_some("CharmEffect", &all, max.min(open.len()))
                 } else {
                     self.ask(io, p, Question::Mode, source, choices, min, max.min(open.len()))?
                 };
@@ -1132,7 +1215,7 @@ impl Game {
     pub(crate) fn controllers(&self, targets: &[Target]) -> Vec<(CardId, PlayerId)> {
         let cards = targets.iter().filter_map(|t| match t {
             Target::Card(o) => Some((o.id, self.card(o.id).controller)),
-            Target::Player(_) => None,
+            Target::Player(_) | Target::Ability(_) => None,
         });
         cards.collect()
     }
@@ -1182,9 +1265,13 @@ impl Game {
             let choice = |t: &Target| match t {
                 Target::Card(o) => Choice::Card(o.id),
                 Target::Player(p) => Choice::Player(*p),
+                Target::Ability(a) => self.ability_choice(*a),
             };
             legal.iter().map(choice).collect::<Vec<_>>()
         };
+        if spec.at_random && total.is_none() && !io[self.who_decides(p)].chooses_random_targets() {
+            return Ok(Some((self.random_some("TargetSelection", &legal, min), Vec::new())));
+        }
         let source = Some(ctx.source.obj.id);
         let part = steps.iter().filter(|s| s.effect.target.is_some()).count();
         let harmful = effect.is_harmful();

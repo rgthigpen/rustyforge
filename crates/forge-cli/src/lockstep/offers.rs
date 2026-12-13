@@ -60,7 +60,7 @@ impl Offers {
         self.unasked(g, ids, at);
         let Some(java) = self.java.remove(&at) else { return };
         // the recorder ends games there
-        if i64::from(g.turn) > i64::from(super::LONGEST_GAME) {
+        if usize::try_from(g.turn).is_ok_and(|n| n > super::LONGEST_GAME * g.player_ids().count()) {
             return;
         }
         self.states += 1;

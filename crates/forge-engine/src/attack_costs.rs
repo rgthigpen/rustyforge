@@ -19,16 +19,17 @@ const ENLISTED: &str = "When you do, add its power to this creature's until end 
 
 impl Game {
     /// Pays for each attacker what it costs. One that is not paid for does not attack after all.
+    /// False if the others cannot attack without it. What was paid is gone.
     pub(crate) fn pay_for_attacks(
         &mut self,
         io: Io<'_, '_>,
         p: PlayerId,
         attacks: &mut Vec<(CardId, Target)>,
-    ) -> Result<(), Stop> {
+    ) -> Result<bool, Stop> {
         let costs: Vec<_> = attacks.iter().map(|(id, defender)| self.attack_cost(*id, *defender)).collect();
         let enlists = |g: &Self, id: CardId| g.has(id, Kw::Enlist);
         if costs.iter().all(Option::is_none) && !attacks.iter().any(|(id, _)| enlists(self, *id)) {
-            return Ok(());
+            return Ok(true);
         }
         // attackers are tapped already when it comes to paying, but nothing notices that yet
         let tapping: Vec<_> = attacks.iter().map(|(id, _)| *id).filter(|id| !self.has(*id, Kw::Vigilance)).collect();
@@ -36,26 +37,34 @@ impl Game {
             self.card_mut(*id).tapped = true;
         }
         let all: Vec<_> = attacks.iter().map(|(id, _)| *id).collect();
-        let mut kept = Vec::new();
-        for ((id, defender), cost) in attacks.drain(..).zip(costs) {
+        let mut kept = std::mem::take(attacks);
+        for ((id, _), cost) in kept.clone().into_iter().zip(costs) {
             let ctx = self.ctx(id);
             if let Some(cost) = cost
                 && !self.pay_in_combat(io, id, &cost)?
             {
-                continue;
+                kept.retain(|(a, _)| *a != id);
+                // from now on it can be tapped to pay for the others
+                self.card_mut(id).tapped &= !tapping.contains(&id);
+                if self.attackers_have_company(&kept) {
+                    continue;
+                }
+                for id in tapping {
+                    self.card_mut(id).tapped = false;
+                }
+                return Ok(false);
             }
             if enlists(self, id) {
                 self.enlist(io, p, id, &all, &ctx)?;
             }
-            kept.push((id, defender));
         }
-        for id in tapping {
+        for id in tapping.into_iter().filter(|id| kept.iter().any(|(a, _)| a == id)) {
             self.card_mut(id).tapped = false;
         }
         // something can have been sacrificed to pay for another
         kept.retain(|(id, _)| self.card(*id).zone == crate::rules::Zone::Battlefield);
         *attacks = kept;
-        Ok(())
+        Ok(true)
     }
 
     /// Everything that has to be paid for this attack, if anything.
@@ -129,7 +138,7 @@ impl Game {
         let choices: Vec<_> = self.battlefield.iter().copied().filter(|c| can(self, c)).map(Choice::Card).collect();
         let chosen = self.ask_cards(io, p, Question::Enlist(id), Some(id), choices, 0, 1)?;
         let Some(helper) = chosen.first().copied() else { return Ok(()) };
-        if self.tap(helper) {
+        if self.tap_by(helper, Some(p)) {
             self.tapped_together(&[helper]);
         }
         let (by, card) = (self.snap(id), self.snap(helper));

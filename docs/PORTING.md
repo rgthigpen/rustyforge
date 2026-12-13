@@ -88,7 +88,9 @@ target/release/forge playable --names > target/known.txt     # before you start
 2. Read the Java, look at how real scripts use it (`grep` in `$FORGE_RES/cardsfolder`), then port it.
 3. Record new games in which half of each deck is your new cards, with a seed nobody used before:
    `tools/lockstep.sh $FORGE $FORGE_JAR 300 SEED target/known.txt`
-   Only one recording runs at a time on a machine, so this can wait a while.
+   Only one recording runs at a time on a machine, so this can wait a while. With `COMMANDER=1` in
+   front everybody has a commander, and with `PLAYERS=4` there are four players. Cards about either
+   are proven in such games.
 4. Each difference is a bug here until the Java source shows otherwise. Find the reason in Java; do
    not adjust until it fits. If the replay needs to know something, `tools/lockstep/Record.java` can
    write it down and `crates/forge-cli/src/lockstep.rs` read it. `AI_ODDITY` is only for Forge's AI

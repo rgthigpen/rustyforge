@@ -11,7 +11,7 @@ use crate::lower::{Lower, Lowered, Missing, Reader, evergreen, measures_size, sp
 use crate::rules::{
     AbilityChange, Affected, Alternative, Amount, Base, Blocks, CardRules, Casting, ColorChange, Condition,
     CopiedAbilities, Count, Duration, GIVER, Gained, Kw, KwSet, LandPlays, Losing, MaxHand, Modifiers, Named, Pays,
-    Static, Zone,
+    SharedKeywords, Static, UntapLimit, Zone,
 };
 
 /// How scripts say "its mana cost" in a keyword for other cards.
@@ -79,15 +79,21 @@ impl<'a> Lower<'a> {
             (Some(f), Some(_)) => return Err(r.bad("GainsAbilitiesOf", f)),
         };
         let modifiers = Modifiers {
+            name: match r.get("SetName") {
+                Some("ChosenName") => return Err(r.bad("SetName", "ChosenName")),
+                name => name.map(Arc::from),
+            },
             control: r.get("GainControl").map(|who| self.defined(who)).transpose()?,
             types: self.type_change(r, "AddType", "RemoveType", " & ")?,
+            chosen_type: adds_chosen_type(r, "AddType", " & "),
             colors: match (r.get("SetColor"), r.get("AddColor")) {
-                (Some(c), _) => Some(ColorChange { colors: colors(c, " & ")?, add: false }),
-                (None, Some(c)) => Some(ColorChange { colors: colors(c, " & ")?, add: true }),
+                (Some(c), _) => Some(color_change(c, " & ", false)?),
+                (None, Some(c)) => Some(color_change(c, " & ", true)?),
                 (None, None) => None,
             },
             abilities,
             copies,
+            shared: self.shared_keywords(r, "AddKeyword")?,
             set_power: amount("SetPower")?,
             set_toughness: amount("SetToughness")?,
             power: amount("AddPower")?,
@@ -107,6 +113,14 @@ impl<'a> Lower<'a> {
                 Some("Unlimited") => Some(LandPlays::Any),
                 Some(n) => Some(LandPlays::More(self.amount(n)?)),
             },
+            untap_limit: match r.get("AddKeyword").and_then(|k| k.strip_prefix("UntapAdjust:")) {
+                None => None,
+                Some(text) => {
+                    let (name, n) = text.split_once(':').unwrap_or_default();
+                    let number = n.parse().map_err(|_| r.bad("AddKeyword", text))?;
+                    Some(UntapLimit { name: name.to_owned(), kind: self.filter(name)?, number })
+                }
+            },
             max_hand: match (r.get("SetMaxHandSize"), r.get("RaiseMaxHandSize")) {
                 (None, None) => None,
                 (Some("Unlimited"), None) => Some(MaxHand::Unlimited),
@@ -124,8 +138,30 @@ impl<'a> Lower<'a> {
         Ok(Static::Continuous { affected, modifiers: Box::new(modifiers), conditions, zones, affected_zones, cda })
     }
 
+    /// Keywords out of a list that are only given if certain cards have them.
+    pub(crate) fn shared_keywords(self, r: &Reader<'_>, key: &str) -> Lowered<Option<SharedKeywords>> {
+        let Some(zones) = r.get("SharedKeywordsZone") else { return Ok(None) };
+        let by = self.filter(r.get("SharedRestrictions").unwrap_or("Card"))?;
+        let mut out = SharedKeywords { kws: KwSet::EMPTY, named: Vec::new(), by, zones: zone_list(zones)? };
+        for name in r.need(key)?.split(" & ") {
+            match evergreen(name) {
+                Some(k) => out.kws = out.kws.with(k),
+                None if matches!(name, "Protection" | "Landwalk") => {}
+                None => return Err(format!("granted keyword {name} shared")),
+            }
+            // these come in many forms
+            if matches!(name, "Protection" | "Landwalk" | "Hexproof") {
+                out.named.push(name.to_owned());
+            }
+        }
+        Ok(Some(out))
+    }
+
     fn static_abilities(self, r: &Reader<'_>) -> Lowered<Option<Arc<AbilityChange>>> {
-        let granted = r.get("AddKeyword").map(|text| self.granted(text)).transpose()?.unwrap_or_default();
+        // limits for players are no keywords here
+        let shared = r.get("SharedKeywordsZone").is_some();
+        let keywords = r.get("AddKeyword").filter(|k| !shared && !k.starts_with("UntapAdjust:"));
+        let granted = keywords.map(|text| self.granted(text)).transpose()?.unwrap_or_default();
         if granted.hidden != KwSet::EMPTY || granted.switches > 0 {
             // Java looks for the text with "HIDDEN" in it
             return Err("value Continuous AddKeyword$ HIDDEN".to_owned());
@@ -137,6 +173,7 @@ impl<'a> Lower<'a> {
                 (false, true) => Losing::NonMana,
                 (false, false) => Losing::Nothing,
             },
+            lose_this: None,
             lose_kws,
             lose_named,
             cant_have: r.get("CantHaveKeyword").map_or(Ok(KwSet::EMPTY), plain_keywords)?,
@@ -151,6 +188,9 @@ impl<'a> Lower<'a> {
         }
         for name in names("AddStaticAbility") {
             self.gain_static(name, &mut change.gain)?;
+        }
+        for name in names("AddReplacementEffect") {
+            self.gain_replacement(name, &mut change.gain)?;
         }
         // whatever uses them has been translated together with them
         for name in names("AddSVar") {
@@ -171,11 +211,15 @@ impl<'a> Lower<'a> {
     ) -> Lowered<Option<Arc<TypeChange>>> {
         let mut change = TypeChange::new(self.types);
         let names = |key: &str| r.get(key).into_iter().flat_map(|v| v.split(separator));
+        let chosen = adds_chosen_type(r, add, separator);
         for name in names(add) {
             match name.trim() {
+                // see `Game::with_chosen_type`
+                "ChosenType" => {}
                 "AllBasicLandType" => {
                     ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().for_each(|t| change.add.add(t));
                 }
+                "AllNonBasicLandType" => self.types.special_lands().into_iter().for_each(|t| change.add.add(t)),
                 name if self.type_or_color(name).is_some() && Colors::from_name(name).is_none() => change.add.add(name),
                 name => return Err(r.bad(add, name)),
             }
@@ -196,7 +240,7 @@ impl<'a> Lower<'a> {
             artifacts: r.flag("RemoveArtifactTypes")?,
             enchantments: r.flag("RemoveEnchantmentTypes")?,
         };
-        Ok((change != TypeChange::new(self.types)).then(|| Arc::new(change)))
+        Ok((chosen || change != TypeChange::new(self.types)).then(|| Arc::new(change)))
     }
 
     // --- giving abilities ---
@@ -395,7 +439,17 @@ impl Gained {
 /// Whether these are all keywords that mean something for a player.
 pub(crate) fn fits_player(a: &AbilityChange) -> bool {
     let known = KwSet::EMPTY.with(Kw::Hexproof).with(Kw::Shroud);
-    a.gain.kws.without(known) == KwSet::EMPTY && *a == AbilityChange::keywords(a.gain.kws)
+    let safe =
+        AbilityChange { gain: Gained { named: a.gain.named.clone(), ..Gained::default() }, ..Default::default() };
+    a.gain.kws.without(known) == KwSet::EMPTY
+        && (*a == AbilityChange::keywords(a.gain.kws) || *a == safe && from_everything(a))
+}
+
+/// Whether it gives protection from everything, and nothing but that with a name.
+pub(crate) fn from_everything(a: &AbilityChange) -> bool {
+    let everything =
+        |s: &Arc<Static>| matches!(&**s, Static::Guard(crate::protection::Guard::Protection { from: None, .. }));
+    !a.gain.named.is_empty() && a.gain.named.iter().all(|n| n.gain.statics.iter().any(everything))
 }
 
 /// Players can only have some of what cards can, and the other way round.
@@ -406,13 +460,13 @@ fn check_players(affected: &Affected, m: &Modifiers) -> Lowered<()> {
         _ => false,
     };
     if !players {
-        let for_player = m.max_hand.is_some() || m.land_plays.is_some();
+        let for_player = m.max_hand.is_some() || m.land_plays.is_some() || m.untap_limit.is_some();
         return if for_player { Err("static for a player about a card".to_owned()) } else { Ok(()) };
     }
     if m.abilities.as_ref().is_some_and(|a| !fits_player(a)) {
         return Err("granted keyword to a player".to_owned());
     }
-    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, ..m.clone() };
+    let rest = Modifiers { abilities: None, max_hand: None, land_plays: None, untap_limit: None, ..m.clone() };
     if rest == Modifiers::default() { Ok(()) } else { Err("static change to a player".to_owned()) }
 }
 
@@ -445,6 +499,21 @@ pub(crate) fn hidden_keywords(text: &str) -> Lowered<KwSet> {
 }
 
 /// `Red & White`, `All`
+/// `SetColor$` and the like.
+pub(crate) fn color_change(text: &str, separator: &str, add: bool) -> Lowered<ColorChange> {
+    let chosen = text == "ChosenColor";
+    let colors = match text {
+        "ChosenColor" => Colors::NONE,
+        text => colors(text, separator)?,
+    };
+    Ok(ColorChange { colors, add, chosen })
+}
+
+/// Whether one of the types to add is the one that the source has chosen.
+pub(crate) fn adds_chosen_type(r: &Reader<'_>, key: &str, separator: &str) -> bool {
+    r.peek(key).is_some_and(|v| v.split(separator).any(|t| t.trim() == "ChosenType"))
+}
+
 pub(crate) fn colors(text: &str, separator: &str) -> Lowered<Colors> {
     text.split(separator).map(str::trim).try_fold(Colors::NONE, |all, name| {
         Colors::from_name(name).map(|c| all.union(c)).ok_or_else(|| format!("color {name}"))

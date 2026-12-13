@@ -58,12 +58,37 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             ATTACKS,
             &format!("DB$ Sacrifice | Defined$ TriggeredDefendingPlayer | SacValid$ Permanent | Amount$ {n}"),
         ),
+        K::Decayed => format!(
+            "S:Mode$ CantBlock | ValidCard$ Creature.Self\n\
+             T:{ATTACKS} | Execute$ KwEffect\n\
+             SVar:KwEffect:DB$ DelayedTrigger | Mode$ Phase | Phase$ EndCombat | Execute$ KwSacrifice \
+             | TriggerDescription$ At end of combat, sacrifice CARDNAME.\n\
+             SVar:KwSacrifice:DB$ Sacrifice"
+        ),
+        K::LivingMetal => {
+            "S:Mode$ Continuous | Affected$ Card.Self | AddType$ Creature | Condition$ PlayerTurn".to_owned()
+        }
+        K::Increment => trigger(
+            "Mode$ SpellCast | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Increment$ True",
+            "DB$ PutCounter | CounterType$ P1P1 | CounterNum$ 1",
+        ),
         K::BattleCry => trigger(ATTACKS, "DB$ PumpAll | ValidCards$ Creature.attacking+Other | NumAtt$ 1"),
         K::Bushido => format!(
             "T:Mode$ Blocks | ValidCard$ Card.Self | Execute$ KwEffect\n\
              T:Mode$ AttackerBlocked | ValidCard$ Card.Self | Execute$ KwEffect\n\
              SVar:KwEffect:DB$ Pump | Defined$ Self | NumAtt$ {n} | NumDef$ {n}"
         ),
+        K::Specialize => {
+            let (flavor, rule, extra) = (field(1), field(2), details.splitn(4, ':').nth(3).unwrap_or_default());
+            let flavor = if flavor.is_empty() { String::new() } else { format!("{flavor} - ") };
+            let rule = if rule.is_empty() { String::new() } else { format!(". {rule}") };
+            let extra = if extra.is_empty() { String::new() } else { format!(" | {extra}") };
+            format!(
+                "A:AB$ SetState | Cost$ {n} ChooseColor<1> Discard<1/Card.ChosenColor;\
+                 Card.AssociatedWithChosenColor/card of the chosen color or its associated basic land type> \
+                 | Mode$ Specialize | SorcerySpeed$ True | SpellDescription$ {flavor}Specialize {n}{rule}{extra}"
+            )
+        }
         K::Crew => {
             let more = field(1);
             let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
@@ -191,6 +216,25 @@ fn lines(keyword: Keyword, details: &str) -> Option<String> {
             "DB$ CopyPermanent | Defined$ Self | TokenTapped$ True | OptionalForEach$ True \
              | TokenAttacking$ RememberedPlayer & Valid Planeswalker.ControlledBy Remembered \
              | ForEach$ OppNonDefendingPlayer | AtEOT$ ExileCombat | CleanupForEach$ True",
+        ),
+        K::DoubleTeam => {
+            "T:Mode$ Attacks | ValidCard$ Card.Self+!token | TriggerZones$ Battlefield | Execute$ KwMake\n\
+             SVar:KwMake:DB$ MakeCard | DefinedName$ Self | Zone$ Hand | RememberMade$ True | Conjure$ True \
+             | SubAbility$ KwRemember\n\
+             SVar:KwRemember:DB$ Bookkeeping | RememberObjects$ Self | SubAbility$ KwLose\n\
+             SVar:KwLose:DB$ Animate | Duration$ Perpetual | Defined$ Remembered | RemoveKeywords$ Double team \
+             | SubAbility$ KwCleanup\n\
+             SVar:KwCleanup:DB$ Cleanup | ClearRemembered$ True"
+                .to_owned()
+        }
+        // a comma would begin another filter
+        K::PartnerWith => trigger(
+            ENTERS,
+            &format!(
+                "DB$ ChangeZone | ValidTgts$ Player | Origin$ Library | Destination$ Hand \
+                 | ChangeType$ Card.named{} | Hidden$ True | Chooser$ Targeted | Optional$ True",
+                n.replace(',', ";")
+            ),
         ),
         K::Persist => returns("M1M1"),
         K::Poisonous => trigger(HITS_PLAYER, &format!("DB$ Poison | Defined$ TriggeredTarget | Num$ {n}")),

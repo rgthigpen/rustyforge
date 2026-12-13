@@ -1,0 +1,552 @@
+Name:Delver
+ManaCost:1
+Types:Artifact
+A:AB$ Venture | Cost$ T | SpellDescription$ Venture into the dungeon.
+
+Name:Claimant
+ManaCost:1
+Types:Creature Human
+PT:2/2
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Take | TriggerDescription$ When CARDNAME enters, you take the initiative.
+SVar:Take:DB$ TakeInitiative
+
+Name:Dungeon Crawler
+ManaCost:B
+Types:Creature Human
+PT:2/1
+T:Mode$ DungeonCompleted | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Gain | TriggerDescription$ Whenever you complete a dungeon, you gain 1 life.
+SVar:Gain:DB$ GainLife | LifeAmount$ X
+SVar:X:DungeonsCompleted$Amount
+
+Name:Egg Layer
+ManaCost:1
+Types:Sorcery
+A:SP$ Incubate | Amount$ 2 | Times$ 2 | SpellDescription$ Incubate 2 twice.
+
+Name:Incubator Token
+ManaCost:no cost
+Types:Artifact Incubator
+A:AB$ SetState | Cost$ 2 | Mode$ Transform | SpellDescription$ Transform this token.
+AlternateMode:DoubleFaced
+ALTERNATE
+Name:Phyrexian Token
+ManaCost:no cost
+Types:Artifact Creature Phyrexian
+PT:0/0
+
+Name:Lost Mine of Phandelver
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBEntrance,DBLair,DBTunnels,DBTemple
+SVar:DBEntrance:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Cave Entrance | SpellDescription$ You gain 1 life. | NextRoom$ DBLair,DBTunnels
+SVar:DBLair:DB$ GainLife | Defined$ You | LifeAmount$ 10 | RoomName$ Goblin Lair | SpellDescription$ You gain 10 life. | NextRoom$ DBTemple
+SVar:DBTunnels:DB$ GainLife | Defined$ You | LifeAmount$ 100 | RoomName$ Mine Tunnels | SpellDescription$ You gain 100 life. | NextRoom$ DBTemple
+SVar:DBTemple:DB$ GainLife | Defined$ You | LifeAmount$ 1000 | RoomName$ Temple of Dumathoin | SpellDescription$ You gain 1000 life.
+
+Name:Dungeon of the Mad Mage
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBPortal
+SVar:DBPortal:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Yawning Portal | SpellDescription$ You gain 1 life.
+
+Name:Tomb of Annihilation
+ManaCost:no cost
+Types:Dungeon
+K:Dungeon:DBEntry
+SVar:DBEntry:DB$ LoseLife | Defined$ Player | LifeAmount$ 1 | RoomName$ Trapped Entry | SpellDescription$ Each player loses 1 life.
+
+Name:Undercity
+ManaCost:no cost
+Types:Dungeon Undercity
+K:You can't enter this dungeon unless you "venture into Undercity."
+K:Dungeon:Entrance,Forge
+SVar:Entrance:DB$ GainLife | Defined$ You | LifeAmount$ 1 | RoomName$ Secret Entrance | NextRoom$ Forge | SpellDescription$ You gain 1 life.
+SVar:Forge:DB$ GainLife | Defined$ You | LifeAmount$ 10 | RoomName$ Forge | SpellDescription$ You gain 10 life.
+
+Name:Body Double
+ManaCost:U
+Types:Creature Shapeshifter
+PT:0/0
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Creature.Other | AddTypes$ Rogue | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it's a Rogue in addition to its other types.
+
+Name:Growing Hydra
+ManaCost:G
+Types:Creature Hydra
+PT:1/1
+K:etbCounter:P1P1:2
+A:AB$ GainLife | Cost$ T | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Triple Doom
+ManaCost:W
+Types:Sorcery
+A:SP$ Sacrifice | Defined$ Opponent | SacValid$ Artifact & Creature & Land | SacEachValid$ True | SpellDescription$ Each opponent sacrifices an artifact, a creature, and a land.
+
+Name:Iron Bear
+ManaCost:2
+Types:Artifact Creature Bear
+PT:2/2
+
+Name:Rotting Bear
+ManaCost:1
+Types:Creature Bear
+PT:2/2
+K:Decayed
+
+Name:Steel Cart
+ManaCost:1
+Types:Artifact Vehicle
+PT:3/3
+K:Living metal
+
+Name:Painted Golem
+ManaCost:1
+Types:Artifact Creature Golem
+PT:2/2
+K:ETBReplacement:Other:ChooseColor
+SVar:ChooseColor:DB$ ChooseColor | Defined$ You | SpellDescription$ As CARDNAME enters, choose a color.
+S:Mode$ Continuous | AffectedDefined$ Self | SetColor$ ChosenColor | Description$ CARDNAME is the chosen color.
+
+Name:Pious Blast
+ManaCost:W
+Types:Creature Bear
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you may pay {X}. If you do, you gain X life.
+SVar:TrigGain:AB$ GainLife | Cost$ X | LifeAmount$ X
+SVar:X:Count$xPaid
+
+Name:Mixed Blessing
+ManaCost:W
+Types:Instant
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ DBDamage | SpellDescription$ Put a +1/+1 counter on target creature.
+SVar:DBDamage:DB$ DealDamage | ValidTgts$ Creature | NumDmg$ 1 | SpellDescription$ CARDNAME deals 1 damage to target creature.
+
+Name:Echo Chamber
+ManaCost:1
+Types:Enchantment
+T:Mode$ SpellCast | ValidCard$ Instant | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever you cast an instant spell, copy it for each other creature it could target.
+SVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | Controller$ You | CopyForEachCanTarget$ Creature
+
+Name:Idle Likeness
+ManaCost:1
+Types:Artifact
+K:ETBReplacement:Copy:DBCopy:Optional
+SVar:DBCopy:DB$ Clone | Choices$ Creature | AddTypes$ Artifact | RemoveCardTypes$ True | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield, except it's an artifact. (It's not a creature.)
+
+Name:Even Scales
+ManaCost:W
+Types:Sorcery
+A:SP$ Balance | Valid$ Creature | SubAbility$ BalanceHands | SpellDescription$ Each player chooses a number of creatures they control equal to the fewest, then sacrifices the rest. Players discard cards the same way.
+SVar:BalanceHands:DB$ Balance | Zone$ Hand
+
+Name:Creeping Blight
+ManaCost:B
+Types:Sorcery
+A:SP$ Blight | Defined$ Opponent | Num$ 2 | SpellDescription$ Each opponent blights 2.
+
+Name:Wall of Mist
+ManaCost:G
+Types:Enchantment
+T:Mode$ AttackerUnblocked | ValidCard$ Creature | TriggerZones$ Battlefield | Execute$ TrigBlock | TriggerDescription$ Whenever a creature attacks and isn't blocked, it becomes blocked.
+SVar:TrigBlock:DB$ BecomesBlocked | Defined$ TriggeredAttacker
+
+Name:Loyal Paladin
+ManaCost:2 W
+Types:Creature Human Knight
+PT:2/2
+K:etbCounter:P1P1:1:Adamant$ Any:Adamant — If at least three mana of the same color was spent to cast this spell, CARDNAME enters with a +1/+1 counter on it.
+
+Name:Night Oracle
+ManaCost:1 B
+Types:Creature Vampire
+PT:1/1
+S:Mode$ Continuous | Affected$ Card.Self | AddPower$ 3 | TopCardOfLibraryIs$ Creature | Description$ As long as the top card of your library is a creature card, CARDNAME gets +3/+0.
+
+Name:Plain Pride
+ManaCost:1 G
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Creature.NoAbilities+YouCtrl | AddPower$ 2 | Description$ Creatures you control with no abilities get +2/+0.
+
+Name:Growing Cuboid
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+K:Increment
+
+Name:Gust Away
+ManaCost:W
+Types:Instant
+A:SP$ Airbend | ValidTgts$ Creature | SpellDescription$ Airbend target creature.
+
+Name:Piercing Ninja
+ManaCost:1
+Types:Creature Human Rogue
+PT:1/1
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Player | CombatDamage$ True | Execute$ TrigNow | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME deals combat damage to a player, you may pay {1}. When you do, destroy target creature that player controls.
+SVar:TrigNow:AB$ ImmediateTrigger | Cost$ 1 | Execute$ TrigDestroy | TriggerDescription$ When you do, destroy target creature that player controls.
+SVar:TrigDestroy:DB$ Destroy | ValidTgts$ Creature.ControlledBy Spawner>TriggeredTarget
+
+Name:Hasty Chronicle
+ManaCost:1
+Types:Enchantment Saga
+K:Read ahead
+K:Chapter:3:DBOne,DBTen,DBHundred
+SVar:DBOne:DB$ GainLife | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+SVar:DBTen:DB$ GainLife | LifeAmount$ 10 | SpellDescription$ You gain 10 life.
+SVar:DBHundred:DB$ GainLife | LifeAmount$ 100 | SpellDescription$ You gain 100 life.
+
+Name:Tired Turtle
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+S:Mode$ CantAttack | ValidCard$ Card.Self+attackedLastTurn | Description$ CARDNAME can't attack if it attacked during your last turn.
+
+Name:Mourning Bear
+ManaCost:1
+Types:Creature Bear
+PT:2/5
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.Other | CheckOnTriggeredCard$ X GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever another creature dies, if its power was 3 or greater, you gain 1 life.
+SVar:X:Count$CardPower
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Brittle Giant
+ManaCost:1
+Types:Creature Giant
+PT:4/2
+
+Name:Thieving Fog
+ManaCost:W
+Types:Instant
+A:SP$ ControlSpell | ValidTgts$ Card | TargetType$ Spell | Mode$ Gain | SpellDescription$ Gain control of target spell.
+
+Name:Mind Reins
+ManaCost:W
+Types:Sorcery
+A:SP$ ControlPlayer | ValidTgts$ Player | SpellDescription$ You control target player during that player's next turn.
+
+Name:Golden Band
+ManaCost:1
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPump | TriggerDescription$ When CARDNAME enters, you gain protection from everything until your next turn.
+SVar:TrigPump:DB$ Pump | Defined$ You | Duration$ UntilYourNextTurn | KW$ Protection from everything
+
+Name:Firm Anchor
+ManaCost:1
+Types:Artifact
+S:Mode$ CantPhaseIn | ValidCard$ Card.phasedOutPermanent | Description$ Permanents can't phase in.
+
+Name:Land Envy
+ManaCost:1
+Types:Sorcery
+A:SP$ LoseLife | Defined$ Player.withMoreCreaturesThanYou | LifeAmount$ 3 | SpellDescription$ Each player who controls more creatures than you loses 3 life.
+
+Name:Fading Walker
+ManaCost:1 BP
+Types:Legendary Planeswalker Jace
+Loyalty:5
+K:Compleated
+A:AB$ GainLife | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | LifeAmount$ 1 | SpellDescription$ You gain 1 life.
+
+Name:Hungry Wurm
+ManaCost:1
+Types:Creature Wurm
+PT:1/1
+K:Devour:1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, you gain 1 life for each Bear it devoured.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$Devoured Card.Bear
+
+Name:Choir of Helpers
+ManaCost:8 W
+Types:Creature Giant
+PT:1/1
+K:Convoke
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigPut | TriggerDescription$ When CARDNAME enters, put a +1/+1 counter on each creature that convoked it.
+SVar:TrigPut:DB$ PutCounter | Defined$ Convoked | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Wheel of Guesses
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseNumber | Defined$ Player | Secretly$ True | Max$ 10 | Highest$ DBLose | Lowest$ DBGain | SpellDescription$ Each player secretly chooses a number. Whoever chose the highest loses that much life, whoever chose the lowest gains 1 life.
+SVar:DBLose:DB$ LoseLife | Defined$ Player.IsRemembered | LifeAmount$ X
+SVar:DBGain:DB$ GainLife | Defined$ Player.IsRemembered | LifeAmount$ 1
+SVar:X:Count$ChosenNumber
+
+Name:Scattered Blessing
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | Choices$ Creature.YouCtrl | ChoiceTitle$ Choose creatures | CounterType$ P1P1 | CounterNum$ 5 | ChoiceAmount$ 5 | MinChoiceAmount$ 0 | DividedAsYouChoose$ 5 | SpellDescription$ Distribute five +1/+1 counters among any number of creatures you control.
+
+Name:Wound Up Toy
+ManaCost:1
+Types:Artifact Creature Construct
+PT:0/4
+A:AB$ PutCounter | Cost$ 1 | Defined$ Self | CounterType$ P1P0 | CounterNum$ 5 | MaxFromEffect$ 4 | RememberAmount$ True | SubAbility$ DBGain | SpellDescription$ Put five +1/+0 counters on CARDNAME, but never more than four.
+SVar:DBGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$RememberedNumber
+
+Name:Draining Wisdom
+ManaCost:W
+Types:Instant
+A:SP$ Counter | TargetType$ Spell | RememberCounteredCMC$ True | ValidTgts$ Card | SubAbility$ DBDelTrig | SpellDescription$ Counter target spell.
+SVar:DBDelTrig:DB$ DelayedTrigger | Mode$ Phase | Phase$ Main1,Main2 | ValidPlayer$ You | Execute$ TrigGain | RememberNumber$ True | SubAbility$ DBCleanup | SpellDescription$ At the beginning of your next main phase, you gain that much life.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:Count$TriggerRememberAmount
+
+Name:Exile Watcher
+ManaCost:1
+Types:Creature Spirit
+PT:1/1
+T:Mode$ Exiled | Origin$ Battlefield | ValidCard$ Creature | TriggerZones$ Battlefield | Execute$ TrigPutCounter | TriggerDescription$ Whenever a creature is exiled from the battlefield, put a +1/+1 counter on CARDNAME.
+SVar:TrigPutCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1
+
+Name:Token Counter
+ManaCost:1
+Types:Enchantment
+T:Mode$ TokenCreated | ValidPlayer$ You | ValidToken$ Card.token+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you create a token, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 1
+
+Name:Tree of Trades
+ManaCost:1
+Types:Creature Treefolk
+PT:0/13
+A:AB$ ExchangeLifeVariant | Cost$ 1 | Defined$ You | Mode$ Toughness | SpellDescription$ Exchange your life total with CARDNAME's toughness.
+
+Name:Overkill Cheerer
+ManaCost:1
+Types:Enchantment
+T:Mode$ ExcessDamage | ValidTarget$ Creature.OppCtrl | CombatDamage$ False | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature an opponent controls is dealt excess noncombat damage, you gain that much life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$DamageAmount
+
+Name:Energy Siphon
+ManaCost:1
+Types:Enchantment
+T:Mode$ CounterAddedOnce | ValidPlayer$ You | TriggerZones$ Battlefield | CounterType$ ENERGY | Execute$ TrigGain | TriggerDescription$ Whenever you get one or more energy counters, you gain that much life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ X
+SVar:X:TriggerCount$Amount
+A:AB$ PutCounter | Cost$ 1 | Exhaust$ True | Defined$ You | CounterType$ ENERGY | CounterNum$ 3 | SpellDescription$ You get three energy counters. Activate only once.
+
+Name:Exhaust Fan
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityCast | ValidActivatingPlayer$ You | ValidSA$ Activated.Exhaust | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you activate an exhaust ability, you gain 10 life.
+SVar:TrigGain:DB$ GainLife | LifeAmount$ 10
+
+Name:Lurking Hound
+ManaCost:1
+Types:Enchantment
+T:Mode$ Always | LifeTotal$ You | LifeAmount$ LE18 | TriggerZones$ Battlefield | Execute$ TrigAnimate | IsPresent$ Card.Self+Enchantment | ResolvingCheck$ IsPresent | TriggerDescription$ When you have 18 or less life, if CARDNAME is an enchantment, it becomes a 3/2 Beast creature.
+SVar:TrigAnimate:DB$ Animate | Defined$ Self | Power$ 3 | Toughness$ 2 | Types$ Creature,Beast | RemoveCardTypes$ True | Duration$ Permanent
+
+Name:Eager Pup
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigNow | TriggerDescription$ Whenever another creature you control enters, you may pay {X}. When you do, put X +1/+1 counters on CARDNAME.
+SVar:TrigNow:AB$ ImmediateTrigger | Cost$ X | Execute$ TrigPut | TriggerDescription$ When you do, put X +1/+1 counters on CARDNAME.
+SVar:TrigPut:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ X
+SVar:X:Count$xPaid
+
+Name:Silent Grave
+ManaCost:1
+Types:Enchantment
+R:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Card | ReplaceWith$ Exile | Description$ If a card or token would be put into a graveyard from anywhere, exile it instead.
+SVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+
+Name:Borrowed Library
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Card.TopLibrary+OppOwn | AffectedZone$ Library | MayPlay$ True | MayPlayIgnoreType$ True | Description$ You may play the top card of each opponent's library, and you may spend mana as though it were mana of any color to cast spells this way.
+
+Name:Paid Leak
+ManaCost:1 U
+Types:Enchantment
+T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ DBPay | TriggerZones$ Battlefield | TriggerDescription$ At the beginning of your upkeep, you may pay any amount of mana. CARDNAME deals 2 damage to you. Prevent X of that damage, where X is the amount of mana that you paid this way.
+R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.Self | ReplaceWith$ DBReplace | PreventionEffect$ True | Secondary$ True
+SVar:DBReplace:DB$ ReplaceDamage | Amount$ PaidAmount
+SVar:DBPay:DB$ ChooseNumber | Defined$ You | ChooseAnyNumber$ True | ListTitle$ amount of mana to pay | SubAbility$ DBStore
+SVar:DBStore:DB$ StoreSVar | SVar$ PaidAmount | Type$ CountSVar | Expression$ Y | UnlessCost$ Y | UnlessPayer$ You | UnlessSwitched$ True | SubAbility$ DBDmg
+SVar:DBDmg:DB$ DealDamage | Defined$ You | NumDmg$ 2 | SubAbility$ DBReset | StackDescription$ None
+SVar:DBReset:DB$ StoreSVar | SVar$ PaidAmount | Type$ Number | Expression$ 0
+SVar:Y:Count$ChosenNumber
+SVar:PaidAmount:Number$0
+
+Name:Fitting Golem
+ManaCost:3
+Types:Artifact Creature Golem
+PT:2/2
+K:ETBReplacement:Other:ChooseCT
+SVar:ChooseCT:DB$ ChooseType | Type$ Creature | SpellDescription$ As CARDNAME enters, choose a creature type.
+S:Mode$ Continuous | AffectedDefined$ Self | AddType$ ChosenType | Description$ CARDNAME is the chosen type in addition to its other types.
+
+Name:Bear Trainer
+ManaCost:2
+Types:Artifact
+K:ETBReplacement:Other:AddExtraCounter:Mandatory:Battlefield:Creature.Bear+Other+YouCtrl
+SVar:AddExtraCounter:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Each other Bear you control enters with an additional +1/+1 counter on it.
+
+Name:Shy Toad
+ManaCost:1 R
+Types:Creature Goblin
+PT:2/2
+S:Mode$ CantAttack | ValidCard$ Card.Self | UnlessDefender$ hasFewerCreaturesInPlayThanYou | Description$ CARDNAME can't attack unless you control more creatures than defending player.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigDraw | CheckSVar$ X | SVarCompare$ GE1 | TriggerDescription$ Whenever CARDNAME attacks, if defending player has a card in hand, you gain 1 life.
+SVar:TrigDraw:DB$ GainLife | Defined$ You | LifeAmount$ 1
+SVar:X:Count$ValidHand Card.DefenderCtrl
+
+Name:Jace's Torch
+ManaCost:1 R
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Planeswalker.YouCtrl | AddAbility$ PWMana | Description$ Planeswalkers you control have "[+1]: Add {R}."
+SVar:PWMana:AB$ Mana | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | Produced$ R | SpellDescription$ Add {R}.
+
+Name:Great Fall
+ManaCost:2
+Types:Sorcery
+A:SP$ DestroyAll | ValidCards$ Permanent.nonLand | SpellDescription$ Destroy all nonland permanents.
+
+Name:Map Reader
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+A:AB$ ChangeZone | Cost$ T | Origin$ Library | Destination$ Hand | ChangeType$ Creature | ChangeNum$ 1 | SpellDescription$ Search your library for a creature card, put it into your hand, then shuffle.
+
+Name:Closed Shelves
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Player | AddKeyword$ CantSearchLibrary | Description$ Players can't search libraries.
+
+Name:Short Shelves
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Player.Opponent | AddKeyword$ LimitSearchLibrary | Description$ If an opponent would search a library, that player searches the top four cards of that library instead.
+
+Name:Nosy Archivist
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ SearchedLibrary | ValidPlayer$ Player.Opponent | SearchOwnLibrary$ True | Execute$ TrigGain | TriggerZones$ Battlefield | TriggerDescription$ Whenever an opponent searches their library, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Cold Sentry
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ Taps | ValidCard$ Creature.OppCtrl | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you tap an untapped creature an opponent controls, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Freeze
+ManaCost:1
+Types:Instant
+A:SP$ Tap | ValidTgts$ Creature | SpellDescription$ Tap target creature.
+
+Name:Big Spender
+ManaCost:1
+Types:Creature Elf
+PT:1/1
+T:Mode$ SpellCast | ValidActivatingPlayer$ You | ValidSA$ Spell.ManaSpent GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you cast a spell, if at least three mana was spent to cast it, you gain 1 life.
+T:Mode$ SpellCast | ValidActivatingPlayer$ You | ValidSAonCard$ Spell.ManaSpent LTX | TriggerZones$ Battlefield | Execute$ TrigMuch | TriggerDescription$ Whenever you cast a spell, if less mana was spent on it than its mana value, you gain 10 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+SVar:TrigMuch:DB$ GainLife | Defined$ You | LifeAmount$ 10
+SVar:X:Count$CardManaCost
+
+Name:Hot Whelp
+ManaCost:1
+Types:Creature Dragon
+PT:2/2
+A:AB$ Pump | Cost$ 0 | Defined$ Self | NumAtt$ +1 | SubAbility$ DBDelay | SpellDescription$ CARDNAME gets +1/+0 until end of turn. If this ability has been activated four or more times this turn, sacrifice CARDNAME at the beginning of the next end step.
+SVar:DBDelay:DB$ EndOfTurn | Defined$ Self | AtEOT$ Sacrifice | ConditionActivationLimit$ GE4
+
+Name:Dragon Orator
+ManaCost:1
+Types:Creature Bird
+PT:0/4
+S:Mode$ OptionalCost | EffectZone$ All | ValidCard$ Card.Self | ValidSA$ Spell | Cost$ Reveal<1/Dragon> | Description$ As an additional cost to cast this spell, you may reveal a Dragon card from your hand.
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | CheckSVar$ Count$Presence_Dragon.1.0 | Execute$ TrigGain | TriggerDescription$ When CARDNAME enters, if you revealed a Dragon card or controlled a Dragon as you cast this spell, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Mutual Void
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | Choices$ Creature | Secretly$ True | Amount$ 1 | ControlAndNot$ True | Reveal$ True | SubAbility$ DBDestroy | Mandatory$ True | SpellDescription$ Each player secretly chooses a creature they control and a creature they don't control. Destroy each creature chosen this way.
+SVar:DBDestroy:DB$ DestroyAll | ValidCards$ Creature.ChosenCard
+
+Name:Chosen Thief
+ManaCost:1
+Types:Sorcery
+A:SP$ GainControl | Choices$ Creature.OppCtrl | NewController$ You | SpellDescription$ You gain control of a creature of your choice that an opponent controls.
+
+Name:Flanking Knight
+ManaCost:1
+Types:Creature Human Knight
+PT:2/2
+K:Flanking
+
+Name:Mana Watcher
+ManaCost:1
+Types:Enchantment
+T:Mode$ AbilityCast | ValidCard$ Artifact.inZoneBattlefield | ValidActivatingPlayer$ You | ValidSA$ Activated.!hasTapCost | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever you activate an ability of an artifact without {T} in its cost, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Free Spark
+ManaCost:1
+Types:Artifact
+A:AB$ Mana | Cost$ 0 | Produced$ R | ActivationLimit$ 1 | SpellDescription$ Add {R}. Activate only once each turn.
+
+Name:Odd Purge
+ManaCost:1
+Types:Sorcery
+A:SP$ ChooseEvenOdd | SubAbility$ DBDestroy | SpellDescription$ Choose odd or even. Destroy each creature with mana value of the chosen quality.
+SVar:DBDestroy:DB$ DestroyAll | ValidCards$ Creature.cmcChosenEvenOdd
+
+Name:Welcoming Dean
+ManaCost:1
+Types:Creature Bird
+PT:1/1
+A:AB$ PutCounterAll | Cost$ T | ValidCards$ Creature.ThisTurnEntered+EnteredUnder You | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on each creature that entered the battlefield under your control this turn.
+
+Name:Counter Mimic
+ManaCost:1
+Types:Creature Bird
+PT:1/1
+T:Mode$ CounterPlayerAddedAll | ValidObject$ Creature.inRealZoneBattlefield+Other | TriggerZones$ Battlefield | ValidSource$ You | Execute$ TrigPut | TriggerDescription$ Whenever you put one or more counters on another creature, put the same number and kind of counters on CARDNAME.
+SVar:TrigPut:DB$ PutCounter | Placer$ TriggeredSource | TriggeredCounterMap$ True | Defined$ Self
+
+Name:Two Gifts
+ManaCost:1
+Types:Sorcery
+A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 2 | SpellDescription$ Put two +1/+1 counters on target creature.
+
+Name:Overkill Brute
+ManaCost:1
+Types:Creature Ogre
+PT:5/5
+T:Mode$ DamageDone | ValidSource$ Card.Self | ValidTarget$ Creature.wasDealtExcessDamageThisTurn | Execute$ TrigGain | TriggerDescription$ Whenever CARDNAME deals damage to a creature, if that creature was dealt excess damage this turn, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Cheap Cascade
+ManaCost:1
+Types:Enchantment
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.YouCtrl+CastSa Spell.ManaSpent GE3 | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever a creature you control enters, if at least three mana was spent to cast it, you gain 1 life.
+SVar:TrigGain:DB$ GainLife | Defined$ You | LifeAmount$ 1
+
+Name:Titan Seed
+ManaCost:1
+Types:Creature Plant
+PT:7/2
+T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ DelTrig | TriggerDescription$ When CARDNAME dies, return it to the battlefield under its owner's control at the beginning of their next upkeep.
+SVar:DelTrig:DB$ DelayedTrigger | ValidPlayer$ Player.IsTriggerRemembered | Mode$ Phase | Phase$ Upkeep | Execute$ TrigChange | RememberObjects$ TriggeredNewCardLKICopy & TriggeredCardOwner | TriggerDescription$ Return CARDNAME to the battlefield under its owner's control at the beginning of their next upkeep.
+SVar:TrigChange:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Graveyard | Destination$ Battlefield
+
+Name:Many Faces
+ManaCost:1
+Types:Creature Angel
+PT:4/4
+K:Myriad
+
+Name:Still Maze
+ManaCost:1
+Types:Artifact
+A:AB$ RemoveFromCombat | Cost$ T | ValidTgts$ Creature.attacking | SpellDescription$ Remove target attacking creature from combat.

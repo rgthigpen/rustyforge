@@ -48,7 +48,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         unique: false,
         divide: None,
         chooser: None,
+        at_random: false,
+        radiance: false,
         targeting: None,
+        spells: None,
         limits: Vec::new(),
     };
     let haunt = Arc::new(Effect { target: Some(target), ..Effect::clone(&simple(Op::Act(Arc::new(Haunt)))) });

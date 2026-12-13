@@ -26,6 +26,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "Cascade",
     "Disturb",
     "Embalm",
+    "Flanking",
     "Flashback",
     "Foretell",
     "Madness",
@@ -182,7 +183,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 unique: false,
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
+                spells: None,
                 limits: Vec::new(),
             };
             let mutate =
@@ -304,7 +308,10 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
                 limits: Vec::new(),
                 divide: None,
                 chooser: None,
+                at_random: false,
+                radiance: false,
                 targeting: None,
+                spells: None,
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,
@@ -524,8 +531,8 @@ pub(crate) fn flash_for_a_sacrifice(l: Lower<'_>) -> Lowered<Static> {
 /// Permission to play cards of some kind.
 pub(crate) fn may_play(l: Lower<'_>, r: &Reader<'_>, conditions: Vec<Condition>) -> Lowered<Static> {
     let zones = |text: &str| -> Lowered<Vec<Zone>> {
-        // cards are never played from the other places some scripts list
-        let names = text.split(',').filter(|z| !matches!(*z, "Command" | "Sideboard"));
+        // cards are never played from the other place some scripts list
+        let names = text.split(',').filter(|z| *z != "Sideboard");
         names.map(crate::lower::zone).collect()
     };
     let affected_in = zones(r.need("AffectedZone")?)?;
@@ -783,9 +790,10 @@ impl Game {
         out
     }
 
-    /// The permanents, and the effects in the command zone.
+    /// The permanents, and the effects in the command zone. Commanders wait there without doing anything.
     pub(crate) fn static_sources(&self) -> impl Iterator<Item = CardId> {
-        self.battlefield.iter().copied().chain(self.players.iter().flat_map(|p| p.command.iter().copied()))
+        let command = self.players.iter().flat_map(|p| p.command.iter().copied());
+        self.battlefield.iter().copied().chain(command.filter(|id| !self.card(*id).commander))
     }
 
     /// The static ability behind a permit.

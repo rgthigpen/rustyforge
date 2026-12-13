@@ -182,7 +182,7 @@ impl Act for Play {
             Cards::Anywhere(d) => {
                 let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                     Target::Card(o) => Some(o.id),
-                    Target::Player(_) => None,
+                    Target::Player(_) | Target::Ability(_) => None,
                 });
                 cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
             }

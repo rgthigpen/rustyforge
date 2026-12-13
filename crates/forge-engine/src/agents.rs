@@ -155,6 +155,7 @@ fn defending(g: &Game, t: Target) -> PlayerId {
     match t {
         Target::Player(p) => p,
         Target::Card(o) => g.card(o.id).controller,
+        Target::Ability(a) => a.you,
     }
 }
 
@@ -247,7 +248,7 @@ impl Agent for Simple {
             | Question::DiscardInstead => vec![0],
             Question::PayUnless { paid: true, .. } => vec![1],
             // what its own text does is better
-            Question::ExileInstead | Question::KeepTargets { .. } => vec![1],
+            Question::KeepTargets { .. } => vec![1],
             Question::Replacement | Question::DamageSource => vec![0],
             Question::Source => vec![0],
             Question::X | Question::Times(_) | Question::DrawUpTo => sorted(true, 1),

@@ -82,6 +82,40 @@ impl Act for Only {
     }
 }
 
+/// The ability of a token to give itself up, from `AtEOTTrig$`. Java looks for `ValidPlayer$` but
+/// writes `Player$`, so "your next end step" is any end step.
+///
+/// Java: `SpellAbilityEffect.addSelfTrigger`.
+pub(crate) fn own_trigger(r: &Reader<'_>) -> Lowered<Option<Trigger>> {
+    let Some(text) = r.get("AtEOTTrig") else { return Ok(None) };
+    let fate = match text.strip_prefix("You_").unwrap_or(text) {
+        "Sacrifice" => Own(Fate::Sacrifice),
+        "Exile" => Own(Fate::Move(Zone::Exile)),
+        _ => return Err(r.bad("AtEOTTrig", text)),
+    };
+    let anybody = Filter(vec![alternative(Base::Player)]);
+    let event = Event::Phase { phases: vec![Phase::End], player: anybody, second_main: false };
+    Ok(Some(Trigger::new(event, simple(Op::Act(Arc::new(fate))), format!("{text} at the end step"))))
+}
+
+/// The same for the source of the ability.
+#[derive(Debug)]
+struct Own(Fate);
+
+impl Act for Own {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let o = ctx.source.obj;
+        if g.on_battlefield(o) {
+            match self.0 {
+                Fate::Move(to) => drop(g.move_cards(io, &[o.id], to)?),
+                _ if g.card(o.id).controller == ctx.you => g.sacrifice(io, &[o.id])?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Act for Fate {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let cards = g.defined_cards(&Defined::Recalled, ctx, &[]);

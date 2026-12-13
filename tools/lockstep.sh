@@ -6,6 +6,8 @@
 # DECIDES says who decides: Forge's AI for every player unless told otherwise, players that do anything
 # the rules allow (RandomPlayer.java), or the two in turns around the table.
 #
+# With COMMANDER=1 in the environment everybody has a commander, and PLAYERS=N makes it N players.
+#
 # With OFFERS=true the recordings also have what each player could have done whenever they had priority,
 # which is compared with what is possible here. HAND says how many cards they start with and can keep.
 #
@@ -43,7 +45,8 @@ fi
 
 cargo build --release --quiet
 rm -rf "$out/decks" "$out/games"
-target/release/forge --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$seed" ${known:+"$known"}
+target/release/forge --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$seed" ${known:+"$known"} \
+    --players "${PLAYERS:-2}" ${COMMANDER:+--commander}
 parts=6
 [ "$games" -lt 60 ] && parts=2
 part=0
@@ -52,7 +55,7 @@ while [ "$part" -lt "$parts" ]; do
     (cd "$forge/forge-gui-desktop" &&
         "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" -Ddecides="${DECIDES:-ai}" -Doffers="${OFFERS:-false}" ${HAND:+-Dhand="$HAND"} \
             -cp "$out/recorder:$classes:$jar" \
-            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts") > "$out/record-$part.log" 2>&1 &
+            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts" "${PLAYERS:-2}" ${COMMANDER:+commander}) > "$out/record-$part.log" 2>&1 &
     part=$((part + 1))
 done
 wait

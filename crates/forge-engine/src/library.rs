@@ -4,19 +4,28 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use forge_cards::db::{CardDb, Entry};
 
 use crate::lower::{CARD, Missing, lower};
 use crate::rules::CardRules;
 
+/// What is known about names that were looked for, shared by all threads.
+type Known<T> = RwLock<HashMap<String, T>>;
+
+thread_local! {
+    /// The tokens that this thread is translating, each needed for the one before.
+    static TRANSLATING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Forge's cards and tokens.
 pub struct Library {
     pub cards: CardDb,
     tokens: HashMap<String, Entry>,
     types: forge_cards::types::TypeLists,
-    lowered_tokens: RefCell<HashMap<String, Result<Arc<CardRules>, Missing>>>,
+    lowered: Known<Result<Arc<CardRules>, DeckError>>,
+    lowered_tokens: Known<Result<Arc<CardRules>, Missing>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +46,7 @@ impl Library {
             Some((name, e))
         });
         let types = cards.types.clone();
-        Ok(Self { tokens: tokens.collect(), types, cards, lowered_tokens: RefCell::default() })
+        Ok(Self { tokens: tokens.collect(), types, cards, lowered: Known::default(), lowered_tokens: Known::default() })
     }
 
     /// The rules of a card, or everything that is missing to play it.
@@ -46,16 +55,26 @@ impl Library {
     }
 
     pub fn find(&self, name: &str) -> Result<Arc<CardRules>, DeckError> {
+        if let Some(known) = self.lowered.read().ok().and_then(|l| l.get(name).cloned()) {
+            return known;
+        }
         let entry = self.cards.get(name).ok_or_else(|| DeckError::UnknownCard(name.to_owned()))?;
-        self.rules(entry).map(Arc::new).map_err(|m| DeckError::Unsupported(name.to_owned(), m))
+        let rules = self.rules(entry).map(Arc::new).map_err(|m| DeckError::Unsupported(name.to_owned(), m));
+        if let Ok(mut lowered) = self.lowered.write() {
+            lowered.insert(name.to_owned(), rules.clone());
+        }
+        rules
     }
 
     fn token(&self, name: &str) -> Result<Arc<CardRules>, Missing> {
-        if let Some(known) = self.lowered_tokens.borrow().get(name) {
-            return known.clone();
+        if let Some(known) = self.lowered_tokens.read().ok().and_then(|l| l.get(name).cloned()) {
+            return known;
         }
         // a token that makes copies of itself must not recurse forever
-        self.lowered_tokens.borrow_mut().insert(name.to_owned(), Err(format!("token {name} refers to itself")));
+        if TRANSLATING.with_borrow(|t| t.iter().any(|t| t == name)) {
+            return Err(format!("token {name} refers to itself"));
+        }
+        TRANSLATING.with_borrow_mut(|t| t.push(name.to_owned()));
         let entry = match name.strip_prefix(CARD) {
             Some(card) => self.cards.get(card),
             None => self.tokens.get(name),
@@ -68,7 +87,14 @@ impl Library {
                 rules.map(Arc::new).map_err(|m| format!("{kind} with {}", m.join(", ")))
             }
         };
-        self.lowered_tokens.borrow_mut().insert(name.to_owned(), result.clone());
+        // what was translated for another token can have been refused because of that one
+        let outermost = TRANSLATING.with_borrow_mut(|t| {
+            t.pop();
+            t.is_empty()
+        });
+        if outermost && let Ok(mut lowered) = self.lowered_tokens.write() {
+            lowered.insert(name.to_owned(), result.clone());
+        }
         result
     }
 

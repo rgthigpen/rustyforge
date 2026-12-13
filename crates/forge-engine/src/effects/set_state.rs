@@ -9,7 +9,7 @@ use crate::decide::Question;
 use crate::events::Arrival;
 use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Face, Op, Zone};
+use crate::rules::{Amount, Defined, Face, Filter, Op, Zone};
 use crate::state::{Ctx, Game, Paid, Step, Target};
 use crate::turn::Stop;
 
@@ -19,11 +19,16 @@ enum Mode {
     Flip,
     Up,
     Down,
+    Specialize,
+    Unspecialize,
 }
 
 #[derive(Debug)]
 struct SetState {
     what: Defined,
+    /// Permanents to choose from instead: which, how many at least and at most, and whether the player
+    /// has to.
+    choices: Option<(Filter, Amount, Amount, bool)>,
     mode: Mode,
     optional: bool,
     remember: bool,
@@ -39,18 +44,50 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         "Flip" => Mode::Flip,
         "TurnFaceUp" => Mode::Up,
         "TurnFaceDown" => Mode::Down,
+        "Specialize" => Mode::Specialize,
+        "Unspecialize" => Mode::Unspecialize,
         m => return Err(r.bad("Mode", m)),
     };
-    let what = aim.who("Self")?;
+    let choices = match r.get("Choices") {
+        None => None,
+        Some(f) => {
+            // only for people
+            r.get("ChoiceTitle");
+            let most = l.amount(r.get("Amount").unwrap_or("1"))?;
+            let least = r.get("MinAmount").map_or(Ok(most.clone()), |n| l.amount(n))?;
+            Some((l.filter(f)?, least, most, r.flag("Mandatory")?))
+        }
+    };
+    let what = if choices.is_some() { Defined::Source } else { aim.who("Self")? };
     let (optional, remember) = (r.flag("Optional")?, r.flag("RememberChanged")?);
-    Ok(Some(Op::Act(Arc::new(SetState { what, mode, optional, remember, looks: l.looks(r)? }))))
+    Ok(Some(Op::Act(Arc::new(SetState { what, choices, mode, optional, remember, looks: l.looks(r)? }))))
 }
 
 impl Act for SetState {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        for o in g.defined_cards(&self.what, ctx, steps) {
-            // cards in exile can be turned over as well
-            let anywhere = matches!(self.mode, Mode::Up | Mode::Down) && g.is_current(o);
+        let cards = match &self.choices {
+            None => g.defined_cards(&self.what, ctx, steps),
+            Some((filter, least, most, mandatory)) => {
+                let count = |n| usize::try_from(g.amount(n, ctx, steps)).unwrap_or(0);
+                let (least, most) = (count(least), count(most));
+                if most == 0 {
+                    return Ok(());
+                }
+                let all = g.find(Zone::Battlefield, filter, ctx).into_iter().map(|id| Target::Card(g.obj(id)));
+                let all: Vec<_> = all.collect();
+                let least = if *mandatory { least.min(all.len()) } else { 0 };
+                let chosen = g.choose_objects(io, ctx.you, ctx.source.obj.id, &all, (least, most))?;
+                chosen.into_iter().filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }).collect()
+            }
+        };
+        for o in cards {
+            let specializes = matches!(self.mode, Mode::Specialize | Mode::Unspecialize);
+            // in Java something that died only finds itself as the card that triggered, not as `Self`
+            if specializes && self.what == Defined::Source && !g.is_current(ctx.source.obj) {
+                continue;
+            }
+            // cards elsewhere can be turned over as well
+            let anywhere = (specializes || matches!(self.mode, Mode::Up | Mode::Down)) && g.is_current(o);
             let here = g.on_battlefield(o);
             if !here && !anywhere {
                 continue;
@@ -76,6 +113,11 @@ impl Act for SetState {
                     g.set_looks(o.id, &self.looks);
                     g.turn_down(o.id)
                 }
+                Mode::Specialize => {
+                    let color = g.chosen_mut(ctx).colors.take();
+                    color.is_some_and(|c| g.specialize(o.id, c))
+                }
+                Mode::Unspecialize => g.unspecialize(o.id),
             };
             if changed && self.remember {
                 g.remember(ctx, [Target::Card(o)]);

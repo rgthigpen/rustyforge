@@ -34,10 +34,14 @@ pub struct Marks {
     pub suspected: bool,
     pub solved: bool,
     pub harnessed: bool,
+    /// The room of this dungeon that its owner is in.
+    pub room: Option<usize>,
     /// Who protects this battle.
     pub protector: Option<PlayerId>,
     /// The player it enchants.
     pub enchants: Option<PlayerId>,
+    /// What was sacrificed for it as it entered.
+    pub devoured: Vec<Obj>,
     /// Attackers it has to block if able, and whether only in this combat.
     pub must_block: Vec<(Obj, bool)>,
 }
@@ -57,6 +61,12 @@ impl Lower<'_> {
                 rules.enters.push(Enters::Riot);
                 return Ok(true);
             }
+            Keyword::Compleated => {
+                rules.enters.push(Enters::Compleated);
+                return Ok(true);
+            }
+            // `Lower::face` knows how many chapters there are
+            Keyword::ReadAhead => return Ok(true),
             Keyword::Devour => {
                 let valid = fields.next().filter(|t| !t.is_empty()).unwrap_or("Creature");
                 rules.enters.push(Enters::Devour(self.filter(&format!("{valid}.Other"))?, number()?));

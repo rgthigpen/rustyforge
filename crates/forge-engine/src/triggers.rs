@@ -21,6 +21,9 @@ pub struct Waiting {
     cause: Arc<Cause>,
     /// The battlefield as abilities that look back in time see it.
     before: Arc<Vec<Arc<Snap>>>,
+    /// What the same effect put onto the battlefield, which does not look back at it. Java:
+    /// `CardZoneTable.triggerChangesZoneAll`.
+    newcomers: Arc<Vec<Obj>>,
     /// The abilities that trigger, once that is settled.
     found: Option<Vec<PendingTrigger>>,
 }
@@ -63,22 +66,29 @@ fn noticed(trigger: &Trigger) {
 impl Game {
     /// Something happened. Triggers are looked for now, unless the stack is frozen.
     pub(crate) fn happen(&mut self, event: Happened, cause: Cause) {
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before: Arc::default(), found: None };
-        if !self.frozen {
-            waiting.found = Some(self.find_triggers(&waiting, false));
-        }
-        self.waiting.push(waiting);
+        self.happen_after(event, cause, Arc::default());
     }
 
     /// Something happened, and triggers are looked for later in any case. `before` is the
     /// battlefield as abilities that look back in time see it.
     pub(crate) fn happen_later(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
-        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, found: None });
+        self.happen_together(event, cause, before, Arc::default());
+    }
+
+    pub(crate) fn happen_together(
+        &mut self,
+        event: Happened,
+        cause: Cause,
+        before: Arc<Vec<Arc<Snap>>>,
+        newcomers: Arc<Vec<Obj>>,
+    ) {
+        self.waiting.push(Waiting { event, cause: Arc::new(cause), before, newcomers, found: None });
     }
 
     /// Something happened after `before`, which is the battlefield as abilities that look back see it.
     pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
-        let mut waiting = Waiting { event, cause: Arc::new(cause), before, found: None };
+        let newcomers = Arc::default();
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before, newcomers, found: None };
         if !self.frozen {
             waiting.found = Some(self.find_triggers(&waiting, false));
         }
@@ -191,7 +201,13 @@ impl Game {
 
     /// What has to happen during this event, such as adding mana while something is paid for.
     pub(crate) fn triggers_at_once(&self, event: &Happened, cause: &Cause) -> Vec<PendingTrigger> {
-        let w = Waiting { event: event.clone(), cause: Arc::new(cause.clone()), before: Arc::default(), found: None };
+        let w = Waiting {
+            event: event.clone(),
+            cause: Arc::new(cause.clone()),
+            before: Arc::default(),
+            newcomers: Arc::default(),
+            found: None,
+        };
         self.find_triggers(&w, true)
     }
 
@@ -222,17 +238,22 @@ impl Game {
         (moves, out): (&mut Option<Vec<MovedTogether>>, &mut Vec<PendingTrigger>),
     ) {
         let then = w.before.iter().find(|s| s.obj == now.obj);
+        // `GameAction.moveTo` forgets what moved together for the command zone, and so Java does not
+        // look at what a card that went there could do on the battlefield
+        let unseen = gone && self.card(now.obj.id).zone == Zone::Command;
         // what it had before counts for abilities that look back, even if it has lost them since
         let had = then.unwrap_or(now);
         let here = now.rules.triggers.iter().enumerate().filter(|(_, t)| !t.event.looks_back());
         let before = had.rules.triggers.iter().enumerate().filter(|(_, t)| t.event.looks_back());
         for (index, trigger) in here.chain(before) {
-            if !wanted(trigger) || !trigger.works_in(now.zone) {
+            if !wanted(trigger) || !trigger.works_in(now.zone) || unseen && trigger.zones.is_some() {
                 continue;
             }
             let looks_back = trigger.event.looks_back();
             // what arrived during the event does not look back at it, and what left only does that
-            let arrived = now.zone == Zone::Battlefield && !w.before.is_empty() && then.is_none();
+            let arrived = now.zone == Zone::Battlefield
+                && then.is_none()
+                && (!w.before.is_empty() || w.newcomers.contains(&now.obj));
             // nor does something in a graveyard notice what died together with it, unless it is about all of that at
             // once. Java: `CardZoneTable.triggerChangesZoneAll` looks at what is there by then, and at how it was.
             let along = now.zone == Zone::Graveyard
@@ -268,7 +289,10 @@ impl Game {
             let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
             let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
             let phase = trigger.phases.as_ref().is_none_or(|p| p.contains(&self.phase));
-            let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
+            let used_up = || {
+                trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n)
+                    || trigger.per_game.is_some_and(|n| self.trigger_uses_ever(now.obj, ability) >= n)
+            };
             if phase
                 && self.all_hold(&trigger.conditions, &ctx)
                 && !self.resolved_too_often(trigger, &ctx)
@@ -342,10 +366,23 @@ impl Game {
         before + since
     }
 
+    fn trigger_uses_ever(&self, source: Obj, ability: AbilityRef) -> u32 {
+        let card = self.card(source.id);
+        card.uses_ever.iter().find(|(a, _)| *a == ability).map_or(0, |(_, n)| *n)
+    }
+
     /// Counts a use of an ability that has a limit per turn. False if it was used up.
     fn use_trigger(&mut self, t: &PendingTrigger) -> bool {
-        let (Some(limit), Some(ability)) = (t.trigger.per_turn, t.ability) else { return true };
+        let Some(ability) = t.ability else { return true };
         let source = t.ctx.source.obj;
+        if t.trigger.per_game.is_some_and(|n| self.trigger_uses_ever(source, ability) >= n) {
+            return false;
+        }
+        let limit = match t.trigger.per_turn {
+            Some(limit) => limit,
+            None if t.trigger.per_game.is_some() => u32::MAX,
+            None => return true,
+        };
         if self.trigger_uses(source, ability) >= limit {
             return false;
         }

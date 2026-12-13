@@ -27,9 +27,11 @@ mod choose;
 pub(crate) mod cipher;
 mod control;
 mod copy;
-mod counters;
+pub(crate) mod counters;
 mod damage;
 mod dig;
+mod digital;
+pub(crate) mod dungeon;
 mod dying;
 mod earthbend;
 mod effect;
@@ -45,6 +47,7 @@ mod mana_change;
 mod manifest;
 pub(crate) mod merge;
 pub(crate) mod named;
+mod notes;
 mod phasing;
 pub(crate) mod play;
 mod poison;
@@ -56,6 +59,7 @@ mod reveal;
 mod rooms;
 pub(crate) mod set_state;
 mod shield;
+mod small;
 mod stack;
 pub(crate) mod tokens;
 mod turns;
@@ -83,6 +87,11 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
         None
     }
 
+    /// Whether no effect can copy a spell or ability with this.
+    fn cant_be_copied(&self) -> bool {
+        false
+    }
+
     /// For effects that change damage: how much of it at most.
     fn shield(&self) -> Option<Amount> {
         None
@@ -104,6 +113,9 @@ type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Optio
 
 /// One line per file. The order does not matter.
 const FAMILIES: &[Family] = &[
+    // before what else is kept in mind
+    notes::lower,
+    small::lower,
     actions::lower,
     animate::lower,
     assimilate::lower,
@@ -117,6 +129,7 @@ const FAMILIES: &[Family] = &[
     control::lower,
     control::lower_more,
     copy::lower,
+    digital::lower,
     counters::lower,
     damage::lower,
     damage::lower_tap,
@@ -134,6 +147,7 @@ const FAMILIES: &[Family] = &[
     turns::lower,
     choose::lower,
     dig::lower,
+    dungeon::lower,
     reveal::lower,
     set_state::lower,
     stack::lower,
@@ -237,7 +251,11 @@ impl Game {
         }
 
         if let Some(t) = item.trigger.clone() {
-            if t.recheck && !self.all_hold(&t.conditions, &item.ctx) || self.resolved_too_often(&t, &item.ctx) {
+            let checked = self.all_hold(&t.resolving, &item.ctx);
+            if !checked
+                || t.recheck && !self.all_hold(&t.conditions, &item.ctx)
+                || self.resolved_too_often(&t, &item.ctx)
+            {
                 return Ok(false);
             }
             if !self.pay_for_trigger(io, &t.clone(), &mut item.ctx, &item.steps, false)? {
@@ -430,6 +448,18 @@ impl Game {
             }
             if let Some(unless) = &effect.unless {
                 let mut paid = false;
+                let mut unless = unless.clone();
+                if let Some((of, more)) = &unless.cost_of {
+                    // nobody can pay for a card that is not there
+                    let card = self.as_they_were(of, ctx, steps).into_iter().next();
+                    match card.and_then(|c| c.rules.mana_cost.clone()) {
+                        Some(mut mana) => {
+                            mana.generic = (mana.generic + more).max(0);
+                            unless.cost = crate::rules::Cost { mana, ..Default::default() };
+                        }
+                        None => unless.payer = Defined::All(Vec::new()),
+                    }
+                }
                 for p in self.defined_players(&unless.payer, ctx, steps) {
                     let own = ctx.clone();
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
@@ -468,6 +498,8 @@ impl Game {
                 self.moves_event();
             }
             self.refresh();
+            // Java: a static trigger that is always looked at
+            self.bless();
             self.state_triggers();
             // Java: ascend is an ability of that kind, which does not use the stack
             self.bless();
@@ -601,7 +633,7 @@ impl Game {
             }
             Op::Tap { what } => {
                 let mut tapped = self.on_battlefield_only(self.defined_cards(what, ctx, steps));
-                tapped.retain(|id| self.tap(*id));
+                tapped.retain(|id| self.tap_by(*id, Some(ctx.you)));
                 self.tapped_together(&tapped);
             }
             Op::Untap { what } => {
@@ -616,7 +648,7 @@ impl Game {
                         self.untap(id, None);
                     }
                 } else {
-                    cards.retain(|id| self.tap(*id));
+                    cards.retain(|id| self.tap_by(*id, Some(ctx.you)));
                     self.tapped_together(&cards);
                 }
             }
@@ -628,6 +660,10 @@ impl Game {
             }
             Op::AttachSource => {
                 let host = steps.last().and_then(|s| s.targets.first()).and_then(|t| self.target_card(*t));
+                if let Some(host) = host {
+                    // the target is the only choice, and it has to be taken
+                    self.ask(io, ctx.you, Question::AttachTo, Some(ctx.source.obj.id), vec![Choice::Card(host)], 1, 1)?;
+                }
                 let equips = matches!(&ctx.root, Some(Root::Activated(a)) if a.tag == Tag::Equip);
                 let source = ctx.source.obj.id;
                 if let Some(host) = host
@@ -673,7 +709,7 @@ impl Game {
     }
 
     /// False if it can't be countered. Java: `CounterEffect.removeFromStack`.
-    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<bool, Stop> {
+    pub(crate) fn can_be_countered(&self, o: Obj) -> bool {
         let event = Attempt {
             what: replace::What::Counter,
             affected: Target::Card(o),
@@ -682,15 +718,24 @@ impl Game {
             counting: None,
         };
         // the mana spent on a spell can keep it from being countered too
-        if self.cant_happen(&event) || self.card(o.id).cant_be_countered {
+        !self.cant_happen(&event) && !self.card(o.id).cant_be_countered
+    }
+
+    pub(crate) fn counter_spell(&mut self, io: Io<'_, '_>, o: Obj, to: Zone, how: &Arrival) -> Result<bool, Stop> {
+        if !self.can_be_countered(o) {
             return Ok(false);
         }
+        let card = self.snap(o.id);
+        let item = self.stack.iter().find(|s| s.spell == Some(o.id)).cloned();
         self.say(|g| format!("{} is countered", g.name(o.id)));
         self.stack.retain(|s| s.spell != Some(o.id));
         if self.card(o.id).token {
             self.end_spell_copy(o.id);
         } else {
             self.leave_stack(io, o.id, to, true, how)?;
+        }
+        if let Some(item) = item {
+            self.countered_event(&item, card);
         }
         Ok(true)
     }
@@ -717,38 +762,15 @@ impl Game {
         for id in here {
             let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
-                let you = how.controller.unwrap_or(self.card(id).owner);
-                let ctx = Ctx { you, ..self.ctx(id) };
                 // a copy can be a creature, and those are never attached
                 let creature = match how.face {
                     Some(face) => self.as_face(id, face).rules.is(CoreType::Creature),
                     None => self.card(id).rules.is(CoreType::Creature),
                 };
-                let fits = |h: &CardId| {
-                    *h != id
-                        && !creature
-                        && self.matches(&enchant, &self.snap(*h), &ctx)
-                        && !self.guarded_from_attachment(*h, id, false)
-                        && !self.cant_attach(id, *h, false)
-                };
-                let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
-                let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
-                let players: Vec<_> =
-                    self.alive().into_iter().filter(|p| self.player_matches(&enchant, *p, &ctx)).collect();
-                if !players.is_empty() && !creature {
-                    let choices = players.iter().copied().map(Choice::Player).collect();
-                    let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
-                    how.enchants.extend(picked.first().map(|i| (id, players[*i])));
-                    entering.push(id);
+                let you = how.controller.unwrap_or(self.card(id).owner);
+                if creature || !self.choose_host(io, id, you, &enchant, &mut how)? {
                     continue;
                 }
-                // Java: `Card.cantBeEnchantedByMsg`
-                if hosts.is_empty() {
-                    continue;
-                }
-                let choices = hosts.into_iter().map(Choice::Card).collect();
-                let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
-                how.hosts.extend(host.first().map(|h| (id, *h)));
             }
             entering.push(id);
         }
@@ -757,6 +779,46 @@ impl Game {
         how.hosts.retain(|(_, host)| self.card(*host).zone == Zone::Battlefield);
         self.move_cards_with(io, &entering, to, &how)?;
         Ok(ids.iter().map(|id| self.obj(*id)).collect())
+    }
+
+    /// What an Aura is attached to as it enters. False if there is nothing. Java:
+    /// `GameAction.attachAuraOnIndirectETB`.
+    pub(crate) fn choose_host(
+        &mut self,
+        io: Io<'_, '_>,
+        id: CardId,
+        you: PlayerId,
+        enchant: &crate::rules::Filter,
+        how: &mut Arrival,
+    ) -> Result<bool, Stop> {
+        let ctx = Ctx { you, ..self.ctx(id) };
+        let fits = |h: &CardId| {
+            *h != id
+                && self.matches(enchant, &self.snap(*h), &ctx)
+                && !self.guarded_from_attachment(*h, id, false)
+                && !self.cant_attach(id, *h, false)
+        };
+        let buried = self.cards_in(Zone::Graveyard).into_iter().filter(|_| enchant.names_zone(Zone::Graveyard));
+        let hosts: Vec<_> = self.battlefield.iter().copied().chain(buried).filter(fits).collect();
+        let players: Vec<_> = self
+            .alive()
+            .into_iter()
+            .filter(|p| !self.player(*p).untouchable && self.player_matches(enchant, *p, &ctx))
+            .collect();
+        if !players.is_empty() {
+            let choices = players.iter().copied().map(Choice::Player).collect();
+            let picked = self.ask(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+            how.enchants.extend(picked.first().map(|i| (id, players[*i])));
+            return Ok(true);
+        }
+        // Java: `Card.cantBeEnchantedByMsg`
+        if hosts.is_empty() {
+            return Ok(false);
+        }
+        let choices = hosts.into_iter().map(Choice::Card).collect();
+        let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?;
+        how.hosts.extend(host.first().map(|h| (id, *h)));
+        Ok(true)
     }
 
     /// Instants and sorceries cannot enter the battlefield, and tokens that have left it stay gone.
@@ -776,7 +838,7 @@ impl Game {
         let mut out = Vec::new();
         for p in self.alive() {
             let own: Vec<_> = ids.iter().copied().filter(|id| self.card(*id).owner == p).collect();
-            let order = if own.len() > 1 { io[usize::from(p.0)].graveyard_order(self, p, &own) } else { None };
+            let order = if own.len() > 1 { io[self.who_decides(p)].graveyard_order(self, p, &own) } else { None };
             out.extend(order.unwrap_or(own));
         }
         out
@@ -812,7 +874,7 @@ impl Game {
     }
 
     fn new_order(&mut self, io: Io<'_, '_>, p: PlayerId) {
-        let given = io[usize::from(p.0)].shuffled(self, p).filter(|order| {
+        let given = io[self.who_decides(p)].shuffled(self, p).filter(|order| {
             let mut same = [order.clone(), self.player(p).library.clone()];
             same.iter_mut().for_each(|l| l.sort_unstable());
             same[0] == same[1]

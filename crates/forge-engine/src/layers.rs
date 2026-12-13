@@ -25,6 +25,8 @@ pub struct ColorChange {
     pub colors: Colors,
     /// In addition to the colours it has.
     pub add: bool,
+    /// The color that the source has chosen, whatever `colors` says.
+    pub chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,6 +196,8 @@ impl Casting {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AbilityChange {
     pub lose: Losing,
+    /// Only this ability, the same one and not just one like it.
+    pub lose_this: Option<Arc<Activated>>,
     pub lose_kws: KwSet,
     /// How the names of other keywords that it loses begin.
     pub lose_named: Vec<String>,
@@ -211,6 +215,7 @@ impl AbilityChange {
     fn changes_rules(&self) -> bool {
         let Gained { kws: _, named, activated, triggers, statics, replacements, casting } = &self.gain;
         self.lose != Losing::Nothing
+            || self.lose_this.is_some()
             || !self.lose_named.is_empty()
             || *casting != Casting::default()
             || !(named.is_empty()
@@ -224,12 +229,16 @@ impl AbilityChange {
 /// What a continuous static ability changes about what it affects.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modifiers {
+    pub name: Option<Arc<str>>,
     /// Who controls it.
     pub control: Option<Defined>,
     pub types: Option<Arc<TypeChange>>,
+    /// Also the type that the source has chosen.
+    pub chosen_type: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
+    pub shared: Option<SharedKeywords>,
     pub set_power: Option<Amount>,
     pub set_toughness: Option<Amount>,
     pub power: Option<Amount>,
@@ -241,12 +250,34 @@ pub struct Modifiers {
     pub max_hand: Option<MaxHand>,
     /// More lands that affected players can play each turn.
     pub land_plays: Option<LandPlays>,
+    pub untap_limit: Option<UntapLimit>,
+}
+
+/// Affected players untap only so many permanents of a kind in their untap step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UntapLimit {
+    /// The kind as the script has it. Only the lowest limit of each counts.
+    pub name: String,
+    pub kind: Filter,
+    pub number: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LandPlays {
     More(Amount),
     Any,
+}
+
+/// Keywords that something has too if one of some cards has them.
+///
+/// Java: `CardFactoryUtil.sharedKeywords`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedKeywords {
+    pub kws: KwSet,
+    /// How the names of other keywords begin, whatever they go on with.
+    pub named: Vec<String>,
+    pub by: Filter,
+    pub zones: Vec<Zone>,
 }
 
 /// Cards whose activated or triggered abilities something has too.
@@ -276,6 +307,8 @@ pub enum MaxHand {
 enum Layer {
     Copy,
     Control,
+    /// Names, the only text that changes.
+    Names,
     Types,
     Colors,
     Abilities,
@@ -286,8 +319,9 @@ enum Layer {
     Rules,
 }
 
-const LAYERS: [Layer; 8] = [
+const LAYERS: [Layer; 9] = [
     Layer::Control,
+    Layer::Names,
     Layer::Types,
     Layer::Colors,
     Layer::Abilities,
@@ -302,9 +336,10 @@ impl Modifiers {
         match layer {
             Layer::Copy => false,
             Layer::Control => self.control.is_some(),
+            Layer::Names => self.name.is_some(),
             Layer::Types => self.types.is_some(),
             Layer::Colors => self.colors.is_some(),
-            Layer::Abilities => self.abilities.is_some() || self.copies.is_some(),
+            Layer::Abilities => self.abilities.is_some() || self.copies.is_some() || self.shared.is_some(),
             Layer::Characteristic => cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::SetSize => !cda && (self.set_power.is_some() || self.set_toughness.is_some()),
             Layer::ChangeSize => self.power.is_some() || self.toughness.is_some(),
@@ -314,6 +349,7 @@ impl Modifiers {
                     || self.goad
                     || self.max_hand.is_some()
                     || self.land_plays.is_some()
+                    || self.untap_limit.is_some()
             }
         }
     }
@@ -332,6 +368,7 @@ pub enum What {
     /// It is a copy of this, which has all the faces that were copied. What it remembered comes back when that ends.
     Copy(Arc<CardRules>, Memory),
     Control(PlayerId),
+    Name(Arc<str>),
     Types(Arc<TypeChange>),
     Colors(ColorChange),
     Abilities(Arc<AbilityChange>),
@@ -476,6 +513,7 @@ impl CardRules {
         (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
         (self.plot, self.madness, self.suspend) = (None, None, None);
         self.miracle.clear();
+        self.intensity = 0;
         self.enchant = None;
     }
 
@@ -559,7 +597,7 @@ impl Card {
     }
 
     /// Java: `Card.getController`.
-    fn apply_control(&mut self) {
+    pub(crate) fn apply_control(&mut self) {
         if self.zone == Zone::Battlefield {
             let last = self.changes.iter().rev().find_map(|a| match a.what {
                 What::Control(p) if a.time > self.controlled_since => Some(p),
@@ -569,7 +607,7 @@ impl Card {
         }
     }
 
-    fn apply_changes(&mut self) {
+    pub(crate) fn apply_changes(&mut self) {
         self.rules = self.changed_rules();
         self.apply_keywords();
         self.apply_size();
@@ -585,7 +623,7 @@ impl Card {
     fn changed_rules(&self) -> Arc<CardRules> {
         let base = self.base();
         let matters = |w: &What| match w {
-            What::Types(_) | What::Colors(_) => true,
+            What::Name(_) | What::Types(_) | What::Colors(_) => true,
             What::Abilities(a) => a.changes_rules(),
             _ => false,
         };
@@ -604,6 +642,7 @@ impl Card {
                     // CR 305.7
                     lost_land_types |= change.clear.lands && !a.cda;
                 }
+                What::Name(name) => rules.name = name.to_string(),
                 What::Colors(c) => rules.colors = if c.add { Colors(rules.colors.0 | c.colors.0) } else { c.colors },
                 _ => {}
             }
@@ -625,6 +664,9 @@ impl Card {
         for a in self.in_order() {
             if let What::Abilities(change) = &a.what {
                 rules.lose_abilities(change.lose);
+                if let Some(gone) = &change.lose_this {
+                    rules.activated.retain(|a| !Arc::ptr_eq(a, gone));
+                }
                 rules.kws = rules.kws.without(change.lose_kws);
                 rules.lose_named(|name| change.lose_named.iter().any(|lost| name.starts_with(lost)));
                 rules.gain(&change.gain);
@@ -765,11 +807,14 @@ impl Game {
         }
         for p in &mut self.players {
             (p.kws, p.max_hand, p.land_plays) = (KwSet::EMPTY, Some(p.hand_size), Some(1));
+            p.untouchable = false;
+            p.untap_limits.clear();
         }
         for l in &lasting {
             for (p, what) in l.players.iter().flat_map(|p| l.what.iter().map(move |w| (*p, w))) {
                 if let What::Abilities(change) = what {
                     self.player_mut(p).kws = self.player(p).kws.union(change.gain.kws);
+                    self.player_mut(p).untouchable |= crate::continuous::from_everything(change);
                 }
             }
         }
@@ -926,7 +971,16 @@ impl Game {
             if layer == Layer::Abilities {
                 let kws = m.abilities.as_ref().map_or(KwSet::EMPTY, |a| a.gain.kws);
                 self.player_mut(p).kws = self.player(p).kws.union(kws);
+                self.player_mut(p).untouchable |=
+                    m.abilities.as_ref().is_some_and(|a| crate::continuous::from_everything(a));
                 continue;
+            }
+            if let Some(limit) = &m.untap_limit {
+                let limits = &mut self.player_mut(p).untap_limits;
+                match limits.iter_mut().find(|l| l.name == limit.name) {
+                    Some(l) => l.number = l.number.min(limit.number),
+                    None => limits.push(limit.clone()),
+                }
             }
             match &m.land_plays {
                 Some(LandPlays::Any) => self.player_mut(p).land_plays = None,
@@ -962,17 +1016,28 @@ impl Game {
                     self.card_mut(id).apply_control();
                 }
             }
+            Layer::Names => {
+                let Some(name) = &m.name else { return };
+                for &id in affects {
+                    self.card_mut(id).put(new(What::Name(Arc::clone(name))));
+                    self.card_mut(id).apply_changes();
+                }
+            }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
+                let change =
+                    if m.chosen_type { self.with_chosen_type(change, &self.ctx(l.host)) } else { Arc::clone(change) };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Types(Arc::clone(change))));
+                    self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();
                 }
             }
             Layer::Colors => {
-                let Some(change) = &m.colors else { return };
+                let Some(change) = m.colors else { return };
+                // before one is chosen this does nothing
+                let Some(change) = self.with_chosen_color(change, &self.ctx(l.host)) else { return };
                 for &id in affects {
-                    self.card_mut(id).put(new(What::Colors(*change)));
+                    self.card_mut(id).put(new(What::Colors(change)));
                     self.card_mut(id).rules = self.card(id).changed_rules();
                 }
             }
@@ -985,8 +1050,17 @@ impl Game {
                     }
                     None => match &m.abilities {
                         Some(change) => self.given_by(change, self.obj(l.host)),
+                        None if m.shared.is_some() => Arc::default(),
                         None => return,
                     },
+                };
+                let change = match &m.shared {
+                    Some(shared) => {
+                        let mut change = AbilityChange::clone(&change);
+                        change.gain.add(self.shared_keywords(shared, &self.ctx(l.host)));
+                        Arc::new(change)
+                    }
+                    None => change,
                 };
                 for &id in affects {
                     let c = self.card_mut(id);
@@ -1035,6 +1109,26 @@ impl Game {
             let c = self.card_mut(id);
             c.altered |= c.zone != Zone::Battlefield;
         }
+    }
+
+    pub(crate) fn shared_keywords(&self, shared: &SharedKeywords, ctx: &Ctx) -> Gained {
+        let mut gain = Gained::default();
+        for id in shared.zones.iter().flat_map(|z| self.cards_in(*z)) {
+            let card = self.snap(id);
+            if !self.matches(&shared.by, &card, ctx) {
+                continue;
+            }
+            for k in card.now.kws.iter().filter(|k| shared.kws.has(*k)) {
+                gain.kws = gain.kws.with(k);
+            }
+            let wanted = |n: &&Named| shared.named.iter().any(|w| n.name.starts_with(w.as_str()));
+            for n in card.rules.named.iter().filter(wanted) {
+                if !gain.named.iter().any(|have| have.name == n.name) {
+                    gain.named.push(n.clone());
+                }
+            }
+        }
+        gain
     }
 
     fn copy_abilities(&self, copies: &CopiedAbilities, ctx: &Ctx, gain: &mut Gained) {
@@ -1200,6 +1294,13 @@ impl Game {
         }
     }
 
+    /// Ends what was changed at this time.
+    pub(crate) fn end_changes_of(&mut self, time: u64) {
+        let (over, kept) = std::mem::take(&mut self.lasting).into_iter().partition(|l| l.time == time);
+        self.lasting = kept;
+        self.forget_copies(over);
+    }
+
     /// After a player's untap step: what kept their permanents tapped during it is over.
     pub(crate) fn untapped(&mut self, p: PlayerId) {
         let of_p: Vec<_> = self.battlefield.iter().filter(|id| self.card(**id).controller == p).copied().collect();
@@ -1256,21 +1357,52 @@ impl Game {
         Some(Arc::clone(&ahead.card(id).rules))
     }
 
+    /// With the color that was chosen, if it is about that. `None` if none was.
+    pub(crate) fn with_chosen_color(&self, change: ColorChange, ctx: &Ctx) -> Option<ColorChange> {
+        if !change.chosen {
+            return Some(change);
+        }
+        let colors = self.chosen_colors(ctx);
+        (colors != Colors::NONE).then_some(ColorChange { colors, chosen: false, ..change })
+    }
+
+    /// With the type that was chosen, if there is one.
+    pub(crate) fn with_chosen_type(&self, change: &Arc<TypeChange>, ctx: &Ctx) -> Arc<TypeChange> {
+        let mut change = Arc::clone(change);
+        if let Some(t) = &self.chosen(ctx).types {
+            Arc::make_mut(&mut change).add.add(t);
+        }
+        change
+    }
+
     /// What a card would be on the battlefield, which decides how it enters (CR 614.12).
     pub(crate) fn rules_on_arrival(&self, id: CardId, controller: PlayerId) -> Arc<CardRules> {
-        let rules = &self.card(id).rules;
-        // only worth trying if something could take abilities away, or make it something else
-        let takes = |s: &Arc<Static>| match &**s {
+        self.rules_as_it_arrives(id, controller, &self.card(id).rules, None)
+    }
+
+    /// The same for a card that has these rules at the moment, and for which this has been chosen.
+    pub(crate) fn rules_as_it_arrives(
+        &self,
+        id: CardId,
+        controller: PlayerId,
+        rules: &Arc<CardRules>,
+        chosen: Option<&crate::state::Chosen>,
+    ) -> Arc<CardRules> {
+        // only worth trying if something could make it another kind of card, and if something asks for that
+        let changes = |s: &Arc<Static>| match &**s {
             Static::Continuous { modifiers: m, .. } => {
                 m.types.is_some()
-                    || !rules.replacements.is_empty() && m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
+                    || m.colors.is_some()
+                    || m.abilities.as_ref().is_some_and(|a| a.lose != Losing::Nothing)
             }
             _ => false,
         };
-        let counts = |(i, c): (usize, &Card)| {
-            i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
+        let about_entering = |c: &Card| c.rules.replacements.iter().any(|r| r.is_about_entering());
+        let counts = |(i, c): &(usize, &Card)| {
+            *i == id.0 as usize || matches!(c.zone, Zone::Battlefield | Zone::Command) && !c.rules.statics.is_empty()
         };
-        if !self.cards.iter().enumerate().filter(|c| counts(*c)).any(|(_, c)| c.rules.statics.iter().any(takes)) {
+        let mut could = self.cards.iter().enumerate().filter(counts);
+        if !self.cards.iter().any(about_entering) || !could.any(|(_, c)| c.rules.statics.iter().any(changes)) {
             return Arc::clone(rules);
         }
         let mut ahead = self.clone();
@@ -1279,6 +1411,9 @@ impl Game {
         let card = ahead.card_mut(id);
         (card.zone, card.timestamp) = (Zone::Battlefield, time);
         (card.controller, card.own_controller, card.side) = (controller, controller, controller);
+        if let Some(chosen) = chosen {
+            card.chosen = chosen.clone();
+        }
         ahead.battlefield.push(id);
         ahead.refresh();
         Arc::clone(&ahead.card(id).rules)
@@ -1292,6 +1427,7 @@ impl What {
         match self {
             Self::Copy(..) => Layer::Copy,
             Self::Control(_) => Layer::Control,
+            Self::Name(_) => Layer::Names,
             Self::Types(_) => Layer::Types,
             Self::Colors(_) => Layer::Colors,
             Self::Abilities(_) => Layer::Abilities,
@@ -1351,6 +1487,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
             | Prop::Kicked
             | Prop::HasSourceAttached
             | Prop::EnteredThisTurn
+            | Prop::Commander
             | Prop::Color(_)
             | Prop::Colorless
             | Prop::Multicolor

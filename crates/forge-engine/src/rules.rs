@@ -13,15 +13,17 @@ use forge_cards::{CoreType, Supertype, TriggerType};
 use crate::amounts::Measured;
 use crate::crew::Ridden;
 use crate::effects::Act;
+use crate::effects::dungeon::Room;
 use crate::filters::Fact;
 pub use crate::layers::{
     AbilityChange, Blocks, Casting, ColorChange, CopiedAbilities, Gained, LandPlays, Losing, MaxHand, Modifiers, Named,
+    SharedKeywords, UntapLimit,
 };
 use crate::protection::Guard;
 use crate::replace::Replacement;
 use crate::state::{CardId, Obj, Paid};
 use crate::statics::Law;
-use crate::watched::{Key, Test};
+use crate::watched::{Key, SpellFilter, Test};
 
 macro_rules! evergreen {
     ($($name:ident = $text:literal),* $(,)?) => {
@@ -78,6 +80,14 @@ evergreen! {
     MustBeBlocked = "must be blocked if able",
     Lure = "all creatures able to block it do so",
     StaysTapped = "doesn't untap during your next untap step",
+    AttacksOnlyAlone = "can only attack alone",
+    NotAttackingAlone = "can't attack alone",
+    NotBlockingAlone = "can't block alone",
+    AttacksWithTwo = "can't attack unless two others do",
+    BlocksWithTwo = "can't block unless two others do",
+    AttacksWithStronger = "can't attack unless one with greater power does",
+    BlocksWithStronger = "can't block unless one with greater power does",
+    AttacksWithBlackOrGreen = "can't attack unless a black or green creature does",
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,7 +125,7 @@ pub enum Zone {
     Graveyard,
     Exile,
     Stack,
-    /// Objects that are no cards, such as the monarch.
+    /// Where commanders wait, and objects that are no cards, such as the monarch.
     Command,
     PhasedOut,
     /// Where tokens and finished copies go.
@@ -317,6 +327,7 @@ pub enum Prop {
     Enchanted,
     Equipped,
     EnteredThisTurn,
+    Commander,
     InZone(Zone),
     Power(Cmp, Amount),
     Toughness(Cmp, Amount),
@@ -326,6 +337,8 @@ pub enum Prop {
     ChosenType,
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
+    /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
+    ChosenLand,
     Fact(Fact),
     /// It shows its back.
     BackSide,
@@ -385,6 +398,17 @@ pub enum Prop {
     Paired,
     PairedWithSource,
     Monarch,
+    Initiative,
+    /// Has a color that no other is more common than among permanents.
+    SharesMostCommonColor,
+    /// Whether this color is the most common one among permanents, whatever the card is.
+    MostCommonColor(Colors),
+    /// For players: has noted the source under this name.
+    Noted(String),
+    /// For players: was attacked in this combat.
+    Attacked,
+    /// Has ventured into a dungeon this turn.
+    Ventured,
     Blessed,
     /// A player with at least so many poison counters.
     HasPoison(i32),
@@ -504,6 +528,13 @@ pub enum Count {
     RecalledToughness,
     RecalledManaValue,
     ChosenNumber,
+    /// The same to compare something with, which nothing is equal to if there is none.
+    ChosenToCompare,
+    /// How often you scried this turn.
+    Scried,
+    Surveilled,
+    /// Damage dealt to the source this turn.
+    DamageReceived,
     /// Damage dealt to these players this turn.
     DamageTaken(Defined),
     /// What is left of a shield that starts with this much.
@@ -540,6 +571,10 @@ pub enum Count {
     TypesInGraveyard(Defined),
     /// Something about the cards the cost was paid with.
     PaidWith(Paid, OfCards),
+    /// The second most common color among these permanents.
+    SecondColor(Filter),
+    /// Something about the dungeons you have completed.
+    Dungeons(OfCards),
     /// The mana value of the source.
     SourceManaValue,
     /// Of the spell that is cast, as it is cast.
@@ -594,6 +629,9 @@ pub enum PlayerTrait {
     LandsPlayed,
     TopManaValue,
     Descended,
+    /// How often commanders were cast from the command zone.
+    CommanderCasts,
+    StartingLife,
     Counters(CounterKind),
     /// How often the Ring tempted them.
     Tempted,
@@ -608,6 +646,7 @@ pub enum Milestone {
     Delirium,
     Hellbent,
     Monarch,
+    Initiative,
     Blessing,
     MaxSpeed,
     Night,
@@ -615,6 +654,8 @@ pub enum Milestone {
     Landfall,
     /// A permanent you controlled left the battlefield this turn.
     Revolt,
+    /// The same for any player.
+    SomeRevolt,
 }
 
 /// Cards or players to be counted or measured.
@@ -677,6 +718,9 @@ pub enum Trait {
     /// Such symbols of the color that was chosen.
     ChosenSymbols,
     Symbols(Colors),
+    /// How often it was cast from the command zone as a commander.
+    CommanderCasts,
+    Intensity,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -705,6 +749,7 @@ pub enum OfCards {
     Types,
     /// Colors of each, added up.
     Colors,
+    DifferentNames,
 }
 
 /// Something extra that can be paid while casting a spell.
@@ -842,6 +887,14 @@ pub enum Defined {
     Remembered,
     /// Remembered cards as they were, not wherever they are now.
     RememberedLki,
+    /// The players among what is remembered.
+    RememberedPlayers,
+    /// What the spell in the event targets.
+    SpellTargets,
+    /// Imprinted cards as they were, if they are not there any more.
+    ImprintedLki,
+    /// The creatures that convoked the source.
+    Convoked,
     /// Cards the source has imprinted.
     Imprinted,
     /// Cards exiled with the source.
@@ -879,6 +932,8 @@ pub enum Defined {
     TriggerTarget,
     TriggerPlayer,
     DefendingPlayer,
+    /// Whom the source, or what it is attached to, is attacking.
+    AttackedBySource,
     /// What the event has under this name.
     Event(Key),
     ActivePlayer,
@@ -888,6 +943,11 @@ pub enum Defined {
     Except(Box<Defined>, Box<Defined>),
     /// The first card among them.
     First(Box<Defined>),
+    /// The cards that targeted spells and abilities come from.
+    TargetedSources,
+    /// These, and whatever else could be targeted and shares a color with one of them. Java:
+    /// `CardUtil.getRadiance`.
+    Radiant(Box<Defined>),
     /// The cards the cost was paid with, as they were then.
     PaidWith(Paid),
     /// The card or player that the event a replacement effect changes is about.
@@ -914,6 +974,7 @@ impl Defined {
             | Self::Players
             | Self::TriggerPlayer
             | Self::DefendingPlayer
+            | Self::AttackedBySource
             | Self::ControllerOf(_)
             | Self::OwnerOf(_) => true,
             Self::Now(d) => d.is_player(),
@@ -948,8 +1009,14 @@ pub struct TargetSpec {
     pub divide: Option<Amount>,
     /// Who chooses them, if that is not whoever the spell or ability belongs to.
     pub chooser: Option<Defined>,
-    /// A spell only counts if it targets something like this.
+    /// Nobody chooses them.
+    pub at_random: bool,
+    /// Spells and abilities on the stack only count if they target something like this.
     pub targeting: Option<Filter>,
+    /// The effect also happens to whatever else could be targeted and shares a color with a target.
+    pub radiance: bool,
+    /// What is targeted are spells and abilities like this.
+    pub spells: Option<SpellFilter>,
     pub limits: Vec<TargetLimit>,
 }
 
@@ -994,6 +1061,8 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unless {
     pub cost: Cost,
+    /// The mana cost of this card instead, with more or less generic mana.
+    pub cost_of: Option<(Defined, i32)>,
     pub payer: Defined,
     pub switched: bool,
     /// What follows only happens if it was paid, or only if it was not.
@@ -1127,6 +1196,7 @@ pub enum SaBase {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaProp {
     ManaAbility,
+    Loyalty,
     /// Its cost has {T}.
     Taps,
     Tag(Tag),
@@ -1305,6 +1375,8 @@ pub enum Op {
         repeat: bool,
         /// Not a mode that was chosen before, this turn or ever.
         fresh: Option<Fresh>,
+        /// Nobody chooses them, if these conditions hold.
+        random: Option<Vec<Condition>>,
     },
     /// Attach the source to the target.
     AttachSource,
@@ -1454,6 +1526,7 @@ pub enum Pay {
     Forage,
     /// It does not untap in its controller's next untap step.
     Exert(What),
+    ChooseColor,
     /// Takes an Equipment off what it is attached to.
     Unattach(What),
 }
@@ -1481,7 +1554,7 @@ impl Pay {
             | Self::Exert(_) => 5,
             Self::PutCounters(..) => 6,
             Self::Life | Self::Energy => 7,
-            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) => 8,
+            Self::Damage | Self::Counters(..) | Self::AnyCounters(..) | Self::ChooseColor => 8,
             Self::Discard(_) | Self::Return(_) | Self::ToLibrary { .. } => 10,
             Self::Exile { from, .. } if from.contains(&Zone::Library) => 20,
             Self::Sacrifice(_)
@@ -1645,11 +1718,15 @@ impl Activated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activated {
+    /// Happens as soon as it is paid for instead of using the stack.
+    pub immediate: bool,
     pub cost: Cost,
     /// The card that gives it, if it says something about that one. [`GIVER`] until it is given.
     pub giver: Option<Obj>,
     pub effect: Arc<Effect>,
     pub zone: Zone,
+    /// Another zone that it can be activated from.
+    pub also: Option<Zone>,
     pub tag: Tag,
     /// CR 605.1a: does not use the stack.
     pub is_mana: bool,
@@ -1663,6 +1740,8 @@ pub struct Activated {
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.
     pub power_up: bool,
+    /// It can only be activated once, and says so with that word.
+    pub exhaust: bool,
     pub per_game: Option<u32>,
     /// Who may activate it, if not just its controller.
     pub activator: Option<Filter>,
@@ -1842,6 +1921,7 @@ pub enum Deed {
     Seek,
     /// Milled everything that had to be.
     MillAll,
+    Conjure,
     BecomeMonarch,
     /// Day became night, or night day.
     ChangeTime,
@@ -1876,6 +1956,9 @@ pub struct Trigger {
     /// The phases in which it triggers. It can resolve in another one.
     pub phases: Option<Vec<Phase>>,
     pub per_turn: Option<u32>,
+    /// What is checked again as it resolves, if not the conditions.
+    pub resolving: Vec<Condition>,
+    pub per_game: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
@@ -1929,6 +2012,8 @@ impl Trigger {
             recheck: true,
             phases: None,
             per_turn: None,
+            resolving: Vec::new(),
+            per_game: None,
             resolves_per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
@@ -1999,6 +2084,8 @@ pub enum Static {
     },
     /// Keeps something away from the card that has it.
     Guard(Guard),
+    /// Can be in a band in which all are like this.
+    BandsWith(Filter),
     Price(Box<PriceChange>),
     /// These creatures can tap for abilities as if they had haste.
     ActivateAsIfHaste(Filter, Vec<Condition>),
@@ -2125,6 +2212,8 @@ pub enum Face {
     Bestowed,
     /// The front with other numbers and colours.
     Prototype,
+    /// What the card becomes for good when it specializes into this colour, in WUBRG order.
+    Specialized(u8),
 }
 
 impl Face {
@@ -2344,6 +2433,10 @@ pub enum Enters {
     Day,
     /// So many counters for each card in hand with one of its creature types that is revealed.
     Amplify(i32),
+    /// With as many lore counters as its controller likes, up to its last chapter.
+    ReadAhead,
+    /// With fewer loyalty counters for the life that was paid for its mana.
+    Compleated,
     /// An opponent has to protect it, or else its controller does.
     Protector(bool),
     /// So many counters if an opponent likes.
@@ -2419,8 +2512,14 @@ pub struct CardRules {
     /// What it may do from an opening hand, and whether only for a player who does not go first.
     pub opening: Vec<(Arc<Effect>, bool)>,
     pub enchant: Option<Filter>,
+    /// For a dungeon.
+    pub rooms: Vec<Room>,
+    /// Whether something on it asks what was on the battlefield when it was cast.
+    pub remembers_battlefield: bool,
     /// What it can be spliced onto, and for how much.
     pub splice: Option<(Filter, Cost)>,
+    /// What it begins with.
+    pub intensity: i32,
     /// Whether a static ability functions somewhere else than on the battlefield.
     pub works_elsewhere: bool,
     pub oracle: String,
@@ -2488,6 +2587,7 @@ impl Event {
                 Deed::Shuffle => "Shuffled",
                 Deed::Seek => "SeekAll",
                 Deed::MillAll => "MilledAll",
+                Deed::Conjure => "ConjureAll",
                 Deed::BecomeMonarch => "BecomeMonarch",
                 Deed::ChangeTime => "DayTimeChanges",
                 Deed::LoseLife => "LifeLostAll",
