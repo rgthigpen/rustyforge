@@ -376,6 +376,8 @@ impl<'a> Lower<'a> {
                         "ChosenNumber" => count(Count::ChosenNumber),
                         "ResolvedThisTurn" => count(Count::Resolved),
                         "RememberedSize" => count(Count::RememberedSize),
+                        "RememberedNumber" => count(Count::RememberedNumber),
+                        "CommittedCrimeThisTurn" => count(Count::Crimes),
                         "ChosenSize" => count(Count::ChosenSize),
                         "ImprintedSize" => count(Count::ImprintedSize),
                         "CardPower" => count(Count::SourcePower),
@@ -505,7 +507,8 @@ impl<'a> Lower<'a> {
         match name {
             "Self" => return yes(Prop::SelfCard),
             "Other" | "StrictlyOther" => return yes(Prop::Other),
-            "YouCtrl" => return yes(Prop::YouControl),
+            "YouCtrl" | "YourTeamCtrl" => return yes(Prop::YouControl),
+            "StrictlySelf" => return yes(Prop::SelfCard),
             "YouDontCtrl" | "OppCtrl" => return yes(Prop::YouDontControl),
             "YouOwn" => return yes(Prop::YouOwn),
             "OppOwn" | "YouDontOwn" => return yes(Prop::YouDontOwn),
@@ -637,6 +640,8 @@ impl<'a> Lower<'a> {
             "Imprinted" | "ImprintedLKI" => now(Defined::Imprinted),
             "ImprintedController" => controller(Defined::Imprinted),
             "ImprintedOwner" => owner(Defined::Imprinted),
+            "TargetedOrController" => Defined::Several(vec![Defined::AllTargets, controller(Defined::AllTargets)]),
+            "DirectRemembered" | "RememberedCard" => Defined::Remembered,
             "ChosenCardController" => controller(Defined::ChosenCards),
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
@@ -1228,8 +1233,10 @@ impl<'a> Lower<'a> {
                 let text = a.params.get("SpellDescription").unwrap_or_default().replace("CARDNAME", &self.face.name);
                 let loyalty = r.flag("Planeswalker")?;
                 r.get("Ultimate");
+                let once = r.flag("Exhaust")? || r.flag("PowerUp")?;
                 let ability = Activated {
                     loyalty,
+                    once,
                     cost_text: a.params.get("Cost").unwrap_or_default().to_owned(),
                     zone: if cost.exile_from_grave { Zone::Graveyard } else { Zone::Battlefield },
                     sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
@@ -1638,6 +1645,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         your_turn: false,
         per_turn: None,
         loyalty: false,
+        once: false,
         conditions: Vec::new(),
         cost_text: String::new(),
         text,
@@ -1665,6 +1673,10 @@ pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
         "Opponent" | "Other" => Ok(Prop::IsOpponent),
         "IsRemembered" => Ok(Prop::Remembered),
         "Chosen" => Ok(Prop::Chosen),
+        "EnchantedController" => {
+            let host = Box::new(Defined::AttachedTo);
+            Ok(Prop::ControlledBy(Box::new(Defined::ControllerOf(host))))
+        }
         "Active" => Ok(Prop::Active),
         _ => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
     }
@@ -1702,14 +1714,11 @@ pub(crate) fn counter_kind(name: &str) -> Lowered<CounterKind> {
         "LORE" => CounterKind::Lore,
         "STUN" | "Stun" => CounterKind::Stun,
         // these change the rules for whatever has them, or go on players
-        "Any" | "ALL" | "SHIELD" | "FINALITY" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "MANABOND"
-        | "DREAM" | "EachFromSource" | "AllColors" => return Err(format!("counter {name}")),
+        "Any" | "ALL" | "DEFENSE" | "POISON" | "ENERGY" | "RAD" | "TICKET" | "MANABOND" | "DREAM"
+        | "EachFromSource" | "AllColors" => return Err(format!("counter {name}")),
         _ if name.contains(',') => return Err(format!("counter {name}")),
         _ if name.chars().any(|c| c.is_ascii_lowercase()) => {
             return evergreen(name).map(CounterKind::Keyword).ok_or_else(|| format!("counter {name}"));
-        }
-        _ if name.len() == 4 && name.starts_with(['P', 'M']) && name.ends_with(|c: char| c.is_ascii_digit()) => {
-            return Err(format!("counter {name}"));
         }
         _ => CounterKind::Named(name.into()),
     })

@@ -121,6 +121,22 @@ pub enum CounterKind {
 }
 
 impl CounterKind {
+    /// What one adds to power and toughness.
+    pub fn size(&self) -> (i32, i32) {
+        match self {
+            Self::P1P1 => (1, 1),
+            Self::M1M1 => (-1, -1),
+            Self::Named(n) => match n.as_bytes() {
+                [a @ (b'P' | b'M'), p @ b'0'..=b'9', b @ (b'P' | b'M'), t @ b'0'..=b'9'] => {
+                    let signed = |sign: &u8, n: &u8| i32::from(n - b'0') * if *sign == b'P' { 1 } else { -1 };
+                    (signed(a, p), signed(b, t))
+                }
+                _ => (0, 0),
+            },
+            _ => (0, 0),
+        }
+    }
+
     /// As Forge writes it.
     pub fn name(&self) -> &str {
         match self {
@@ -274,6 +290,9 @@ pub enum Count {
     ChosenNumber,
     /// How often this ability has resolved this turn.
     Resolved,
+    /// The numbers among what is remembered.
+    RememberedNumber,
+    Crimes,
     /// Things remembered, players included.
     RememberedSize,
     ChosenSize,
@@ -577,6 +596,8 @@ pub struct Activated {
     pub per_turn: Option<u32>,
     /// A planeswalker's: only one of them each turn.
     pub loyalty: bool,
+    /// It works once for as long as the card stays.
+    pub once: bool,
     pub conditions: Vec<Condition>,
     /// The cost as the script has it.
     pub cost_text: String,

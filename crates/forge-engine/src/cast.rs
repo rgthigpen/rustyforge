@@ -88,6 +88,7 @@ impl Game {
             || a.your_turn && self.active != p
             || a.per_turn.is_some_and(|n| used >= n)
             || a.loyalty && self.used_loyalty(id)
+            || a.once && self.card(id).used_up.contains(&index)
         {
             return false;
         }
@@ -186,6 +187,9 @@ impl Game {
             self.discard(&[id]);
         }
         self.count_use(id, AbilityRef::Activated(index));
+        if ability.once {
+            self.card_mut(id).used_up.push(index);
+        }
         let aimed = self.aimed(&steps);
         self.say(|g| format!("{} activates {}{aimed}", g.player(p).name, g.name(id)));
         let x = ctx.x;

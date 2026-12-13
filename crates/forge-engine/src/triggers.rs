@@ -194,7 +194,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
         T::SpellCastOrCopy => &[Key::Card, Key::SpellAbility, Key::Activator],
         T::DiscardedAll => &[Key::Player, Key::Cards],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin | T::Clashed => &[Key::Player],
-        T::Proliferate | T::Investigated => &[Key::Player],
+        T::Proliferate | T::Investigated | T::CommitCrime => &[Key::Player],
         _ => return None,
     })
 }
@@ -331,7 +331,7 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated => {
+            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             T::Clashed => {

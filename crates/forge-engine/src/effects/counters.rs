@@ -60,6 +60,19 @@ struct Remove {
     amount: Option<Amount>,
     up_to: bool,
     optional: bool,
+    /// Remembers how many it took, as one number or one for each.
+    remember: Option<bool>,
+}
+
+/// Java: `CountersRemoveAllEffect`.
+#[derive(Debug)]
+struct RemoveAll {
+    whose: Option<Defined>,
+    from: Zone,
+    filter: Filter,
+    /// Every kind, if there is none here.
+    kind: Option<CounterKind>,
+    amount: Option<Amount>,
 }
 
 #[derive(Debug)]
@@ -153,7 +166,27 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 n => Some(l.amount(n)?),
             };
             let up_to = r.get("UpTo").is_some();
-            Arc::new(Remove { from, kind, amount, up_to, optional: r.get("Optional").is_some() })
+            let remember = match (r.get("RememberAmount").is_some(), r.get("RememberRemoved").is_some()) {
+                (false, false) => None,
+                (whole, _) => Some(whole),
+            };
+            Arc::new(Remove { from, kind, amount, up_to, optional: r.get("Optional").is_some(), remember })
+        }
+        ApiType::RemoveCounterAll => {
+            let every = r.get("AllCounterTypes").is_some();
+            let all = r.get("AllCounters").is_some();
+            let (kind, n) = (r.get("CounterType"), r.get("CounterNum"));
+            Arc::new(RemoveAll {
+                whose: aim.whose()?,
+                from: zone(r.get("ValidZone").unwrap_or("Battlefield"))?,
+                filter: l.filter(r.need("ValidCards")?)?,
+                kind: if every {
+                    None
+                } else {
+                    Some(counter_kind(kind.ok_or("param RemoveCounterAll without CounterType")?)?)
+                },
+                amount: if every || all { None } else { Some(l.amount(n.unwrap_or("1"))?) },
+            })
         }
         ApiType::MoveCounter => {
             if r.peek("ValidSource").is_some() || r.peek("ValidDefined").is_some() {
@@ -403,6 +436,7 @@ impl Act for Remove {
             return Ok(());
         }
         let n = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
+        let mut taken = 0;
         for t in g.counter_objects(io, &self.from, ctx, steps, |_| true)? {
             let take = |g: &mut Game, kind: &CounterKind, n: i32| match t {
                 Target::Card(o) => g.remove_counters(o.id, kind, n),
@@ -410,15 +444,13 @@ impl Act for Remove {
             };
             let has = g.counters_on(t).to_vec();
             match &self.kind {
-                Which::All => has.iter().for_each(|(k, n)| {
-                    take(g, k, *n);
-                }),
+                Which::All => has.iter().for_each(|(k, n)| taken += take(g, k, *n)),
                 Which::Kind(kind) => {
                     let mut n = n.unwrap_or(i32::MAX).min(g.count_on(t, kind));
                     if self.up_to && matches!(t, Target::Card(_)) {
                         n = g.choose_number(io, ctx.you, source, (0..=n).collect())?;
                     }
-                    take(g, kind, n);
+                    taken += take(g, kind, n);
                 }
                 Which::Any => {
                     let mut left = n.unwrap_or(0);
@@ -434,17 +466,37 @@ impl Act for Remove {
                         if n == 0 && self.up_to {
                             break;
                         }
-                        take(g, &kind, n);
+                        taken += take(g, &kind, n);
                         left -= n;
                     }
                 }
             }
+        }
+        match self.remember {
+            Some(true) if taken > 0 => g.chosen_mut(ctx).numbers.push(taken),
+            // Java remembers a pair for each, which counts but is no number
+            Some(false) => g.chosen_mut(ctx).numbers.extend((0..taken).map(|_| 0)),
+            _ => {}
         }
         Ok(())
     }
 
     fn is_harmful(&self) -> bool {
         !matches!(&self.kind, Which::Kind(CounterKind::M1M1 | CounterKind::Stun))
+    }
+}
+
+impl Act for RemoveAll {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
+        for id in g.find_of(self.from, &self.whose, &self.filter, ctx, steps) {
+            for (kind, has) in g.card(id).counters.clone() {
+                if self.kind.as_ref().is_none_or(|k| *k == kind) {
+                    g.remove_counters(id, &kind, n.unwrap_or(has));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

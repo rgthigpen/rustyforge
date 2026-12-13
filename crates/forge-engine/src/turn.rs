@@ -91,7 +91,7 @@ impl Game {
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
         for p in &mut self.players {
             p.lands_played = 0;
-            (p.drawn_this_turn, p.drawn_this_step) = (0, 0);
+            (p.drawn_this_turn, p.drawn_this_step, p.crimes) = (0, 0, 0);
             (p.life_gained_this_turn, p.life_lost_this_turn) = (0, 0);
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
@@ -315,9 +315,16 @@ impl Game {
     /// One round of state-based actions (CR 704).
     fn state_based(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
+        if let Some(p) = self.alive().into_iter().find(|p| self.player(*p).wins) {
+            for q in self.opponents(p) {
+                self.player_mut(q).loses = true;
+            }
+            self.player_mut(p).wins = false;
+        }
         for p in self.alive() {
             let player = self.player(p);
-            if player.life <= 0 || player.drew_from_empty {
+            let poison = self.count_on(Target::Player(p), &CounterKind::Named("POISON".into()));
+            if player.life <= 0 || player.drew_from_empty || player.loses || poison >= 10 {
                 self.say(|g| format!("{} loses the game", g.player(p).name));
                 self.player_mut(p).lost = true;
                 changed = true;

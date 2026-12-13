@@ -97,10 +97,12 @@ impl Game {
         // layer 7c: counters and everything that adds
         for &id in &ids {
             let snap = self.snap(id);
-            let n = snap.counters(&CounterKind::P1P1) - snap.counters(&CounterKind::M1M1);
             let now = &mut self.card_mut(id).now;
-            now.power += n;
-            now.toughness += n;
+            for (kind, n) in &snap.counters {
+                let (power, toughness) = kind.size();
+                now.power += power * n;
+                now.toughness += toughness * n;
+            }
         }
         // Java: `Card.createCounterStatic`
         for &id in &ids {
@@ -295,6 +297,7 @@ impl Game {
             let props = a.props.iter().all(|(negated, prop)| {
                 let holds = match prop {
                     Prop::IsYou => p == ctx.you,
+                    Prop::ControlledBy(d) => self.defined_players(d, ctx, &[]).contains(&p),
                     Prop::Chosen => self.chosen(ctx).player == Some(p),
                     Prop::Active => p == self.active,
                     Prop::IsOpponent => p != ctx.you,
@@ -433,7 +436,9 @@ impl Game {
                     .filter(|(o, id, _)| *o == ctx.source.obj && *id == now)
                     .collect::<Vec<_>>())
             }
-            Count::RememberedSize => len(&self.memory(ctx)),
+            Count::RememberedSize => len(&self.memory(ctx)) + len(&self.chosen(ctx).numbers),
+            Count::RememberedNumber => self.chosen(ctx).numbers.iter().sum(),
+            Count::Crimes => self.player(ctx.you).crimes,
             Count::ChosenSize => len(&self.chosen(ctx).cards),
             Count::ImprintedSize => len(&self.chosen(ctx).imprinted),
             Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
@@ -512,6 +517,7 @@ impl Game {
     pub(crate) fn forget_all(&mut self, ctx: &mut Ctx) {
         self.card_mut(ctx.source.obj.id).remembered.clear();
         Arc::make_mut(&mut ctx.source).remembered.clear();
+        self.chosen_mut(ctx).numbers.clear();
     }
 
     // --- references ---

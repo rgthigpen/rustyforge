@@ -18,6 +18,7 @@ mod control;
 mod counters;
 mod damage;
 mod fight;
+mod life;
 mod stack;
 mod tokens;
 
@@ -47,6 +48,7 @@ const FAMILIES: &[Family] = &[
     damage::lower,
     damage::lower_tap,
     fight::lower,
+    life::lower,
     stack::lower,
     tokens::lower,
 ];

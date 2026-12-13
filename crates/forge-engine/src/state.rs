@@ -76,6 +76,8 @@ pub struct Card {
     pub got_counters: Vec<CounterKind>,
     /// Uses this turn of abilities that have a limit.
     pub uses: Vec<(AbilityRef, u32)>,
+    /// Abilities that work once for as long as it stays, and have been used.
+    pub used_up: Vec<usize>,
     /// What it was just before it last moved.
     pub last: Option<Arc<Snap>>,
 }
@@ -93,6 +95,8 @@ pub struct Chosen {
     pub imprinted: Vec<CardId>,
     /// Numbers an effect has stored under a name.
     pub vars: Vec<(String, i32)>,
+    /// Numbers remembered along with cards and players.
+    pub numbers: Vec<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +176,11 @@ pub struct Player {
     pub discarded_this_turn: Vec<Arc<Snap>>,
     pub sacrificed_this_turn: Vec<Arc<Snap>>,
     pub lost: bool,
+    /// An effect said so. The rules look at it the next time they check.
+    pub wins: bool,
+    pub loses: bool,
+    /// Crimes committed this turn.
+    pub crimes: i32,
     pub counters: Vec<(CounterKind, i32)>,
 }
 
@@ -402,6 +411,7 @@ impl Game {
             monstrous: false,
             got_counters: Vec::new(),
             uses: Vec::new(),
+            used_up: Vec::new(),
             last: None,
         });
         id

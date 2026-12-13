@@ -58,18 +58,28 @@ impl Game {
         if leaving && self.batch.before.is_empty() {
             self.batch.before.clone_from(&field);
         }
-        let entered_with: Vec<_> = ids.iter().zip(&before).map(|(id, old)| self.move_one(*id, old, to, how)).collect();
+        // a finality counter sends what would die into exile
+        let finality = CounterKind::Named("FINALITY".into());
+        let goes = |s: &Snap| {
+            let exiled = to == Zone::Graveyard && s.zone == Zone::Battlefield && s.counters(&finality) > 0;
+            if exiled { Zone::Exile } else { to }
+        };
+        let entered_with: Vec<_> =
+            ids.iter().zip(&before).map(|(id, old)| self.move_one(*id, old, goes(old), how)).collect();
         self.refresh();
 
         let moved: Vec<_> = ids.iter().map(|id| self.obj(*id)).collect();
         for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
+            let to = goes(old);
             let kept = if to == Zone::Battlefield { self.snap(new.id) } else { Arc::clone(old) };
             self.moved_this_turn.push((old.zone, to, kept));
         }
         for (old, new) in before.iter().zip(&moved).filter(|(old, _)| old.zone != to) {
+            let to = goes(old);
             self.batch.moves.push((old.zone, to, Arc::clone(old), *new));
         }
         for (old, new) in before.iter().zip(&moved) {
+            let to = goes(old);
             // what left is judged by how it was, everything else by how it is
             let card = if old.zone == Zone::Battlefield { Arc::clone(old) } else { self.sized_snap(new.id) };
             let cause = Cause {
@@ -160,6 +170,7 @@ impl Game {
         card.damaged_by.clear();
         card.counters.clear();
         card.uses.clear();
+        card.used_up.clear();
         card.remembered.clear();
         card.chosen = Default::default();
         card.targeted_by.clear();
@@ -394,6 +405,21 @@ impl Game {
                 .with(Key::Targets, seen.iter().filter_map(|t| self.as_thing(*t)));
             self.happen_watched(TriggerType::BecomesTargetOnce, &cause);
         }
+        if seen.iter().any(|t| self.is_crime(spell.you, *t)) {
+            self.player_mut(spell.you).crimes += 1;
+            self.player_event(TriggerType::CommitCrime, spell.you, 0, None);
+        }
+    }
+
+    /// Whether targeting this breaks the law. Java: `MagicStack.commitCrimeCheck`.
+    fn is_crime(&self, you: PlayerId, t: Target) -> bool {
+        match t {
+            Target::Player(p) => p != you,
+            Target::Card(o) => {
+                let c = self.card(o.id);
+                c.controller != you && matches!(c.zone, Zone::Battlefield | Zone::Graveyard | Zone::Stack)
+            }
+        }
     }
 
     pub(crate) fn tapped_event(&mut self, id: CardId) {
@@ -544,6 +570,7 @@ impl Game {
             held.extend_from_slice(hits);
             return Vec::new();
         }
+        let hits = &self.shielded(hits);
         let mut dealt = Vec::new();
         let mut lost: Vec<(PlayerId, i32)> = Vec::new();
         for (source, target, n) in hits {
@@ -615,6 +642,22 @@ impl Game {
         }
         self.damaged_once_events(&dealt, combat);
         dealt.iter().map(|d| (d.0.obj.id, d.1)).collect()
+    }
+
+    /// Leaves out damage to permanents with a shield counter, which costs them one.
+    fn shielded(&mut self, hits: &[(Arc<Snap>, Target, i32)]) -> Vec<(Arc<Snap>, Target, i32)> {
+        let shield = CounterKind::Named("SHIELD".into());
+        let mut saved: Vec<Target> = Vec::new();
+        for (_, t, _) in hits.iter().filter(|(.., n)| *n > 0) {
+            if let Target::Card(o) = t
+                && self.on_battlefield(*o)
+                && !saved.contains(t)
+                && self.remove_counters(o.id, &shield, 1) > 0
+            {
+                saved.push(*t);
+            }
+        }
+        hits.iter().filter(|(_, t, _)| !saved.contains(t)).cloned().collect()
     }
 
     /// The same damage again, once for each source and once for everything that was damaged.
@@ -696,7 +739,9 @@ impl Game {
     }
 
     pub(crate) fn destroy(&mut self, ids: &[CardId]) {
+        let shield = CounterKind::Named("SHIELD".into());
         let ids: Vec<_> = ids.iter().copied().filter(|id| !self.has(*id, Kw::Indestructible)).collect();
+        let ids: Vec<_> = ids.into_iter().filter(|id| self.remove_counters(*id, &shield, 1) == 0).collect();
         for id in &ids {
             self.say(|g| format!("{} is destroyed", g.name(*id)));
         }
