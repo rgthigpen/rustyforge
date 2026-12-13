@@ -219,10 +219,10 @@ impl Lower<'_> {
                 }
                 if let Some((text, power)) = text.split_once("+withTotalPowerGE") {
                     let what = self.filter(&list(text))?;
-                    let pay = Pay::TapOthers { what, source_too: !taps, power: true, crew: false };
+                    let pay = Pay::TapOthers { what, source_too: !taps, power: true };
                     return Ok(Some(Part { pay, amount: Amount::Fixed(power.parse().map_err(|_| missing())?) }));
                 }
-                Pay::TapOthers { what: self.filter(&list(text))?, source_too: !taps, power: false, crew: false }
+                Pay::TapOthers { what: self.filter(&list(text))?, source_too: !taps, power: false }
             }
             CostKind::UntapType => {
                 Pay::UntapOthers { what: self.filter(&list(part.arg(1).unwrap_or_default()))?, source_too: !untaps }

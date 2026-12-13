@@ -76,6 +76,59 @@ impl Lower<'_> {
             K::Bargain => {
                 rules.optional.push((Extra::Bargain, self.extra("Sac<1/Artifact;Enchantment;Card.token>")?));
             }
+            // paying for these works; copying spells and permanents is up to the effects they use
+            K::Replicate | K::Conspire | K::Casualty => {
+                let (extra, cost) = match keyword {
+                    K::Replicate => (Extra::Replicate, field().to_owned()),
+                    K::Conspire => (Extra::Conspire, "tapXType<2/Creature.SharesColorWith>".to_owned()),
+                    _ => match field() {
+                        "X" => return Err("keyword Casualty X".to_owned()),
+                        n => (Extra::Casualty, format!("Sac<1/Creature.powerGE{n}>")),
+                    },
+                };
+                rules.optional.push((extra, self.extra(&cost)?));
+                let copies = if keyword == K::Replicate { " | Amount$ PaidTimes" } else { "" };
+                let effect =
+                    format!("DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True{copies}");
+                let trigger = "Mode$ SpellCast | ValidCard$ Card.Self | TriggerZones$ Stack | CheckSVar$ PaidTimes \
+                               | Execute$ KeywordEffect";
+                let paid = format!("Count$Paid{}", extra.name());
+                self.made_up(trigger, &[("KeywordEffect", &effect), ("PaidTimes", &paid)], Tag::Plain, rules)?;
+            }
+            K::Squad | K::Offspring => {
+                let (extra, more) = match keyword {
+                    K::Squad => (Extra::Squad, " | NumCopies$ PaidTimes"),
+                    _ => (Extra::Offspring, " | SetPower$ 1 | SetToughness$ 1"),
+                };
+                rules.optional.push((extra, self.extra(field())?));
+                let effect = format!("DB$ CopyPermanent | Defined$ TriggeredCardLKICopy{more}");
+                let trigger = "Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self \
+                               | CheckSVar$ PaidTimes | Execute$ KeywordEffect";
+                let paid = format!("Count$Paid{}", extra.name());
+                self.made_up(trigger, &[("KeywordEffect", &effect), ("PaidTimes", &paid)], Tag::Plain, rules)?;
+            }
+            K::Crew => {
+                let (power, more) = (field().to_owned(), field());
+                let more = if more.is_empty() { String::new() } else { format!(" | {more}") };
+                let text = format!(
+                    "AB$ Animate | Cost$ tapXType<Any/Creature.Other+withTotalPowerGE{power}> | Defined$ Self \
+                     | Types$ Artifact,Creature{more}"
+                );
+                self.made_up(&text, &[], Tag::Crew, rules)?;
+            }
+            K::Saddle => {
+                let text = format!(
+                    "AB$ AlterAttribute | Cost$ tapXType<Any/Creature.Other+withTotalPowerGE{}> | Attributes$ Saddle \
+                     | Defined$ Self | SorcerySpeed$ True",
+                    field()
+                );
+                self.made_up(&text, &[], Tag::Plain, rules)?;
+            }
+            K::Station => {
+                let text = "AB$ PutCounter | Cost$ tapXType<1/Creature.Other> | Defined$ Self | CounterType$ CHARGE \
+                            | CounterNum$ StationX | SorcerySpeed$ True";
+                self.made_up(text, &[("StationX", "TappedCards$TapPowerValue")], Tag::Plain, rules)?;
+            }
             K::Affinity => {
                 let what = field();
                 let join = if what.contains('.') { "+" } else { "." };

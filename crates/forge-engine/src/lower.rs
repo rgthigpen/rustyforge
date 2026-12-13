@@ -332,6 +332,9 @@ impl<'a> Lower<'a> {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
                         "TimesKicked" => count(Count::TimesKicked),
+                        body if paid_times(body).is_some() => {
+                            count(Count::Extra(paid_times(body).ok_or_else(missing)?))
+                        }
                         "YourCountersEnergy" => count(Count::Energy(Defined::You)),
                         body if self.spent(body)?.is_some() => self.spent(body)?.ok_or_else(missing),
                         "CardManaCost" => count(Count::SourceManaValue),
@@ -361,6 +364,7 @@ impl<'a> Lower<'a> {
                     _ => match e.body.trim() {
                         "Amount" => OfCards::Number,
                         "CardPower" => OfCards::Power,
+                        "TapPowerValue" => OfCards::TapPower,
                         "CardToughness" => OfCards::Toughness,
                         "CardManaCost" => OfCards::ManaValue,
                         "CardTypes" => OfCards::Types,
@@ -1349,6 +1353,13 @@ pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
 /// Costs separate alternatives with `;` because `,` would end the argument elsewhere.
 pub(crate) fn list(text: &str) -> String {
     text.replace(';', ",")
+}
+
+/// `PaidREPLICATE` and so on, which the keywords about costs use here.
+fn paid_times(body: &str) -> Option<Extra> {
+    use Extra as E;
+    let name = body.strip_prefix("Paid")?;
+    [E::Replicate, E::Squad, E::Offspring, E::Conspire, E::Casualty].into_iter().find(|e| e.name() == name)
 }
 
 /// What Forge calls the cards a cost was paid with. With `Cards` at the end they are the cards as

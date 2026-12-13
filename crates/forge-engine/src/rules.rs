@@ -288,6 +288,8 @@ pub enum OfCards {
     Number,
     Matching(Filter),
     Power,
+    /// The power of each counts as at least zero.
+    TapPower,
     Toughness,
     ManaValue,
     Counters(CounterKind),
@@ -309,6 +311,11 @@ pub enum Extra {
     Bargain,
     /// A cost that the card's text offers.
     Generic,
+    Replicate,
+    Squad,
+    Offspring,
+    Conspire,
+    Casualty,
 }
 
 impl Extra {
@@ -322,18 +329,23 @@ impl Extra {
             Self::Entwine => "Entwine",
             Self::Bargain => "Bargain",
             Self::Generic => "Generic",
+            Self::Replicate => "REPLICATE",
+            Self::Squad => "SQUAD",
+            Self::Offspring => "OFFSPRING",
+            Self::Conspire => "CONSPIRE",
+            Self::Casualty => "CASUALTY",
         }
     }
 
     /// Whether it can be paid any number of times.
     pub const fn repeats(self) -> bool {
-        matches!(self, Self::Multikicker)
+        matches!(self, Self::Multikicker | Self::Replicate | Self::Squad)
     }
 }
 
 /// How often each [`Extra`] was paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extras([u8; 7]);
+pub struct Extras([u8; 12]);
 
 impl Extras {
     pub fn get(self, e: Extra) -> i32 {
@@ -769,7 +781,6 @@ pub enum Pay {
         what: Filter,
         source_too: bool,
         power: bool,
-        crew: bool,
     },
     UntapOthers {
         what: Filter,

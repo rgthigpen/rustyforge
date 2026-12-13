@@ -421,6 +421,7 @@ impl Game {
             OfCards::Number => len(cards),
             OfCards::Matching(f) => len(&cards.iter().filter(|c| self.matches(f, c, ctx)).collect::<Vec<_>>()),
             OfCards::Power => cards.iter().map(|c| c.now.power).sum(),
+            OfCards::TapPower => cards.iter().map(|c| c.now.power.max(0)).sum(),
             OfCards::Toughness => cards.iter().map(|c| c.now.toughness).sum(),
             OfCards::ManaValue => cards.iter().map(|c| mana_value(c)).sum(),
             OfCards::Counters(kind) => cards.iter().map(|c| c.counters(kind)).sum(),
