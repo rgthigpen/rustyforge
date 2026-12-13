@@ -177,6 +177,9 @@ public final class Record {
             if (recorder.draws != null) {
                 recorder.draws.watcher = null;
             }
+            // in megabytes, with this game still in it; it should not grow from game to game
+            System.gc();
+            recorder.line("heap", (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20);
             recorder.line("end", end);
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(file))) {
                 synchronized (recorder.lines) {
