@@ -14,9 +14,18 @@ use forge_engine::rng::JavaRandom;
 use forge_engine::rules::CardRules;
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
 
+use crate::format::Format;
 use crate::terminal::Human;
 
-type Deck = Vec<Arc<CardRules>>;
+pub type Deck = Vec<Arc<CardRules>>;
+
+/// Cards to put decks together from.
+pub struct Pool {
+    pub all: Deck,
+    /// Half of each deck comes from these, if there are any.
+    pub focus: Deck,
+    pub basics: Deck,
+}
 
 fn read_decks(library: &Library, files: [&str; 2]) -> io::Result<Option<Vec<(String, Deck)>>> {
     let mut decks = Vec::new();
@@ -98,44 +107,53 @@ fn playable(library: &Library) -> (Deck, Deck) {
 /// Writes the decks `tools/lockstep.sh` gives to Java, as `GAME-PLAYER.dck`.
 /// `known` is a file made by `playable --names` before some change. With it, half of each deck is cards
 /// that have become playable since.
-pub fn write_decks(res: &Path, dir: &str, games: i64, seed: i64, known: Option<&str>) -> io::Result<ExitCode> {
-    let (pool, basics) = playable(&Library::load(res)?);
+pub fn write_decks(
+    res: &Path,
+    dir: &str,
+    (games, seed): (i64, i64),
+    known: Option<&str>,
+    format: Format,
+) -> io::Result<ExitCode> {
+    let (all, basics) = playable(&Library::load(res)?);
     let focus: Deck = match known {
         None => Vec::new(),
         Some(file) => {
             let names = std::fs::read_to_string(file)?;
             let names: HashSet<&str> = names.lines().collect();
-            pool.iter().filter(|c| !names.contains(c.name.as_str())).cloned().collect()
+            all.iter().filter(|c| !names.contains(c.name.as_str())).cloned().collect()
         }
     };
     if known.is_some() {
         println!("{} cards are new", focus.len());
     }
     std::fs::create_dir_all(dir)?;
+    let pool = Pool { all, focus, basics };
     for game in 0..games {
         let mut rng = JavaRandom::new(seed + game);
-        for player in 0..2 {
-            let deck = random_deck(&pool, &focus, &basics, &mut rng);
-            let lines: String = deck.iter().map(|c| format!("1 {}\n", c.name)).collect();
-            std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), format!("[Main]\n{lines}"))?;
+        for player in 0..format.players {
+            let cards = format.random_cards(&pool, &mut rng);
+            let lines = |cards: &Deck| cards.iter().map(|c| format!("1 {}\n", c.name)).collect::<String>();
+            let mut text = format!("[Main]\n{}", lines(&cards.main));
+            if format.commander {
+                text += &format!("[Commander]\n{}", lines(&cards.commanders));
+            }
+            std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), text)?;
         }
     }
     Ok(ExitCode::SUCCESS)
 }
 
 /// Plays random decks against each other, checking the state all the time.
-pub fn stress(res: &Path, n: i64, seed: i64, verbose: bool) -> io::Result<ExitCode> {
+pub fn stress(res: &Path, n: i64, seed: i64, format: Format, verbose: bool) -> io::Result<ExitCode> {
     let library = Library::load(res)?;
-    let pool: Vec<_> = library.cards.entries.iter().filter_map(|e| library.rules(e).ok()).map(Arc::new).collect();
-    println!("{} playable cards", pool.len());
+    let (all, basics) = playable(&library);
+    println!("{} playable cards", all.len());
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, Into::into) as i64;
-    let basics: Vec<_> =
-        ["Plains", "Island", "Swamp", "Mountain", "Forest"].iter().filter_map(|b| library.find(b).ok()).collect();
     // Library caches with a RefCell, so threads only share the translated cards
-    let (pool, basics) = (&pool, &basics);
+    let pool = &Pool { all, focus: Deck::new(), basics };
     if verbose && n == 1 {
-        println!("{:?}", one_stress_game(pool, basics, seed, true).1);
+        println!("{:?}", one_stress_game(pool, seed, format, true).1);
         return Ok(ExitCode::SUCCESS);
     }
     let results: Vec<_> = std::thread::scope(|scope| {
@@ -144,7 +162,7 @@ pub fn stress(res: &Path, n: i64, seed: i64, verbose: bool) -> io::Result<ExitCo
                 scope.spawn(move || {
                     (t..n)
                         .step_by(threads as usize)
-                        .map(|i| one_stress_game(pool, basics, seed + i, false))
+                        .map(|i| one_stress_game(pool, seed + i, format, false))
                         .collect::<Vec<_>>()
                 })
             })
@@ -176,22 +194,24 @@ pub fn stress(res: &Path, n: i64, seed: i64, verbose: bool) -> io::Result<ExitCo
     Ok(if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn one_stress_game(
-    pool: &[Arc<CardRules>],
-    basics: &[Arc<CardRules>],
-    seed: i64,
-    show: bool,
-) -> (i64, Result<Outcome, String>) {
+fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, Result<Outcome, String>) {
     let run = || {
         let mut rng = JavaRandom::new(seed);
-        let decks = (0..2).map(|i| (format!("Player {}", i + 1), random_deck(pool, &[], basics, &mut rng))).collect();
+        let cards: Vec<_> = (0..format.players).map(|_| format.random_cards(pool, &mut rng)).collect();
+        let decks = cards.iter().enumerate().map(|(i, c)| (format!("Player {}", i + 1), c.main.clone())).collect();
         let mut game = Game::new(decks, seed, show);
+        for (p, c) in game.player_ids().zip(cards) {
+            game.add_commanders(p, c.commanders);
+        }
         // random play reaches odd states, simple play reaches long games
-        let mut agents: [Box<dyn Agent>; 2] = match seed.rem_euclid(3) {
-            0 => [Box::new(Random::new(seed)), Box::new(Random::new(seed + 1))],
-            1 => [Box::new(Simple::default()), Box::new(Random::new(seed))],
-            _ => [Box::new(Simple::default()), Box::new(Simple::default())],
+        let agent = |i: i64| -> Box<dyn Agent> {
+            match (seed.rem_euclid(3), i % 2) {
+                (0, _) => Box::new(Random::new(seed + i)),
+                (1, 1) => Box::new(Random::new(seed)),
+                _ => Box::new(Simple::default()),
+            }
         };
+        let mut agents: Vec<_> = (0..format.players as i64).map(agent).collect();
         let result = game.play(&mut agents, 60);
         game.log.iter().flatten().for_each(|l| println!("{l}"));
         result
@@ -208,7 +228,7 @@ fn one_stress_game(
 
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
 /// With a `focus`, its cards decide the colours and half of the deck comes from them.
-fn random_deck(
+pub fn random_deck(
     pool: &[Arc<CardRules>],
     focus: &[Arc<CardRules>],
     basics: &[Arc<CardRules>],

@@ -43,7 +43,7 @@ impl Record {
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
 
 /// Lines that make up one state.
-const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
+const STATE: [&str; 6] = ["state", "player", "commander", "permanent", "onstack", "fight"];
 
 struct Follower {
     records: Vec<Record>,
@@ -58,6 +58,11 @@ struct Follower {
 
 fn player(text: &str) -> Option<PlayerId> {
     text.strip_prefix('p')?.parse().ok().map(PlayerId)
+}
+
+/// The players in the state that begins here.
+fn state_players(records: &[Record]) -> impl Iterator<Item = &Record> {
+    records.iter().skip(1).take_while(|r| r.kind() == "player")
 }
 
 fn list(text: &str) -> impl Iterator<Item = JavaId> {
@@ -139,6 +144,7 @@ impl Follower {
             match r.kind() {
                 "state" => self.compare_turn(g, r, priority, &mut differences),
                 "player" => self.compare_player(g, r, &mut differences),
+                "commander" => self.compare_commanders(g, r, &mut differences),
                 "permanent" => self.compare_permanent(g, r, &mut differences),
                 _ => {}
             }
@@ -150,6 +156,11 @@ impl Follower {
             .collect();
         for id in g.battlefield.iter().filter(|id| !named.contains(id)) {
             differences.push(format!("{}: here but not in Java", g.name(*id)));
+        }
+        // those who have lost are not listed
+        let listed: Vec<_> = state_players(&self.records[start..]).filter_map(|r| player(r.get(1))).collect();
+        for p in g.alive().into_iter().filter(|p| !listed.contains(p)) {
+            differences.push(format!("{} has lost in Java, not here", g.player(p).name));
         }
         self.compare_stack(g, start, end, &mut differences);
         // `AttachAi.chooseSingleCard` answers nothing at all if it no longer likes the target, although
@@ -242,6 +253,28 @@ impl Follower {
                     format!("{} cards [{}]", l.len(), l.iter().skip(at).take(6).cloned().collect::<Vec<_>>().join(", "))
                 };
                 field(name, show(&java), show(&names));
+            }
+        }
+    }
+
+    fn compare_commanders(&self, g: &Game, r: &Record, out: &mut Vec<String>) {
+        let Some(p) = player(r.get(1)) else { return };
+        let counts = |text: &str| -> BTreeSet<_> {
+            let pairs = text.split(',').filter_map(|x| x.split_once('='));
+            pairs.filter_map(|(id, n)| Some((*self.ids.get(&id.parse().ok()?)?, n.parse::<i32>().ok()?))).collect()
+        };
+        let me = g.player(p);
+        let java: BTreeSet<_> = list(r.get(2)).filter_map(|id| self.ids.get(&id).copied()).collect();
+        let here = me.command.iter().copied().filter(|id| g.card(*id).commander).collect();
+        let dealt: BTreeSet<_> = me.commander_damage.iter().copied().collect();
+        let casts = me.commanders.iter().map(|id| (*id, g.card(*id).commander_casts)).filter(|(_, n)| *n > 0);
+        for (what, same) in [
+            ("command zone", java == here),
+            ("commander damage", counts(r.get(3)) == dealt),
+            ("commander casts", counts(r.get(4)) == casts.collect()),
+        ] {
+            if !same {
+                out.push(format!("{} {what}: Java {}", r.get(1), r.fields[2..].join(" ")));
             }
         }
     }
@@ -536,7 +569,7 @@ impl Follower {
                     d.choices.iter().filter_map(|c| if let Choice::Card(id) = c { Some(*id) } else { None }).collect();
                 let mut order = self.arranged(&cards)?;
                 // each card put on top covers the one before
-                let next = self.records[self.until..].iter().take(3).filter(|r| r.kind() == "player");
+                let next = state_players(&self.records[self.until..]);
                 let tops: Vec<_> = next.filter_map(|r| self.ids.get(&list(r.get(5)).next()?).copied()).collect();
                 if tops.contains(&order[0]) {
                     order.reverse();
@@ -763,7 +796,7 @@ impl Follower {
     /// The order these cards have in the next state, in a library or graveyard.
     fn arranged(&self, cards: &[CardId]) -> Option<Vec<CardId>> {
         let wanted: BTreeSet<_> = cards.iter().copied().collect();
-        self.records[self.until..].iter().take(3).filter(|r| r.kind() == "player").find_map(|r| {
+        state_players(&self.records[self.until..]).find_map(|r| {
             [5, 7].iter().find_map(|i| {
                 let order: Vec<_> = list(r.get(*i))
                     .filter_map(|id| self.ids.get(&id).copied())
@@ -937,7 +970,7 @@ impl Agent for Seat {
 
     fn mana_left(&mut self, _: &Game, p: PlayerId) -> Option<[i32; 6]> {
         let f = self.0.borrow();
-        let next = f.records[f.until..].iter().take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(p))?;
+        let next = state_players(&f.records[f.until..]).find(|r| player(r.get(1)) == Some(p))?;
         let mut pool = [0; 6];
         next.get(4).split(',').zip(&mut pool).for_each(|(n, slot)| *slot = n.parse().unwrap_or(0));
         Some(pool)
@@ -1083,7 +1116,8 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && !r.get(4).is_empty());
-    let mut game = Game::new(vec![("p0".to_owned(), Vec::new()), ("p1".to_owned(), Vec::new())], 0, true);
+    let players = state_players(&records[first..]).count();
+    let mut game = Game::new((0..players).map(|i| (format!("p{i}"), Vec::new())).collect(), 0, true);
     let mut ids = HashMap::new();
     let mut names: HashMap<String, _> = HashMap::new();
     for r in records.iter().filter(|r| r.kind() == "card") {
@@ -1099,12 +1133,19 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
         let card = game.create(rules, p, Zone::Nowhere, false);
         ids.insert(r.id(1), card);
         if placed {
-            let zone = if r.get(4) == "Hand" { Zone::Hand } else { Zone::Library };
+            let zone = match r.get(4) {
+                "Hand" => Zone::Hand,
+                "Command" => Zone::Command,
+                _ => Zone::Library,
+            };
             game.card_mut(card).zone = zone;
             game.zone_list(p, zone).into_iter().for_each(|l| l.push(card));
+            if zone == Zone::Command {
+                game.make_commander(card);
+            }
         }
     }
-    for r in records[first..].iter().take(3).filter(|r| r.kind() == "player" && !placed) {
+    for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
         for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
             for id in list(r.get(i)) {
@@ -1120,7 +1161,7 @@ fn replay(library: &Library, text: &str) -> Result<Replayed, String> {
     let at = records.iter().rposition(|r| r.kind() == "card").map_or(first, |i| i + 1).min(first);
     let follower = Follower { records, at, until: first, ids, states: 0, problem: None };
     let follower = Rc::new(RefCell::new(follower));
-    let mut agents: Vec<Box<dyn Agent>> = (0..2).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
+    let mut agents: Vec<Box<dyn Agent>> = (0..players).map(|_| Box::new(Seat(Rc::clone(&follower))) as _).collect();
     let end = game.resume(&mut agents, 1000);
 
     let f = follower.borrow();

@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -27,6 +28,7 @@ import forge.card.ICardFace;
 import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
 import forge.deck.Deck;
+import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.GameEndReason;
 import forge.game.GameEntity;
@@ -71,14 +73,15 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
  * Plays Forge's AI against itself and writes down everything needed to replay the games elsewhere:
  * the whole state each time a player gets priority, and every choice in between.
  *
- * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS. Records every game i with i % PARTS == PART. It uses the decks DECKS/i-0.dck and DECKS/i-1.dck and
- * is written to OUT/i.txt. Run it in forge-gui-desktop with user.home set to a scratch folder.
+ * <p>Usage: Record DECKS OUT GAMES SEED PART PARTS [PLAYERS [commander]]. Records every game i with i % PARTS == PART. It uses the decks
+ * DECKS/i-0.dck, DECKS/i-1.dck and so on, and is written to OUT/i.txt. There are two players and no commanders by default. Run it in forge-gui-desktop with user.home set to a scratch folder.
  *
  * <p>Lines are tab-separated. Cards are written as their Forge id, players as p0 and p1.
  * The reader is crates/forge-cli/src/lockstep.rs.
  */
 public final class Record {
-    private static final int MAX_TURNS = 40;
+    private static final int MAX_TURNS = 20;
+    private static final int MAX_SECONDS = 30;
     private static final List<Keyword> KEYWORDS = List.of(Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE, Keyword.HASTE,
             Keyword.VIGILANCE, Keyword.FIRST_STRIKE, Keyword.DOUBLE_STRIKE, Keyword.DEATHTOUCH, Keyword.LIFELINK,
             Keyword.DEFENDER, Keyword.MENACE, Keyword.FLASH, Keyword.HEXPROOF, Keyword.SHROUD, Keyword.INDESTRUCTIBLE,
@@ -92,6 +95,8 @@ public final class Record {
         long seed = Long.parseLong(args[3]);
         int part = Integer.parseInt(args[4]);
         int parts = Integer.parseInt(args[5]);
+        int players = args.length > 6 ? Integer.parseInt(args[6]) : 2;
+        GameType type = args.length > 7 && args[7].equals("commander") ? GameType.Commander : GameType.Constructed;
         Files.createDirectories(out);
 
         GuiBase.setInterface(new GuiDesktop());
@@ -111,10 +116,11 @@ public final class Record {
             Path file = out.resolve(i + ".txt");
             final int n = i;
             Recorder recorder = new Recorder();
-            Future<?> job = pool.submit(() -> play(recorder, List.of(deck(decks, n, 0), deck(decks, n, 1)), seed + n));
+            List<Deck> all = IntStream.range(0, players).mapToObj(p -> deck(decks, n, p)).toList();
+            Future<?> job = pool.submit(() -> play(recorder, all, type, seed + n));
             String end = "done";
             try {
-                job.get(60, TimeUnit.SECONDS);
+                job.get((long) MAX_SECONDS * players, TimeUnit.SECONDS);
             } catch (Exception e) {
                 failed++;
                 Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -144,17 +150,17 @@ public final class Record {
     private static Deck deck(Path decks, int game, int player) {
         Deck deck = new Deck("p" + player);
         try {
-            boolean main = false;
+            DeckSection section = null;
             for (String line : Files.readAllLines(decks.resolve(game + "-" + player + ".dck"))) {
                 if (line.startsWith("[")) {
-                    main = line.equalsIgnoreCase("[Main]");
-                } else if (main && !line.isBlank()) {
+                    section = line.equalsIgnoreCase("[Main]") ? DeckSection.Main : line.equalsIgnoreCase("[Commander]") ? DeckSection.Commander : null;
+                } else if (section != null && !line.isBlank()) {
                     int space = line.indexOf(' ');
                     String name = line.substring(space + 1);
                     PaperCard card = StaticData.instance().getCommonCards().getCard(name);
                     // cards without a printing cannot be in a deck; the recording lists what was used
                     if (card != null) {
-                        deck.getMain().add(card, Integer.parseInt(line.substring(0, space)));
+                        deck.getOrCreate(section).add(card, Integer.parseInt(line.substring(0, space)));
                     }
                 }
             }
@@ -164,13 +170,14 @@ public final class Record {
         return deck;
     }
 
-    private static void play(Recorder recorder, List<Deck> decks, long seed) {
+    private static void play(Recorder recorder, List<Deck> decks, GameType type, long seed) {
         MyRandom.setRandom(new Random(seed));
-        GameRules rules = new GameRules(GameType.Constructed);
-        rules.setAppliedVariants(EnumSet.of(GameType.Constructed));
+        GameRules rules = new GameRules(type);
+        rules.setAppliedVariants(EnumSet.of(type));
         List<RegisteredPlayer> players = new ArrayList<>();
         for (int i = 0; i < decks.size(); i++) {
-            players.add(new RegisteredPlayer(decks.get(i)).setPlayer(new RecordingPlayer("p" + i, recorder)));
+            RegisteredPlayer player = type == GameType.Commander ? RegisteredPlayer.forCommander(decks.get(i)) : new RegisteredPlayer(decks.get(i));
+            players.add(player.setPlayer(new RecordingPlayer("p" + i, recorder)));
         }
         Match match = new Match(rules, players, "Lockstep");
         Game game = match.createGame();
@@ -255,6 +262,11 @@ public final class Record {
                             line("card", c.getId(), who(p), c.getName(), z);
                         }
                     }
+                    for (Card c : p.getCardsIn(ZoneType.Command)) {
+                        if (c.isCommander()) {
+                            line("card", c.getId(), who(p), c.getName(), ZoneType.Command);
+                        }
+                    }
                 }
             }
         }
@@ -262,7 +274,7 @@ public final class Record {
         @Subscribe
         public void priority(GameEventPlayerPriority e) {
             begin();
-            if (game.getPhaseHandler().getTurn() > MAX_TURNS) {
+            if (game.getPhaseHandler().getTurn() > MAX_TURNS * game.getRegisteredPlayers().size()) {
                 game.setGameOver(GameEndReason.Draw);
             }
             state();
@@ -272,11 +284,21 @@ public final class Record {
             var ph = game.getPhaseHandler();
             line("state", ph.getTurn(), ph.getPhase(), who(ph.getPlayerTurn()), who(ph.getPriorityPlayer()));
             for (Player p : game.getRegisteredPlayers()) {
+                if (p.hasLost()) {
+                    continue;
+                }
                 int[] pool = new int[6];
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
                         ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)));
+            }
+            for (Player p : game.getPlayers()) {
+                if (!p.getCommanders().isEmpty()) {
+                    line("commander", who(p), ids(StreamSupport.stream(p.getCardsIn(ZoneType.Command).spliterator(), false).filter(Card::isCommander).toList()),
+                            StreamSupport.stream(p.getCommanderDamage().spliterator(), false).map(e -> e.getKey().getId() + "=" + e.getValue()).sorted().collect(Collectors.joining(",")),
+                            p.getCommanders().stream().filter(c -> p.getCommanderCast(c) > 0).map(c -> c.getId() + "=" + p.getCommanderCast(c)).sorted().collect(Collectors.joining(",")));
+                }
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();

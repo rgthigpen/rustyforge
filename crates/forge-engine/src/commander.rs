@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use forge_cards::mana::Colors;
+
 use crate::decide::Question;
 use crate::effects::Io;
 use crate::rules::{CardRules, Zone};
@@ -16,18 +18,54 @@ const LIFE: i32 = 40;
 /// This much combat damage by one commander loses the game.
 const DAMAGE: i32 = 21;
 
+/// CR 903.4: the colours of its cost, of the symbols in its text, and what it says about its colour.
+///
+/// Java: `CardRules.calculateColorIdentity`.
+pub fn identity(c: &CardRules) -> Colors {
+    let mut all = c.colors;
+    let (mut reminder, mut symbol) = (false, false);
+    for (i, letter) in c.oracle.char_indices() {
+        match letter {
+            // text that is nothing but a reminder counts, as on basic lands
+            '(' => reminder = i > 0,
+            ')' => reminder = false,
+            '{' => symbol = true,
+            '}' => symbol = false,
+            _ if symbol && !reminder => {
+                all = all.union(Colors::from_name(letter.encode_utf8(&mut [0; 4])).unwrap_or(Colors::NONE));
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
 impl Game {
     /// Gives a player commanders before the game begins.
     pub fn add_commanders(&mut self, p: PlayerId, commanders: Vec<Arc<CardRules>>) {
         for rules in commanders {
             let id = self.create(rules, p, Zone::Command, false);
-            self.card_mut(id).commander = true;
-            let player = self.player_mut(p);
-            player.commanders.push(id);
             // each goes in front of what is there
-            player.command.insert(0, id);
-            (player.life, player.starting_life) = (LIFE, LIFE);
+            self.player_mut(p).command.insert(0, id);
+            self.make_commander(id);
         }
+    }
+
+    /// Makes a card its owner's commander before the game begins.
+    pub fn make_commander(&mut self, id: CardId) {
+        let card = self.card_mut(id);
+        card.commander = true;
+        let owner = card.owner;
+        let player = self.player_mut(owner);
+        player.commanders.push(id);
+        (player.life, player.starting_life) = (LIFE, LIFE);
+    }
+
+    /// The colours that a player's commanders allow. `None` without a commander.
+    pub fn commander_identity(&self, p: PlayerId) -> Option<Colors> {
+        let commanders = &self.player(p).commanders;
+        let all = commanders.iter().map(|id| identity(&self.card(*id).printed));
+        all.reduce(Colors::union)
     }
 
     /// How often it was cast from the command zone.
