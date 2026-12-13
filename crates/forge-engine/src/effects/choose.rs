@@ -1,0 +1,322 @@
+//! Choosing things that the same card refers to later.
+
+use std::sync::Arc;
+
+use forge_cards::ApiType;
+use forge_cards::mana::Colors;
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question, Wanted};
+use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::rules::{Amount, Defined, Effect, Filter, Op, Zone};
+use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `ChooseCardEffect`.
+#[derive(Debug)]
+struct ChooseCard {
+    who: Defined,
+    from: Vec<Zone>,
+    filter: Option<Filter>,
+    defined: Option<Defined>,
+    /// Only what the chooser controls, or someone else does.
+    controlled_by: Option<Option<Defined>>,
+    amount: Amount,
+    min: Option<Amount>,
+    each: Vec<String>,
+    mandatory: bool,
+    forget_others: bool,
+    remember: bool,
+    forget: bool,
+}
+
+/// Java: `ChoosePlayerEffect`.
+#[derive(Debug)]
+struct ChoosePlayer {
+    who: Defined,
+    choices: Defined,
+    optional: bool,
+    forget_others: bool,
+    remember: bool,
+    then: Option<Arc<Effect>>,
+    otherwise: Option<Arc<Effect>>,
+}
+
+/// Java: `ChooseTypeEffect`.
+#[derive(Debug)]
+struct ChooseType {
+    who: Defined,
+    types: Vec<String>,
+}
+
+/// Java: `ChooseColorEffect`.
+#[derive(Debug)]
+struct ChooseColor {
+    who: Defined,
+    colors: Vec<&'static str>,
+    min: usize,
+    max: usize,
+}
+
+/// Java: `ChooseNumberEffect`.
+#[derive(Debug)]
+struct ChooseNumber {
+    who: Defined,
+    min: Amount,
+    max: Amount,
+}
+
+const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
+    let op: Arc<dyn Act> = match api {
+        ApiType::ChooseCard => {
+            let who = match r.get("Defined") {
+                Some(d) => {
+                    aim.mark();
+                    l.defined_with(d, aim.targets)?
+                }
+                None => aim.who("You")?,
+            };
+            let from = r.get("ChoiceZone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
+            let each = match r.get("ChooseEach") {
+                Some("Party") => ["Cleric", "Rogue", "Warrior", "Wizard"].map(str::to_owned).to_vec(),
+                Some(list) => list.split(" & ").map(str::to_owned).collect(),
+                None if r.flag("EachBasicType")? => {
+                    ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(str::to_owned).to_vec()
+                }
+                None => Vec::new(),
+            };
+            let basics = r.get("EachBasicType").is_some();
+            Arc::new(ChooseCard {
+                who,
+                from,
+                filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
+                defined: r.get("DefinedCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                controlled_by: match r.get("ControlledByPlayer") {
+                    None => None,
+                    Some("Chooser") => Some(None),
+                    // two players sit on both sides of each other
+                    Some("Left" | "Right") => return Err("value ChooseCard ControlledByPlayer$ Left".to_owned()),
+                    Some(d) => Some(Some(l.defined_with(d, aim.targets)?)),
+                },
+                amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+                min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
+                each,
+                mandatory: r.get("Mandatory").is_some() || basics,
+                forget_others: r.get("ForgetOtherRemembered").is_some(),
+                remember: r.get("RememberChosen").is_some(),
+                forget: r.get("ForgetChosen").is_some(),
+            })
+        }
+        ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
+            who: aim.who("You")?,
+            choices: l.defined_with(r.get("Choices").unwrap_or("Player"), aim.targets)?,
+            optional: r.get("Optional").is_some(),
+            forget_others: r.get("ForgetOtherRemembered").is_some(),
+            remember: r.get("RememberChosen").is_some(),
+            then: nested("ChooseSubAbility")?,
+            otherwise: nested("CantChooseSubAbility")?,
+        }),
+        ApiType::ChooseType => {
+            let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
+                (Some(list), _) => list.split(',').map(str::to_owned).collect(),
+                (None, kind) => l.types_to_choose(kind).ok_or_else(|| r.bad("Type", kind))?,
+            };
+            if let Some(list) = r.get("InvalidTypes") {
+                types.retain(|t| !list.split(',').any(|i| i == t));
+            }
+            Arc::new(ChooseType { who: aim.who("You")?, types })
+        }
+        ApiType::ChooseColor => {
+            let listed: Option<Vec<&str>> = r.get("Choices").map(|c| c.split(',').collect());
+            let excluded: Vec<&str> = r.get("Exclude").map(|c| c.split(',').collect()).unwrap_or_default();
+            let open = |c: &&str| listed.as_ref().is_none_or(|l| l.contains(c)) && !excluded.contains(c);
+            let colors: Vec<_> = COLORS.into_iter().filter(open).collect();
+            let two = r.get("TwoColors").is_some();
+            let max = if two {
+                2
+            } else if r.get("OrColors").is_some() {
+                colors.len()
+            } else {
+                1
+            };
+            let min = if r.get("UpTo").is_some() {
+                0
+            } else if two {
+                2
+            } else {
+                1
+            };
+            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max })
+        }
+        ApiType::ChooseNumber => {
+            r.get("ListTitle");
+            Arc::new(ChooseNumber {
+                who: aim.who("You")?,
+                min: l.amount(r.get("Min").unwrap_or("0"))?,
+                max: l.amount(r.get("Max").unwrap_or("99"))?,
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Game {
+    /// Asks for cards and players to do something with.
+    pub(crate) fn choose_objects(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        source: CardId,
+        from: &[Target],
+        (min, max): (usize, usize),
+    ) -> Result<Vec<Target>, Stop> {
+        let choices = from.iter().map(|t| match t {
+            Target::Card(o) => Choice::Card(o.id),
+            Target::Player(p) => Choice::Player(*p),
+        });
+        let max = max.min(from.len());
+        let question = Question::Choose(Wanted::Objects);
+        let picked = self.ask(io, p, question, Some(source), choices.collect(), min.min(max), max)?;
+        Ok(picked.into_iter().map(|i| from[i]).collect())
+    }
+
+    pub(crate) fn choose_number(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        source: CardId,
+        numbers: Vec<i32>,
+    ) -> Result<i32, Stop> {
+        let choices = numbers.iter().copied().map(Choice::Number).collect();
+        let picked = self.ask(io, p, Question::Choose(Wanted::Number), Some(source), choices, 1, 1)?;
+        Ok(picked.first().map_or(0, |i| numbers[*i]))
+    }
+}
+
+fn cards(ts: &[Target]) -> Vec<CardId> {
+    ts.iter().filter_map(|t| if let Target::Card(o) = t { Some(o.id) } else { None }).collect()
+}
+
+impl Act for ChooseCard {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj.id;
+        let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        let all: Vec<Target> = match &self.defined {
+            Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
+            None => {
+                let found = self.from.iter().flat_map(|z| g.cards_in(*z));
+                let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.sized_snap(*id), ctx));
+                found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
+            }
+        };
+        let most = g.amount(&self.amount, ctx, steps);
+        let least = self.min.as_ref().map_or(most, |n| g.amount(n, ctx, steps));
+        let mut chosen: Vec<Target> = Vec::new();
+        for p in if most > 0 { choosers } else { Vec::new() } {
+            let mut open = all.clone();
+            if let Some(by) = &self.controlled_by {
+                let by = by.as_ref().map_or_else(|| vec![p], |d| g.defined_players(d, ctx, steps));
+                open.retain(|t| matches!(t, Target::Card(o) if by.contains(&g.card(o.id).controller)));
+            }
+            if !self.each.is_empty() {
+                for name in &self.each {
+                    let mut of = open.clone();
+                    of.retain(|t| matches!(t, Target::Card(o) if g.snap(o.id).types().has(name)));
+                    if !of.is_empty() {
+                        let min = usize::from(self.mandatory);
+                        chosen.extend(g.choose_objects(io, p, source, &of, (min, 1))?);
+                    }
+                }
+                continue;
+            }
+            let (min, max) = (least.max(0) as usize, most as usize);
+            let min = if self.mandatory { min.min(open.len()) } else { 0 };
+            chosen.extend(g.choose_objects(io, p, source, &open, (min, max))?);
+        }
+        g.chosen_mut(ctx).cards = cards(&chosen);
+        if most <= 0 {
+            return Ok(());
+        }
+        if self.forget_others {
+            g.forget_all(ctx);
+        }
+        if self.remember {
+            g.remember(ctx, chosen.iter().copied());
+        }
+        if self.forget {
+            chosen.iter().for_each(|t| g.forget(ctx, *t));
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChoosePlayer {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let choices: Vec<_> = g.defined_players(&self.choices, ctx, steps).into_iter().map(Target::Player).collect();
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let min = usize::from(!self.optional);
+            let chosen = g.choose_objects(io, p, ctx.source.obj.id, &choices, (min, 1))?;
+            let Some(Target::Player(chosen)) = chosen.first().copied() else {
+                if let Some(effect) = &self.otherwise {
+                    g.run_nested(io, effect, ctx, steps)?;
+                }
+                continue;
+            };
+            g.chosen_mut(ctx).player = Some(chosen);
+            if self.forget_others {
+                g.forget_all(ctx);
+            }
+            if self.remember {
+                g.remember(ctx, [Target::Player(chosen)]);
+            }
+            if let Some(effect) = &self.then {
+                g.run_nested(io, effect, ctx, steps)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseType {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = self.types.iter().cloned().map(Choice::Text).collect();
+            let question = Question::Choose(Wanted::Type);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?;
+            g.chosen_mut(ctx).types = picked.first().map(|i| self.types[*i].clone());
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseColor {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+            let question = Question::Choose(Wanted::Colors);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?;
+            let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == self.colors[*i]));
+            let mask = chosen.fold(0, |mask, i| mask | 1 << i);
+            if mask == 0 {
+                return Ok(());
+            }
+            g.chosen_mut(ctx).colors = Some(Colors(mask));
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseNumber {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let (min, max) = (g.amount(&self.min, ctx, steps), g.amount(&self.max, ctx, steps));
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let n = g.choose_number(io, p, ctx.source.obj.id, (min..=max).collect())?;
+            g.chosen_mut(ctx).number = Some(n);
+        }
+        Ok(())
+    }
+}

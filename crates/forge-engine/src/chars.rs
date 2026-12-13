@@ -28,6 +28,7 @@ impl Game {
             cause: None,
             life_lost: 0,
             targets: Vec::new(),
+            vars: Vec::new(),
         }
     }
 
@@ -43,6 +44,13 @@ impl Game {
             c.rules = Arc::clone(&c.printed);
             let kws = c.rules.kws.union(counter_keywords(&c.counters));
             c.now = Chars { power: c.rules.power, toughness: c.rules.toughness, kws };
+        }
+        for (o, name) in std::mem::take(&mut self.added_types) {
+            if self.on_battlefield(o) {
+                let rules = Arc::make_mut(&mut self.card_mut(o.id).rules);
+                Arc::make_mut(&mut rules.types).subtypes.push(name.clone());
+                self.added_types.push((o, name));
+            }
         }
         let mut statics: Vec<(u64, CardId, Arc<Static>)> = Vec::new();
         for &id in &ids {
@@ -226,13 +234,31 @@ impl Game {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
+            Prop::Chosen => self.chosen(ctx).cards.contains(&card.obj.id),
+            Prop::ChosenType => self.chosen(ctx).types.as_ref().is_some_and(|t| types.has(t)),
+            Prop::ChosenColor(any) => self.chosen(ctx).colors.is_some_and(|c| {
+                let first = Colors(c.0 & c.0.wrapping_neg());
+                card.rules.colors.intersects(if *any { c } else { first })
+            }),
+            Prop::ControlledBy(d) => self.defined_players(d, ctx, &[]).contains(&card.controller),
+            Prop::OwnedBy(d) => self.defined_players(d, ctx, &[]).contains(&card.owner),
+            Prop::In(zone) => card.zone == *zone,
+            Prop::LeastToughness(d) => {
+                let players = self.defined_players(d, ctx, &[]);
+                let own = self.battlefield.iter().map(|id| self.card(*id));
+                let least = own
+                    .filter(|c| c.rules.is(CoreType::Creature) && players.contains(&c.controller))
+                    .map(|c| c.now.toughness)
+                    .min();
+                players.contains(&card.controller) && least == Some(card.now.toughness)
+            }
             Prop::SelfCard => card.obj == ctx.source.obj,
             Prop::Other => card.obj != ctx.source.obj,
             Prop::YouControl => card.controller == ctx.you,
             Prop::YouDontControl => card.controller != ctx.you,
             Prop::YouOwn => card.owner == ctx.you,
             Prop::YouDontOwn => card.owner != ctx.you,
-            Prop::IsYou | Prop::IsOpponent => false,
+            Prop::IsYou | Prop::IsOpponent | Prop::Active => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
@@ -276,6 +302,8 @@ impl Game {
             let props = a.props.iter().all(|(negated, prop)| {
                 let holds = match prop {
                     Prop::IsYou => p == ctx.you,
+                    Prop::Chosen => self.chosen(ctx).player == Some(p),
+                    Prop::Active => p == self.active,
                     Prop::IsOpponent => p != ctx.you,
                     Prop::Remembered => self.remembers(ctx, Target::Player(p)),
                     _ => false,
@@ -394,6 +422,15 @@ impl Game {
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
             Count::ForAffected(a) => self.amount(a, ctx, steps),
+            Count::Var(name, otherwise) => match ctx.vars.iter().find(|(k, _)| k == name) {
+                Some((_, n)) => *n,
+                None => otherwise.as_ref().map_or(0, |a| self.amount(a, ctx, steps)),
+            },
+            Count::Compare { a, cmp, b, yes, no } => {
+                let holds = cmp.test(self.amount(a, ctx, steps), self.amount(b, ctx, steps));
+                self.amount(if holds { yes } else { no }, ctx, steps)
+            }
+            Count::ChosenNumber => self.chosen(ctx).number.unwrap_or(0),
             Count::Matching(d, f) => {
                 let mut seen: Vec<Target> = Vec::new();
                 let things = self.defined(d, ctx, steps).into_iter().filter(|t| {
@@ -475,7 +512,7 @@ impl Game {
 
     /// Java keeps the same object when a card moves to the battlefield, so a target that was put
     /// there is still the target.
-    fn follow(&self, t: Target) -> Target {
+    pub(crate) fn follow(&self, t: Target) -> Target {
         match t {
             Target::Card(o) if !self.is_current(o) => {
                 let card = self.card(o.id);

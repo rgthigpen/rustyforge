@@ -1,0 +1,276 @@
+//! Making tokens, and keyword actions that do.
+
+use std::sync::Arc;
+
+use forge_cards::{ApiType, CoreType};
+
+use super::{Act, Io};
+use crate::decide::Question;
+use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, keywords};
+use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, KwSet, Op, Zone};
+use crate::state::{Attack, CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+
+/// Java: `TokenEffect`.
+#[derive(Debug)]
+struct Make {
+    tokens: Vec<Arc<CardRules>>,
+    amount: Amount,
+    owner: Defined,
+    tapped: bool,
+    power: Option<Amount>,
+    toughness: Option<Amount>,
+    counters: Option<(CounterKind, Amount)>,
+    kws: KwSet,
+    duration: Duration,
+    /// Whom the tokens attack when they enter attacking.
+    attacking: Option<Attacked>,
+    attached_to: Option<Defined>,
+    remember: bool,
+    remember_source: bool,
+}
+
+#[derive(Debug)]
+enum Attacked {
+    Anyone,
+    These(Defined),
+}
+
+/// Java: `InvestigateEffect`.
+#[derive(Debug)]
+struct Investigate {
+    clue: Arc<CardRules>,
+    who: Defined,
+    amount: Amount,
+    optional: bool,
+    remember: bool,
+}
+
+/// Java: `AmassEffect`.
+#[derive(Debug)]
+struct Amass {
+    army: Arc<CardRules>,
+    subtype: String,
+    who: Defined,
+    amount: Amount,
+    remember: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let op: Arc<dyn Act> = match api {
+        ApiType::Token => {
+            let names = r.need("TokenScript")?.split(',');
+            let tokens = names.map(|n| l.token(n)).collect::<Lowered<Vec<_>>>()?;
+            let owner = match r.get("TokenOwner") {
+                Some(d) => {
+                    aim.mark();
+                    l.defined_with(d, aim.targets)?
+                }
+                None => aim.who_of("TokenOwner", "You")?,
+            };
+            // text changes are not a thing here, so there is nothing to lock
+            r.get("LockTokenScript");
+            let attached_to = r.get("AttachedTo").map(|d| l.defined_with(d, aim.targets)).transpose()?;
+            if attached_to.is_some() && tokens.iter().any(|t| t.enchant.is_none() && !t.types.has_subtype("Equipment"))
+            {
+                return Err("param Token AttachedTo".to_owned());
+            }
+            Arc::new(Make {
+                tokens,
+                amount: l.amount(r.get("TokenAmount").unwrap_or("1"))?,
+                owner,
+                tapped: r.flag("TokenTapped")?,
+                power: r.get("TokenPower").map(|n| l.amount(n)).transpose()?,
+                toughness: r.get("TokenToughness").map(|n| l.amount(n)).transpose()?,
+                counters: match r.get("WithCountersType") {
+                    Some(kind) => Some((counter_kind(kind)?, l.amount(r.get("WithCountersAmount").unwrap_or("1"))?)),
+                    None => None,
+                },
+                kws: keywords(r.get("PumpKeywords").unwrap_or_default())?,
+                duration: match r.get("PumpDuration") {
+                    None => Duration::Permanent,
+                    Some("UntilYourNextTurn") => return Err("value Token PumpDuration".to_owned()),
+                    Some(_) => Duration::EndOfTurn,
+                },
+                attacking: match r.get("TokenAttacking") {
+                    None => None,
+                    Some("True") => Some(Attacked::Anyone),
+                    Some(d) => Some(Attacked::These(l.defined_with(d, aim.targets)?)),
+                },
+                attached_to,
+                remember: r.flag("RememberTokens")? || r.flag("RememberOriginalTokens")?,
+                remember_source: r.flag("RememberSource")?,
+            })
+        }
+        ApiType::Investigate => Arc::new(Investigate {
+            clue: l.token("c_a_clue_draw")?,
+            who: aim.who("You")?,
+            amount: l.amount(r.get("Num").unwrap_or("1"))?,
+            optional: r.flag("Optional")?,
+            remember: r.flag("RememberInvestigatingPlayers")?,
+        }),
+        ApiType::Amass => {
+            let subtype = r.need("Type")?.to_owned();
+            let script = format!("b_0_0_{}_army", subtype.to_lowercase());
+            let army = match l.token(&script) {
+                Err(e) if e == format!("token {script}") => l.token("b_0_0_army")?,
+                found => found?,
+            };
+            let mut army = CardRules::clone(&army);
+            army.name = format!("{subtype} Army Token");
+            let mut types = forge_cards::types::TypeLine::clone(&army.types);
+            types.subtypes = vec![subtype.clone(), "Army".to_owned()];
+            army.types = Arc::new(types);
+            Arc::new(Amass {
+                army: Arc::new(army),
+                subtype,
+                who: aim.who("You")?,
+                amount: l.amount(r.get("Num").unwrap_or("1"))?,
+                remember: r.flag("RememberAmass")?,
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Game {
+    /// Puts new tokens onto the battlefield.
+    pub(crate) fn make_tokens(&mut self, token: &Arc<CardRules>, owner: PlayerId, n: i32, how: Arrival) -> Vec<CardId> {
+        let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), owner, Zone::Nowhere, true)).collect();
+        self.say(|g| format!("{} creates {n} {}", g.player(owner).name, token.name));
+        self.move_cards_with(&made, Zone::Battlefield, how);
+        made
+    }
+
+    /// A creature joins the attack without having been declared. Java: `addToCombat`.
+    pub(crate) fn join_attack(
+        &mut self,
+        io: Io<'_, '_>,
+        id: CardId,
+        whom: Option<Vec<Target>>,
+        ctx: &Ctx,
+    ) -> Result<(), Stop> {
+        let c = self.card(id);
+        if self.combat.is_none() || !c.rules.is(CoreType::Creature) || c.controller != self.active {
+            return Ok(());
+        }
+        let whom = whom.unwrap_or_else(|| self.defenders(self.active));
+        let chosen = self.choose_objects(io, ctx.you, ctx.source.obj.id, &whom, (1, 1))?;
+        let attacker = self.obj(id);
+        if let (Some(defender), Some(combat)) = (chosen.first().copied(), &mut self.combat) {
+            combat.attacks.retain(|a| a.attacker != attacker);
+            combat.attacks.push(Attack { attacker, defender, blocked: false, blockers: Vec::new() });
+        }
+        Ok(())
+    }
+}
+
+impl Act for Make {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.amount, ctx, steps);
+        if n < 1 {
+            return Ok(());
+        }
+        let host = self.attached_to.as_ref().map(|d| g.defined_cards(d, ctx, steps).first().copied());
+        for p in g.in_turn_order(g.defined_players(&self.owner, ctx, steps), None) {
+            for token in &self.tokens {
+                let mut token = Arc::clone(token);
+                if self.power.is_some() || self.toughness.is_some() {
+                    let sized = Arc::make_mut(&mut token);
+                    let size = |a: &Option<Amount>, old| a.as_ref().map_or(old, |a| g.amount(a, ctx, steps));
+                    (sized.power, sized.toughness) =
+                        (size(&self.power, sized.power), size(&self.toughness, sized.toughness));
+                }
+                let mut how = Arrival { tapped: self.tapped, ..Arrival::default() };
+                if let Some(host) = host {
+                    let legal = host.filter(|h| g.on_battlefield(*h) && g.could_attach(&token, p, h.id));
+                    if legal.is_none() && token.enchant.is_some() {
+                        continue;
+                    }
+                    how.attach_to = legal.map(|h| h.id);
+                }
+                let made = match &self.counters {
+                    Some((kind, n_each)) => {
+                        let n_each = g.amount(n_each, ctx, steps);
+                        let with = crate::rules::Enters::Counters(kind.clone(), Amount::Fixed(n_each), Vec::new());
+                        Arc::make_mut(&mut token).enters.push(with);
+                        g.make_tokens(&token, p, n, how)
+                    }
+                    None => g.make_tokens(&token, p, n, how),
+                };
+                if self.kws != KwSet::EMPTY {
+                    let made = made.iter().map(|id| g.obj(*id)).collect();
+                    g.change(made, 0, 0, self.kws, self.duration);
+                }
+                if let Some(whom) = &self.attacking {
+                    for id in &made {
+                        let whom = match whom {
+                            Attacked::Anyone => None,
+                            Attacked::These(d) => Some(g.defined(d, ctx, steps)),
+                        };
+                        g.join_attack(io, *id, whom, ctx)?;
+                    }
+                }
+                if self.remember_source {
+                    let source = Target::Card(ctx.source.obj);
+                    made.iter().for_each(|id| g.card_mut(*id).remembered.push(source));
+                }
+                if self.remember {
+                    let made: Vec<_> = made.iter().map(|id| Target::Card(g.obj(*id))).collect();
+                    g.remember(ctx, made);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Investigate {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for _ in 0..g.amount(&self.amount, ctx, steps) {
+            for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+                if self.optional
+                    && !g.ask_yes(io, p, Question::May("Investigate".to_owned()), Some(ctx.source.obj.id))?
+                {
+                    continue;
+                }
+                g.make_tokens(&self.clue, p, 1, Arrival::default());
+                g.player_event(forge_cards::TriggerType::Investigated, p, 0, None);
+                if self.remember {
+                    g.remember(ctx, [Target::Player(p)]);
+                }
+            }
+            g.moves_event();
+        }
+        Ok(())
+    }
+}
+
+impl Act for Amass {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
+        let n = g.amount(&self.amount, ctx, steps);
+        let armies = |g: &Game| -> Vec<CardId> {
+            let own = g.battlefield.iter().copied().filter(|id| g.card(*id).controller == p);
+            own.filter(|id| g.card(*id).rules.types.has_subtype("Army")).collect()
+        };
+        if armies(g).is_empty() {
+            g.make_tokens(&self.army, p, 1, Arrival::default());
+            g.moves_event();
+        }
+        let open: Vec<_> = armies(g).into_iter().map(|id| Target::Card(g.obj(id))).collect();
+        let chosen = g.choose_objects(io, p, ctx.source.obj.id, &open, (1, 1))?;
+        let Some(&Target::Card(army)) = chosen.first() else { return Ok(()) };
+        if self.remember {
+            g.remember(ctx, [Target::Card(army)]);
+        }
+        g.add_counters(army.id, &CounterKind::P1P1, n, p);
+        if !g.card(army.id).rules.types.has_subtype(&self.subtype) {
+            g.added_types.push((army, self.subtype.clone()));
+            g.refresh();
+        }
+        Ok(())
+    }
+}

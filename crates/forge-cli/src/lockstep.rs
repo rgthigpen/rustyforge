@@ -14,7 +14,7 @@ use std::{fs, io};
 use forge_cards::CoreType;
 use forge_engine::rules::{Amount, Cmp, Kw, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
-use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question};
+use forge_engine::{Agent, Choice, Decision, Game, Library, ManaSource, Question, Wanted};
 
 type JavaId = u32;
 
@@ -205,6 +205,12 @@ impl Follower {
         field("life", r.get(2).to_owned(), me.life.to_string());
         field("lands played", r.get(3).to_owned(), me.lands_played.to_string());
         field("mana", r.get(4).to_owned(), me.pool.map(|n| n.to_string()).join(","));
+        // older recordings do not have them
+        if r.fields.len() > 9 {
+            let mut counters: Vec<_> = me.counters.iter().map(|(k, n)| format!("{}={n}", k.name())).collect();
+            counters.sort_unstable();
+            field("counters", r.get(9).to_owned(), counters.join(","));
+        }
         for (i, name, here, ordered) in [
             (5, "library", &me.library, true),
             (6, "hand", &me.hand, false),
@@ -468,7 +474,59 @@ impl Follower {
                 let name = names.get(mask.trailing_zeros() as usize)?;
                 Some(vec![d.choices.iter().position(|c| *c == Choice::Text((*name).to_owned()))?])
             }
+            Question::Choose(wanted) => {
+                let i = self.find("choose", |r| self.chose(r, *wanted, d))?;
+                let answer = self.chosen(&self.records[i], *wanted, d);
+                self.records[i].used = answer.is_some();
+                answer
+            }
             Question::Mulligan | Question::Bottom => None,
+        }
+    }
+
+    fn chose(&self, r: &Record, wanted: Wanted, d: &Decision) -> bool {
+        let kind = match wanted {
+            Wanted::Objects => "entity",
+            Wanted::Number => "number",
+            Wanted::Type => "type",
+            Wanted::Counter => "counter",
+            Wanted::Colors => "colors",
+            Wanted::Ability => "ability",
+            Wanted::Vote => "vote",
+            Wanted::Either => "binary",
+        };
+        player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
+    }
+
+    /// What a recorded choice picks from these choices.
+    fn chosen(&self, r: &Record, wanted: Wanted, d: &Decision) -> Option<Vec<usize>> {
+        let text = r.get(4);
+        let find = |fits: &dyn Fn(&Choice) -> bool| d.choices.iter().position(fits);
+        let object = |t: &str| {
+            let t = self.target(t)?;
+            find(&|c| match (c, t) {
+                (Choice::Card(id), Target::Card(o)) => *id == o.id,
+                (Choice::Player(p), Target::Player(q)) => *p == q,
+                _ => false,
+            })
+        };
+        let parts = || text.split(',').filter(|t| !t.is_empty());
+        match wanted {
+            Wanted::Objects => parts().map(object).collect(),
+            Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
+            Wanted::Type | Wanted::Counter => {
+                Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
+            }
+            Wanted::Colors => {
+                let mask: u8 = text.parse().ok()?;
+                let names = ["white", "blue", "black", "red", "green"];
+                let picked = names.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0);
+                picked.map(|(_, n)| find(&|c| *c == Choice::Text((*n).to_owned()))).collect()
+            }
+            // Java's place in the list it was given, which has the same abilities in the same order
+            Wanted::Ability => parts().map(|i| i.parse().ok().filter(|i| *i < d.choices.len())).collect(),
+            Wanted::Vote => object(text).or_else(|| find(&|c| *c == Choice::Text(text.to_owned()))).map(|i| vec![i]),
+            Wanted::Either => Some(vec![usize::from(text != "yes")]),
         }
     }
 
@@ -661,6 +719,30 @@ impl Agent for Seat {
 
     fn offer_mana(&self) -> bool {
         true
+    }
+
+    /// Java may well have asked, so that choice is done with.
+    fn settled(&mut self, g: &Game, d: &Decision, answer: &[usize]) {
+        let Question::Choose(wanted) = d.question else { return };
+        let mut f = self.0.borrow_mut();
+        f.match_new_tokens(g);
+        if let Some(i) = f.find("choose", |r| f.chose(r, wanted, d))
+            && f.chosen(&f.records[i], wanted, d).as_deref() == Some(answer)
+        {
+            f.records[i].used = true;
+        }
+    }
+
+    fn die(&mut self, _: &Game, sides: i32) -> Option<i32> {
+        let mut f = self.0.borrow_mut();
+        let rolled = f.next("die", |r| r.get(1) == sides.to_string())?.get(2).parse().ok();
+        rolled
+    }
+
+    fn coin(&mut self, _: &Game, p: PlayerId) -> Option<bool> {
+        let mut f = self.0.borrow_mut();
+        let heads = f.next("coin", |r| player(r.get(1)) == Some(p))?.get(2) == "heads";
+        Some(heads)
     }
 
     /// Forge's AI drops triggers it sees no use for.

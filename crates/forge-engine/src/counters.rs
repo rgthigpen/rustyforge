@@ -170,15 +170,6 @@ impl Game {
         true
     }
 
-    /// Runs something whose moves belong together, apart from those before and after it.
-    pub(crate) fn as_one_batch<T>(&mut self, what: impl FnOnce(&mut Self) -> T) -> T {
-        let before = std::mem::take(&mut self.batch);
-        let out = what(self);
-        self.moves_event();
-        self.batch = before;
-        out
-    }
-
     /// Forgets what moved since `what` began: nothing looks at it as a whole.
     pub(crate) fn not_batched<T>(&mut self, what: impl FnOnce(&mut Self) -> T) -> T {
         let before: Batch = std::mem::take(&mut self.batch);

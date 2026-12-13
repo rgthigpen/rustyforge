@@ -94,6 +94,11 @@ impl<'a> Reader<'a> {
         Some(value)
     }
 
+    /// Looks at a parameter without saying that it is dealt with.
+    pub(crate) fn peek(&self, key: &str) -> Option<&'a str> {
+        self.params.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+    }
+
     /// A yes or no. Anything else means something this does not know about.
     pub(crate) fn flag(&self, key: &str) -> Lowered<bool> {
         match self.get(key) {
@@ -143,6 +148,16 @@ impl Aim<'_, '_> {
             (true, None) => Ok(Some(Defined::Targets)),
             (true, Some(d)) => Err(format!("param {} Defined$ {d} with targets", self.r.what)),
             (false, d) => d.map(|d| self.lower.defined(d)).transpose(),
+        }
+    }
+
+    /// Like [`Aim::who`] for an effect that has another name for `Defined$`.
+    pub fn who_of(&self, key: &str, default: &str) -> Lowered<Defined> {
+        self.mark();
+        match (self.r.get(key), self.targets) {
+            (Some(d), _) => self.lower.defined_with(d, self.targets),
+            (None, true) => Ok(Defined::Targets),
+            (None, false) => self.lower.defined(default),
         }
     }
 
@@ -284,9 +299,20 @@ impl<'a> Lower<'a> {
         if text == "AFLifeLost" {
             return Ok(Amount::Count(Box::new(Count::LifeLostThisWay)));
         }
+        if matches!(text, "Wins" | "Losses") {
+            return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), None))));
+        }
         // effects write their results to these, whatever the script says
         if COMPUTED.contains(&text) {
             return Err(format!("amount {text}"));
+        }
+        if self.is_named_by_effect(text) {
+            let otherwise = match self.face.svars.get(text) {
+                Some(SVar::Number(n)) => Some(Amount::Fixed(*n)),
+                Some(SVar::Expr(e)) => Some(self.expr(e)?),
+                _ => None,
+            };
+            return Ok(Amount::Count(Box::new(Count::Var(text.to_owned(), otherwise))));
         }
         match self.face.svars.get(text) {
             Some(SVar::Number(n)) => Ok(Amount::Fixed(*n)),
@@ -294,6 +320,14 @@ impl<'a> Lower<'a> {
             Some(_) => Err(format!("amount {text}")),
             None => self.expr(&Expr::parse(text).ok_or_else(|| format!("amount {text}"))?),
         }
+    }
+
+    /// Whether some effect of this card writes a number under this name.
+    fn is_named_by_effect(self, name: &str) -> bool {
+        let keys = ["ResultSVar", "ChosenSVar", "OtherSVar"];
+        let writes = |a: &Ability| keys.iter().any(|k| a.params.get(k) == Some(name));
+        let by_svar = |v: &SVar| matches!(v, SVar::Ability(a) if writes(a));
+        self.face.abilities.iter().any(writes) || self.face.svars.iter().any(|(_, v)| by_svar(v))
     }
 
     pub(crate) fn expr(self, e: &Expr) -> Lowered<Amount> {
@@ -320,6 +354,14 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
+                } else if let Some(rest) = e.body.strip_prefix("Compare ") {
+                    let mut parts = rest.splitn(3, '.');
+                    let (Some(test), Some(yes), Some(no)) = (parts.next(), parts.next(), parts.next()) else {
+                        return Err(missing());
+                    };
+                    let (a, against) = test.split_once(' ').ok_or_else(missing)?;
+                    let (cmp, b) = self.compare(against)?;
+                    count(Count::Compare { a: self.amount(a)?, cmp, b, yes: self.amount(yes)?, no: self.amount(no)? })
                 } else if e.body == "CardCounters.ALL" {
                     count(Count::AllSourceCounters)
                 } else if let Some(("CardCounters", kind)) = e.body.split_once('.') {
@@ -327,6 +369,7 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
+                        "ChosenNumber" => count(Count::ChosenNumber),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
@@ -459,7 +502,27 @@ impl<'a> Lower<'a> {
             "equipped" => return yes(Prop::Equipped),
             "ThisTurnEntered" => return yes(Prop::EnteredThisTurn),
             "HasCounters" => return yes(Prop::HasCounters),
+            "ChosenCard" => return yes(Prop::Chosen),
+            "nonChosenCard" => return no(Prop::Chosen),
+            "ChosenType" => return yes(Prop::ChosenType),
+            "IsNotChosenType" => return no(Prop::ChosenType),
+            "ChosenColor" => return yes(Prop::ChosenColor(false)),
+            "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
+            "ChosenCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ChosenPlayer))),
+            "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::AllTargets))),
+            "ActivePlayerCtrl" => return yes(Prop::ControlledBy(Box::new(Defined::ActivePlayer))),
+            "EnchantedPlayerCtrl" => return Err("filter EnchantedPlayerCtrl".to_owned()),
+            "inZoneBattlefield" => return yes(Prop::In(Zone::Battlefield)),
+            "inZoneGraveyard" => return yes(Prop::In(Zone::Graveyard)),
+            "inZoneStack" => return yes(Prop::In(Zone::Stack)),
+            "leastToughnessControlledByYou" => return yes(Prop::LeastToughness(Box::new(Defined::You))),
             _ => {}
+        }
+        if let Some(who) = name.strip_prefix("ControlledBy ") {
+            return yes(Prop::ControlledBy(Box::new(self.defined(who)?)));
+        }
+        if let Some(who) = name.strip_prefix("OwnedBy ") {
+            return yes(Prop::OwnedBy(Box::new(self.defined(who)?)));
         }
         for (prefix, make) in [
             ("power", Prop::Power as fn(Cmp, Amount) -> Prop),
@@ -657,6 +720,44 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// A sub-ability that another effect contains. It gets no targets of its own.
+    pub(crate) fn nested(self, name: &str) -> Lowered<Arc<Effect>> {
+        let effect = self.sub(name)?;
+        if effect.chain().any(|e| e.target.is_some()) {
+            return Err(format!("sub-ability {name} with targets"));
+        }
+        if effect.chain().any(|e| matches!(e.op, Op::Charm { .. })) {
+            return Err(format!("sub-ability {name} with modes"));
+        }
+        Ok(effect)
+    }
+
+    /// What the script says a sub-ability does.
+    pub(crate) fn description(self, name: &str) -> String {
+        match self.face.svars.get(name) {
+            Some(SVar::Ability(a)) => a.params.get("SpellDescription").unwrap_or(name).to_owned(),
+            _ => name.to_owned(),
+        }
+    }
+
+    pub(crate) fn token(self, script: &str) -> Lowered<Arc<CardRules>> {
+        (self.tokens)(script)
+    }
+
+    /// The types to choose from for `Type$ kind`. Java: `ChooseTypeEffect`.
+    pub(crate) fn types_to_choose(self, kind: &str) -> Option<Vec<String>> {
+        let section = |name: &str| self.types.section(name).to_vec();
+        Some(match kind {
+            "Card" => CoreType::ALL.iter().map(|t| t.name().to_owned()).collect(),
+            "Creature" => section("CreatureTypes"),
+            "Basic Land" => section("BasicTypes"),
+            "Nonbasic Land" => section("LandTypes"),
+            "Land" => [section("BasicTypes"), section("LandTypes")].concat(),
+            "Planeswalker" => section("WalkerTypes"),
+            _ => return None,
+        })
+    }
+
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
         let target = match r.get("ValidTgts") {
@@ -762,6 +863,7 @@ impl<'a> Lower<'a> {
                 toughness: self.change(r.get("NumDef").unwrap_or("0"))?,
                 kws: keywords(r.get("KW").unwrap_or_default())?,
             },
+            ApiType::PutCounter if let Some(op) = crate::effects::richer(self, api, r, &aim)? => op,
             ApiType::PutCounter => Op::PutCounters {
                 what: who("Self")?,
                 kind: counter_kind(r.need("CounterType")?)?,
@@ -799,17 +901,6 @@ impl<'a> Lower<'a> {
                 filter: self.filter(r.need("ValidCards")?)?,
                 untap: api == ApiType::UntapAll,
             },
-            ApiType::Token => {
-                if targets {
-                    return Err("param Token ValidTgts".to_owned());
-                }
-                Op::Token {
-                    token: (self.tokens)(r.need("TokenScript")?)?,
-                    amount: amount("TokenAmount", "1")?,
-                    owner: self.defined(r.get("TokenOwner").unwrap_or("You"))?,
-                    tapped: r.flag("TokenTapped")?,
-                }
-            }
             ApiType::ChangeZone => {
                 aim.mark();
                 self.change_zone(r, targets)?
@@ -1401,6 +1492,8 @@ pub(crate) fn player_prop(name: &str) -> Lowered<Prop> {
         "You" => Ok(Prop::IsYou),
         "Opponent" | "Other" => Ok(Prop::IsOpponent),
         "IsRemembered" => Ok(Prop::Remembered),
+        "Chosen" => Ok(Prop::Chosen),
+        "Active" => Ok(Prop::Active),
         _ => Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
     }
 }

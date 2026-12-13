@@ -89,6 +89,9 @@ impl Game {
 
     /// Everything that moved since the last time did so together.
     pub(crate) fn moves_event(&mut self) {
+        if self.holding_moves > 0 {
+            return;
+        }
         let batch = std::mem::take(&mut self.batch);
         let ids: Vec<_> = batch.moves.iter().map(|(.., o)| o.id).collect();
         if ids.is_empty() || !self.anything_triggers(&ids, |e| matches!(e, Event::Moves { .. })) {
@@ -155,6 +158,7 @@ impl Game {
         card.chosen = Default::default();
         card.targeted_by.clear();
         card.attacks_this_turn = 0;
+        card.monstrous = false;
         card.got_counters.clear();
         if !(from_stack && to == Zone::Battlefield) {
             (card.x_paid, card.kicked) = (0, false);
@@ -485,6 +489,10 @@ impl Game {
 
     /// Deals damage from several sources at once (CR 120.3).
     pub(crate) fn deal_damage(&mut self, hits: &[(Arc<Snap>, Target, i32)], combat: bool) {
+        if let Some(held) = self.held_damage.as_mut().filter(|_| !combat) {
+            held.extend_from_slice(hits);
+            return;
+        }
         let mut dealt = Vec::new();
         let mut lost: Vec<(PlayerId, i32)> = Vec::new();
         for (source, target, n) in hits {

@@ -161,6 +161,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::AttachTo => "Attach to:".to_owned(),
         Question::Arrange => "Put these away in which order?".to_owned(),
         Question::ManaColor => "Which mana?".to_owned(),
+        Question::Choose(_) => "Choose".to_owned(),
         Question::KeepLegend => "Keep which one?".to_owned(),
     };
     text + &from

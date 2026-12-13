@@ -11,6 +11,8 @@ pub struct TypeLists {
     all: HashSet<String>,
     /// Those that contain a space, which need care when splitting a type line.
     multiword: Vec<String>,
+    /// The same names by the heading they are under, in order.
+    sections: Vec<(String, Vec<String>)>,
 }
 
 impl TypeLists {
@@ -22,10 +24,26 @@ impl TypeLists {
             .filter(|l| !l.is_empty() && !l.starts_with(['#', '[']))
             .map(|l| l.split(':').next().unwrap_or(l).to_owned())
             .collect();
+        let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+        for line in text.lines().map(crate::text::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            match line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                Some(heading) => sections.push((heading.to_owned(), Vec::new())),
+                None => sections
+                    .iter_mut()
+                    .last()
+                    .into_iter()
+                    .for_each(|(_, names)| names.push(line.split(':').next().unwrap_or(line).to_owned())),
+            }
+        }
         let mut multiword: Vec<String> = all.iter().filter(|l| l.contains(' ')).cloned().collect();
         // longest first, so a name never hides a longer one that starts with it
         multiword.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        Self { all, multiword }
+        Self { all, multiword, sections }
+    }
+
+    /// The names under a heading such as `CreatureTypes`.
+    pub fn section(&self, heading: &str) -> &[String] {
+        self.sections.iter().find(|(h, _)| h == heading).map_or(&[], |(_, names)| names)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -77,6 +95,13 @@ impl TypeLine {
 
     pub fn is(&self, t: CoreType) -> bool {
         self.core.contains(&t)
+    }
+
+    /// Whether it has a type of any kind with this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.has_subtype(name)
+            || self.core.iter().any(|t| t.name() == name)
+            || self.supertypes.iter().any(|t| t.name() == name)
     }
 
     pub fn has_subtype(&self, name: &str) -> bool {

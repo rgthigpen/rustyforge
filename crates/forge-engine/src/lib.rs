@@ -17,7 +17,7 @@ pub mod state;
 pub mod triggers;
 mod turn;
 
-pub use decide::{Agent, Choice, Decision, ManaSource, Question};
+pub use decide::{Agent, Choice, Decision, ManaSource, Question, Wanted};
 pub use library::Library;
 pub use state::{Game, PlayerId};
 pub use turn::{Outcome, Stop};

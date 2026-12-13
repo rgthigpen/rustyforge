@@ -218,6 +218,18 @@ pub enum Prop {
     ManaValue(Cmp, Amount),
     Counters(CounterKind, Cmp, i32),
     HasCounters,
+    /// Chosen by the source, or of the chosen type.
+    Chosen,
+    ChosenType,
+    /// Of the first chosen colour, or of any of them.
+    ChosenColor(bool),
+    ControlledBy(Box<Defined>),
+    OwnedBy(Box<Defined>),
+    In(Zone),
+    /// No creature these players control has less.
+    LeastToughness(Box<Defined>),
+    /// The player whose turn it is.
+    Active,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -248,6 +260,16 @@ pub enum Count {
     /// Damage dealt, life gained, ... in the event that triggered.
     TriggerAmount,
     Remembered,
+    /// A number an effect has given a name, and what the script says it is otherwise.
+    Var(String, Option<Amount>),
+    Compare {
+        a: Amount,
+        cmp: Cmp,
+        b: Amount,
+        yes: Amount,
+        no: Amount,
+    },
+    ChosenNumber,
     /// How many of these match.
     Matching(Defined, Filter),
     /// Card types among matching cards.
@@ -462,12 +484,6 @@ pub enum Op {
         whose: Option<Defined>,
         filter: Filter,
         untap: bool,
-    },
-    Token {
-        token: Arc<CardRules>,
-        amount: Amount,
-        owner: Defined,
-        tapped: bool,
     },
     Move {
         what: Defined,

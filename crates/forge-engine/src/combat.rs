@@ -92,7 +92,7 @@ impl Game {
     }
 
     /// Opponents and their planeswalkers.
-    fn defenders(&self, p: PlayerId) -> Vec<Target> {
+    pub(crate) fn defenders(&self, p: PlayerId) -> Vec<Target> {
         let mut out = Vec::new();
         for q in self.opponents(p) {
             out.push(Target::Player(q));

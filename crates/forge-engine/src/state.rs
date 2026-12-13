@@ -69,6 +69,7 @@ pub struct Card {
     /// Players whose spells or abilities targeted it this turn.
     pub targeted_by: Vec<PlayerId>,
     pub attacks_this_turn: u32,
+    pub monstrous: bool,
     /// Kinds of counters put on it this turn.
     pub got_counters: Vec<CounterKind>,
     /// Uses this turn of abilities that have a limit.
@@ -185,6 +186,8 @@ pub struct Ctx {
     pub life_lost: i32,
     /// Everything the spell or ability targets, once that is settled.
     pub targets: Vec<Target>,
+    /// Numbers effects have given a name, such as the result of a die.
+    pub vars: Vec<(String, i32)>,
 }
 
 /// One effect of a spell or ability with the targets chosen for it.
@@ -280,6 +283,12 @@ pub struct Game {
     pub cast_this_turn: Vec<Arc<Snap>>,
     /// Cards that moved during the current effect.
     pub batch: Batch,
+    /// Above zero while several effects move cards as one.
+    pub holding_moves: u32,
+    /// Damage that several effects deal as one, until they are done.
+    pub held_damage: Option<Vec<(Arc<Snap>, Target, i32)>>,
+    /// Creature types permanents have got for good.
+    pub added_types: Vec<(Obj, String)>,
     /// Spells and abilities that resolved this turn.
     pub resolved: u32,
     pub rng: JavaRandom,
@@ -307,6 +316,9 @@ impl Game {
             creature_died: false,
             cast_this_turn: Vec::new(),
             batch: Batch::default(),
+            holding_moves: 0,
+            held_damage: None,
+            added_types: Vec::new(),
             resolved: 0,
             rng: JavaRandom::new(seed),
             timestamp: 0,
@@ -348,6 +360,7 @@ impl Game {
             chosen: Chosen::default(),
             targeted_by: Vec::new(),
             attacks_this_turn: 0,
+            monstrous: false,
             got_counters: Vec::new(),
             uses: Vec::new(),
             last: None,

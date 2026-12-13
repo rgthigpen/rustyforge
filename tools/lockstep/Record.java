@@ -13,11 +13,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import com.google.common.eventbus.Subscribe;
+import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Multiset;
 
 import forge.GuiDesktop;
@@ -25,6 +28,7 @@ import forge.LobbyPlayer;
 import forge.StaticData;
 import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
+import forge.card.ColorSet;
 import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameEndReason;
@@ -43,12 +47,15 @@ import forge.game.cost.Cost;
 import forge.game.event.GameEventCardChangeZone;
 import forge.game.event.GameEventCardTapped;
 import forge.game.event.EventValueChangeType;
+import forge.game.event.GameEventFlipCoin;
 import forge.game.event.GameEventManaPool;
 import forge.game.event.GameEventPlayerPriority;
+import forge.game.event.GameEventRollDie;
 import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
 import forge.game.phase.PhaseType;
+import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
 import forge.game.player.PlayerActionConfirmMode;
 import forge.game.player.RegisteredPlayer;
@@ -268,7 +275,8 @@ public final class Record {
                 p.getManaPool().forEach(m -> pool[forge.card.mana.ManaAtom.getIndexOfFirstManaType(m.getColor())]++);
                 line("player", who(p), p.getLife(), p.getLandsPlayedThisTurn(), Arrays.toString(pool).replaceAll("[\\[\\] ]", ""),
                         ids(p.getCardsIn(ZoneType.Library)), ids(p.getCardsIn(ZoneType.Hand)),
-                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)));
+                        ids(p.getCardsIn(ZoneType.Graveyard)), ids(p.getCardsIn(ZoneType.Exile)),
+                        p.getCounters().entrySet().stream().map(k -> k.getElement() + "=" + k.getCount()).sorted().collect(Collectors.joining(",")));
             }
             for (Card c : game.getCardsIn(ZoneType.Battlefield)) {
                 Map<String, Integer> counters = new TreeMap<>();
@@ -340,6 +348,18 @@ public final class Record {
         }
 
         @Subscribe
+        public void rolled(GameEventRollDie e) {
+            line("die", e.sides(), e.result());
+        }
+
+        @Subscribe
+        public void flipped(GameEventFlipCoin e) {
+            if (!e.startingToss()) {
+                line("coin", game.getPlayer(e.flipper().getId()).getName(), e.heads() ? "heads" : "tails");
+            }
+        }
+
+        @Subscribe
         public void shuffled(GameEventShuffle e) {
             if (started) {
                 Player p = game.getPlayer(e.player().getId());
@@ -360,6 +380,95 @@ public final class Record {
         private boolean yes(String what, boolean answer) {
             out.line("confirm", Recorder.who(player), what, answer ? "yes" : "no");
             return answer;
+        }
+
+        /** Other choices. Those that a choice makes to decide itself are left out. */
+        private int inside;
+
+        private <T> T chose(SpellAbility sa, String kind, Supplier<T> choice, Function<T, Object> text) {
+            T made;
+            inside++;
+            try {
+                made = choice.get();
+            } finally {
+                inside--;
+            }
+            if (inside == 0) {
+                String answer = made == null ? "" : String.valueOf(text.apply(made));
+                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
+            }
+            return made;
+        }
+
+        private static String targets(Iterable<? extends GameEntity> list) {
+            return StreamSupport.stream(list.spliterator(), false).map(Recorder::target).collect(Collectors.joining(","));
+        }
+
+        @Override
+        public CardCollectionView chooseCardsForEffect(CardCollectionView source, SpellAbility sa, String title, int min, int max, boolean optional, Map<String, Object> params) {
+            return chose(sa, "entity", () -> super.chooseCardsForEffect(source, sa, title, min, max, optional, params), RecordingController::targets);
+        }
+
+        @Override
+        public <T extends GameEntity> T chooseSingleEntityForEffect(FCollectionView<T> options, DelayedReveal reveal, SpellAbility sa, String title, boolean optional, Player target, Map<String, Object> params) {
+            return chose(sa, "entity", () -> super.chooseSingleEntityForEffect(options, reveal, sa, title, optional, target, params), Recorder::target);
+        }
+
+        @Override
+        public <T extends GameEntity> List<T> chooseEntitiesForEffect(FCollectionView<T> options, int min, int max, DelayedReveal reveal, SpellAbility sa, String title, Player target, Map<String, Object> params) {
+            return chose(sa, "entity", () -> super.chooseEntitiesForEffect(options, min, max, reveal, sa, title, target, params), RecordingController::targets);
+        }
+
+        @Override
+        public List<SpellAbility> chooseSpellAbilitiesForEffect(List<SpellAbility> options, SpellAbility sa, String title, int num, Map<String, Object> params) {
+            return chose(sa, "ability", () -> super.chooseSpellAbilitiesForEffect(options, sa, title, num, params),
+                    chosen -> chosen.stream().map(s -> String.valueOf(options.indexOf(s))).collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> valid, boolean optional) {
+            return chose(sa, "type", () -> super.chooseSomeType(kind, sa, valid, optional), t -> t);
+        }
+
+        @Override
+        public CounterType chooseCounterType(List<CounterType> options, SpellAbility sa, String prompt, Map<String, Object> params) {
+            return chose(sa, "counter", () -> super.chooseCounterType(options, sa, prompt, params), t -> t);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, int min, int max) {
+            return chose(sa, "number", () -> super.chooseNumber(sa, title, min, max), n -> n);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, int min, int max, Map<String, Object> params) {
+            return chose(sa, "number", () -> super.chooseNumber(sa, title, min, max, params), n -> n);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, List<Integer> options, Player related) {
+            return chose(sa, "number", () -> super.chooseNumber(sa, title, options, related), n -> n);
+        }
+
+        @Override
+        public boolean chooseBinary(SpellAbility sa, String question, BinaryChoiceType kind, Boolean usual) {
+            return chose(sa, "binary", () -> super.chooseBinary(sa, question, kind, usual), b -> b ? "yes" : "no");
+        }
+
+        @Override
+        public boolean chooseBinary(SpellAbility sa, String question, BinaryChoiceType kind, Map<String, Object> params) {
+            return chose(sa, "binary", () -> super.chooseBinary(sa, question, kind, params), b -> b ? "yes" : "no");
+        }
+
+        @Override
+        public Object vote(SpellAbility sa, String prompt, List<Object> options, ListMultimap<Object, Player> votes, Player forPlayer, boolean optional) {
+            return chose(sa, "vote", () -> super.vote(sa, prompt, options, votes, forPlayer, optional),
+                    v -> v instanceof GameObject o ? Recorder.target(o) : v);
+        }
+
+        @Override
+        public ColorSet chooseColors(String message, SpellAbility sa, int min, int max, ColorSet options) {
+            return chose(sa, "colors", () -> super.chooseColors(message, sa, min, max, options), ColorSet::getColor);
         }
 
         @Override

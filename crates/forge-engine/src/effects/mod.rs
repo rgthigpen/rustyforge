@@ -11,7 +11,13 @@ use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
+mod attach;
+mod chance;
+mod choose;
+mod control;
+mod counters;
 mod fight;
+mod tokens;
 
 pub(crate) type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -29,7 +35,8 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower];
+const FAMILIES: &[Family] =
+    &[attach::lower, chance::lower, choose::lower, control::lower, counters::lower, fight::lower, tokens::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -38,6 +45,11 @@ pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
     }
     Err(format!("effect {api}"))
+}
+
+/// The same, for effects that usually are plain ones.
+pub(crate) fn richer(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    counters::lower(l, api, r, aim)
 }
 
 impl Game {
@@ -317,18 +329,12 @@ impl Game {
             Op::TapAll { whose, filter, untap } => {
                 let mut cards = self.find_of(Zone::Battlefield, whose, filter, ctx, steps);
                 if *untap {
-                    cards.into_iter().for_each(|id| drop(self.untap(id)));
+                    for id in cards {
+                        self.untap(id);
+                    }
                 } else {
                     cards.retain(|id| self.tap(*id));
                     self.tapped_together(&cards);
-                }
-            }
-            Op::Token { token, amount: n, owner, tapped } => {
-                let n = amount(self, n);
-                for p in self.defined_players(owner, ctx, steps) {
-                    let made: Vec<_> = (0..n).map(|_| self.create(Arc::clone(token), p, Zone::Nowhere, true)).collect();
-                    self.say(|g| format!("{} creates {n} {}", g.player(p).name, token.name));
-                    self.move_cards_with(&made, Zone::Battlefield, Arrival { tapped: *tapped, ..Arrival::default() });
                 }
             }
             Op::Move { what, from, to, bottom, tapped, yours, remember } => {
@@ -495,7 +501,7 @@ impl Game {
         cards.into_iter().filter(|o| self.on_battlefield(*o)).map(|o| o.id).collect()
     }
 
-    fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
+    pub(crate) fn change(&mut self, affected: Vec<Obj>, power: i32, toughness: i32, kws: KwSet, duration: Duration) {
         let until_end_of_turn = duration == Duration::EndOfTurn;
         self.lasting.push(Lasting { affected, power, toughness, kws, until_end_of_turn });
     }

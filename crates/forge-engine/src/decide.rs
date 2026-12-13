@@ -46,8 +46,27 @@ pub enum Question {
     /// The order in which cards are put into a library or graveyard.
     Arrange,
     ManaColor,
+    /// Any other choice an effect asks for.
+    Choose(Wanted),
     /// Which of several legendary permanents with one name to keep.
     KeepLegend,
+}
+
+/// What kind of thing to choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// Cards or players.
+    Objects,
+    Number,
+    /// A card type or subtype.
+    Type,
+    Counter,
+    Colors,
+    /// One of several things to do.
+    Ability,
+    Vote,
+    /// Between two things, the first of them as "yes".
+    Either,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +154,19 @@ pub trait Agent {
 
     /// The mana left in the pool after paying, if the player wants to spend particular mana.
     fn mana_left(&mut self, _game: &Game, _player: PlayerId) -> Option<[i32; 6]> {
+        None
+    }
+
+    /// There was only one way to answer, so nobody was asked.
+    fn settled(&mut self, _game: &Game, _decision: &Decision, _answer: &[usize]) {}
+
+    /// The result of a die with this many sides, or `None` to leave it to the engine.
+    fn die(&mut self, _game: &Game, _sides: i32) -> Option<i32> {
+        None
+    }
+
+    /// Whether a coin this player flips comes up heads, or `None` to leave it to the engine.
+    fn coin(&mut self, _game: &Game, _player: PlayerId) -> Option<bool> {
         None
     }
 

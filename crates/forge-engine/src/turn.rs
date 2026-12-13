@@ -460,6 +460,7 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
+            io[usize::from(player.0)].settled(self, &decision, &answer);
             return Ok(answer);
         }
         let answer = io[usize::from(player.0)].decide(self, &decision);
