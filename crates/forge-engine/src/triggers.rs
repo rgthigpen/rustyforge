@@ -29,7 +29,10 @@ pub struct Delayed {
     pub trigger: Arc<Trigger>,
     /// The spell or ability it comes from, with what the trigger remembers.
     pub from: Ctx,
+    /// Whether it is gone once the turn is over.
     pub this_turn: bool,
+    /// Whether it only starts with the next turn.
+    pub next_turn: bool,
 }
 
 impl Game {
@@ -91,15 +94,15 @@ impl Game {
                     changed = true;
                 }
             }
-            self.run_delayed(Some(&w));
+            self.run_delayed(io, Some(&w))?;
         }
-        self.run_delayed(None);
+        self.run_delayed(io, None)?;
         Ok(changed)
     }
 
     /// Delayed triggers for this event, or the ones that were only waiting for the stack.
-    fn run_delayed(&mut self, w: Option<&Waiting>) {
-        for d in self.delayed.clone() {
+    fn run_delayed(&mut self, io: Io<'_, '_>, w: Option<&Waiting>) -> Result<(), Stop> {
+        for d in self.delayed.clone().into_iter().filter(|d| !d.next_turn) {
             let mut ctx = d.from.clone();
             ctx.kind = AbilityKind::Triggered;
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
@@ -113,9 +116,20 @@ impl Game {
             if fires && self.all_hold(&d.trigger.conditions, &ctx) {
                 let at = self.delayed.iter().position(|x| Arc::ptr_eq(&x.trigger, &d.trigger));
                 at.map(|i| self.delayed.remove(i));
-                self.pending.push(PendingTrigger { trigger: d.trigger, ctx, index: None });
+                if d.trigger.immediate {
+                    self.run_now(io, &d.trigger.effect, ctx)?;
+                } else {
+                    self.pending.push(PendingTrigger { trigger: d.trigger, ctx, index: None });
+                }
             }
         }
+        Ok(())
+    }
+
+    /// Delayed triggers that are only about one turn come and go with it.
+    pub(crate) fn next_turn_triggers(&mut self) {
+        self.delayed.retain(|d| !d.this_turn || d.next_turn);
+        self.delayed.iter_mut().for_each(|d| d.next_turn = false);
     }
 
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {

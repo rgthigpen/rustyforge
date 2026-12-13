@@ -37,7 +37,8 @@ pub fn lower(card: &Card, types: &TypeLists, tokens: Tokens<'_>) -> Result<CardR
         return Err(vec![format!("layout {:?}", card.layout)]);
     }
     let Some(face) = card.face(0) else { return Err(vec!["layout none".to_owned()]) };
-    Lower { face, types, tokens, trigger: None, replacing: None, replaces_self: false }.face()
+    Lower { face, types, tokens, trigger: None, replacing: None, replaces_self: false, in_effect: false, recalls: false }
+        .face()
 }
 
 /// SVars that Forge's effects set while they resolve.
@@ -161,6 +162,10 @@ pub(crate) struct Lower<'a> {
     pub(crate) replacing: Option<ReplacementType>,
     /// Whether that event is always about the card itself.
     pub(crate) replaces_self: bool,
+    /// Whether this is about an effect in the command zone and not the card itself.
+    pub(crate) in_effect: bool,
+    /// Whether this is what a delayed trigger does.
+    pub(crate) recalls: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -318,6 +323,7 @@ impl<'a> Lower<'a> {
                 } else {
                     match e.body.as_str() {
                         "xPaid" => count(Count::XPaid),
+                        "ChosenNumber" if self.in_effect => count(Count::ChosenNumber),
                         "CardPower" => count(Count::SourcePower),
                         "CardToughness" => count(Count::SourceToughness),
                         "YourLifeTotal" => count(Count::Life(Defined::You)),
@@ -336,6 +342,13 @@ impl<'a> Lower<'a> {
             "TriggeredCard" | "TriggeredAttacker" if e.body == "CardPower" => count(Count::TriggerCardPower),
             "TriggerCount" if matches!(e.body.as_str(), "DamageAmount" | "LifeAmount") => count(Count::TriggerAmount),
             "Remembered" if e.body == "Amount" => count(Count::Remembered),
+            "TriggerRemembered" if self.recalls => match e.body.as_str() {
+                "Amount" => count(Count::Recalled),
+                "CardPower" => count(Count::RecalledPower),
+                "CardToughness" => count(Count::RecalledToughness),
+                "CardManaCost" => count(Count::RecalledManaValue),
+                _ => Err(missing()),
+            },
             _ => Err(missing()),
         }?;
         match e.operators.first() {
@@ -425,6 +438,8 @@ impl<'a> Lower<'a> {
             "YouOwn" => return yes(Prop::YouOwn),
             "OppOwn" | "YouDontOwn" => return yes(Prop::YouDontOwn),
             "IsRemembered" => return yes(Prop::Remembered),
+            "IsTriggerRemembered" if self.recalls => return yes(Prop::Recalled),
+            "EffectSource" if self.in_effect => return yes(Prop::EffectSource),
             "Colorless" => return yes(Prop::Colorless),
             "nonColorless" => return no(Prop::Colorless),
             "MultiColor" => return yes(Prop::Multicolor),
@@ -513,12 +528,16 @@ impl<'a> Lower<'a> {
             "ThisTargetedOwner" if targets => owner(Defined::Targets),
             "ParentTarget" => Defined::ParentTargets,
             "ParentTargetedController" => controller(Defined::ParentTargets),
-            "Remembered" | "RememberedLKI" | "Player.IsRemembered" => Defined::Remembered,
+            "Remembered" | "RememberedLKI" | "RememberedCard" | "Player.IsRemembered" => Defined::Remembered,
             "RememberedController" => controller(Defined::Remembered),
             "RememberedOwner" => owner(Defined::Remembered),
             "Enchanted" | "Equipped" => Defined::AttachedTo,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            "EffectSource" if self.in_effect => Defined::EffectSource,
+            "DelayTriggerRememberedLKI" if self.recalls => Defined::Recalled,
+            "DelayTriggerRemembered" if self.recalls => now(Defined::Recalled),
+            "DelayTriggerRememberedController" if self.recalls => controller(Defined::Recalled),
             "ReplacedCard" | "ReplacedCardLKI" if self.replacing.is_some() => Defined::Replaced,
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
@@ -900,7 +919,11 @@ impl<'a> Lower<'a> {
                 ["ConditionPresent", "ConditionCompare", "ConditionZone", "ConditionCheckSVar", "ConditionSVarCompare"]
             }
         };
-        if let Some(filter) = r.get(names[0]) {
+        if let (true, Some(filter), Some(d)) = (!prefix.is_empty(), r.get(names[0]), r.get("ConditionDefined")) {
+            let d = self.defined_with(d, r.params.contains("ValidTgts"))?;
+            let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
+            out.push(Condition { value: Amount::Count(Box::new(Count::Matching(d, self.filter(filter)?))), cmp, to });
+        } else if let Some(filter) = r.get(names[0]) {
             let zone = r.get(names[2]).map_or(Ok(Zone::Battlefield), zone)?;
             let (cmp, to) = self.compare(r.get(names[1]).unwrap_or("GE1"))?;
             out.push(Condition { value: Amount::Count(Box::new(Count::Cards(zone, self.filter(filter)?))), cmp, to });
@@ -975,9 +998,27 @@ impl<'a> Lower<'a> {
     }
 
     pub(crate) fn trigger(self, t: &forge_cards::ability::Trigger) -> Lowered<Trigger> {
-        use TriggerType as T;
-        let cx = Self { trigger: Some(t.mode), ..self };
         let r = Reader::new(t.mode.name(), &t.params);
+        let trigger = self.trigger_from(t.mode, &r)?;
+        r.finish()?;
+        Ok(trigger)
+    }
+
+    /// For what the trigger of a `DelayedTrigger` effect does.
+    pub(crate) fn recalling(self) -> Self {
+        Self { recalls: true, ..self }
+    }
+
+    /// The trigger in a `DelayedTrigger` effect.
+    pub(crate) fn delayed_trigger(self, r: &Reader<'_>) -> Lowered<Trigger> {
+        let mode = r.need("Mode")?;
+        let mode = TriggerType::from_script(mode).ok_or_else(|| format!("trigger {mode}"))?;
+        self.recalling().trigger_from(mode, r)
+    }
+
+    fn trigger_from(self, mode: TriggerType, r: &Reader<'_>) -> Lowered<Trigger> {
+        use TriggerType as T;
+        let cx = Self { trigger: Some(mode), ..self };
         r.get("Mode");
         let filter = |key: &str| r.get(key).map(|f| cx.filter(f)).transpose();
         let need = |key: &str| cx.filter(r.need(key)?);
@@ -985,7 +1026,7 @@ impl<'a> Lower<'a> {
             None | Some("Any") => Ok(None),
             Some(z) => z.split(',').map(zone).collect::<Lowered<Vec<_>>>().map(Some),
         };
-        let event = match t.mode {
+        let event = match mode {
             T::ChangesZone => {
                 Event::ZoneChange { from: zones("Origin")?, to: zones("Destination")?, card: need("ValidCard")? }
             }
@@ -1019,7 +1060,7 @@ impl<'a> Lower<'a> {
             m => return Err(format!("trigger {m}")),
         };
         let immediate = r.get("Static").is_some();
-        let zones = match (r.get("TriggerZones"), t.mode) {
+        let zones = match (r.get("TriggerZones"), mode) {
             (Some(z), _) => Some(any_zones(z)?),
             // Java: TriggerChangesZone.correctZones
             (None, T::ChangesZone) => {
@@ -1044,16 +1085,15 @@ impl<'a> Lower<'a> {
             event,
             effect: cx.sub(r.need("Execute")?)?,
             optional,
-            conditions: cx.conditions(&r, "")?,
+            conditions: cx.conditions(r, "")?,
             per_turn: match r.get("ActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ActivationLimit", n))?),
             },
-            text: t.params.get("TriggerDescription").unwrap_or_default().replace("CARDNAME", &self.face.name),
+            text: r.get("TriggerDescription").unwrap_or_default().replace("CARDNAME", &self.face.name),
             zones,
             immediate,
         };
-        r.finish()?;
         Ok(trigger)
     }
 

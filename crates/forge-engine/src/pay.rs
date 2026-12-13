@@ -4,6 +4,7 @@ use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::decide::{Agent, Choice, ManaSource, Question};
+use crate::lasting::When;
 use crate::replace::{Attempt, What};
 use crate::rules::{Cost, Kw, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Target};
@@ -299,6 +300,7 @@ impl Game {
         if !self.card(id).tapped || self.cant_happen(&event) {
             return false;
         }
+        self.moment(When::Untaps(self.obj(id)));
         self.card_mut(id).tapped = false;
         true
     }

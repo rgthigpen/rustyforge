@@ -7,6 +7,7 @@ use std::sync::Arc;
 use forge_cards::types::TypeLine;
 
 use crate::events::Batch;
+use crate::lasting::Until;
 use crate::replace::{Attempt, Replacement};
 use crate::rng::JavaRandom;
 use crate::rules::{CardRules, CounterKind, Effect, KwSet, Phase, Trigger, Zone};
@@ -71,6 +72,9 @@ pub struct Card {
     pub last: Option<Arc<Snap>>,
     /// Set for an effect in the command zone: the card it came from.
     pub effect_of: Option<Arc<Snap>>,
+    /// What was resolving when such an effect was made.
+    pub made_during: Option<u64>,
+    pub chosen_number: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +147,8 @@ pub struct Cause {
     pub player: Option<PlayerId>,
     pub defender: Option<PlayerId>,
     pub amount: i32,
+    /// What was resolving, as in [`Game::resolving`].
+    pub by: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,6 +268,10 @@ pub struct Game {
     pub gone_uses: Vec<(Obj, AbilityRef, u32)>,
     /// The cards that are moving at the same time right now.
     pub open_batch: Option<Batch>,
+    /// Effects in the command zone that end at some point.
+    pub until: Vec<Until>,
+    /// A number for the spell or ability that is resolving, if any.
+    pub resolving: Option<u64>,
     /// Replacement effects that are being applied. Each gets one chance at an event.
     pub applying: Vec<(CardId, Arc<Replacement>)>,
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
@@ -295,6 +305,8 @@ impl Game {
             frozen: false,
             gone_uses: Vec::new(),
             open_batch: None,
+            until: Vec::new(),
+            resolving: None,
             applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
@@ -339,6 +351,8 @@ impl Game {
             uses: Vec::new(),
             last: None,
             effect_of: None,
+            made_during: None,
+            chosen_number: None,
         });
         id
     }

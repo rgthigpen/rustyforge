@@ -139,6 +139,13 @@ impl Cmp {
     }
 }
 
+impl Filter {
+    /// `Card.IsRemembered`
+    pub fn remembered() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::Remembered)] }])
+    }
+}
+
 /// Any alternative may match.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filter(pub Vec<Alternative>);
@@ -177,6 +184,10 @@ pub enum Prop {
     IsYou,
     IsOpponent,
     Remembered,
+    /// What a delayed trigger remembers.
+    Recalled,
+    /// The card that the effect in the command zone comes from.
+    EffectSource,
     Core(CoreType),
     Super(Supertype),
     Sub(String),
@@ -232,6 +243,14 @@ pub enum Count {
     TriggerAmount,
     Remembered,
     LifeLostThisWay,
+    /// How many cards a delayed trigger remembers.
+    Recalled,
+    RecalledPower,
+    RecalledToughness,
+    RecalledManaValue,
+    ChosenNumber,
+    /// Cards and players among these that match.
+    Matching(Defined, Filter),
     /// In a static: the amount with the affected card in place of the source.
     ForAffected(Amount),
     /// 1 during the controller's turn, otherwise 0.
@@ -278,6 +297,10 @@ pub enum Defined {
     DefendingPlayer,
     /// The card that the event a replacement effect changes is about.
     Replaced,
+    /// The card an effect in the command zone comes from.
+    EffectSource,
+    /// What a delayed trigger remembers, as it was then.
+    Recalled,
     /// These cards wherever they are now, even if they have moved since.
     Now(Box<Defined>),
     /// Controllers of these cards.
@@ -576,6 +599,9 @@ pub enum Event {
     },
     /// As soon as the stack is free, for triggers that a spell or ability makes while it resolves.
     Reflexive,
+    /// Something its source remembers went from one of these zones to another, and became something
+    /// else there.
+    RememberedLeft { from: Vec<Zone>, to_any: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]

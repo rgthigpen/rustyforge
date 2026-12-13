@@ -12,6 +12,7 @@ use crate::rules::{Amount, Defined, DiscardMode, Duration, Effect, Filter, KwSet
 use crate::state::{CardId, Ctx, Game, Lasting, Obj, PlayerId, StackItem, Step, Target};
 use crate::turn::Stop;
 
+mod effect;
 mod entering;
 mod fight;
 
@@ -33,7 +34,7 @@ pub trait Act: std::fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
 type Family = fn(Lower<'_>, ApiType, &Reader<'_>, &Aim<'_, '_>) -> Lowered<Option<Op>>;
 
 /// One line per file. The order does not matter.
-const FAMILIES: &[Family] = &[fight::lower];
+const FAMILIES: &[Family] = &[fight::lower, effect::lower];
 
 pub(crate) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     for family in FAMILIES {
@@ -55,7 +56,10 @@ impl Game {
         let Some(mut item) = self.stack.pop() else { return Ok(()) };
         self.frozen = true;
         self.reset_triggers();
+        let this = self.tick();
+        let before = self.resolving.replace(this);
         let fizzled = self.resolve_item(io, &mut item)?;
+        self.resolving = before;
         self.refresh();
         self.reset_triggers();
         if let Some(id) = item.spell
@@ -123,7 +127,10 @@ impl Game {
             next = e.next.as_ref();
         }
         let text = ctx.source.rules.name.clone();
+        let this = self.tick();
+        let before = self.resolving.replace(this);
         self.run_steps(io, &mut ctx, &steps, &text)?;
+        self.resolving = before;
         Ok(ctx)
     }
 

@@ -197,6 +197,12 @@ impl Game {
             Prop::YouDontOwn => card.owner != ctx.you,
             Prop::IsYou | Prop::IsOpponent => false,
             Prop::Remembered => self.remembers(ctx, Target::Card(card.obj)),
+            Prop::Recalled => {
+                ctx.recalled.iter().any(|t| matches!(t, Target::Card(o) if o.id == card.obj.id))
+            }
+            Prop::EffectSource => {
+                self.card(ctx.source.obj.id).effect_of.as_ref().is_some_and(|s| s.obj.id == card.obj.id)
+            }
             Prop::Core(t) => types.is(*t),
             Prop::Super(t) => types.supertypes.contains(t),
             Prop::Sub(t) => types.has_subtype(t),
@@ -325,6 +331,10 @@ impl Game {
             _ => None,
         };
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
+        let recalled = || -> Vec<Arc<Snap>> {
+            let cards = ctx.recalled.iter().filter_map(|t| if let Target::Card(o) = t { self.known(*o) } else { None });
+            cards.collect()
+        };
         match c {
             Count::XPaid => ctx.x,
             Count::Cards(zone, f) => len(&self.find(*zone, f, ctx)),
@@ -348,6 +358,18 @@ impl Game {
             Count::TriggerAmount => ctx.cause.as_ref().map_or(0, |c| c.amount),
             Count::Remembered => len(&self.memory(ctx)),
             Count::LifeLostThisWay => ctx.life_lost,
+            Count::Recalled => len(&recalled()),
+            Count::RecalledPower => recalled().iter().map(|c| c.now.power).sum(),
+            Count::RecalledToughness => recalled().iter().map(|c| c.now.toughness).sum(),
+            Count::RecalledManaValue => recalled().iter().map(|c| mana_value(c)).sum(),
+            Count::ChosenNumber => self.card(ctx.source.obj.id).chosen_number.unwrap_or(0),
+            Count::Matching(d, f) => {
+                let fits = |t: &Target| match t {
+                    Target::Player(p) => self.player_matches(f, *p, ctx),
+                    Target::Card(o) => self.known(*o).is_some_and(|c| self.matches(f, &c, ctx)),
+                };
+                len(&self.defined(d, ctx, steps).into_iter().filter(fits).collect::<Vec<_>>())
+            }
             Count::ForAffected(a) => self.amount(a, ctx, steps),
             Count::YourTurn => i32::from(self.active == ctx.you),
             Count::Kicked(yes, no) => self.amount(if ctx.kicked { yes } else { no }, ctx, steps),
@@ -468,6 +490,15 @@ impl Game {
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
             Defined::TriggerPlayer => cause.and_then(|c| c.player).map(Target::Player).into_iter().collect(),
+            Defined::EffectSource => {
+                let mut root = self.card(ctx.source.obj.id).effect_of.clone();
+                // an effect can come from another effect
+                while let Some(from) = root.as_ref().and_then(|s| self.card(s.obj.id).effect_of.clone()) {
+                    root = Some(from);
+                }
+                root.map(|s| Target::Card(s.obj)).into_iter().collect()
+            }
+            Defined::Recalled => ctx.recalled.clone(),
             Defined::Replaced => ctx.attempt.iter().map(|e| e.affected).collect(),
             Defined::DefendingPlayer => cause.and_then(|c| c.defender).map(Target::Player).into_iter().collect(),
             Defined::ControllerOf(d) | Defined::OwnerOf(d) => {

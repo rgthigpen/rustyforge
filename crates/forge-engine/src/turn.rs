@@ -2,6 +2,7 @@
 
 use forge_cards::{CoreType, Supertype};
 
+use crate::lasting::When;
 use crate::decide::{Agent, Choice, Decision, Question};
 use crate::rules::{CounterKind, Kw, Phase, Zone};
 use crate::state::{CardId, Game, PlayerId, Winner};
@@ -53,6 +54,8 @@ impl Game {
                 return Ok(Outcome::Finished(winner));
             }
             self.active = self.next_player(self.active);
+            self.next_turn_triggers();
+            self.moment(When::TurnOf(self.active));
         }
         Ok(Outcome::TurnLimit)
     }
@@ -104,6 +107,7 @@ impl Game {
                 self.untap(id, Some(p));
             }
         }
+        self.moment(When::UntapOver(p));
 
         self.step(io, Phase::Upkeep)?;
         // the whole first draw step of a two-player game is skipped
@@ -127,6 +131,11 @@ impl Game {
         }
         self.phase = phase;
         self.reset_triggers();
+        match phase {
+            Phase::Upkeep => self.moment(When::UpkeepOf(self.active)),
+            Phase::End => self.moment(When::EndStepOf(self.active)),
+            _ => {}
+        }
         self.phase_event(phase);
         self.priority(io)
     }
@@ -161,6 +170,7 @@ impl Game {
             }
         }
         self.step(io, Phase::EndCombat)?;
+        self.moment(When::CombatEnds);
         self.combat = None;
         Ok(())
     }
@@ -180,6 +190,7 @@ impl Game {
                 (card.damage, card.deathtouched) = (0, false);
             }
             self.lasting.retain(|l| !l.until_end_of_turn);
+            self.cleanup_effects(p);
             let quiet = !self.settle(io)?;
             self.empty_pools();
             if quiet {
@@ -268,6 +279,7 @@ impl Game {
             // an action that achieves nothing is not repeated forever
             for _ in 0..9 {
                 self.reset_triggers();
+                self.check_control();
                 self.refresh();
                 if cfg!(debug_assertions) {
                     self.check().map_err(Stop::Broken)?;

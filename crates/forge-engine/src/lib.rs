@@ -7,6 +7,7 @@ mod combat;
 pub mod decide;
 pub mod effects;
 mod events;
+pub mod lasting;
 pub mod library;
 pub mod lower;
 mod pay;

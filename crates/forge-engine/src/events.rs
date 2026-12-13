@@ -6,8 +6,9 @@ use forge_cards::CoreType;
 
 use crate::decide::Question;
 use crate::effects::Io;
+use crate::lasting::When;
 use crate::replace::{Attempt, Outcome, What};
-use crate::rules::{CounterKind, Event, Kw, Phase, Zone};
+use crate::rules::{CounterKind, Event, Filter, Kw, Phase, Zone};
 use crate::state::{CardId, Cause, Chars, Ctx, Game, Obj, PlayerId, Snap, StackItem, Target};
 use crate::turn::Stop;
 
@@ -54,7 +55,7 @@ impl Event {
     pub(crate) fn is_about(&self, h: &Happened) -> bool {
         matches!(
             (self, h),
-            (Self::ZoneChange { .. }, Happened::Moved { .. })
+            (Self::ZoneChange { .. } | Self::RememberedLeft { .. }, Happened::Moved { .. })
                 | (Self::Attacks { .. }, Happened::Attacks { .. })
                 | (Self::Blocks { .. }, Happened::Blocks { .. })
                 | (Self::Blocked { .. }, Happened::Blocked { .. })
@@ -143,6 +144,7 @@ impl Game {
                 card: Some(Arc::clone(&card)),
                 moved: Some(new),
                 player: Some(card.controller),
+                by: self.resolving,
                 ..Cause::default()
             };
             let creature = card.types().is(forge_cards::CoreType::Creature);
@@ -153,6 +155,10 @@ impl Game {
 
     /// Java: `GameAction.changeZone`.
     fn move_one(&mut self, io: Io<'_, '_>, id: CardId, to: Zone, how: &Arrival) -> Result<(), Stop> {
+        if self.card(id).effect_of.is_some() {
+            self.end_effect(id);
+            return Ok(());
+        }
         let now = self.snap(id);
         let then = self.open_batch.as_ref().and_then(|b| b.field.iter().find(|s| s.obj == now.obj).cloned());
         let old = then.unwrap_or(now);
@@ -254,6 +260,11 @@ impl Game {
             self.put_counters(id, &kind, n);
         }
         let new = self.obj(id);
+        if old.zone == Zone::Battlefield {
+            self.moment(When::Leaves(old.obj));
+        } else if from_stack && to == Zone::Battlefield {
+            self.follow_host(old.obj, new);
+        }
         if let Some(batch) = &mut self.open_batch {
             batch.moved.push((Arc::clone(old), new, to));
         }
@@ -278,6 +289,15 @@ impl Game {
                     && to.as_ref().is_none_or(|z| z.contains(now))
                     && was != now
                     && self.matches(f, card, ctx)
+            }
+            (Event::RememberedLeft { from, to_any }, Happened::Moved { from: was, to: now, card }) => {
+                let elsewhere = was != now && from.contains(was);
+                // an effect keeps what was exiled by the same thing that made it
+                let made_during = self.card(ctx.source.obj.id).made_during;
+                let by = ctx.cause.as_ref().and_then(|c| c.by);
+                let exiled = *now == Zone::Exile && (by.is_none() || by != made_during);
+                let left = elsewhere && !matches!(now, Zone::Stack | Zone::Exile);
+                self.matches(&Filter::remembered(), card, ctx) && (*to_any && elsewhere || !to_any && (left || exiled))
             }
             (Event::Attacks { card: f, alone }, Happened::Attacks { card, alone: is_alone }) => {
                 (!alone || *is_alone) && self.matches(f, card, ctx)
