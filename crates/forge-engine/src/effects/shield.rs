@@ -63,7 +63,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 effect: Some(simple(Op::Act(super::replacing::shrink(shield())))),
                 ..Replacement::new(on, "Prevent the next damage.".to_owned())
             }));
-            forget_on_moved(l, &mut rules)?;
+            forget_on_moved(&mut rules);
             let amount = l.amount(r.need("Amount")?)?;
             Arc::new(Prevent { rules: Arc::new(rules), whom: aim.who("Self")?, amount })
         }
@@ -95,7 +95,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 effect: Some(Arc::new(Effect { next: Some(Arc::new(end)), ..Effect::clone(&simple(regenerate)) })),
                 ..Replacement::new(on, "Regeneration".to_owned())
             }));
-            forget_on_moved(l, &mut rules)?;
+            forget_on_moved(&mut rules);
             Arc::new(Regenerate { rules: Arc::new(rules), what: aim.who("Self")? })
         }
         _ => return Ok(None),
@@ -113,11 +113,10 @@ pub(super) fn regeneration(l: Lower<'_>, api: ApiType, r: &Reader<'_>) -> Lowere
 }
 
 /// Java: `addForgetOnMovedTrigger(eff, "Battlefield")`.
-fn forget_on_moved(_: Lower<'_>, rules: &mut CardRules) -> Lowered<()> {
+fn forget_on_moved(rules: &mut CardRules) {
     let event = Event::RememberedLeft { from: vec![Zone::Battlefield], to_any: false };
     let trigger = Trigger::new(event, simple(Op::Act(Arc::new(Forget))), String::new());
     rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), immediate: true, ..trigger }));
-    Ok(())
 }
 
 impl Game {
