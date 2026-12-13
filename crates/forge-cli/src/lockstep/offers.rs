@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use forge_engine::decide::Choice;
+use forge_engine::decide::{Choice, Decision, Question};
 use forge_engine::rules::{Alt, CardRules, Way};
-use forge_engine::state::{CardId, Game, PlayerId};
+use forge_engine::state::{CardId, Game, PlayerId, Target};
 
 use super::{JavaId, Record, same_text, way_fits};
 
@@ -17,12 +17,16 @@ use super::{JavaId, Record, same_text, way_fits};
 pub(super) struct Offers {
     /// What Java offered in each state, by the place of what comes after that state in the recording.
     java: HashMap<usize, Vec<Record>>,
+    /// The attacks and blocks that Java allowed, in the same way. What has been compared is taken out.
+    fights: Vec<(usize, Record)>,
     /// States in which both were compared.
     pub states: usize,
     /// How many things both would allow, whether there is mana for them or not.
     pub same: usize,
     /// Those that can be paid here although Forge's AI finds no mana for them. It does not find all of it.
     pub unpaid: usize,
+    /// How many attacks and blocks both would allow.
+    pub fought: usize,
     pub different: BTreeMap<String, (usize, String)>,
 }
 
@@ -30,15 +34,17 @@ pub(super) struct Offers {
 pub(super) fn take(records: &mut Vec<Record>) -> Offers {
     let mut java: HashMap<usize, Vec<Record>> = HashMap::new();
     let mut left = Vec::with_capacity(records.len());
+    let mut fights = Vec::new();
     for r in records.drain(..) {
         match r.kind() {
             "offers" => drop(java.insert(left.len(), Vec::new())),
             "offer" => java.entry(left.len()).or_default().push(r),
+            "mayattack" | "mayblock" => fights.push((left.len(), r)),
             _ => left.push(r),
         }
     }
     *records = left;
-    Offers { java, ..Offers::default() }
+    Offers { java, fights, ..Offers::default() }
 }
 
 impl Offers {
@@ -51,7 +57,12 @@ impl Offers {
         at: usize,
         choices: &[Choice],
     ) {
+        self.unasked(g, ids, at);
         let Some(java) = self.java.remove(&at) else { return };
+        // the recorder ends games there
+        if i64::from(g.turn) > i64::from(super::LONGEST_GAME) {
+            return;
+        }
         self.states += 1;
         let place = format!("turn {} {:?}, p{}", g.turn, g.phase, p.0);
         // what the rules allow is compared apart from mana, because only Forge's AI can tell whether there is enough
@@ -69,6 +80,57 @@ impl Offers {
                 (true, false) => self.note(format!("only Java can pay for {}", asked(g, r, ids)), &place),
                 (false, true) => self.unpaid += 1,
                 _ => {}
+            }
+        }
+    }
+
+    /// Compares whom a player can attack, or what a creature can block, with what Java allowed between these places.
+    pub(super) fn fight(&mut self, g: &Game, d: &Decision, ids: &HashMap<JavaId, CardId>, at: usize, until: usize) {
+        let place = format!("turn {} {:?}, p{}", g.turn, g.phase, d.player.0);
+        let (kind, blocker) = match d.question {
+            Question::Attack => ("mayattack", None),
+            // one that has to block some of them is only asked about those
+            Question::Block(id) if d.min == 0 => ("mayblock", Some(id)),
+            _ => return,
+        };
+        let here = |(i, r): &&mut (usize, Record)| {
+            (at..=until).contains(i) && r.kind() == kind && r.get(1) == format!("p{}", d.player.0)
+        };
+        let Some((_, line)) = self.fights.iter_mut().find(here) else { return };
+        let (now, later): (Vec<String>, Vec<String>) =
+            line.get(2).split(',').filter(|f| !f.is_empty()).map(str::to_owned).partition(|f| {
+                blocker.is_none()
+                    || f.split_once('<')
+                        .is_some_and(|(_, b)| b.parse().is_ok_and(|b: JavaId| ids.get(&b).copied() == blocker))
+            });
+        line.fields[2] = later.join(",");
+        let mut java: Vec<String> = now.iter().map(|f| fought(g, ids, f)).collect();
+        for c in &d.choices {
+            let here = match (c, blocker) {
+                (Choice::Attack(id, whom), _) => format!("attack: {} > {}", g.name(*id), g.target_name(*whom)),
+                (Choice::Card(id), Some(b)) => format!("block: {} < {}", g.name(*id), g.name(b)),
+                _ => continue,
+            };
+            match java.iter().position(|j| *j == here) {
+                Some(i) => {
+                    java.remove(i);
+                    self.fought += 1;
+                }
+                None => self.note(format!("only here one can {here}"), &place),
+            }
+        }
+        for what in java {
+            self.note(format!("only Java can {what}"), &place);
+        }
+    }
+
+    /// What Java allowed before this place and nobody was asked about here.
+    fn unasked(&mut self, g: &Game, ids: &HashMap<JavaId, CardId>, at: usize) {
+        let place = format!("turn {} {:?}", g.turn, g.phase);
+        let before = self.fights.iter().position(|(i, _)| *i >= at).unwrap_or(self.fights.len());
+        for (_, line) in self.fights.drain(..before).collect::<Vec<_>>() {
+            for f in line.get(2).split(',').filter(|f| !f.is_empty()) {
+                self.note(format!("only Java asks about {}", fought(g, ids, f)), &place);
             }
         }
     }
@@ -100,6 +162,22 @@ fn pair<'a>(g: &Game, java: &'a [Record], ids: &HashMap<JavaId, CardId>, choices
     // Java asks later about some, once the spell is chosen
     here.retain(|c| !java.iter().any(|r| with_extra(g, r, ids, c)));
     Pairs { both, java: left, here }
+}
+
+/// `12>p1` or `12<13` as it is told.
+fn fought(g: &Game, ids: &HashMap<JavaId, CardId>, f: &str) -> String {
+    let name = |id: &str| match id.parse::<JavaId>().ok().and_then(|id| ids.get(&id)) {
+        Some(id) => g.name(*id).to_owned(),
+        None => id
+            .strip_prefix('p')
+            .and_then(|n| n.parse().ok())
+            .map_or_else(|| "an unknown card".to_owned(), |p| g.target_name(Target::Player(PlayerId(p)))),
+    };
+    match (f.split_once('>'), f.split_once('<')) {
+        (Some((a, d)), _) => format!("attack: {} > {}", name(a), name(d)),
+        (_, Some((a, b))) => format!("block: {} < {}", name(a), name(b)),
+        _ => f.to_owned(),
+    }
 }
 
 fn asked(g: &Game, r: &Record, ids: &HashMap<JavaId, CardId>) -> String {
@@ -186,6 +264,7 @@ pub(super) struct Total {
     states: usize,
     same: usize,
     unpaid: usize,
+    fought: usize,
     /// How often, in how many games, and the first place.
     different: BTreeMap<String, (usize, usize, String)>,
 }
@@ -195,6 +274,7 @@ impl Total {
         self.states += offers.states;
         self.same += offers.same;
         self.unpaid += offers.unpaid;
+        self.fought += offers.fought;
         for (what, (times, place)) in offers.different {
             let all = self.different.entry(what).or_insert_with(|| (0, 0, format!("game {game}, {place}")));
             all.0 += times;
@@ -214,10 +294,11 @@ impl Total {
         }
         println!(
             "in {} states both allow {} things, {} of them can be paid for although Forge's AI does not, \
-             and {} kinds differ",
+             and {} attacks and blocks; {} kinds differ",
             self.states,
             self.same,
             self.unpaid,
+            self.fought,
             self.different.len()
         );
     }

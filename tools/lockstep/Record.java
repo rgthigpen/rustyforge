@@ -47,6 +47,7 @@ import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
+import forge.game.combat.CombatUtil;
 import forge.card.mana.ManaCost;
 import forge.card.mana.ManaCostShard;
 import forge.game.cost.Cost;
@@ -774,8 +775,17 @@ public final class Record {
             return done;
         }
 
+        /** Every attack that is allowed by itself, and every block. What all of them have to be together is left out. */
+        private void fights(String kind, Iterable<Card> creatures, Function<Card, Stream<String>> options) {
+            if (OFFERS) {
+                out.line(kind, Recorder.who(player), StreamSupport.stream(creatures.spliterator(), false).flatMap(options).collect(Collectors.joining(",")));
+            }
+        }
+
         @Override
         public void declareAttackers(Player attacker, Combat combat) {
+            fights("mayattack", CombatUtil.getPossibleAttackers(attacker), c -> combat.getDefenders().stream()
+                    .filter(d -> CombatUtil.canAttack(c, d)).map(d -> c.getId() + ">" + Recorder.target(d)));
             super.declareAttackers(attacker, combat);
             // the second list has the bands of more than one
             out.line("attack", Recorder.who(player), combat.getAttackers().stream()
@@ -786,6 +796,10 @@ public final class Record {
 
         @Override
         public void declareBlockers(Player defender, Combat combat) {
+            fights("mayblock", defender.getCreaturesInPlay(), b -> combat.getAttackers().stream()
+                    .filter(x -> defender.equals(combat.getDefenderPlayerByAttacker(x)) && CombatUtil.canBlock(x, b, combat)
+                            && CombatUtil.canBlockMoreCreatures(b, combat.getAttackersBlockedBy(b)))
+                    .map(x -> x.getId() + "<" + b.getId()));
             super.declareBlockers(defender, combat);
             out.line("block", Recorder.who(player), combat.getAttackers().stream()
                     .map(a -> a.getId() + "<" + combat.getBlockers(a).stream().map(b -> String.valueOf(b.getId())).collect(Collectors.joining("+")))

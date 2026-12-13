@@ -2631,6 +2631,8 @@ impl Agent for Seat {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {
+            let follower = &mut *f;
+            follower.offers.fight(g, d, &follower.ids, follower.at, follower.until);
             match f.answer(g, d) {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {

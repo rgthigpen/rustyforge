@@ -263,7 +263,8 @@ class RandomPlayer extends PlayerControllerAi {
 
     /** Adds it if it can be played. False if not, and something paid in addition may change that. */
     private boolean look(SpellAbility sa, Map<SpellAbility, Boolean> out, List<SpellAbility> order) {
-        if (!sa.canPlay()) {
+        // canPlay looks at costs other than mana for spells and abilities, but not for turning something face up
+        if (!sa.canPlay() || !sa.isLandAbility() && !forge.game.cost.CostPayment.canPayAdditionalCosts(sa.getPayCosts(), sa, false)) {
             return false;
         }
         Boolean paid = sa.isLandAbility() ? Boolean.TRUE : checked(sa);
@@ -279,7 +280,7 @@ class RandomPlayer extends PlayerControllerAi {
     private Boolean checked(SpellAbility sa) {
         final Card host = sa.getHostCard();
         if (!sa.isSpell()) {
-            return sa.checkRestrictions(player) && hasTargets(sa) ? affordable(sa) : null;
+            return sa.checkRestrictions(player) ? aimed(sa) : null;
         }
         // the card as it will be on the stack, as in Spell.canPlayFromHost
         Card seen = java.util.Objects.requireNonNullElse(sa.getAlternateHost(host), host);
@@ -294,7 +295,7 @@ class RandomPlayer extends PlayerControllerAi {
             // some rules only look at these, which are set once it is there
             seen.setCastSA(sa);
             seen.setCastFrom(host.getZone());
-            return sa.checkRestrictions(player) && hasTargets(sa) ? affordable(sa) : null;
+            return sa.checkRestrictions(player) ? aimed(sa) : null;
         } finally {
             seen.setCastSA(castBefore);
             seen.setCastFrom(fromBefore);
@@ -302,42 +303,85 @@ class RandomPlayer extends PlayerControllerAi {
         }
     }
 
-    /** Whether there is something for every target, for some X if it depends on that, and enough modes. */
-    private boolean hasTargets(SpellAbility sa) {
+    /**
+     * Whether the AI finds the mana for it, or null if it has no targets or not enough modes. If targets depend on X,
+     * the smallest X that has some is what has to be paid.
+     */
+    private Boolean aimed(SpellAbility sa) {
         if (sa.getApi() == forge.game.ability.ApiType.Charm && !sa.isEntwine()) {
             sa.getAdditionalAbilityList("Choices").forEach(mode -> mode.setActivatingPlayer(player));
             String least = sa.getParamOrDefault("MinCharmNum", sa.getParamOrDefault("CharmNum", "1"));
             int min = sa.hasParam("CanRepeatModes") ? 1 : forge.game.ability.AbilityUtils.calculateAmount(sa.getHostCard(), least, sa);
-            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min;
+            return forge.game.ability.effects.CharmEffect.makePossibleOptions(sa).size() >= min ? payable(sa) : null;
         }
-        return aimable(sa) || possibleX(sa, 20).stream().anyMatch(x -> {
-            Integer before = sa.getXManaCostPaid();
-            sa.setXManaCostPaid(x);
-            boolean some = aimable(sa);
-            sa.setXManaCostPaid(before);
-            return some;
-        });
-    }
-
-    /** {@link ComputerUtilAbility#isFullyTargetable} counts cards on the stack that are no legal targets. */
-    private static boolean aimable(SpellAbility sa) {
-        for (SpellAbility part = sa; part != null; part = part.getSubAbility()) {
-            if (!part.usesTargeting()) {
-                continue;
-            }
-            final SpellAbility aiming = part;
-            long open = part.getTargetRestrictions().getAllCandidates(part).stream()
-                    .filter(t -> !(t instanceof Card c) || !c.isInZone(ZoneType.Stack)).count();
-            if (part.getTargetRestrictions().getZone().contains(ZoneType.Stack)) {
-                for (var si : sa.getHostCard().getGame().getStack()) {
-                    open += aiming.canTargetSpellAbility(si.getSpellAbility()) ? 1 : 0;
+        if (aimable(sa)) {
+            return payable(sa);
+        }
+        Cost cost = sa.getPayCosts();
+        if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
+            return null;
+        }
+        Integer before = sa.getXManaCostPaid();
+        try {
+            for (int x = 0; x <= 20; x++) {
+                sa.setXManaCostPaid(x);
+                if (aimable(sa)) {
+                    sa.setXManaCostPaid(before);
+                    return payable(sa) && ComputerUtilCost.setMaxXValue(sa, player, false) >= x;
                 }
             }
-            if (open < part.getMinTargets()) {
-                return false;
+            return null;
+        } finally {
+            sa.setXManaCostPaid(before);
+        }
+    }
+
+    private boolean payable(SpellAbility sa) {
+        // one of several costs is only added once the spell is on the stack
+        return affordable(sa) && sa.getHostCard().getKeywords().stream().noneMatch(k -> k.getOriginal().startsWith("AlternateAdditionalCost"));
+    }
+
+    /** Whether a person could choose targets for all of it, one after the other. */
+    private boolean aimable(SpellAbility sa) {
+        List<SpellAbility> parts = new ArrayList<>();
+        List<TargetChoices> before = new ArrayList<>();
+        for (SpellAbility part = sa; part != null; part = part.getSubAbility()) {
+            if (part.usesTargeting()) {
+                parts.add(part);
+                before.add(part.getTargets());
+                part.setTargets(new TargetChoices());
             }
         }
-        return true;
+        try {
+            return aim(parts, 0, new int[] { 500 });
+        } finally {
+            for (int i = 0; i < parts.size(); i++) {
+                parts.get(i).setTargets(before.get(i));
+            }
+        }
+    }
+
+    /** {@code left} is how many more targets to try. */
+    private boolean aim(List<SpellAbility> parts, int at, int[] left) {
+        if (at == parts.size()) {
+            return true;
+        }
+        SpellAbility part = parts.get(at);
+        if (part.getTargets().size() >= part.getMinTargets()) {
+            return aim(parts, at + 1, left);
+        }
+        for (GameObject o : candidates(part, null)) {
+            if (left[0]-- <= 0) {
+                return false;
+            }
+            part.getTargets().add(o);
+            boolean done = aim(parts, at, left);
+            part.getTargets().remove(o);
+            if (done) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean affordable(SpellAbility sa) {
@@ -394,16 +438,13 @@ class RandomPlayer extends PlayerControllerAi {
 
     /** Every X that can be paid and for which there are targets, if that depends on X. */
     private List<Integer> possibleX(SpellAbility sa) {
-        return possibleX(sa, Math.min(20, ComputerUtilCost.setMaxXValue(sa, player, false)));
-    }
-
-    private List<Integer> possibleX(SpellAbility sa, int most) {
         List<Integer> open = new ArrayList<>();
         Cost cost = sa.getPayCosts();
         if (cost == null || !cost.hasXInAnyCostPart() || !sa.getSVar("X").equals("Count$xPaid")) {
             return open;
         }
         Integer before = sa.getXManaCostPaid();
+        int most = Math.min(20, ComputerUtilCost.setMaxXValue(sa, player, false));
         for (int x = 0; x <= most; x++) {
             sa.setXManaCostPaid(x);
             if (ComputerUtilAbility.isFullyTargetable(sa)) {
