@@ -703,6 +703,8 @@ impl Follower {
                 out.push(format!("{name} {what}: Java {java}, here {here}"));
             }
         };
+        field("name", name, &c.rules.name);
+        field("kind", r.get(4), if c.token { "token" } else { "card" });
         field("controller", r.get(3), &format!("p{}", c.controller.0));
         field("tapped", r.get(5), if c.tapped { "tapped" } else { "untapped" });
         field("sickness", r.get(6), if creature && !c.settled && !g.has(id, Kw::Haste) { "sick" } else { "ready" });
