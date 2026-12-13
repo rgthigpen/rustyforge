@@ -165,7 +165,11 @@ impl Game {
             Fact::Monstrous => card.monstrous,
             Fact::Renowned => card.renowned,
             Fact::DealtDamageThisTurn => !card.damaged_by.is_empty(),
-            Fact::DamagedBy(d) => these(d).iter().any(|o| card.damaged_by.contains(o)),
+            // Java: `Game.getCardState`. A token that has left is still what it was, anything else is not
+            Fact::DamagedBy(d) => these(d).iter().any(|o| {
+                let same = |by: &Obj| by == o || by.id == o.id && self.card(o.id).token;
+                card.damaged_by.iter().any(same)
+            }),
             Fact::AttackedThisTurn => card.attacks_this_turn > 0,
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
             Fact::Blocked => card.fight.blocked == Some(true),

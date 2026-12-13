@@ -81,6 +81,7 @@ and worth keeping.
 
 | What happens | Java | Status |
 |---|---|---|
+| Chooses a target and never looks at it again: the permanent can leave and return, and is another one by then. Aetheric Amplifier doubles nothing on M.O.D.O.K., who died and came back | `CountersMultiplyAi.setTargets` adds targets without clearing those that it chose the last time it thought about it | Read in Java |
 | Chooses a target "with mana value X" without ever choosing X, which is then paid as 0: Chthonian Nightmare, in all 13 games with it | `ChangeZoneAi.doSacAndReturnFromGraveLogic` takes the best creature card in the graveyard | Read in Java |
 | Chooses a target "with power X" or "with mana value X" for one X and pays another, with other cards | X and targets are chosen separately | Traced |
 | Chooses X again for a triggered ability that has its X already | | Traced |

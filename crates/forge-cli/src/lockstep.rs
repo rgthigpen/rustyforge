@@ -59,6 +59,8 @@ const OTHER_X: &str = "it chose a target for another X than it paid";
 
 /// Mana is always paid by `ComputerUtilMana`, for a random player too.
 const MANA_GONE: &str = "it tapped something for mana that it had already sacrificed";
+/// `CountersMultiplyAi.setTargets` never forgets what it chose the last time that it thought about it.
+const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
@@ -674,7 +676,18 @@ impl Follower {
                 number(self.records[i].get(6).parse().ok()?)
             }
             Question::X if !self.records[self.at..self.until].iter().any(|r| !r.used && r.kind() == "stack") => {
-                // a triggered ability that wants X life as it resolves; only the life says how much
+                // a triggered ability that wants X of something as it resolves: counters, cards or life
+                let now = &self.records[self.at..self.until];
+                let taken = now.iter().filter(|r| r.kind() == "counters" && Some(r.id(1)) == source);
+                let taken = taken.filter_map(|r| Some(r.get(3).parse::<i32>().ok()? - r.get(4).parse::<i32>().ok()?));
+                if let Some(n) = taken.into_iter().find(|n| *n > 0) {
+                    return number(n);
+                }
+                let exiled = |r: &&Record| r.kind() == "move" && (r.get(2), r.get(3)) == ("Battlefield", "Exile");
+                let exiled = now.iter().filter(exiled).count();
+                if exiled > 0 {
+                    return number(exiled as i32);
+                }
                 let next = self.records[self.until..].iter();
                 let next = next.take(3).find(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
                 let Some(next) = next else {
@@ -1196,6 +1209,10 @@ impl Follower {
             self.fail(format!("{AI_ODDITY}{MANA_GONE}"));
             return None;
         }
+        if self.doubles_what_left(i) {
+            self.fail(format!("{AI_ODDITY}{LEFT_SINCE}"));
+            return None;
+        }
         if self.sacrificed_twice(i) {
             self.fail(format!("{AI_ODDITY}it paid with something it had already given up for mana"));
         }
@@ -1631,6 +1648,29 @@ impl Follower {
         })
     }
 
+    /// Whether this doubles counters on a permanent that left the battlefield and came back, for which
+    /// nothing happened in Java although it is there and has some.
+    fn doubles_what_left(&self, act: usize) -> bool {
+        let source = self.records[act].id(3);
+        let Some(i) = (act..self.until).find(|i| self.records[*i].kind() == "stack") else { return false };
+        let stacked = &self.records[i];
+        let says = [stacked.get(7), stacked.get(11)].into_iter().any(|t| t.starts_with("Double the number of"));
+        let Ok(target) = stacked.get(6).parse::<JavaId>() else { return false };
+        let moved = |r: &Record| r.kind() == "move" && r.id(1) == target;
+        if stacked.id(2) != source
+            || !says
+            || !self.records[..act].iter().any(|r| moved(r) && r.get(2) == "Battlefield")
+        {
+            return false;
+        }
+        // from the last time it was on the stack to the next state
+        let later = &self.records[i + 1..];
+        let later = &later[..later.iter().position(|r| r.kind() == "act" && r.id(3) == source).unwrap_or(later.len())];
+        let Some(last) = later.iter().rposition(|r| r.kind() == "onstack" && r.id(2) == source) else { return false };
+        let mut resolves = later[last..].iter().take_while(|r| r.kind() != "state");
+        !resolves.any(|r| r.kind() == "counters" && r.id(1) == target || moved(r))
+    }
+
     /// Whether what this action sacrifices or exiles had been used that way for mana before.
     fn sacrificed_twice(&self, act: usize) -> bool {
         let source = self.records[act].id(3);
@@ -2028,6 +2068,12 @@ impl Follower {
         for i in self.at..self.until {
             let r = &self.records[i];
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield" && !self.ids.contains_key(&r.id(1)) {
+                // the older of two Roles is gone before anybody can look
+                let left = |l: &Record| l.kind() == "move" && l.id(1) == r.id(1) && l.get(2) == "Battlefield";
+                let role = |id: &CardId| g.name(*id) == r.get(4) && g.card(*id).rules.types.has_subtype("Role");
+                if self.records[i..self.until].iter().any(left) && g.battlefield.iter().any(role) {
+                    continue;
+                }
                 let (java, Some(id)) = (r.id(1), new.next()) else { break };
                 self.ids.insert(java, id);
             }

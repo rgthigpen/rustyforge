@@ -1195,7 +1195,8 @@ impl Game {
             target_snap: self.target_snap(defender),
             defender: player,
             player: Some(card.controller),
-            amount: attacked.len() as i32,
+            // Java: `TriggeredPlayersDefenders`, which leaves out planeswalkers and battles
+            amount: attacked.iter().filter(|t| matches!(t, Target::Player(_))).count() as i32,
             ..Cause::default()
         };
         let cause = cause.with(Key::Attacked, self.as_thing(defender)).with(Key::OtherAttackers, others_here);

@@ -284,7 +284,12 @@ impl Act for Make {
                 let same = left.iter().take_while(|id| Arc::ptr_eq(&g.card(**id).whole, &rules)).count();
                 let made: Vec<_> = left.drain(..same).collect();
                 let kind = kinds.iter().find(|(token, ..)| Arc::ptr_eq(token, &rules));
-                let (mut how, enchanted) = kind.map_or_else(Default::default, |(_, how, on)| (how.clone(), *on));
+                // what something else added enters in the same way, except for what it is attached to
+                let added = || {
+                    let usual = kinds.first().map(|(_, how, _)| how.counters.clone()).unwrap_or_default();
+                    (Arrival { tapped: self.tapped, counters: usual, ..Arrival::default() }, None)
+                };
+                let (mut how, enchanted) = kind.map_or_else(added, |(_, how, on)| (how.clone(), *on));
                 if let Some(attacked) = &self.attacking {
                     for id in &made {
                         let these = match attacked {

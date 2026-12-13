@@ -7,6 +7,7 @@ use forge_cards::{ApiType, CoreType};
 use super::{Act, Io};
 use crate::decide::Question;
 use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::replace::{self, Attempt};
 use crate::rules::{CardRules, Defined, Filter, Op, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -106,6 +107,22 @@ impl Act for Attach {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let source = ctx.source.obj.id;
         let Some(&p) = g.defined_players(&self.chooser, ctx, steps).first() else { return Ok(()) };
+        // something that chooses what it is attached to as it enters
+        if let (What::Defined(Defined::Source | Defined::Replaced), Where::Choose(from, f, _)) = (&self.what, &self.to)
+            && let Some(Attempt { what: replace::What::Move { to: Zone::Battlefield, .. }, affected, .. }) =
+                ctx.attempt.as_deref()
+            && let Target::Card(entering) = *affected
+        {
+            let open = g.find(*from, f, ctx).into_iter().filter(|h| g.can_attach_for(ctx.you, entering.id, *h, false));
+            let open: Vec<_> = open.map(|id| Target::Card(g.obj(id))).collect();
+            let chosen = g.choose_objects(io, p, source, &open, (1, 1))?;
+            if let Some(Attempt { what: replace::What::Move { how, .. }, .. }) = ctx.attempt.as_deref_mut()
+                && let Some(Target::Card(host)) = chosen.first()
+            {
+                how.hosts.push((entering.id, host.id));
+            }
+            return Ok(());
+        }
         let found = |g: &Game, from: Zone, f: &Filter| -> Vec<Target> {
             g.find(from, f, ctx).into_iter().map(|id| Target::Card(g.obj(id))).collect()
         };
