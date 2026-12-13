@@ -1954,8 +1954,8 @@ fn a_mnemonic_deluge_casts_three_copies() {
     let mut p = with_lands();
     let shock = p.put(ME, Zone::Graveyard, &["Shock"])[0];
     p.hand(ME, &["Mnemonic Deluge"]);
-    p.moves(ME, &["cast Mnemonic Deluge", "Shock", "cast Shock", "you"]);
-    p.moves(ME, &["Shock", "cast Shock", "you", "Shock", "cast Shock", "you"]);
+    p.moves(ME, &["cast Mnemonic Deluge", "Shock", "you"]);
+    p.moves(ME, &["Shock", "you", "Shock", "you"]);
     p.run(1);
     assert_eq!((p.life(YOU), p.zone(shock)), (14, Zone::Exile), "{}", p.log());
 }
@@ -2365,8 +2365,8 @@ fn an_invoke_calamity_minds_the_total() {
     let calamity = p.hand(ME, &["Invoke Calamity", "Shock"])[0];
     p.field(ME, &["Mountain"]);
     p.put(ME, Zone::Graveyard, &["Wurmquake", "Lightning Bolt"]);
-    p.moves(ME, &["cast Invoke Calamity", "Lightning Bolt", "cast Lightning Bolt", "you"]);
-    p.moves(ME, &["Shock", "cast Shock", "you"]);
+    p.moves(ME, &["cast Invoke Calamity", "Lightning Bolt", "you"]);
+    p.moves(ME, &["Shock", "you"]);
     p.run(1);
     assert_eq!((p.zone(calamity), p.life(YOU)), (Zone::Exile, 15), "{}", p.log());
     assert!(!p.log().contains("casts Wurmquake"), "{}", p.log());
@@ -3137,7 +3137,6 @@ fn a_wild_evocation_plays_what_it_reveals() {
     p.field(ME, &["Wild Evocation"]);
     p.hand(ME, &["Craw Wurm"]);
     p.hand(YOU, &["Forest"]);
-    p.moves(ME, &["cast Craw Wurm"]);
     p.run(2);
     assert!(p.board(ME).contains(&"Craw Wurm") && p.board(YOU).len() == 16, "{}", p.log());
 }
@@ -3715,7 +3714,7 @@ fn a_plargg_and_nassari_offer_what_was_not_chosen() {
         p.put(who, Zone::Library, &[card]);
         p.game.player_mut(who).library.rotate_right(1);
     }
-    p.moves(ME, &["Craw Wurm", "cast Craw Wurm"]);
+    p.moves(ME, &["Craw Wurm"]);
     p.run(1);
     assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
 }
@@ -4180,4 +4179,36 @@ fn a_hall_of_gemstone_has_one_colour_a_turn() {
     p.moves(ME, &["red", "cast Shock", "you"]);
     p.run(1);
     assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// `PlayEffect` without `Optional`: who has to cast a spell is not asked, unless it costs a certain kind of card
+/// (CR 118.8c).
+#[test]
+fn an_omen_machine_makes_people_cast() {
+    for (card, answer, life) in
+        [("Shock", "me", 18), ("Tithe of Land", "", 20), ("Tithe of Land", "cast Tithe of Land", 20)]
+    {
+        let mut p = with_lands();
+        p.field(ME, &["Omen Machine"]);
+        let id = p.put(YOU, Zone::Library, &[card])[0];
+        p.game.player_mut(YOU).library.rotate_right(1);
+        p.hand(YOU, &["Forest"]);
+        p.run(1);
+        p.moves(YOU, &[answer]);
+        p.run(1);
+        let cast = !answer.is_empty();
+        assert_eq!(p.zone(id), if cast { Zone::Graveyard } else { Zone::Exile }, "{card}: {}", p.log());
+        assert_eq!(p.life(ME), life, "{}", p.log());
+        assert_eq!(p.life(YOU), if cast && card != "Shock" { 23 } else { 20 }, "{}", p.log());
+    }
+}
+
+#[test]
+fn what_cannot_be_cast_is_not_cast_for_free_either() {
+    let mut p = with_lands();
+    p.field(ME, &["Omen Machine", "Soulless Jailer"]);
+    let ids = p.put(YOU, Zone::Library, &["Shock"]);
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.run(2);
+    assert_eq!((p.zone(ids[0]), p.life(ME)), (Zone::Exile, 20), "{}", p.log());
 }

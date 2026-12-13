@@ -272,7 +272,12 @@ impl Play {
                 id
             };
             let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
-            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first().copied();
+            // Java: `getAbilityToPlay` only asks if there are several ways, and then takes no for an answer
+            let declined = |way: &Way| {
+                !self.optional && crate::cast::may_be_declined(&g.as_face(id, way.face).rules, *way, &self.terms)
+            };
+            let min = usize::from(ways.len() == 1 && !single && !declined(&ways[0]));
+            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, min, 1)?.first().copied();
             if self.repeats {
                 // Java counts an attempt that comes to nothing
                 left -= i32::from(picked.is_none());

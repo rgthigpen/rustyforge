@@ -925,7 +925,7 @@ impl Game {
         // Java has already put it on the stack when it asks
         let cast = Cast { way: Way::default(), alt: None, from: spell.zone, by: p, copied: false };
         let card = Snap { controller: p, zone: Zone::Stack, cast: Some(cast), ..Snap::clone(spell) };
-        self.any_law(Some(spell.obj.id), |rule, ctx| match rule {
+        let forbids = |rule: &Rule, ctx: &Ctx| match rule {
             Rule::CantBeCast { card: c, who, from, unless_sorcery_time, after } => {
                 let cast = || self.cast_this_turn.iter().filter(|s| s.controller == p && self.fits(c, s, ctx)).count();
                 self.fits(c, &card, ctx)
@@ -935,7 +935,16 @@ impl Game {
                     && after.is_none_or(|n| cast() >= n)
             }
             _ => false,
-        })
+        };
+        // what it says about itself on the stack counts too, for example that it can't be cast from exile
+        let own = || {
+            let laws =
+                spell.rules.statics.iter().filter_map(|s| if let Static::Law(l) = &**s { Some(l) } else { None });
+            let ctx = self.ctx_of(Arc::clone(spell));
+            let there = |l: &&Law| l.zones.is_some() && l.works_in(Zone::Stack);
+            laws.filter(there).any(|l| forbids(&l.rule, &ctx) && self.all_hold(&l.conditions, &ctx))
+        };
+        self.any_law(Some(spell.obj.id), forbids) || own()
     }
 
     /// Whether something says that this card can't be cast by `p` from the zone it is in, such as a graveyard.

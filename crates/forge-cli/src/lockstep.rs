@@ -67,6 +67,8 @@ const MANA_GONE: &str = "it tapped something for mana that it had already sacrif
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
+/// `PlayerControllerAi.playSaFromPlayEffect` goes on with what has to be cast even if no targets were found.
+const NO_TARGETS: &str = "it chose no targets for a spell that it had to cast";
 const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
 
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
@@ -831,6 +833,10 @@ impl Follower {
             Question::Target { part, chosen, .. } => {
                 if self.without_mode(g, d.source) {
                     self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
+                    return None;
+                }
+                if source.is_some_and(|id| self.was_aborted(id)) {
+                    self.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
                     return None;
                 }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
@@ -2075,6 +2081,17 @@ impl Follower {
             && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
+    /// Whether this card went to the stack and right back. Java: `MagicStack.abortIllegalAddition`.
+    fn was_aborted(&self, id: JavaId) -> bool {
+        let start = self.records[..self.at].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
+        let moves = self.records[start..self.until].iter().filter(|r| r.kind() == "move" || r.kind() == "stack");
+        let moves: Vec<_> = moves.collect();
+        moves.windows(2).any(|w| {
+            let moved = |r: &Record| r.kind() == "move" && r.id(1) == id;
+            moved(w[0]) && moved(w[1]) && w[0].get(3) == "Stack" && w[1].get(2) == "Stack"
+        })
+    }
+
     /// How much mana was paid beyond what else a special action of this card costs, if it has X in its cost.
     fn special_paid(&self, source: Option<JavaId>) -> Option<i32> {
         let own = |r: &Record| Some(r.id(2)) == source;
@@ -2831,6 +2848,11 @@ impl Agent for Seat {
         f.match_new_tokens(g);
         let top = g.stack.last()?;
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
+            let spell = f.ids.iter().find(|(_, id)| top.spell == Some(**id)).map(|(java, _)| *java);
+            if spell.is_some_and(|id| f.was_aborted(id)) {
+                f.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                return None;
+            }
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return None;
         };
