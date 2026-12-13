@@ -15,7 +15,7 @@ use crate::rules::{
     ALL_MODES, Activated, Alt, AltCast, Amount, Base, CardRules, Condition, Cost, Count, CounterKind, Defined, Effect,
     Event, Face, Kw, MayPlay, Mummy, Op, Pays, Permit, Phase, Prop, Special, Static, TargetSpec, Trigger, Zone,
 };
-use crate::state::{AbilityRef, CardId, Ctx, Game, PlayerId, Snap};
+use crate::state::{AbilityRef, CardId, Ctx, Game, Moved, PlayerId, Snap};
 use crate::turn::Stop;
 
 /// What filters ask for with `withFlashback` and the like.
@@ -150,17 +150,7 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
             if cost.mana.symbols.contains(&ManaSymbol::X) {
                 return Err("keyword Craft with X".to_owned());
             }
-            let back = simple(Op::Move {
-                what: Defined::Source,
-                from: vec![Zone::Exile],
-                to: Zone::Battlefield,
-                bottom: false,
-                tapped: false,
-                yours: None,
-                transformed: true,
-                remember: false,
-                forget: false,
-            });
+            let back = simple(Op::Act(Arc::new(crate::effects::set_state::Craft)));
             let craft = activated(Cost { exile_source: true, ..cost }, back, "Craft".to_owned());
             rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..craft }));
             return Ok(true);
@@ -191,10 +181,11 @@ pub(crate) fn keyword(l: Lower<'_>, k: &KeywordLine, rules: &mut CardRules) -> L
         Keyword::Scavenge => {
             let target = TargetSpec {
                 filter: l.filter("Creature")?,
-                zone: Zone::Battlefield,
+                zones: vec![Zone::Battlefield],
                 min: Amount::Fixed(1),
                 max: Amount::Fixed(1),
                 unique: false,
+                limits: Vec::new(),
             };
             let counters = Op::PutCounters {
                 what: Defined::Targets,
@@ -598,7 +589,7 @@ impl Game {
             && match alt.alt {
                 Alt::Foretold => c.foretold && later,
                 Alt::Plotted => c.plotted && later,
-                Alt::Mayhem => c.discarded && !later,
+                Alt::Mayhem => c.how == Some(Moved::Discarded) && !later,
                 Alt::Sneak => self.phase == Phase::DeclareBlockers,
                 Alt::Surge => self.cast_this_turn.contains(&p),
                 Alt::Spectacle => self.opponents(p).iter().any(|o| self.player(*o).life_lost > 0),

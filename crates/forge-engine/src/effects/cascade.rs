@@ -108,7 +108,7 @@ impl Game {
             None => self.rng.shuffle(&mut cards),
         }
         for id in cards {
-            self.move_cards_with(&[id], Zone::Library, Arrival { bottom: true, ..Arrival::default() });
+            self.move_cards_with(&[id], Zone::Library, Arrival { position: -1, ..Arrival::default() });
         }
     }
 }

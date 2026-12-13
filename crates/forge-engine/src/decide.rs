@@ -21,6 +21,8 @@ pub enum Question {
         what: String,
         /// How many parts of the spell or ability already have targets.
         part: usize,
+        /// Targets this part has already, if it is asked about one at a time.
+        chosen: usize,
         harmful: bool,
     },
     /// How much of a divided effect this target gets.
@@ -46,6 +48,18 @@ pub enum Question {
     /// Permanents to return to hand for a cost.
     Return,
     Find(String),
+    /// Cards to reveal from a hand.
+    Reveal,
+    /// A card to make, by name.
+    CardName,
+    /// How many cards to draw, up to some number.
+    DrawUpTo,
+    /// Whether to discard one card of a certain kind instead of the usual number.
+    DiscardInstead,
+    /// Who chooses, or is chosen.
+    Who,
+    /// Cards to put into the graveyard; the rest stay on top of the library in order.
+    Surveil,
     /// Cards to put on the bottom of the library; the rest stay on top in order.
     ScryBottom,
     /// The order of the cards kept on top, the first on top.
@@ -150,6 +164,15 @@ pub trait Agent {
         None
     }
 
+    /// A question that had only one answer, and so was not asked.
+    fn obvious(&mut self, _game: &Game, _decision: &Decision) {}
+
+    /// The order in which cards move that Forge puts in no particular order, or `None` to keep the
+    /// order they are in. As with graveyards, nobody is asked.
+    fn move_order(&mut self, _game: &Game, _cards: &[CardId]) -> Option<Vec<CardId>> {
+        None
+    }
+
     /// Something this player controls went on top of the stack.
     fn stacked(&mut self, _game: &Game, _player: PlayerId) {}
 
@@ -160,6 +183,16 @@ pub trait Agent {
 
     /// `n` of these cards of this player in a random order, or `None` to leave it to the engine.
     fn random_cards(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
+        None
+    }
+
+    /// The card made at random out of these, or `None` to leave it to the engine.
+    fn random_name(&mut self, _game: &Game, _player: PlayerId, _names: &[&str]) -> Option<usize> {
+        None
+    }
+
+    /// `n` of these cards, revealed at random, or `None` to leave it to the engine.
+    fn revealed(&mut self, _game: &Game, _player: PlayerId, _from: &[CardId], _n: usize) -> Option<Vec<CardId>> {
         None
     }
 

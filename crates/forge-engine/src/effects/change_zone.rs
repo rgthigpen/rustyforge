@@ -1,0 +1,1003 @@
+//! Moving cards from one zone to another.
+//!
+//! Forge does this in two ways. Cards that are targeted or referred to in a public zone are moved as
+//! they are ([`Known`]). Anything that involves a library or hand, or is marked `Hidden`, is looked for
+//! first ([`Search`]), even if the script says exactly which cards it is about.
+
+use std::sync::Arc;
+
+use forge_cards::{ApiType, CoreType};
+
+use super::{Act, Io};
+use crate::chars::mana_value;
+use crate::decide::{Choice, Question};
+use crate::events::Arrival;
+use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone, zones};
+use crate::rules::{Amount, Condition, CounterKind, Defined, Face, Filter, Op, Zone};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Step, Target, UntilLeft};
+use crate::turn::Stop;
+
+/// What happens to the cards that are moved, whichever way they were found.
+#[derive(Debug)]
+struct Landing {
+    to: Zone,
+    /// Where in a library: 0 for the top, -1 for the bottom.
+    position: Amount,
+    tapped: bool,
+    control: Option<Defined>,
+    counters: Vec<CounterKind>,
+    counter_amount: Amount,
+    attach_to: Option<Host>,
+    attacking: bool,
+    /// Only cards that can enter with the other face up, and that way.
+    transformed: bool,
+    /// They come back when the source leaves the battlefield.
+    until_left: bool,
+    other: Option<OtherPlace>,
+    memory: Memory,
+}
+
+/// What cards are attached to as they enter: what the text refers to, or else anything that matches.
+#[derive(Debug)]
+enum Host {
+    Defined(Defined),
+    Matching(Filter),
+}
+
+/// A second place the cards can go to.
+#[derive(Debug)]
+struct OtherPlace {
+    to: Zone,
+    position: i32,
+    /// Only possible if this holds.
+    condition: Option<Condition>,
+    /// Nobody chooses; they go there whenever they can.
+    forced: bool,
+    decider: Option<Defined>,
+}
+
+/// How an effect changes what its source remembers and has imprinted.
+#[derive(Debug, Default)]
+pub(super) struct Memory {
+    pub remember: bool,
+    /// Remember the cards as they were before they moved.
+    pub remember_before: bool,
+    pub forget: bool,
+    pub imprint: bool,
+    pub forget_others: bool,
+    pub unimprint: bool,
+}
+
+impl Memory {
+    pub fn read(r: &Reader<'_>) -> Lowered<Self> {
+        Ok(Self {
+            remember: r.flag("RememberChanged")?,
+            remember_before: r.flag("RememberLKI")?,
+            forget: r.flag("ForgetChanged")?,
+            imprint: r.flag("Imprint")?,
+            forget_others: r.flag("ForgetOtherRemembered")?,
+            unimprint: r.flag("Unimprint")?,
+        })
+    }
+
+    pub fn clear(&self, g: &mut Game, ctx: &mut Ctx) {
+        g.change_memory(ctx, |remembered, imprinted| {
+            if self.forget_others {
+                remembered.clear();
+            }
+            if self.unimprint {
+                imprinted.clear();
+            }
+        });
+    }
+
+    /// Notes one card that moved.
+    pub fn note(&self, g: &mut Game, ctx: &mut Ctx, before: Obj, after: Obj) {
+        if self.remember_before {
+            g.remember(ctx, [Target::Card(before)]);
+        }
+        if self.remember {
+            g.remember(ctx, [Target::Card(after)]);
+        }
+        if self.forget {
+            g.change_memory(ctx, |remembered, _| remembered.retain(|t| !is_card(*t, after.id)));
+        }
+        if self.imprint {
+            g.imprint(ctx, [after]);
+        }
+    }
+}
+
+pub(super) fn is_card(t: Target, id: CardId) -> bool {
+    matches!(t, Target::Card(o) if o.id == id)
+}
+
+impl Game {
+    pub(super) fn imprint(&mut self, ctx: &mut Ctx, cards: impl IntoIterator<Item = Obj>) {
+        for o in cards {
+            self.change_memory(ctx, |_, imprinted| {
+                if !imprinted.iter().any(|t| is_card(*t, o.id)) {
+                    imprinted.push(Target::Card(o));
+                }
+            });
+        }
+    }
+}
+
+impl Landing {
+    fn read(l: Lower<'_>, r: &Reader<'_>) -> Lowered<Self> {
+        let other = match r.get("DestinationAlternative") {
+            None => None,
+            Some(to) => {
+                let (forced, condition) = match r.get("DestAltSVar") {
+                    None => (false, None),
+                    Some(text) => {
+                        let value = text.strip_prefix("MANDATORY ");
+                        let (cmp, to) = l.compare(r.get("DestAltSVarCompare").unwrap_or("GE1"))?;
+                        let condition = Condition { value: l.amount(value.unwrap_or(text))?, cmp, to };
+                        (value.is_some(), Some(condition))
+                    }
+                };
+                Some(OtherPlace {
+                    to: zone(to)?,
+                    position: match r.get("LibraryPositionAlternative") {
+                        None => 0,
+                        Some(p) => p.parse().map_err(|_| r.bad("LibraryPositionAlternative", p))?,
+                    },
+                    condition,
+                    forced,
+                    decider: r.get("AlternativeDecider").map(|d| l.defined(d)).transpose()?,
+                })
+            }
+        };
+        Ok(Self {
+            to: zone(r.need("Destination")?)?,
+            position: l.amount(r.get("LibraryPosition").unwrap_or("0"))?,
+            tapped: r.flag("Tapped")?,
+            control: match r.get("GainControl") {
+                None => None,
+                Some("True") => Some(Defined::You),
+                Some(who) => Some(l.defined(who)?),
+            },
+            counters: match r.get("WithCountersType") {
+                None => Vec::new(),
+                Some(kinds) => kinds.split(',').map(counter_kind).collect::<Lowered<_>>()?,
+            },
+            counter_amount: l.amount(r.get("WithCountersAmount").unwrap_or("1"))?,
+            attach_to: match r.get("AttachedTo") {
+                None => None,
+                Some(text) => Some(match l.defined(text) {
+                    Ok(d) => Host::Defined(d),
+                    Err(_) => Host::Matching(l.filter(text)?),
+                }),
+            },
+            attacking: match r.get("Attacking") {
+                None => false,
+                Some("True") => true,
+                Some(a) => return Err(r.bad("Attacking", a)),
+            },
+            transformed: match r.flag("Transformed")? {
+                // any other zone only shows the front
+                true if r.get("Destination") != Some("Battlefield") => {
+                    return Err("value ChangeZone Transformed".to_owned());
+                }
+                transformed => transformed,
+            },
+            until_left: match r.get("Duration") {
+                None => false,
+                Some("UntilHostLeavesPlay") => true,
+                Some(d) => return Err(r.bad("Duration", d)),
+            },
+            other,
+            memory: Memory::read(r)?,
+        })
+    }
+
+    /// Whether the effect does nothing because its source is gone and cannot leave again.
+    fn is_too_late(&self, g: &Game, ctx: &Ctx) -> bool {
+        let here = |z| g.is_current(ctx.source.obj) && g.card(ctx.source.obj.id).zone == z;
+        self.until_left && !here(Zone::Battlefield) && !here(Zone::Stack)
+    }
+
+    /// The zone and the place in a library, once the player who decides that has chosen.
+    fn place(
+        &self,
+        g: &Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        steps: &[Step],
+        decider: PlayerId,
+    ) -> Result<(Zone, i32), Stop> {
+        let usual = (self.to, g.amount(&self.position, ctx, steps));
+        let Some(other) = &self.other else { return Ok(usual) };
+        if !other.condition.iter().all(|c| g.all_hold_in(std::slice::from_ref(c), ctx, steps)) {
+            return Ok(usual);
+        }
+        if other.forced {
+            return Ok((other.to, other.position));
+        }
+        let decider = match &other.decider {
+            None => Some(decider),
+            Some(d) => g.defined_players(d, ctx, steps).first().copied(),
+        };
+        let Some(decider) = decider else { return Ok(usual) };
+        let what = |to: Zone, position: i32| match (to, position) {
+            (Zone::Library, -1) => "bottom of the library".to_owned(),
+            (Zone::Library, _) => "top of the library".to_owned(),
+            _ => format!("{to:?}").to_lowercase(),
+        };
+        let text = format!("{} instead of {}", what(usual.0, usual.1), what(other.to, other.position));
+        let first = g.ask_yes(io, decider, Question::May(text), Some(ctx.source.obj.id))?;
+        Ok(if first { usual } else { (other.to, other.position) })
+    }
+
+    /// Moves the cards, and returns what each was and is now.
+    fn land(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        (to, position): (Zone, i32),
+        ids: &[CardId],
+    ) -> Result<Vec<(Obj, Zone, Obj)>, Stop> {
+        let control = self.control.as_ref().and_then(|d| g.defined_players(d, ctx, steps).first().copied());
+        let amount = g.amount(&self.counter_amount, ctx, steps);
+        let how = Arrival {
+            controller: control,
+            tapped: self.tapped,
+            position,
+            counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
+            exiled_with: g.exiling(ctx, to),
+            face: self.transformed.then_some(Face::Backside),
+            ..Arrival::default()
+        };
+        let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
+        let ids = &able[..];
+        let before: Vec<_> = ids.iter().map(|id| (g.obj(*id), g.card(*id).zone)).collect();
+        for id in ids {
+            let spell = g.card(*id).zone == Zone::Stack;
+            g.stack.retain(|s| !spell || s.spell != Some(*id));
+            g.say(|g| format!("{} goes to {to:?}", g.name(*id)));
+        }
+        let (mut how, mut entering) = (how, Vec::new());
+        for id in ids {
+            let types = &g.card(*id).rules.types;
+            if self.attach_to.is_some()
+                && to == Zone::Battlefield
+                && (types.has_subtype("Aura") || types.has_subtype("Equipment"))
+            {
+                let hosts = self.hosts(g, ctx, steps, *id, control);
+                if hosts.is_empty() && g.card(*id).rules.enchant.is_some() {
+                    continue;
+                }
+                let choices = hosts.into_iter().map(Choice::Card).collect();
+                let host = g.ask_cards(io, ctx.you, Question::AttachTo, Some(*id), choices, 1, 1)?;
+                how.hosts.extend(host.first().map(|h| (*id, *h)));
+            }
+            entering.push(*id);
+        }
+        let after = g.arrive(io, &entering, to, how)?;
+        let before = before.into_iter().filter(|(o, _)| entering.contains(&o.id));
+        let moved: Vec<_> = before.zip(after).map(|((old, zone), new)| (old, zone, new)).collect();
+        if self.attacking && to == Zone::Battlefield {
+            for (_, _, o) in &moved {
+                g.joins_attack(io, ctx, *o)?;
+            }
+        }
+        Ok(moved)
+    }
+
+    fn hosts(&self, g: &Game, ctx: &Ctx, steps: &[Step], id: CardId, control: Option<PlayerId>) -> Vec<CardId> {
+        let mut hosts: Vec<_> = match &self.attach_to {
+            None => Vec::new(),
+            Some(Host::Defined(d)) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Some(Host::Matching(f)) => g.find(Zone::Battlefield, f, ctx),
+        };
+        let you = control.unwrap_or(g.card(id).owner);
+        hosts.retain(|h| g.card(*h).zone == Zone::Battlefield && g.can_attach(id, *h, you));
+        hosts
+    }
+
+    /// Remembers to bring the cards back.
+    fn expect_return(&self, g: &mut Game, ctx: &Ctx, moved: &[(Obj, Zone, Obj)]) {
+        if !self.until_left {
+            return;
+        }
+        let gone = moved.iter().filter(|(_, from, o)| g.card(o.id).zone != *from && !g.card(o.id).token);
+        let cards: Vec<_> = gone.map(|(_, from, o)| (*o, *from)).collect();
+        if g.on_battlefield(ctx.source.obj) {
+            g.until_left.push(UntilLeft { host: ctx.source.obj, cards });
+        } else {
+            g.returning.extend(cards);
+        }
+    }
+}
+
+/// Cards that are targeted or referred to, moved from a public zone.
+#[derive(Debug)]
+struct Known {
+    what: Defined,
+    parent: bool,
+    from: Vec<Zone>,
+    landing: Landing,
+    optional: bool,
+    chooser: Option<Defined>,
+    /// Whether the libraries they go to are shuffled; only if this player agrees if `may_shuffle`.
+    shuffle: bool,
+    may_shuffle: bool,
+    shuffled: Option<Defined>,
+    random_order: bool,
+    targeted: bool,
+}
+
+/// Cards looked for in zones nobody can simply point at.
+#[derive(Debug)]
+struct Search {
+    /// The cards themselves, if the script names them.
+    what: Option<Defined>,
+    /// The player only chooses among them.
+    choose: bool,
+    from: Vec<Zone>,
+    from_instead: Vec<Zone>,
+    kinds: Vec<Filter>,
+    /// Whether one card of each kind is found, instead of any that is of one of them.
+    each: bool,
+    amount: Option<Amount>,
+    landing: Landing,
+    /// Whose zones, if the script says so.
+    who: Option<Defined>,
+    targeted: bool,
+    chooser: Option<Defined>,
+    optional: bool,
+    mandatory: bool,
+    shuffle: Option<bool>,
+    random: bool,
+    exactly: bool,
+    reorder: bool,
+    different: Vec<Different>,
+    total: Option<(Total, Amount)>,
+    /// Remembers the player whose library was searched.
+    remember_searcher: bool,
+}
+
+/// What has to be different between the cards found.
+#[derive(Clone, Copy, Debug)]
+enum Different {
+    Names,
+    ManaValues,
+    Powers,
+}
+
+/// What together may not be more than some amount.
+#[derive(Clone, Copy, Debug)]
+enum Total {
+    ManaValue,
+    Power,
+}
+
+#[derive(Debug)]
+struct MoveAll {
+    whose: Option<Defined>,
+    every_zone: bool,
+    from: Vec<Zone>,
+    kind: Filter,
+    landing: Landing,
+    optional: bool,
+    shuffle: bool,
+    random_order: bool,
+    orderer: Defined,
+}
+
+/// Java: `ChangeZoneEffect` and `ChangeZoneAllEffect`.
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    Ok(Some(match api {
+        ApiType::ChangeZone => {
+            aim.mark();
+            let from = r.get("Origin");
+            // Forge has a rule for that, not the zones themselves
+            let hidden = r.flag("Hidden")?
+                || from.is_none()
+                || from.is_some_and(|z| z == "All" || z.contains("Library") || z.contains("Hand"));
+            // only matters to what people are asked or shown
+            for key in ["SelectPrompt", "AlreadyRevealed", "NoLooking", "SkipCancelPrompt", "LockInText"] {
+                r.get(key);
+            }
+            if hidden { search(l, r, aim.targets)? } else { known(l, r, aim.targets)? }
+        }
+        ApiType::ChangeZoneAll => move_all(l, r, aim)?,
+        _ => return Ok(None),
+    }))
+}
+
+fn known(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+    // the spell this is a part of, which Forge takes off the stack as a spell, not as a card
+    let parent = !targets && r.get("Defined") == Some("Parent");
+    let what = match (targets, r.get("ThisDefinedAndTgts"), r.get("Defined")) {
+        _ if parent => Defined::Source,
+        (true, Some(d), None) => Defined::All(vec![l.defined(d)?, Defined::Targets]),
+        // whatever else is referred to, Forge moves the targets
+        (true, None, _) => Defined::Targets,
+        (false, None, d) => l.defined_list(d.unwrap_or("Self"))?,
+        _ => return Err("param ChangeZone ThisDefinedAndTgts".to_owned()),
+    };
+    let shuffle = match r.get("Shuffle") {
+        None | Some("False") => false,
+        Some("True") => true,
+        Some(s) => return Err(r.bad("Shuffle", s)),
+    };
+    // Forge only looks at these when it searches
+    for key in ["ChangeNum", "ChangeType", "Mandatory", "NoShuffle", "DefinedPlayer", "AnyNumber"] {
+        r.get(key);
+    }
+    Ok(Op::Act(Arc::new(Known {
+        parent,
+        what,
+        from: zones(r.need("Origin")?)?,
+        landing: Landing::read(l, r)?,
+        optional: r.get("Optional").is_some(),
+        chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,
+        shuffle,
+        may_shuffle: r.get("ShuffleNonMandatory").is_some(),
+        shuffled: match r.get("TargetsWithDefinedController") {
+            Some("ParentTarget") => Some(Defined::ParentTargets),
+            Some(d) => Some(l.defined(d)?),
+            None => None,
+        },
+        random_order: r.flag("RandomOrder")?,
+        targeted: targets,
+    })))
+}
+
+fn search(l: Lower<'_>, r: &Reader<'_>, targets: bool) -> Lowered<Op> {
+    let choose = r.get("ChooseFromDefined");
+    let what = choose.or_else(|| r.get("Defined")).map(|d| l.defined(d)).transpose()?;
+    let who = r.get("DefinedPlayer").map(|d| l.defined(d)).transpose()?;
+    if targets && who.is_none() && r.get("ValidTgts").is_some_and(|t| !is_player(t)) {
+        return Err("param ChangeZone search with targets that are cards".to_owned());
+    }
+    let kinds = r.get("ChangeType").unwrap_or_default();
+    // nothing is filtered if the script names the cards
+    let (each, kinds) = match (kinds.strip_prefix("EACH "), &what) {
+        (_, Some(_)) | (None, None) if kinds.is_empty() || what.is_some() => (false, Vec::new()),
+        (Some(list), _) => (true, list.split(" & ").map(|k| l.filter_by_type(k)).collect::<Lowered<_>>()?),
+        (None, _) => (false, vec![l.filter_by_type(kinds)?]),
+    };
+    let mut total = None;
+    for (key, what) in [("WithTotalCMC", Total::ManaValue), ("WithTotalPower", Total::Power)] {
+        if let Some(n) = r.get(key) {
+            total = Some((what, l.amount(n)?));
+        }
+    }
+    let mut different = Vec::new();
+    for (key, what) in [
+        ("DifferentNames", Different::Names),
+        ("DifferentCMC", Different::ManaValues),
+        ("DifferentPower", Different::Powers),
+    ] {
+        if r.flag(key)? {
+            different.push(what);
+        }
+    }
+    let landing = Landing::read(l, r)?;
+    if !landing.counters.is_empty() && !matches!(landing.to, Zone::Battlefield | Zone::Exile) {
+        return Err("param ChangeZone WithCountersType".to_owned());
+    }
+    // only asked about if a search is not possible, and nothing stops searching
+    r.get("ShuffleNonMandatory");
+    Ok(Op::Act(Arc::new(Search {
+        what,
+        choose: choose.is_some(),
+        from: r.get("Origin").map_or(Ok(Vec::new()), zones)?,
+        from_instead: r.get("OriginAlternative").map_or(Ok(Vec::new()), zones)?,
+        kinds,
+        each,
+        amount: r.get("ChangeNum").map(|n| l.amount(n)).transpose()?,
+        landing,
+        who,
+        targeted: targets,
+        chooser: r.get("Chooser").map(|d| l.defined(d)).transpose()?,
+        optional: r.get("Optional").is_some(),
+        mandatory: r.flag("Mandatory")?,
+        shuffle: match (r.get("Shuffle"), r.get("NoShuffle")) {
+            (None, None) => None,
+            (Some("True"), _) => Some(true),
+            (Some("False"), _) | (None, Some(_)) => Some(false),
+            (Some(s), _) => return Err(r.bad("Shuffle", s)),
+        },
+        random: r.flag("AtRandom")?,
+        exactly: r.flag("Exactly")?,
+        reorder: r.flag("Reorder")?,
+        different,
+        total,
+        remember_searcher: r.flag("RememberSearcher")?,
+    })))
+}
+
+fn is_player(filter: &str) -> bool {
+    filter.split(',').all(|f| ["Player", "Opponent", "You"].contains(&f.split('.').next().unwrap_or_default()))
+}
+
+fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
+    // the question is the same whatever its words are
+    r.get("OptionQuestion");
+    r.get("Hidden");
+    let landing = Landing::read(l, r)?;
+    if landing.other.is_some() || landing.attach_to.is_some() || landing.attacking {
+        return Err("param ChangeZoneAll with more than a destination".to_owned());
+    }
+    if !landing.counters.is_empty() && landing.to != Zone::Battlefield {
+        return Err("param ChangeZoneAll WithCountersType".to_owned());
+    }
+    Ok(Op::Act(Arc::new(MoveAll {
+        whose: aim.whose()?,
+        every_zone: r.flag("UseAllOriginZones")?,
+        from: zones(r.need("Origin")?)?,
+        kind: l.filter_by_type(r.get("ChangeType").unwrap_or("Card"))?,
+        landing,
+        optional: r.get("Optional").is_some(),
+        shuffle: r.flag("Shuffle")?,
+        random_order: r.flag("RandomOrder")?,
+        orderer: l.defined(r.get("DefinedPlayer").unwrap_or("You"))?,
+    })))
+}
+
+impl Act for Known {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.landing.is_too_late(g, ctx) {
+            return Ok(());
+        }
+        let source = Some(ctx.source.obj.id);
+        let place = self.landing.place(g, io, ctx, steps, ctx.you)?;
+        let mut cards = g.defined_cards(&self.what, ctx, steps);
+        let owners = g.defined(&self.what, ctx, steps).into_iter().filter_map(|t| match t {
+            Target::Card(o) => Some(g.card(o.id).owner),
+            Target::Player(_) => None,
+        });
+        let mut owners: Vec<_> = owners.collect();
+        self.landing.memory.clear(g, ctx);
+        if self.may_shuffle && !g.ask_yes(io, ctx.you, Question::May("shuffle the library".to_owned()), source)? {
+            return Ok(());
+        }
+        let chooser = match &self.chooser {
+            None => ctx.you,
+            Some(d) => g.defined_players(d, ctx, steps).first().copied().unwrap_or(ctx.you),
+        };
+        if place.0 == Zone::Library && cards.len() > 1 && !self.shuffle {
+            let ids: Vec<_> = cards.iter().map(|o| o.id).collect();
+            let order = if self.random_order {
+                g.in_random_order(io, ctx.you, ids)
+            } else if self.chooser.is_some() {
+                g.in_order_of(io, chooser, ids, source)?
+            } else {
+                g.in_owners_order(io, &ids, source)?
+            };
+            cards = order.into_iter().map(|id| g.obj(id)).collect();
+        }
+        let mut ids = Vec::new();
+        for o in cards {
+            if self.optional && !g.ask_yes(io, chooser, Question::May(format!("move {}", g.name(o.id))), Some(o.id))? {
+                continue;
+            }
+            if self.from.contains(&g.card(o.id).zone) {
+                ids.push(o.id);
+            }
+        }
+        let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
+        for (old, zone, new) in &moved {
+            if g.card(new.id).zone != *zone {
+                self.landing.memory.note(g, ctx, *old, *new);
+            }
+        }
+        self.landing.expect_return(g, ctx, &moved);
+        if place.0 == Zone::Library && self.shuffle {
+            if let Some(d) = &self.shuffled {
+                owners = g.defined_players(d, ctx, steps);
+            } else if self.parent {
+                // Forge shuffles for the spell it took off the stack, and again for no card at all
+                for p in owners.drain(..) {
+                    g.shuffle(io, p);
+                }
+                owners.push(ctx.you);
+            } else if owners.is_empty() && !self.targeted {
+                owners.push(ctx.you);
+            }
+            let mut done = Vec::new();
+            for p in owners {
+                if !done.contains(&p) {
+                    g.shuffle(io, p);
+                    done.push(p);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        self.from.contains(&Zone::Battlefield) && self.landing.control.is_none()
+    }
+}
+
+/// What one player found.
+struct Found {
+    whose: PlayerId,
+    ids: Vec<CardId>,
+    place: (Zone, i32),
+    shuffle: bool,
+}
+
+impl Act for Search {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.landing.is_too_late(g, ctx) {
+            return Ok(());
+        }
+        let mut whose = g.defined_players(self.who.as_ref().unwrap_or(&Defined::You), ctx, steps);
+        let order = g.alive();
+        whose.sort_by_key(|p| order.iter().position(|q| p == q));
+        let chooser = match &self.chooser {
+            None => None,
+            Some(d) => g.one_player(io, ctx, g.defined_players(d, ctx, steps))?,
+        };
+        let mut found = Vec::new();
+        for p in whose {
+            let decider = chooser.unwrap_or(p);
+            let target = steps.last().and_then(|s| s.targets.iter().find_map(|t| player_of(*t)));
+            let p = if self.targeted && self.who.is_none() { target } else { Some(p) };
+            if let Some(p) = p.filter(|p| !g.player(*p).lost) {
+                found.extend(self.find(g, io, ctx, steps, p, decider)?);
+            }
+        }
+        // everything that goes to the same place goes there at once
+        let same = found.windows(2).all(|f| f[0].place == f[1].place);
+        let mut batches: Vec<((Zone, i32), Vec<CardId>)> = Vec::new();
+        for f in &found {
+            match batches.last_mut().filter(|_| same) {
+                Some((_, ids)) => ids.extend(&f.ids),
+                None => batches.push((f.place, f.ids.clone())),
+            }
+        }
+        for (place, ids) in batches {
+            let moved = self.landing.land(g, io, ctx, steps, place, &ids)?;
+            for (old, _, new) in &moved {
+                self.landing.memory.note(g, ctx, *old, *new);
+            }
+            self.landing.expect_return(g, ctx, &moved);
+        }
+        for f in found.into_iter().filter(|f| f.shuffle) {
+            g.shuffle(io, f.whose);
+        }
+        Ok(())
+    }
+
+    fn is_harmful(&self) -> bool {
+        self.targeted
+    }
+}
+
+pub(super) fn player_of(t: Target) -> Option<PlayerId> {
+    match t {
+        Target::Player(p) => Some(p),
+        Target::Card(_) => None,
+    }
+}
+
+impl Search {
+    fn find(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &mut Ctx,
+        steps: &[Step],
+        p: PlayerId,
+        decider: PlayerId,
+    ) -> Result<Option<Found>, Stop> {
+        let source = Some(ctx.source.obj.id);
+        let mut mandatory = self.mandatory;
+        let mut from = self.from.clone();
+        if !self.from_instead.is_empty() {
+            let there: Vec<_> = self.from_instead.iter().flat_map(|z| g.cards_of_player(p, *z)).collect();
+            let there = self.fitting(g, ctx, &there);
+            if !g.ask_yes(io, decider, Question::May("search the library".to_owned()), source)? {
+                from.clear();
+            }
+            let mut left = self.from_instead.clone();
+            while !left.is_empty() && from.len() + left.len() != 1 {
+                let z = left.remove(0);
+                let question = Question::May(format!("search the {z:?}").to_lowercase());
+                if g.ask_yes(io, decider, question, source)? {
+                    from.push(z);
+                }
+            }
+            if from.is_empty() {
+                from = left;
+            }
+            let public = |z: &Zone| !matches!(z, Zone::Library | Zone::Hand);
+            mandatory |= from.iter().any(|z| public(z) && there.iter().any(|id| g.card(*id).zone == *z));
+        }
+        if self.optional {
+            let text = format!("look for cards in {from:?}").to_lowercase();
+            if !g.ask_yes(io, decider, Question::May(text), source)? {
+                return Ok(None);
+            }
+        }
+
+        let mut open: Vec<CardId> = match &self.what {
+            Some(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
+                from.iter().flat_map(|z| g.cards_in(*z)).collect()
+            }
+            None => from.iter().flat_map(|z| g.cards_of_player(p, *z)).collect(),
+        };
+        let n = match &self.amount {
+            Some(n) => usize::try_from(g.amount(n, ctx, steps)).unwrap_or(0),
+            None if self.what.is_some() => open.len(),
+            None => 1,
+        };
+        if self.remember_searcher && self.what.is_none() && from.contains(&Zone::Library) {
+            g.remember(ctx, [Target::Player(p)]);
+        }
+        if !self.each {
+            open = self.fitting(g, ctx, &open);
+        }
+        self.landing.memory.clear(g, ctx);
+
+        let ids = if self.what.is_some() && !self.choose {
+            // Forge sorts them by name
+            open.sort_by(|a, b| g.name(*a).cmp(g.name(*b)).then(a.cmp(b)));
+            if n >= open.len() {
+                open = io[usize::from(p.0)].move_order(g, &open).unwrap_or(open);
+            }
+            open.truncate(n);
+            open
+        } else {
+            self.choose(g, io, ctx, steps, (p, decider), open, n, mandatory)?
+        };
+        let place = self.landing.place(g, io, ctx, steps, decider)?;
+        // shuffled before anything goes on top
+        let search = self.what.is_none() && from.contains(&Zone::Library) && self.shuffle != Some(false);
+        if search && place.0 == Zone::Library {
+            g.shuffle(io, p);
+        }
+        let ids = if self.reorder && ids.len() > 1 { g.in_order_of(io, decider, ids, source)? } else { ids };
+        if self.exactly && ids.len() < n {
+            return Ok(None);
+        }
+        let shuffle = search && place.0 != Zone::Library || self.shuffle == Some(true);
+        Ok(Some(Found { whose: p, ids, place, shuffle }))
+    }
+
+    fn fitting(&self, g: &Game, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
+        match &self.kinds[..] {
+            [] => ids.to_vec(),
+            [kind, ..] => g.keep(kind, ctx, ids),
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "everything that limits the choice")]
+    fn choose(
+        &self,
+        g: &mut Game,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        steps: &[Step],
+        (whose, decider): (PlayerId, PlayerId),
+        mut open: Vec<CardId>,
+        n: usize,
+        mandatory: bool,
+    ) -> Result<Vec<CardId>, Stop> {
+        let source = Some(ctx.source.obj.id);
+        let question = || Question::Find(format!("cards to put into {:?}", self.landing.to));
+        let choices = |open: &[CardId]| open.iter().copied().map(Choice::Card).collect::<Vec<_>>();
+        if self.random {
+            return Ok(g.at_random(io, whose, &open, n));
+        }
+        if self.each {
+            let mut chosen: Vec<CardId> = Vec::new();
+            for kind in &self.kinds {
+                for _ in 0..n {
+                    let mut fit = g.keep(kind, ctx, &open);
+                    fit.retain(|id| !chosen.contains(id));
+                    let min = usize::from(mandatory && !fit.is_empty());
+                    chosen.extend(g.ask_cards(
+                        io,
+                        decider,
+                        question(),
+                        source,
+                        choices(&fit),
+                        min,
+                        1.min(fit.len()),
+                    )?);
+                }
+            }
+            return Ok(chosen);
+        }
+        if self.different.is_empty() && self.total.is_none() {
+            let n = n.min(open.len());
+            let min = if mandatory { n } else { 0 };
+            return g.ask_cards(io, decider, question(), source, choices(&open), min, n);
+        }
+        // each card decides which others can still be found
+        let mut left = self.total.as_ref().map(|(what, n)| (*what, g.amount(n, ctx, steps)));
+        let mut chosen: Vec<CardId> = Vec::new();
+        while chosen.len() < n {
+            let power = |id: CardId| g.sized_snap(id).now.power;
+            open.retain(|id| {
+                chosen.iter().all(|c| {
+                    self.different.iter().all(|d| match d {
+                        Different::Names => g.name(*id) != g.name(*c),
+                        Different::ManaValues => mana_value(&g.snap(*id)) != mana_value(&g.snap(*c)),
+                        Different::Powers => power(*id) != power(*c),
+                    })
+                }) && match left {
+                    // once it is used up, Forge no longer checks
+                    Some((Total::ManaValue, n)) if n >= 0 => mana_value(&g.snap(*id)) <= n,
+                    Some((Total::Power, n)) if n >= 0 => power(*id) <= n,
+                    _ => true,
+                }
+            });
+            let min = usize::from(mandatory && !open.is_empty());
+            let picked = g.ask_cards(io, decider, question(), source, choices(&open), min, 1.min(open.len()))?;
+            let Some(&id) = picked.first() else { break };
+            open.retain(|o| *o != id);
+            chosen.push(id);
+            if let Some((what, n)) = &mut left {
+                *n -= match what {
+                    Total::ManaValue => mana_value(&g.snap(id)),
+                    Total::Power => g.sized_snap(id).now.power,
+                };
+            }
+        }
+        Ok(chosen)
+    }
+}
+
+impl Act for MoveAll {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.landing.is_too_late(g, ctx) {
+            return Ok(());
+        }
+        let source = Some(ctx.source.obj.id);
+        let whose = match &self.whose {
+            Some(d) if !self.every_zone => g.defined_players(d, ctx, steps),
+            _ => g.alive(),
+        };
+        let mut ids: Vec<_> = self.from.iter().flat_map(|z| g.cards_in(*z)).collect();
+        ids.retain(|id| whose.iter().any(|p| g.is_in_zone_of(*id, *p)));
+        ids = g.keep(&self.kind, ctx, &ids);
+        if self.optional && !g.ask_yes(io, ctx.you, Question::May("move them".to_owned()), source)? {
+            return Ok(());
+        }
+        if self.landing.memory.forget_others {
+            g.change_memory(ctx, |remembered, _| remembered.clear());
+        }
+        let (to, position) = (self.landing.to, g.amount(&self.landing.position, ctx, steps));
+        if to == Zone::Library && ids.len() > 1 && !self.shuffle {
+            ids = if self.random_order {
+                g.in_random_order(io, ctx.you, ids)
+            } else {
+                let p = g.defined_players(&self.orderer, ctx, steps).first().copied().unwrap_or(ctx.you);
+                g.in_order_of(io, p, ids, source)?
+            };
+        } else if to == Zone::Graveyard {
+            ids = g.in_graveyard_order(io, &ids);
+        }
+        let moved = self.landing.land(g, io, ctx, steps, (to, position), &ids)?;
+        for (old, zone, new) in &moved {
+            if g.card(new.id).zone != *zone {
+                self.landing.memory.note(g, ctx, *old, *new);
+            }
+        }
+        self.landing.expect_return(g, ctx, &moved);
+        if self.shuffle {
+            for p in whose {
+                g.shuffle(io, p);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// A creature that enters attacking joins an attack that is already going on. You choose whom
+    /// it attacks.
+    pub(super) fn joins_attack(&mut self, io: Io<'_, '_>, ctx: &Ctx, o: Obj) -> Result<(), Stop> {
+        let card = self.card(o.id);
+        let can = self.on_battlefield(o) && card.controller == self.active && card.rules.is(CoreType::Creature);
+        if can && self.combat.is_some() {
+            let defender = self.one_player(io, ctx, self.opponents(self.active))?;
+            if let (Some(combat), Some(defender)) = (&mut self.combat, defender) {
+                combat.attacks.push(Attack { attacker: o, defender, blocked: false, blockers: Vec::new() });
+            }
+        }
+        Ok(())
+    }
+
+    fn keep(&self, filter: &Filter, ctx: &Ctx, ids: &[CardId]) -> Vec<CardId> {
+        ids.iter().copied().filter(|id| self.matches(filter, &self.sized_snap(*id), ctx)).collect()
+    }
+
+    /// What cards count as exiled with, if they go to exile now. Forge does not note that for
+    /// something that is not there any more.
+    pub(super) fn exiling(&self, ctx: &Ctx, to: Zone) -> Option<Obj> {
+        let o = ctx.source.obj;
+        let here = self.is_current(o) && matches!(self.card(o.id).zone, Zone::Battlefield | Zone::Stack);
+        (to == Zone::Exile && here).then_some(o)
+    }
+
+    /// Whether an Aura or Equipment can be attached to something.
+    pub(super) fn can_attach(&self, attachment: CardId, host: CardId, you: PlayerId) -> bool {
+        let rules = &self.card(attachment).rules;
+        attachment != host
+            && match &rules.enchant {
+                Some(enchant) => self.matches(enchant, &self.snap(host), &Ctx { you, ..self.ctx(attachment) }),
+                None => rules.types.has_subtype("Equipment") && self.card(host).rules.is(CoreType::Creature),
+            }
+    }
+
+    /// The cards in this player's part of a zone.
+    pub(super) fn cards_of_player(&self, p: PlayerId, zone: Zone) -> Vec<CardId> {
+        self.cards_in(zone).into_iter().filter(|id| self.is_in_zone_of(*id, p)).collect()
+    }
+
+    /// `n` of these cards that nobody chooses.
+    pub(super) fn at_random(&mut self, io: Io<'_, '_>, p: PlayerId, from: &[CardId], n: usize) -> Vec<CardId> {
+        let n = n.min(from.len());
+        if n == 0 || n == from.len() && n == 1 {
+            return from[..n].to_vec();
+        }
+        if let Some(given) = io[usize::from(p.0)].random_cards(self, p, from, n) {
+            return given;
+        }
+        let mut all = from.to_vec();
+        self.rng.shuffle(&mut all);
+        all.truncate(n);
+        all
+    }
+
+    pub(super) fn in_random_order(&mut self, io: Io<'_, '_>, p: PlayerId, ids: Vec<CardId>) -> Vec<CardId> {
+        if ids.len() > 1 { self.at_random(io, p, &ids, ids.len()) } else { ids }
+    }
+
+    /// One player decides in which order the cards are moved.
+    pub(super) fn in_order_of(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        ids: Vec<CardId>,
+        source: Option<CardId>,
+    ) -> Result<Vec<CardId>, Stop> {
+        if ids.len() < 2 {
+            return Ok(ids);
+        }
+        let choices = ids.iter().copied().map(Choice::Card).collect();
+        self.ask_cards(io, p, Question::Arrange, source, choices, ids.len(), ids.len())
+    }
+
+    /// You choose one of these players, if there are several.
+    pub(super) fn one_player(
+        &self,
+        io: Io<'_, '_>,
+        ctx: &Ctx,
+        players: Vec<PlayerId>,
+    ) -> Result<Option<PlayerId>, Stop> {
+        let choices = players.iter().copied().map(Choice::Player).collect();
+        let source = Some(ctx.source.obj.id);
+        let picked = self.ask(io, ctx.you, Question::Who, source, choices, 1.min(players.len()), 1)?;
+        Ok(picked.first().map(|i| players[*i]))
+    }
+
+    /// Brings back what was gone only until something left the battlefield.
+    pub(crate) fn return_cards(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        while let Some((_, to)) = self.returning.first().copied() {
+            let (now, later): (Vec<_>, _) =
+                std::mem::take(&mut self.returning).into_iter().partition(|(_, zone)| *zone == to);
+            self.returning = later;
+            let ids: Vec<_> = now.into_iter().filter(|(o, _)| self.is_current(*o)).map(|(o, _)| o.id).collect();
+            for id in &ids {
+                self.say(|g| format!("{} returns to {to:?}", g.name(*id)));
+            }
+            self.arrive(io, &ids, to, Arrival::default())?;
+        }
+        Ok(())
+    }
+}

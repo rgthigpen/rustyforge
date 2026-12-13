@@ -6,8 +6,9 @@ use forge_cards::ApiType;
 
 use super::{Act, Io};
 use crate::decide::Question;
+use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::rules::{Defined, Face, Op};
+use crate::rules::{Defined, Face, Op, Zone};
 use crate::state::{Ctx, Game, Step, Target};
 use crate::turn::Stop;
 
@@ -71,6 +72,21 @@ impl Act for SetState {
             if changed && self.remember {
                 g.remember(ctx, [Target::Card(o)]);
             }
+        }
+        Ok(())
+    }
+}
+
+/// Brings the source back from exile with its other face up, under its owner's control.
+#[derive(Debug)]
+pub(crate) struct Craft;
+
+impl Act for Craft {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let id = ctx.source.obj.id;
+        // it was exiled as a cost, so it is one step on from the source
+        if g.card(id).zone == Zone::Exile && g.can_transform(id, false) {
+            g.arrive(io, &[id], Zone::Battlefield, Arrival { face: Some(Face::Backside), ..Arrival::default() })?;
         }
         Ok(())
     }

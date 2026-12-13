@@ -78,7 +78,7 @@ impl Game {
             let n = mulligans.min(choices.len());
             let bottom = self.ask_cards(io, p, Question::Bottom, None, choices, n, n)?;
             for id in bottom {
-                let how = crate::events::Arrival { bottom: true, ..Default::default() };
+                let how = crate::events::Arrival { position: -1, ..Default::default() };
                 self.move_cards_with(&[id], Zone::Library, how);
             }
         }
@@ -89,8 +89,12 @@ impl Game {
         self.turn += 1;
         let p = self.active;
         self.say(|g| format!("--- Turn {}: {} ---", g.turn, g.player(p).name));
-        self.players.iter_mut().for_each(|p| (p.lands_played, p.life_lost, p.drawn) = (0, 0, 0));
+        for p in &mut self.players {
+            (p.lands_played, p.life_lost) = (0, 0);
+            (p.drawn, p.drawn_in_step, p.discarded, p.surveilled) = (0, 0, 0, 0);
+        }
         self.creature_died = false;
+        self.moves.clear();
         self.resolved = 0;
         for card in &mut self.cards {
             card.must_attack = None;
@@ -269,6 +273,7 @@ impl Game {
     fn settle(&mut self, io: Io<'_, '_>) -> Result<bool, Stop> {
         let mut changed = false;
         loop {
+            self.return_cards(io)?;
             self.departed.clear();
             self.refresh();
             if cfg!(debug_assertions) {
@@ -427,6 +432,7 @@ impl Game {
     ) -> Result<Vec<usize>, Stop> {
         let decision = Decision { player, question, source, choices, min, max };
         if let Some(answer) = decision.forced() {
+            io[usize::from(player.0)].obvious(self, &decision);
             return Ok(answer);
         }
         let answer = io[usize::from(player.0)].decide(self, &decision);
