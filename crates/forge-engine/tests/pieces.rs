@@ -387,7 +387,7 @@ fn it_does_not_trigger_on_what_it_does_itself() {
 }
 
 #[test]
-fn a_boon_with_a_number_of_times_never_ends_as_in_java() {
+fn a_boon_can_last_for_a_number_of_times() {
     let mut p = Position::new();
     p.field(ME, &["Island"; 9]);
     p.field(ME, &["Forest"]);
@@ -397,7 +397,7 @@ fn a_boon_with_a_number_of_times_never_ends_as_in_java() {
     p.moves(ME, &["cast Merfolk Tunnel-Guide"]);
     p.moves(ME, &trident);
     p.run(1);
-    assert_eq!(p.log().matches("Boon triggers").count(), 4, "{}", p.log());
+    assert_eq!(p.log().matches("Boon triggers").count(), 3, "{}", p.log());
 }
 
 #[test]

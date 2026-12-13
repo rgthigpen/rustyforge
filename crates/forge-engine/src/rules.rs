@@ -2053,6 +2053,8 @@ pub struct Trigger {
     /// What is checked again as it resolves, if not the conditions.
     pub resolving: Vec<Condition>,
     pub per_game: Option<u32>,
+    /// The effect that has it is over once it has triggered that often. How often is counted if there is a number.
+    pub lasts: Option<u32>,
     /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
@@ -2108,6 +2110,7 @@ impl Trigger {
             per_turn: None,
             resolving: Vec::new(),
             per_game: None,
+            lasts: None,
             resolves_per_turn: None,
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),

@@ -2904,8 +2904,6 @@ impl<'a> Lower<'a> {
         if let Some(color) = r.get("Adamant") {
             conditions.push(cx.adamant(color)?);
         }
-        // see `effect::make_effect`
-        r.get("BoonAmount");
         // only `Lower::scripted_keyword` writes that
         if r.flag("Increment")? {
             let value = Amount::Count(Box::new(Count::Outspent));
@@ -2952,6 +2950,7 @@ impl<'a> Lower<'a> {
                 }
                 Some(key) => return Err(r.bad("ResolvingCheck", key)),
             },
+            lasts: r.get("BoonAmount").map(|n| n.parse().map_err(|_| r.bad("BoonAmount", n))).transpose()?,
             per_game: match r.get("GameActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),

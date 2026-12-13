@@ -154,7 +154,6 @@ its AI belong in [AI_BUGS.md](AI_BUGS.md).
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
 | "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Read in the source |
 | Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Random games |
-| A boon with `BoonAmount$` is never used up | It is compared with `getAbilityActivatedThisGame`, which a triggered ability never raises | Read in the source |
 
 ## Refused for a reason
 
