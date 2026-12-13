@@ -82,6 +82,10 @@ struct Generic {
     fallback: Option<Arc<Effect>>,
     amount: Amount,
     remember_chooser: bool,
+    /// Nobody chooses.
+    at_random: bool,
+    /// The source keeps what was chosen, for abilities that only it has then.
+    sets_mode: bool,
     together: Together,
 }
 
@@ -194,7 +198,9 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             })
         }
         ApiType::GenericChoice | ApiType::VillainousChoice => {
+            // for what people see
             r.get("ShowChoice");
+            r.get("ShowCurrentCard");
             let who = match r.get("Defined") {
                 Some(d) => {
                     aim.mark();
@@ -212,6 +218,12 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 fallback: nested("FallbackAbility")?,
                 amount: l.amount(r.get("ChoiceAmount").unwrap_or("1"))?,
                 remember_chooser: r.get("TempRemember").is_some() || api == ApiType::VillainousChoice,
+                at_random: match r.get("AtRandom") {
+                    // "Urza" then looks for targets as well
+                    Some("Urza") => return Err(r.bad("AtRandom", "Urza")),
+                    other => other.is_some(),
+                },
+                sets_mode: r.get("SetChosenMode").is_some(),
                 together: together(r)?,
             })
         }
@@ -459,7 +471,15 @@ impl Act for Generic {
                 let open: Vec<_> = self.choices.iter().filter(|(e, _)| e.unless.as_ref().is_none_or(payable)).collect();
                 let n = n.min(open.len());
                 let choices = open.iter().map(|(_, text)| Choice::Mode(text.clone())).collect();
-                let picked = g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?;
+                let picked = if self.at_random {
+                    g.random_some("ChooseGenericEffect", &(0..open.len()).collect::<Vec<_>>(), n)
+                } else {
+                    g.ask(io, p, Question::Choose(Wanted::Ability), source, choices, n, n)?
+                };
+                let mode = picked.last().map(|i| open[*i].1.clone()).filter(|_| self.sets_mode);
+                if mode.is_some() {
+                    g.chosen_mut(ctx).mode = mode;
+                }
                 let effects: Vec<_> = picked.into_iter().map(|i| &open[i].0).collect();
                 let effects = if effects.is_empty() { self.fallback.iter().collect() } else { effects };
                 for effect in effects {

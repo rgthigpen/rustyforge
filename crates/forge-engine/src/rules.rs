@@ -64,6 +64,7 @@ evergreen! {
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
     Ascend = "Ascend",
+    Storied = "Storied",
     Phasing = "Phasing",
     SplitSecond = "Split second",
     Enlist = "Enlist",
@@ -345,6 +346,8 @@ pub enum Prop {
     Counters(CounterKind, Cmp, i32),
     HasCounters,
     ChosenType,
+    /// Its mode with this name was chosen as it entered.
+    ChosenMode(String),
     /// Of the first chosen colour, or of any of them.
     ChosenColor(bool),
     /// With the basic land type of the chosen colour. Java: `AssociatedWithChosenColor`.
@@ -669,6 +672,7 @@ pub enum Milestone {
     Monarch,
     Initiative,
     Blessing,
+    EnduringStory,
     MaxSpeed,
     Night,
     /// A land entered under your control this turn.

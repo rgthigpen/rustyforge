@@ -60,15 +60,19 @@ enum Cards {
 }
 
 /// The cards that this card lets somebody choose the name of.
-fn choices_of_names(l: Lower<'_>) -> Lowered<Vec<Arc<CardRules>>> {
+pub(super) fn choices_of_names(l: Lower<'_>) -> Lowered<Vec<Arc<CardRules>>> {
     let face = l.script();
     let of_svars = face.svars.iter().filter_map(|(_, v)| if let SVar::Ability(a) = v { Some(a) } else { None });
     let abilities = face.abilities.iter().chain(of_svars).filter(|a| a.api == ApiType::NameCard);
     let lists: Vec<_> = abilities.filter_map(|a| a.params.get("ChooseFromList")).collect();
     if lists.is_empty() {
-        return Err("param Play CopyFromChosenName".to_owned());
+        return Err("the name of any card".to_owned());
     }
-    lists.into_iter().flat_map(|names| names.split(',')).map(|name| l.card(&name.replace(';', ","))).collect()
+    lists
+        .into_iter()
+        .flat_map(|names| names.split(','))
+        .map(|name| l.card(name.trim().replace(';', ",").as_str()))
+        .collect()
 }
 
 #[derive(Clone, Debug)]

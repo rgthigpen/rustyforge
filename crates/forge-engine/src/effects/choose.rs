@@ -107,6 +107,8 @@ struct Name {
     list: Option<Vec<String>>,
     /// None that was chosen before.
     new: bool,
+    /// Nobody chooses.
+    at_random: bool,
 }
 
 /// Java: `CleanUpEffect`.
@@ -189,11 +191,16 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::NameCard => {
             r.get("ValidDescription");
             r.get("SelectPrompt");
-            let list = r.get("ChooseFromList").map(|t| t.split(',').map(|n| n.replace(';', ",")).collect());
+            let list = r.get("ChooseFromList").map(|t| t.split(',').map(|n| n.trim().replace(';', ",")).collect());
             Arc::new(Name {
                 who: aim.who("You")?,
                 valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()?,
                 new: list.is_some() && r.get("ExcludeChosen").is_some(),
+                at_random: match r.get("AtRandom") {
+                    // that would be one of all cards that exist
+                    Some(_) if list.is_none() => return Err("param NameCard AtRandom of all cards".to_owned()),
+                    other => other.is_some(),
+                },
                 list,
             })
         }
@@ -468,6 +475,14 @@ impl Act for Name {
             names.retain(|n| !self.new || !g.chosen(ctx).names.contains(n));
         }
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            if self.at_random {
+                let all: Vec<_> = (0..names.len()).collect();
+                if let Some(i) = g.random_one("ChooseCardNameEffect", &all) {
+                    g.say(|g| format!("{} names {}", g.player(p).name, names[i]));
+                    g.chosen_mut(ctx).names.push(names[i].clone());
+                }
+                continue;
+            }
             let choices = names.iter().map(|n| match n.as_str() {
                 "" => Choice::Text("another card".to_owned()),
                 n => Choice::Text(n.to_owned()),

@@ -1234,3 +1234,72 @@ fn a_triggered_ability_can_become_its_own_target_by_chance() {
     }
     assert!(seen.iter().any(|l| l.ends_with("an ability of Restless Skite")), "{seen:?}");
 }
+
+/// Java: `SetChosenMode$` in `ChooseGenericEffect`, and `ChosenMode` in `CardProperty`.
+#[test]
+fn a_siege_only_has_the_ability_that_was_chosen() {
+    for (mode, life) in [("Khans", 21), ("Dragons", 25)] {
+        let mut p = with_lands();
+        p.hand(ME, &["Small Siege"]);
+        p.moves(ME, &["cast Small Siege", mode]);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{mode}: {}", p.log());
+    }
+}
+
+/// Java: `Storied` in `CardFactoryUtil`: three artifacts, legendary permanents or Sagas.
+#[test]
+fn three_historic_permanents_make_an_enduring_story() {
+    for (others, life) in [(&["Ornithopter"][..], 20), (&["Ornithopter", "Ornithopter"][..], 23)] {
+        let mut p = with_lands();
+        p.field(ME, &["Story Dwarf"]);
+        p.field(ME, others);
+        p.run(1);
+        assert_eq!(p.life(ME), life, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_enduring_story_stays_for_the_rest_of_the_game() {
+    let mut p = with_lands();
+    p.field(ME, &["Story Dwarf", "Ornithopter"]);
+    let last = p.field(ME, &["Ornithopter"])[0];
+    let sleepy = p.field(ME, &["Sleepy Dwarf"])[0];
+    p.game.card_mut(sleepy).tapped = true;
+    p.run(1);
+    assert!(p.game.player(ME).standing.storied && p.game.card(sleepy).tapped, "{}", p.log());
+    p.game.card_mut(last).rules = std::sync::Arc::clone(&p.game.card(sleepy).rules);
+    p.run(2);
+    assert_eq!((p.life(ME), p.game.card(sleepy).tapped), (26, false), "{}", p.log());
+}
+
+/// Java: `AtRandom$` in `ChooseCardNameEffect` with `ChooseFromList$`, and `MakeCardEffect` with `ChosenName`.
+#[test]
+fn a_token_can_be_a_copy_of_one_of_several_cards_at_random() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..30 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.hand(ME, &["Any Of Three"]);
+        p.moves(ME, &["cast Any Of Three"]);
+        p.run(1);
+        let made: Vec<_> = p.game.battlefield.iter().filter(|id| p.game.card(**id).token).collect();
+        assert_eq!(made.len(), 1, "{}", p.log());
+        seen.insert(p.game.name(*made[0]).to_owned());
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+}
+
+#[test]
+fn an_effect_can_be_chosen_at_random() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..20 {
+        let mut p = with_lands();
+        p.game.rng = forge_engine::rng::JavaRandom::new(seed * 7_919_000_011);
+        p.hand(ME, &["Any Of Two Things"]);
+        p.moves(ME, &["cast Any Of Two Things"]);
+        p.run(1);
+        seen.insert(p.life(ME));
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [21, 25]);
+}

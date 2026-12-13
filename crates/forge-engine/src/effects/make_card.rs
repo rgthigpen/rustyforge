@@ -38,6 +38,8 @@ enum What {
     Itself(String),
     /// Cards with the names of these.
     Same(Defined),
+    /// Those of these whose names were chosen.
+    Named(Vec<Arc<CardRules>>),
     /// So many out of a list.
     Pick {
         from: Vec<Arc<CardRules>>,
@@ -58,6 +60,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     let what = if r.get("Name").is_some_and(|n| l.is_called(n)) {
         // it would never end to look that one up
         What::Itself(l.script().name.clone())
+    } else if r.get("Name") == Some("ChosenName") {
+        What::Named(super::play::choices_of_names(l)?)
     } else if let Some(name) = r.get("Name") {
         What::Cards(vec![l.card(name)?])
     } else if let Some(names) = r.get("Names") {
@@ -78,7 +82,11 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         who: l.defined(r.get("Defined").unwrap_or("You"))?,
         what,
         amount: l.amount(r.get("Amount").unwrap_or("1"))?,
-        to: zone(r.get("Zone").unwrap_or("Library"))?,
+        to: match r.get("Zone").unwrap_or("Library") {
+            // only there to be copied
+            "None" => Zone::Nowhere,
+            name => zone(name)?,
+        },
         position: r.get("LibraryPosition").map(|p| l.amount(p)).transpose()?,
         tapped: r.flag("Tapped")?,
         counters: match r.get("WithCounter") {
@@ -104,6 +112,10 @@ impl MakeCard {
     ) -> Result<Vec<Arc<CardRules>>, Stop> {
         Ok(match &self.what {
             What::Cards(cards) => cards.clone(),
+            What::Named(cards) => {
+                let names = &g.chosen(ctx).names;
+                names.iter().filter_map(|n| cards.iter().find(|c| c.name == *n)).cloned().collect()
+            }
             // the ability can be that of a copy, and then there is a card that it is a copy of
             What::Itself(name) => {
                 let card = g.cards.iter().find(|c| !c.token && c.whole.name == *name);
@@ -166,6 +178,7 @@ impl Act for MakeCard {
             }
             let how = Arrival { tapped: self.tapped, counters: counters.into_iter().collect(), ..Arrival::default() };
             let made = match &self.position {
+                _ if self.to == Zone::Nowhere => made.iter().map(|id| g.obj(*id)).collect(),
                 None => g.arrive(io, &made, self.to, how)?,
                 // each of them can go to another place
                 Some(n) => {

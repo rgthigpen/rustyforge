@@ -265,6 +265,8 @@ pub struct Chosen {
     pub colors: Option<Colors>,
     pub number: Option<i32>,
     pub names: Vec<String>,
+    /// One of the modes that it offers as it enters. Java: `Card.getChosenMode`.
+    pub mode: Option<String>,
     /// Numbers an effect has stored under a name.
     pub vars: Vec<(String, i32)>,
     /// Numbers remembered along with cards and players.

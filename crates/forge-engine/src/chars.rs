@@ -204,11 +204,10 @@ impl Game {
             Prop::Paid(extra) => card.extras.get(*extra) > 0,
             Prop::NewSinceUpkeep => card.new_since_upkeep,
             Prop::Unblocked => card.unblocked,
-            Prop::Historic => {
-                types.is(CoreType::Artifact)
-                    || types.supertypes.contains(&Supertype::Legendary)
-                    || types.has_subtype("Saga")
+            Prop::ChosenMode(mode) => {
+                self.is_current(card.obj) && self.card(card.obj.id).chosen.mode.as_ref() == Some(mode)
             }
+            Prop::Historic => is_historic(types),
             Prop::HasSourceAttached => ctx.source.attached_to == Some(card.obj.id),
             Prop::Enchanted => {
                 card.attachments.map_or_else(|| self.has_attached(card.obj.id, "Aura"), |(enchanted, _)| enchanted)
@@ -769,6 +768,7 @@ impl Game {
             Milestone::Night => self.night == Some(true),
             Milestone::MaxSpeed => self.player(p).standing.speed == crate::designations::MAX,
             Milestone::Blessing => self.player(p).standing.blessed,
+            Milestone::EnduringStory => self.player(p).standing.storied,
             Milestone::Hellbent => self.player(p).hand.is_empty(),
             Milestone::Landfall => {
                 let land = |c: &Snap| c.controller == p && c.rules.is(CoreType::Land);
@@ -1558,4 +1558,9 @@ fn unique<T: PartialEq>(list: Vec<T>) -> Vec<T> {
         }
     });
     out
+}
+
+/// An artifact, legendary or a Saga.
+pub(crate) fn is_historic(types: &forge_cards::types::TypeLine) -> bool {
+    types.is(CoreType::Artifact) || types.supertypes.contains(&Supertype::Legendary) || types.has_subtype("Saga")
 }

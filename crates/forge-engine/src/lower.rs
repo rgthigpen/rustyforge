@@ -1281,6 +1281,7 @@ impl<'a> Lower<'a> {
             "nonChosenCard" => return no(Prop::ChosenCard(false)),
             "ChosenType" => return yes(Prop::ChosenType),
             "IsNotChosenType" => return no(Prop::ChosenType),
+            _ if name.starts_with("ChosenMode") => return yes(Prop::ChosenMode(name["ChosenMode".len()..].to_owned())),
             "ChosenColor" => return yes(Prop::ChosenColor(false)),
             "AnyChosenColor" => return yes(Prop::ChosenColor(true)),
             "AssociatedWithChosenColor" => return yes(Prop::ChosenLand),
@@ -2250,8 +2251,17 @@ impl<'a> Lower<'a> {
             out.push(Condition { value, cmp: Cmp::Eq, to: Amount::Fixed(1) });
         }
         if prefix.is_empty() {
-            for name in ["Threshold", "Metalcraft", "Delirium", "Hellbent", "Revolt", "Monarch", "Blessing", "MaxSpeed"]
-            {
+            for name in [
+                "Threshold",
+                "Metalcraft",
+                "Delirium",
+                "Hellbent",
+                "Revolt",
+                "Monarch",
+                "Blessing",
+                "EnduringStory",
+                "MaxSpeed",
+            ] {
                 if let Some(value) = r.get(name) {
                     // nobody at all, which is more than not you
                     let none = value.eq_ignore_ascii_case("None");
@@ -3356,6 +3366,7 @@ pub(crate) fn milestone(name: &str) -> Option<Milestone> {
         "Hellbent" => Milestone::Hellbent,
         "Monarch" => Milestone::Monarch,
         "Blessing" => Milestone::Blessing,
+        "EnduringStory" => Milestone::EnduringStory,
         "MaxSpeed" => Milestone::MaxSpeed,
         "Night" => Milestone::Night,
         "Revolt" => Milestone::Revolt,
