@@ -473,6 +473,7 @@ impl Game {
                 if let Some(host) = host
                     && self.on_battlefield(ctx.source.obj)
                     && host != ctx.source.obj.id
+                    && !self.cant_attach(ctx.source.obj.id, host, false)
                 {
                     let time = self.tick();
                     let card = self.card_mut(ctx.source.obj.id);
@@ -509,7 +510,8 @@ impl Game {
             let you = how.controller.unwrap_or(self.card(id).owner);
             let mut ctx = self.ctx(id);
             ctx.you = you;
-            let hosts = before.iter().copied().filter(|h| self.matches(&enchant, &self.snap(*h), &ctx));
+            let fits = |h: &CardId| self.matches(&enchant, &self.snap(*h), &ctx) && !self.cant_attach(id, *h, false);
+            let hosts = before.iter().copied().filter(fits);
             let choices: Vec<_> = hosts.map(Choice::Card).collect();
             let host = self.ask_cards(io, you, Question::AttachTo, Some(id), choices, 1, 1)?.first().copied();
             moved.extend(self.move_cards_with(io, &[id], to, &Arrival { attach_to: host, ..how.clone() })?);

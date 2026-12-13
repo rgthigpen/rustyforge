@@ -1369,6 +1369,7 @@ impl<'a> Lower<'a> {
                 let equip = activated(self.cost(c)?, Arc::new(effect), format!("Equip {}", k.details));
                 rules.activated.push(Arc::new(Activated { sorcery_speed: true, ..equip }));
             }
+            (Keyword::Landwalk | Keyword::Protection, _) => self.ruling_keyword(&k.raw, rules)?,
             (Keyword::Kicker, KeywordArgs::Cost(KeywordCost::Paid(c))) => rules.kicker = Some(self.cost(c)?),
             (Keyword::Cycling, KeywordArgs::Cost(KeywordCost::Paid(c))) => {
                 let draw = simple(Op::Draw { who: Defined::You, amount: Amount::Fixed(1) });

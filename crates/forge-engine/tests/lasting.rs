@@ -188,3 +188,32 @@ fn nothing_attacks_or_blocks_under_pacifism() {
     assert_eq!((p.life(YOU), p.life(ME)), (14, 20), "{}", p.log());
     assert!(p.board(YOU).contains(&"Grizzly Bears"));
 }
+
+#[test]
+fn protection_stops_damage_blocks_and_attachments() {
+    let mut p = with_lands();
+    let knight = p.field(ME, &["Silver Knight"])[0];
+    p.field(YOU, &["Raging Goblin"]);
+    p.hand(YOU, &["Pyroclasm"]);
+    p.moves(ME, &["attack Silver Knight"]);
+    // the goblin is red and can't block
+    p.moves(YOU, &["cast Pyroclasm"]);
+    p.run(2);
+    assert_eq!((p.zone(knight), p.life(YOU)), (Zone::Battlefield, 18), "{}", p.log());
+    assert!(!p.board(YOU).contains(&"Raging Goblin"));
+}
+
+#[test]
+fn landwalk_depends_on_the_lands_of_the_defender() {
+    for (land, life) in [("Swamp", 17), ("Forest", 20)] {
+        let mut p = Position::new();
+        p.field(ME, &["Bog Wraith"]);
+        p.field(YOU, &[land, "Giant Spider"]);
+        p.moves(ME, &["attack Bog Wraith"]);
+        if land == "Forest" {
+            p.moves(YOU, &["Giant Spider blocks Bog Wraith"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), life, "{land}\n{}", p.log());
+    }
+}

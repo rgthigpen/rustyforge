@@ -412,12 +412,17 @@ impl Game {
             }
             if let Some(enchant) = &c.rules.enchant {
                 let legal = c.attached_to.is_some_and(|to| {
-                    self.card(to).zone == Zone::Battlefield && self.matches(enchant, &self.snap(to), &self.ctx(id))
+                    self.card(to).zone == Zone::Battlefield
+                        && self.matches(enchant, &self.snap(to), &self.ctx(id))
+                        && !self.cant_attach(id, to, true)
                 });
                 if !legal {
                     fallen.push(id);
                 }
-            } else if c.attached_to.is_some_and(|to| !self.card(to).rules.is(CoreType::Creature)) {
+            } else if c
+                .attached_to
+                .is_some_and(|to| !self.card(to).rules.is(CoreType::Creature) || self.cant_attach(id, to, true))
+            {
                 self.card_mut(id).attached_to = None;
                 changed = true;
             }

@@ -3,11 +3,13 @@
 
 use std::sync::Arc;
 
-use forge_cards::StaticMode;
+use forge_cards::ability::{Replacement, StaticAbility};
+use forge_cards::params::Params;
+use forge_cards::{ReplacementType, StaticMode};
 
 use crate::events::Happened;
 use crate::lower::{Lower, Lowered, Reader, any_zones, counter_kind};
-use crate::rules::{Amount, Condition, CounterKind, Filter, Kw, Static, Trigger, Zone};
+use crate::rules::{Amount, CardRules, Condition, CounterKind, Filter, Kw, Static, Trigger, Zone};
 use crate::state::{AbilityKind, CardId, Ctx, Game, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +90,14 @@ pub enum Rule {
     },
     MustBlock(Option<Filter>),
     CantSacrifice(Option<Filter>),
+    /// These can't be attached to those.
+    CantAttach {
+        card: Option<Filter>,
+        to: Option<Filter>,
+        except: Option<Filter>,
+        /// The exception only means that what is attached already stays.
+        only_stays: bool,
+    },
     CantPutCounter {
         card: Option<Filter>,
         kind: Option<CounterKind>,
@@ -151,6 +161,59 @@ impl AbilityFilter {
 }
 
 impl Lower<'_> {
+    /// Landwalk and protection are rules for combat, targets, attachments and damage.
+    /// Java: `CardFactoryUtil.addStaticAbility` and `addReplacementEffect`.
+    pub(crate) fn ruling_keyword(self, raw: &str, rules: &mut CardRules) -> Lowered<()> {
+        let mut add = |text: String| -> Lowered<()> {
+            let (params, _) = Params::parse(&text);
+            let mode = params.get("Mode").and_then(StaticMode::from_script).ok_or("static mode")?;
+            let script = StaticAbility { modes: vec![mode], params, links: Vec::new() };
+            rules.statics.extend(self.static_ability(&script)?.into_iter().map(Arc::new));
+            Ok(())
+        };
+        if let Some(land) = raw.strip_prefix("Landwalk:") {
+            let land = land.split(':').next().unwrap_or_default();
+            return add(format!(
+                "Mode$ CantBlockBy | ValidAttacker$ Creature.Self | ValidDefender$ Player.controls{land}"
+            ));
+        }
+        let fields: Vec<_> = raw.split(':').collect();
+        // Java: Protection.getProtectionValid
+        let valid = match raw.strip_prefix("Protection from ") {
+            None if fields.len() > 1 && !fields[1].starts_with("Player") => fields[1].to_owned(),
+            Some("everything") => String::new(),
+            Some(color) => {
+                let name = match color {
+                    "white" => "White",
+                    "blue" => "Blue",
+                    "black" => "Black",
+                    "red" => "Red",
+                    "green" => "Green",
+                    "colorless" => "Colorless",
+                    "each color" => "nonColorless",
+                    _ => return Err(format!("keyword {raw}")),
+                };
+                format!("Card.{name},Emblem.{name}")
+            }
+            None => return Err("keyword Protection from players".to_owned()),
+        };
+        let only = |key: &str| if valid.is_empty() { String::new() } else { format!(" | {key}$ {valid}") };
+        add(format!("Mode$ CantBlockBy | ValidAttacker$ Creature.Self{}", only("ValidBlocker")))?;
+        add(format!("Mode$ CantTarget | ValidTarget$ Card.Self{}", only("ValidSource")))?;
+        let except = fields.get(3).map_or_else(String::new, |f| format!(" | Exceptions$ {f}"));
+        let stays = if fields.len() > 4 { " | ExceptionSBA$ True" } else { "" };
+        add(format!("Mode$ CantAttach | Target$ Card.Self{}{except}{stays}", only("ValidCard")))?;
+        let text = format!(
+            "Event$ DamageDone | Prevent$ True | ActiveZones$ Battlefield | ValidTarget$ Card.Self{} | Description$ {}",
+            only("ValidSource"),
+            fields[0]
+        );
+        let script =
+            Replacement { event: ReplacementType::DamageDone, params: Params::parse(&text).0, links: Vec::new() };
+        rules.replacements.push(Arc::new(self.replacement(&script)?));
+        Ok(())
+    }
+
     /// The rules in a static ability, or `None` if one of its modes is something else.
     pub(crate) fn laws(
         self,
@@ -229,6 +292,12 @@ impl Lower<'_> {
                 M::AssignCombatDamageAsUnblocked => {
                     vec![Rule::AsUnblocked { card: filter("ValidCard")?, optional: r.get("Optional").is_some() }]
                 }
+                M::CantAttach => vec![Rule::CantAttach {
+                    card: filter("ValidCard")?,
+                    to: filter("Target")?,
+                    except: filter("Exceptions")?,
+                    only_stays: r.get("ExceptionSBA").is_some(),
+                }],
                 M::CantSacrifice => vec![Rule::CantSacrifice(filter("ValidCard")?)],
                 M::CantPutCounter => {
                     // players do not get counters yet
@@ -419,6 +488,16 @@ impl Game {
 
     pub(crate) fn must_block(&self, blocker: &Snap) -> bool {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::MustBlock(c) if self.fits(c, blocker, ctx)))
+    }
+
+    /// `stays` is for something that is attached already.
+    pub(crate) fn cant_attach(&self, id: CardId, to: CardId, stays: bool) -> bool {
+        let (card, host) = (self.snap(id), self.snap(to));
+        self.any_law(None, |rule, ctx| {
+            let Rule::CantAttach { card: c, to: t, except, only_stays } = rule else { return false };
+            let excepted = (stays || !only_stays) && except.as_ref().is_some_and(|f| self.matches(f, &card, ctx));
+            self.fits(c, &card, ctx) && self.fits(t, &host, ctx) && !excepted
+        })
     }
 
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {

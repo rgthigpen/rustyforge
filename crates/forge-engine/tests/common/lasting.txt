@@ -116,3 +116,16 @@ Types:Instant
 A:SP$ Effect | ValidTgts$ Creature | RememberObjects$ Targeted | ReplacementEffects$ ExileIt | ExileOnMoved$ Battlefield | SpellDescription$ If target creature would die this turn, exile it instead.
 SVar:ExileIt:Event$ Moved | ActiveZones$ Command | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.IsRemembered | ReplaceWith$ DBExile | Description$ If that creature would die this turn, exile it instead.
 SVar:DBExile:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile
+
+Name:Silver Knight
+ManaCost:W W
+Types:Creature Human Knight
+PT:2/2
+K:First Strike
+K:Protection from red
+
+Name:Bog Wraith
+ManaCost:3 B
+Types:Creature Wraith
+PT:3/3
+K:Landwalk:Swamp
