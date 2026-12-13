@@ -997,6 +997,8 @@ pub enum Defined {
     AttackedBySource,
     /// What the event has under this name.
     Event(Key),
+    /// The same, asked about the event that led to a delayed trigger. Java: `Spawner>`.
+    Spawned(Box<Defined>),
     ActivePlayer,
     ChosenCards,
     ChosenPlayer,
@@ -1809,6 +1811,8 @@ pub enum Tag {
     Outlast,
     Saddle,
     Station,
+    Embalm,
+    Eternalize,
 }
 
 /// Stands for the card that gives an ability, which is only known once it does. Java: `getOriginalHost`.

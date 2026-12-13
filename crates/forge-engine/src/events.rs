@@ -571,6 +571,11 @@ impl Game {
                 Arc::clone(if turned { card.original() } else { card.base() })
             };
             how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
+            // what was chosen to cast it stays chosen. Java: `GameAction.changeZone` moves the card itself there,
+            // and a copy of it, which forgets that, to every other place
+            if to == Zone::Battlefield && *how.chosen == Default::default() {
+                *how.chosen = self.card(id).chosen.clone();
+            }
             if old.zone == Zone::Stack && to == Zone::Battlefield {
                 // because of the mana spent on it
                 how.counters.append(&mut self.card_mut(id).enters_with);

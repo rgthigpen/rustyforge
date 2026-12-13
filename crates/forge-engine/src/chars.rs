@@ -1271,6 +1271,10 @@ impl Game {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };
                 self.defined(d, ctx, steps).into_iter().map(now).collect()
             }
+            Defined::Spawned(d) => {
+                let cause = cause.and_then(|c| c.spawner.clone());
+                self.defined(d, &Ctx { cause, ..ctx.clone() }, steps)
+            }
             Defined::Voters { same } => {
                 // Java: `TriggerVote.getVoters`
                 let votes = cause.map(|c| &c.votes[..]).unwrap_or_default();

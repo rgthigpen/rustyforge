@@ -680,6 +680,10 @@ impl<'a> Lower<'a> {
         {
             return amount;
         }
+        // whether the spell that it was is asked about that, or the card, is the same here
+        if e.scope.as_deref() == Some("CastSA") && e.body.starts_with("OptionalGenericCostPaid.") {
+            return self.expr(&Expr { scope: None, ..e.clone() });
+        }
         if e.scope.is_some() || e.operators.len() > 1 {
             return Err(missing());
         }
@@ -1301,7 +1305,8 @@ impl<'a> Lower<'a> {
         let no = |p| Ok((true, p));
         match name {
             "Self" => return yes(Prop::SelfCard),
-            "Other" => return yes(Prop::Other),
+            // Java only looks how it begins, as in `Aura.Other.YouOwn`
+            _ if name == "Other" || name.starts_with("Other.") => return yes(Prop::Other),
             "StrictlyOther" => return no(Prop::Strictly),
             "YouCtrl" | "YourTeamCtrl" => return yes(Prop::YouControl),
             "StrictlySelf" => return yes(Prop::Strictly),
@@ -1702,6 +1707,18 @@ impl<'a> Lower<'a> {
         {
             return self.defined_with(rest, targets);
         }
+        if let Some(rest) = text.strip_prefix("Spawner>")
+            && self.spawner.is_some()
+        {
+            let then = Lower { trigger: self.spawner, spawner: None, recalls: false, ..self };
+            return Ok(Defined::Spawned(Box::new(then.defined_with(rest, false)?)));
+        }
+        // Java: the end of `AbilityUtils.getDefinedPlayers`
+        if let Some(them) = text.strip_suffix("AndYou")
+            && text.starts_with("Triggered")
+        {
+            return Ok(Defined::All(vec![Defined::You, self.defined_with(them, targets)?]));
+        }
         let controller = |d| Defined::ControllerOf(Box::new(d));
         let owner = |d| Defined::OwnerOf(Box::new(d));
         let now = |d| Defined::Now(Box::new(d));
@@ -1769,6 +1786,10 @@ impl<'a> Lower<'a> {
             "ChosenCardOwner" => owner(Defined::ChosenCards),
             "ChosenPlayer" | "Player.Chosen" => Defined::ChosenPlayer,
             "ActivePlayer" | "Player.Active" => Defined::ActivePlayer,
+            // there are no teams, and it is only asked about damage in combat
+            "AttackingPlayer" if matches!(self.trigger, Some(T::DamageDoneOnce | T::DamageDone)) => {
+                Defined::ActivePlayer
+            }
             "EffectSource" if self.in_effect => Defined::EffectSource,
             "OriginalHost" => Defined::OriginalHost,
             "OriginalHostController" => controller(Defined::OriginalHost),
@@ -2004,6 +2025,10 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn effect_from(self, a: &Ability, r: &Reader<'_>) -> Lowered<Arc<Effect>> {
         r.get(a.kind.prefix());
+        // Java: `AbilityFactory.parseAbilityCost`. What belongs to another ability has no cost, whatever it says
+        if a.kind == AbilityKind::Sub {
+            r.get("Cost");
+        }
         if self.face.types.core.contains(&CoreType::Dungeon) {
             // see `Lower::rooms`
             r.get("RoomName");

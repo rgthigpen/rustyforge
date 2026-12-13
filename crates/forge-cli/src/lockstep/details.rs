@@ -12,7 +12,7 @@ use forge_engine::state::{Card, StackItem, Target};
 use super::{Follower, Record, lies_with_loser, plain};
 
 /// Every kind of line. Others come from a newer recorder, and are only counted.
-const KINDS: &str = " about act attack attackcost block card cardname choose coin color commander confirm cost costs \
+const KINDS: &str = " about act announce attack attackcost block card cardname choose coin color commander confirm cost costs \
      counters damage die draft draw dungeon effect end exert fight final gift hand heap help is keeps keyword made \
      mana mayattack mayblock modes move named number of offer offers on onstack opening order over paid pass paying \
      pending permanent phased picks player protection random replace retarget reveal sacrifice scry shuffle splice \

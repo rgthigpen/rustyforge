@@ -164,7 +164,9 @@ struct EndCombat {
 impl Act for EndCombat {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let question = || Question::May("end the combat phase".to_owned());
-        if g.combat.is_none() || self.optional && !g.ask_yes(io, ctx.you, question(), Some(ctx.source.obj.id))? {
+        // Java begins a combat with its first step, before anything attacks
+        let combat = g.combat.is_some() || g.phase == Phase::BeginCombat;
+        if !combat || self.optional && !g.ask_yes(io, ctx.you, question(), Some(ctx.source.obj.id))? {
             return Ok(());
         }
         g.exile_stack(io, ctx)?;

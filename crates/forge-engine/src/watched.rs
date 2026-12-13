@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use forge_cards::TriggerType;
+use forge_cards::mana::ManaSymbol;
 
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::events::Happened;
@@ -169,6 +170,7 @@ enum SpellProp {
     TapCost,
     /// The last chapter ability of a Saga.
     LastChapter,
+    Kicked,
     /// Can only be activated once.
     Exhaust,
     PowerUp,
@@ -264,6 +266,16 @@ pub enum Test {
     /// The player says so who did it.
     ByThatPlayer,
     Amount(Cmp, i32),
+    /// The mana cost of the spell, or the cost of the ability, has an X.
+    AsksX,
+    /// No colored mana was spent on it.
+    NoColoredMana,
+    /// Snow mana of one of its colors was spent on it.
+    SnowOfItsColor,
+    /// It could target another one of these.
+    CouldTarget(Filter),
+    /// It was not the first land that its player played this turn.
+    NotFirstLand,
     Flag(Flag, bool),
     Sticker(Vec<StickerKind>),
     /// One of these results, or anything if there are none.
@@ -445,6 +457,9 @@ impl Lower<'_> {
                 }
                 if mode == T::Cycled {
                     any(&mut tests, "ValidPlayer", Key::Player)?;
+                }
+                if mode == T::LandPlayed && r.get("NotFirstLand").is_some() {
+                    tests.push(Test::NotFirstLand);
                 }
                 if mode == T::LandPlayed
                     && let Some(how) = r.get("ValidSA")
@@ -686,6 +701,17 @@ impl Lower<'_> {
                 if r.flag("IsSingleTarget")? {
                     tests.push(Test::SingleTarget);
                 }
+                // Java only looks whether these are there
+                for (key, test) in [
+                    ("HasXManaCost", Test::AsksX),
+                    ("NoColoredMana", Test::NoColoredMana),
+                    ("SnowSpentForCardsColor", Test::SnowOfItsColor),
+                ] {
+                    tests.extend(r.get(key).map(|_| test));
+                }
+                if let Some(f) = r.get("CanTargetOtherCondition") {
+                    tests.push(Test::CouldTarget(self.filter(f)?));
+                }
                 if let Some(text) = r.get("ActivatorThisTurnCast") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else {
                         return Err(r.bad("ActivatorThisTurnCast", text));
@@ -809,6 +835,10 @@ impl Lower<'_> {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
                     }
                     "Teamwork" => SpellProp::Source(self.filter("Card.Teamwork")?),
+                    "wasCastByYou" => SpellProp::Source(self.filter("Card.wasCastByYou")?),
+                    "Kicked" => SpellProp::Kicked,
+                    "Eternalize" => SpellProp::Tag(Tag::Eternalize),
+                    "Embalm" => SpellProp::Tag(Tag::Embalm),
                     "MayPlaySource" => SpellProp::Source(thanks_to_source.clone()),
                     _ if name.starts_with("numTargets ") => match self.compare(&name[11..])? {
                         (cmp, Amount::Fixed(n)) => SpellProp::NumTargets(cmp, n),
@@ -1055,6 +1085,7 @@ impl Game {
                         chapter.is_some_and(|n| n == s.source.rules.chapters)
                     }
                     SpellProp::Exhaust => s.item.exhaust,
+                    SpellProp::Kicked => s.item.ctx.extras.times_kicked() > 0,
                     SpellProp::Modular => s.item.trigger.as_ref().is_some_and(|t| t.text.starts_with("Modular")),
                     SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Craft => s.item.text == "Craft",
@@ -1186,6 +1217,35 @@ impl Game {
                     !left.is_empty()
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
+                Test::AsksX => spell(&cause).is_some_and(|s| {
+                    let cost = match &s.item.ctx.root {
+                        Some(Root::Activated(a)) => Some(&a.cost.mana),
+                        _ => s.source.rules.mana_cost.as_ref(),
+                    };
+                    cost.is_some_and(|c| c.symbols.contains(&ManaSymbol::X))
+                }),
+                Test::NoColoredMana => spell(&cause).is_some_and(|s| s.mana().iter().all(|m| m.kind >= COLORS)),
+                Test::SnowOfItsColor => spell(&cause).is_some_and(|s| {
+                    let colors = s.source.rules.colors.0;
+                    s.mana().iter().any(|m| m.snow && m.kind < COLORS && colors & 1 << m.kind != 0)
+                }),
+                Test::CouldTarget(f) => spell(&cause).is_some_and(|s| {
+                    let Some((i, step)) = s.item.steps.iter().enumerate().find(|(_, s)| !s.targets.is_empty()) else {
+                        return false;
+                    };
+                    let Some(spec) = &step.effect.target else { return false };
+                    let all = self.legal_targets(spec, &s.item.ctx, &s.item.steps[..=i]);
+                    let theirs = Ctx { source: Arc::clone(&s.source), you: s.you, ..s.item.ctx.clone() };
+                    all.into_iter().filter(|t| !step.targets.contains(t)).any(|t| match t {
+                        Target::Card(o) => self.known(o).is_some_and(|c| self.matches(f, &c, &theirs)),
+                        Target::Player(_) | Target::Ability(_) => false,
+                    })
+                }),
+                // Java counts the land only after this
+                Test::NotFirstLand => {
+                    let mut lands = cause.under(Key::Card);
+                    lands.any(|t| matches!(t, Thing::Card(c) if self.player(c.controller).lands_played > 1))
+                }
                 Test::LikeCause(f) => {
                     let by = cause.under(Key::Cause).find_map(|t| if let Thing::Spell(s) = t { Some(s) } else { None });
                     by.is_some_and(|s| {
@@ -1301,6 +1361,9 @@ pub(crate) fn zones_of(r: &Reader<'_>, key: &str) -> Lowered<Option<Vec<Zone>>> 
             .map(Some),
     }
 }
+
+/// Mana of a smaller kind is colored.
+const COLORS: usize = 5;
 
 fn distinct(targets: &[Target]) -> i32 {
     let mut seen: Vec<Target> = Vec::new();

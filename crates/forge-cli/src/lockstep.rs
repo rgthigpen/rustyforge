@@ -553,6 +553,20 @@ impl Follower {
         costs.is_some_and(|i| self.free_of_extra(g, i))
     }
 
+    /// `ComputerUtilMana.calculateManaCost` pays a trigger as often as there is mana, up to nine times, and never
+    /// looks at `AnnounceMax$`.
+    fn paid_too_often(&self, g: &Game, d: &Decision) -> bool {
+        let most = d.choices.iter().filter_map(|c| if let Choice::Number(n) = c { Some(*n) } else { None }).max();
+        d.question == Question::X && self.paid_x(g, d).is_some_and(|x| most.is_some_and(|most| x > most))
+    }
+
+    /// `HauntAi` takes the worst creature without asking whether the card can target it.
+    fn haunts_anything(&self, d: &Decision) -> bool {
+        let source = d.source.and_then(|id| self.java(id));
+        matches!(d.question, Question::Target { .. })
+            && self.find("stack", |r| Some(r.id(2)) == source && r.get(7).starts_with("Haunt (")).is_some()
+    }
+
     /// Whether this is what such a spell cost, and it was nothing.
     fn free_of_extra(&self, g: &Game, i: usize) -> bool {
         let r = &self.records[i];
@@ -1130,8 +1144,9 @@ impl Follower {
                 )
             }
             Question::Times(Extra::Announced(_)) => {
-                let i = self.find("announce", |r| Some(r.id(2)) == source)?;
-                number(self.records[i].get(4).parse().ok()?)
+                // Forge's AI does not name any, which is the same as none
+                let i = self.find("announce", |r| Some(r.id(2)) == source);
+                number(i.map_or(Some(0), |i| self.records[i].get(4).parse().ok())?)
             }
             Question::Extra(extra) | Question::Times(extra) => {
                 let n = match self.find("costs", |r| Some(r.id(1)) == source) {
@@ -3368,6 +3383,12 @@ impl Agent for Seat {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {
                     f.fail(format!("{AI_ODDITY}{NO_EXTRA}"));
+                }
+                _ if f.paid_too_often(g, d) => {
+                    f.fail(format!("{AI_ODDITY}it paid more often for a trigger than that allows"));
+                }
+                _ if f.haunts_anything(d) => {
+                    f.fail(format!("{AI_ODDITY}it let a card haunt a creature that it cannot target"));
                 }
                 answer => {
                     let card = d.source.map_or("", |id| g.name(id));
