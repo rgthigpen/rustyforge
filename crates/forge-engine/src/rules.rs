@@ -58,6 +58,7 @@ evergreen! {
     Fear = "Fear",
     Intimidate = "Intimidate",
     Skulk = "Skulk",
+    TramplesOver = "tramples over planeswalkers",
     Shadow = "Shadow",
     Horsemanship = "Horsemanship",
     Ascend = "Ascend",

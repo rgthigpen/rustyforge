@@ -2493,3 +2493,15 @@ fn an_effect_can_say_what_a_card_is_when_it_is_face_down() {
     assert_eq!((p.zone(bear), p.game.card(bear).now.power), (Zone::Battlefield, 2), "{}", p.log());
     assert!(p.game.card(bear).whole.faces.is_empty());
 }
+
+#[test]
+fn trample_over_planeswalkers_reaches_the_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Island"]);
+    p.hand(ME, &["Jace Beleren"]);
+    p.field(YOU, &["Thrasta, Tempest's Roar"]);
+    p.moves(ME, &["cast Jace Beleren", "use Jace Beleren"]);
+    p.moves(YOU, &["attack Thrasta, Tempest's Roar at Jace Beleren"]);
+    p.run(2);
+    assert_eq!((p.board(ME).contains(&"Jace Beleren"), p.life(ME)), (false, 18), "7 for 5\n{}", p.log());
+}

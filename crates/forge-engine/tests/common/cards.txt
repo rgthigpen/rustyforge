@@ -1579,3 +1579,14 @@ Name:Boomerang
 ManaCost:U U
 Types:Instant
 A:SP$ ChangeZone | ValidTgts$ Permanent | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target permanent to its owner's hand.
+
+Name:Thrasta, Tempest's Roar
+ManaCost:10 G G
+Types:Legendary Creature Dinosaur
+PT:7/7
+S:Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ X | EffectZone$ All | Description$ This spell costs {3} less to cast for each other spell cast this turn.
+SVar:X:Count$ThisTurnCast_Card/Times.3
+K:Trample
+K:Haste
+K:Trample:Planeswalker
+S:Mode$ Continuous | AffectedDefined$ Self | Affected$ Card.ThisTurnEntered | AddKeyword$ Hexproof | Description$ CARDNAME has hexproof as long as it entered this turn.

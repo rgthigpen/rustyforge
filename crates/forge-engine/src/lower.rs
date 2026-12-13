@@ -2591,6 +2591,9 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         match (keyword, &k.args) {
+            (Keyword::Trample, _) if k.details == "Planeswalker" => {
+                rules.kws = rules.kws.with(Kw::Trample).with(Kw::TramplesOver);
+            }
             (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
