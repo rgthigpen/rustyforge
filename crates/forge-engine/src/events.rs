@@ -1097,6 +1097,11 @@ impl Game {
     /// Whatever is on top of the stack was just cast or copied. The copy of a card can be cast too.
     pub(crate) fn copied_event(&mut self, copied: bool) {
         let Some(item) = self.stack.last() else { return };
+        if copied {
+            let source = self.known(item.ctx.source.obj).unwrap_or_else(|| Arc::clone(&item.ctx.source));
+            self.stacked_event(TriggerType::SpellAbilityCopy, source);
+        }
+        let Some(item) = self.stack.last() else { return };
         let (Some(id), player) = (item.spell, item.ctx.you) else { return };
         let card = self.snap(id);
         let spell = Spell::of(item, Arc::clone(&card));
@@ -1108,6 +1113,18 @@ impl Game {
             self.happen_watched(TriggerType::SpellCopy, cause.clone());
         }
         self.happen_watched(TriggerType::SpellCastOrCopy, cause);
+    }
+
+    /// Anything at all was just put on top of the stack.
+    pub(crate) fn stacked_event(&mut self, mode: TriggerType, source: Arc<Snap>) {
+        let Some(item) = self.stack.last().filter(|_| self.anything_triggers(|e| *e == Event::Watched(mode))) else {
+            return;
+        };
+        let cause = Cause { player: Some(item.ctx.you), x: Some(item.ctx.x), ..Cause::default() }
+            .with(Key::SpellAbility, [Thing::Spell(Arc::new(Spell::of(item, Arc::clone(&source))))])
+            .with(Key::Activator, [Thing::Player(item.ctx.you)])
+            .with(Key::Card, [Thing::Card(source)]);
+        self.happen_watched(mode, cause);
     }
 
     /// Whatever is on top of the stack was just put there.
@@ -1651,11 +1668,18 @@ impl Game {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        for p in self.alive() {
-            // what triggered because of an earlier player's abilities can join in here already
-            self.run_waiting(io)?;
+        let before = self.lined_up.clone();
+        let ability_triggered = Event::Watched(TriggerType::AbilityTriggered);
+        let players = self.alive();
+        // Java: `MagicStack.addAllTriggeredAbilitiesToStack`, those about abilities that triggered come last
+        let passes = [false, true].into_iter().flat_map(|late| players.iter().map(move |p| (late, *p)));
+        for (late, p) in passes {
+            // What triggered because of an earlier player's abilities can join in here already, but whatever
+            // is about an ability as it goes on the stack waits: `runTrigger` with `holdTrigger`.
+            self.run_waiting_now(io)?;
             let pending = std::mem::take(&mut self.pending);
-            let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|t| t.ctx.you == p);
+            let mine = |t: &PendingTrigger| t.ctx.you == p && (t.trigger.event == ability_triggered) == late;
+            let (mut mine, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(mine);
             self.pending = rest;
             // those without a legal target never get there, so they are the first to be left out
             let (able, hopeless): (Vec<_>, Vec<_>) =
@@ -1696,11 +1720,22 @@ impl Game {
                         text,
                     });
                     self.show_stacked(io, p);
+                    // Java: `MagicStack.add` does not leave out triggered abilities
+                    if self.stack.last().is_some_and(|top| !self.lined_up.contains(&top.ctx.item)) {
+                        self.number_top();
+                    }
+                    if let Some(top) = self.stack.last() {
+                        let source = Arc::clone(&top.ctx.source);
+                        let source = self.known(source.obj).unwrap_or(source);
+                        self.stacked_event(TriggerType::SpellAbilityCast, source);
+                    }
                     self.targets_event();
                     self.dilemma_event();
                 }
             }
         }
+        // those that never got there
+        self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
     }
 }

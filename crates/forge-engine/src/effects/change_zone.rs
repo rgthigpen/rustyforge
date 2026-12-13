@@ -670,6 +670,8 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     // the question is the same whatever its words are
     r.get("OptionQuestion");
     r.get("Hidden");
+    // what stands for a number in the filter, which is read as one anyway
+    r.get("AbilityCount");
     let landing = Landing::read(l, r)?;
     if landing.other.is_some() || landing.attach_to.is_some() || landing.attacking {
         return Err("param ChangeZoneAll with more than a destination".to_owned());

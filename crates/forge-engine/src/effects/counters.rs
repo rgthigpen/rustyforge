@@ -70,6 +70,8 @@ struct Remove {
     kind: Which,
     amount: Option<Amount>,
     up_to: bool,
+    /// No more than that from all of them together.
+    shared: bool,
     optional: bool,
     /// Remembers how many it took, as one number or one for each.
     remember: Option<bool>,
@@ -206,15 +208,17 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             let kind = which(r.need("CounterType")?)?;
             let amount = match r.get("CounterNum").unwrap_or("1") {
                 "All" => None,
-                "Any" => return Err("value RemoveCounter CounterNum$ Any".to_owned()),
+                // all that the player likes
+                "Any" => None,
                 n => Some(l.amount(n)?),
             };
-            let up_to = r.get("UpTo").is_some();
+            let up_to = r.get("UpTo").is_some() || r.get("CounterNum") == Some("Any");
             let remember = match (r.get("RememberAmount").is_some(), r.get("RememberRemoved").is_some()) {
                 (false, false) => None,
                 (whole, _) => Some(whole),
             };
-            Arc::new(Remove { from, kind, amount, up_to, optional: r.get("Optional").is_some(), remember })
+            let shared = r.get("CounterNumShared").is_some();
+            Arc::new(Remove { from, kind, amount, up_to, shared, optional: r.get("Optional").is_some(), remember })
         }
         ApiType::RemoveCounterAll => {
             let every = r.get("AllCounterTypes").is_some();
@@ -597,27 +601,36 @@ impl Act for Remove {
             match &self.kind {
                 Which::All => has.iter().for_each(|(k, n)| taken += take(g, k, *n)),
                 Which::Kind(kind) => {
-                    let mut n = n.unwrap_or(i32::MAX).min(g.count_on(t, kind));
+                    let left = n.map_or(i32::MAX, |n| if self.shared { n - taken } else { n });
+                    if self.shared && left < 1 {
+                        break;
+                    }
+                    let mut n = left.min(g.count_on(t, kind));
                     if self.up_to && matches!(t, Target::Card(_)) {
                         n = g.choose_number(io, ctx.you, source, (0..=n).collect())?;
                     }
                     taken += take(g, kind, n);
                 }
                 Which::Any => {
-                    let mut left = n.unwrap_or(0);
+                    // Java: "All" of any kind is none
+                    let mut left = n.unwrap_or(if self.up_to { i32::MAX } else { 0 });
                     let mut has = has;
                     while left > 0 && !has.is_empty() {
                         let kinds: Vec<_> = has.iter().map(|(k, _)| k.clone()).collect();
                         let Some(kind) = g.choose_counter(io, ctx.you, ctx, &kinds)? else { break };
                         let most = has.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| left.min(*n));
-                        has.retain(|(k, _)| *k != kind);
+                        // Java: `tgtCounters.remove(chosenType)` takes one away and not all of a kind, so the
+                        // kind can be chosen again, and whatever is chosen then counts as removed
+                        has.iter_mut().filter(|(k, _)| *k == kind).for_each(|(_, n)| *n -= 1);
+                        has.retain(|(_, n)| *n > 0);
                         let others: i32 = has.iter().map(|(_, n)| n).sum();
                         let least = if self.up_to { 0 } else { (most - others).max(1) };
                         let n = g.choose_number(io, ctx.you, source, (least..=most).collect())?;
                         if n == 0 && self.up_to {
                             break;
                         }
-                        taken += take(g, &kind, n);
+                        take(g, &kind, n);
+                        taken += n;
                         left -= n;
                     }
                 }

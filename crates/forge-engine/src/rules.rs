@@ -921,6 +921,8 @@ pub enum Defined {
     SpellTargets,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
+    /// What the spell that the source was was paid with in this way.
+    PaidWhenCast(Paid),
     /// The creatures that convoked the source.
     Convoked,
     /// Cards the source has imprinted.
@@ -954,6 +956,8 @@ pub enum Defined {
     TriggerCard,
     /// The same where it is now, with everything else it was made of. Java: `TriggeredNewCard`.
     NewTriggerCard,
+    /// The card that moved, as it was before that.
+    TriggerCardBefore,
     /// The card that gives the ability, or the source itself.
     OriginalHost,
     /// The other object of the event: what was damaged, the blocker, ...
@@ -1224,7 +1228,7 @@ pub enum SaBase {
     Spell,
     Activated,
     NotSpell,
-    /// Turning something face up, foretelling and the like, none of which is possible yet.
+    /// Turning something face up, foretelling and the like. Java: `AbilityStatic`.
     Special,
     /// Cumulative upkeep.
     Upkeep,
@@ -1246,8 +1250,22 @@ pub enum SaProp {
     CostHas(ManaSymbol),
     CastFrom(Zone),
     CastFor(Alt),
+    Special(SpecialFor),
     /// Something about its card.
     Card(Prop),
+}
+
+/// What a special action is for, as far as mana can be limited to it. Java: `SpellAbilityProperty`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecialFor {
+    Unlock,
+    Foretell,
+    /// In whatever way.
+    TurnUp,
+    /// For a morph or megamorph cost.
+    MorphUp,
+    /// Manifested, but not cloaked.
+    ManifestUp,
 }
 
 pub const COLORLESS_MANA: u8 = 32;

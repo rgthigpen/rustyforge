@@ -70,6 +70,7 @@ struct ChooseColor {
     colors: Vec<&'static str>,
     min: usize,
     max: usize,
+    at_random: bool,
 }
 
 /// Java: `ChooseNumberEffect`.
@@ -254,7 +255,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             } else {
                 1
             };
-            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max })
+            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max, at_random: r.get("Random").is_some() })
         }
         ApiType::ChooseNumber => {
             r.get("ListTitle");
@@ -566,6 +567,20 @@ impl Act for ChooseColor {
 
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            if self.at_random {
+                let mut open: Vec<usize> = (0..self.colors.len()).collect();
+                let mut mask = 0;
+                for _ in 0..self.min {
+                    let Some(i) = g.random_one("ChooseColorEffect", &open) else { break };
+                    open.retain(|o| *o != i);
+                    mask |= COLORS.iter().position(|c| *c == self.colors[i]).map_or(0, |k| 1 << k);
+                }
+                if mask == 0 {
+                    return Ok(());
+                }
+                g.chosen_mut(ctx).colors = Some(Colors(mask));
+                continue;
+            }
             let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
             // for mana it can be settled already
             let kind = ctx.choose.first().copied();

@@ -861,6 +861,8 @@ impl Follower {
         let number = |n: i32| d.choices.iter().position(|c| *c == Choice::Number(n)).map(|i| vec![i]);
         match &d.question {
             Question::Priority => self.act(g, d),
+            // `PlayerControllerAi.chooseTarget` takes the first
+            Question::OldTarget => Some(vec![0]),
             // Forge's AI leaves every target as it is: `PlayerControllerAi.chooseNewTargetsFor`
             Question::NewTarget { chosen, .. } => {
                 // what a copy targets is written down like this too, right before it goes on the stack
@@ -1044,6 +1046,10 @@ impl Follower {
                     return None;
                 }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
+                if self.forgot_mode(g, i) {
+                    self.fail(format!("{AI_ODDITY}it lost the mode of a triggered ability that it copied"));
+                    return None;
+                }
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
                 let again = before.filter(|r| r.kind() == "stack" && Some(r.id(2)) == source);
@@ -2545,6 +2551,32 @@ impl Follower {
         let Some(card) = card else { return false };
         let next = self.find("stack", |r| Some(r.id(2)) == self.java(card) && r.get(1) == "spell");
         next.is_some_and(|i| self.modeless(g, card, &self.records[i].fields))
+    }
+
+    /// Whether a triggered ability went on the stack without a mode although the same one had a mode before.
+    /// `CharmAi.checkApiLogic` takes the mode away as it looks for new targets for a copy, and only puts one
+    /// back for spells. Seen in seed 6103600, game 147.
+    ///
+    /// So that nothing else hides behind it, it has to be a copy here too: something is resolving, which is
+    /// never so when triggered abilities go on the stack by themselves, and the original is still on the stack
+    /// with a mode. In the recording, the last one of the same ability has to have had a mode.
+    fn forgot_mode(&self, g: &Game, i: usize) -> bool {
+        let modes = |r: &Record| r.fields.get(11..).is_some_and(|m| m.iter().any(|m| !m.is_empty()));
+        let this = &self.records[i];
+        let same = |r: &&Record| {
+            r.kind() == "stack" && r.get(1) == "trigger" && r.id(2) == this.id(2) && r.get(7) == this.get(7)
+        };
+        let original = |s: &StackItem| {
+            let modal = s.steps.iter().position(|s| matches!(s.effect.op, Op::Charm { .. }));
+            let source = self.java(s.ctx.source.obj.id);
+            s.trigger.is_some() && source == Some(this.id(2)) && modal.is_some_and(|at| s.steps.len() > at + 1)
+        };
+        g.resolving_item.is_some()
+            && g.stack.iter().any(original)
+            && this.get(1) == "trigger"
+            && this.fields.get(11..).is_some_and(|m| !m.is_empty())
+            && !modes(this)
+            && self.records[..i].iter().rev().find(same).is_some_and(modes)
     }
 
     /// `CharmEffect.makeChoices` goes on if `PlayerControllerAi.chooseModeForAbility` returns nothing.
