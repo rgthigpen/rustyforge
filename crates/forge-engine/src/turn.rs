@@ -649,8 +649,8 @@ impl Game {
             let card = self.card(id);
             let n = card.counters(&CounterKind::P1P1).min(card.counters(&CounterKind::M1M1));
             if n > 0 {
-                self.remove_counters(id, &CounterKind::P1P1, n);
-                self.remove_counters(id, &CounterKind::M1M1, n);
+                self.remove_counters(id, &CounterKind::P1P1, n, None);
+                self.remove_counters(id, &CounterKind::M1M1, n, None);
                 changed = true;
             }
         }

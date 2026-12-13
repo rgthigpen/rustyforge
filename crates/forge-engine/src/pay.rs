@@ -888,7 +888,7 @@ impl Game {
         n: i32,
     ) -> Result<bool, Stop> {
         if let Some(kind) = kind {
-            self.remove_counters(from, kind, n);
+            self.remove_counters(from, kind, n, Some(bill.payer));
             return Ok(true);
         }
         for _ in 0..n {
@@ -897,7 +897,7 @@ impl Game {
             let picked = self.ask(io, bill.payer, Question::CounterKind, Some(from), choices, 1, 1)?;
             let Some(kind) = picked.first().map(|i| &kinds[*i]) else { return Ok(false) };
             let kind = kind.clone();
-            self.remove_counters(from, &kind, 1);
+            self.remove_counters(from, &kind, 1, Some(bill.payer));
         }
         Ok(true)
     }

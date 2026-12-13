@@ -410,6 +410,10 @@ impl Game {
                     skipped.extend(after);
                 }
                 if paid {
+                    // what was paid has moved as one event of its own. Java: `CostPartWithList.payAsDecided`
+                    if ctx.attempt.is_none() {
+                        self.moves_event();
+                    }
                     self.collect_triggers(ctx.attempt.is_some());
                 }
                 if paid != unless.switched {

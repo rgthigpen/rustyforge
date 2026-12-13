@@ -195,7 +195,7 @@ impl Game {
                 if let Target::Card(o) = target
                     && self.card(o.id).rules.is(CoreType::Planeswalker)
                 {
-                    self.remove_counters(o.id, &CounterKind::Loyalty, *n);
+                    self.remove_counters(o.id, &CounterKind::Loyalty, *n, None);
                 }
                 dealt.push((Arc::clone(&source), *target, snap, *n));
             }

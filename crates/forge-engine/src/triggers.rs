@@ -9,7 +9,9 @@ use std::sync::Arc;
 use crate::effects::Io;
 use crate::events::Happened;
 use crate::rules::{Event, Trigger, Zone};
-use crate::state::{AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Obj, PendingTrigger, PlayerId, Root, Snap};
+use crate::state::{
+    AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, MovedTogether, Obj, PendingTrigger, PlayerId, Root, Snap,
+};
 use crate::turn::Stop;
 
 /// Something that happened and whose triggers are not in line for the stack yet.
@@ -193,7 +195,7 @@ impl Game {
     }
 
     fn find_triggers(&self, w: &Waiting, immediate: bool) -> Vec<PendingTrigger> {
-        let mut out = Vec::new();
+        let (mut out, mut left) = (Vec::new(), None);
         let wanted = |t: &Trigger| t.immediate == immediate && t.event.is_about(&w.event);
         let any =
             |id: CardId, list: &[Arc<Trigger>]| list.iter().any(|t| wanted(t) && t.event.could_be_for(id, &w.event));
@@ -202,10 +204,10 @@ impl Game {
         let others = (0..self.cards.len()).map(|i| CardId(i as u32));
         let others = others.filter(|id| !matches!(self.card(*id).zone, Zone::Battlefield | Zone::Nowhere));
         for id in self.battlefield.iter().copied().chain(others).filter(|id| active(*id)) {
-            self.triggers_of(&self.snap(id), w, false, &wanted, &mut out);
+            self.triggers_of(&self.snap(id), w, false, &wanted, (&mut left, &mut out));
         }
         for gone in &self.departed {
-            self.triggers_of(gone, w, true, &wanted, &mut out);
+            self.triggers_of(gone, w, true, &wanted, (&mut left, &mut out));
         }
         out
     }
@@ -216,7 +218,7 @@ impl Game {
         w: &Waiting,
         gone: bool,
         wanted: &impl Fn(&Trigger) -> bool,
-        out: &mut Vec<PendingTrigger>,
+        (moves, out): (&mut Option<Vec<MovedTogether>>, &mut Vec<PendingTrigger>),
     ) {
         let then = w.before.iter().find(|s| s.obj == now.obj);
         // what it had before counts for abilities that look back, even if it has lost them since
@@ -267,8 +269,11 @@ impl Game {
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
             if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
                 // what happens at once is not a triggered ability
-                let more =
-                    if trigger.immediate { Some(0) } else { self.trigger_count(trigger, source, &w.event, &w.before) };
+                let more = if trigger.immediate {
+                    Some(0)
+                } else {
+                    self.trigger_count(trigger, &ctx, (&w.event, &w.cause), &w.before, moves)
+                };
                 let Some(more) = more else { continue };
                 if let Some(who) = &trigger.controller {
                     let Some(p) = self.defined_players(who, &ctx, &[]).first().copied() else { continue };

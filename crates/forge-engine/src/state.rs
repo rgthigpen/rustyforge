@@ -457,6 +457,9 @@ impl Player {
     }
 }
 
+/// A card that moved together with others: where from, where to, before and after.
+pub type MovedTogether = (Zone, Zone, Arc<Snap>, Arc<Snap>);
+
 /// What an ability remembers about the event that triggered it.
 #[derive(Clone, Debug, Default)]
 pub struct Cause {
@@ -479,8 +482,8 @@ pub struct Cause {
     /// Java kept copies of the cards as they were, so later changes do not count.
     pub copies: bool,
     pub counter: Option<CounterKind>,
-    /// Cards that moved together: where from, where to, before and after.
-    pub moves: Vec<(Zone, Zone, Arc<Snap>, Arc<Snap>)>,
+    /// Cards that moved together.
+    pub moves: Vec<MovedTogether>,
     /// Every counter put on something by one effect.
     pub counters: Vec<(Target, CounterKind, i32)>,
     /// All damage dealt at once: by what, to what, and how much.

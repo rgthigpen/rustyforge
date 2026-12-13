@@ -122,7 +122,7 @@ impl Act for Graft {
         let from = ctx.source.obj;
         let has = g.on_battlefield(from) && g.count_on(Target::Card(from), &CounterKind::P1P1) > 0;
         if has && g.on_battlefield(to) {
-            g.remove_counters(from.id, &CounterKind::P1P1, 1);
+            g.remove_counters(from.id, &CounterKind::P1P1, 1, Some(ctx.you));
             g.add_counters(io, g.card(to.id).controller, to.id, &CounterKind::P1P1, 1)?;
         }
         Ok(())

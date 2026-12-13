@@ -919,7 +919,7 @@ impl Game {
             self.pending.push(PendingTrigger { trigger, ctx, ability: None, ask_first: false });
         }
         self.happen(Happened::Cast { card, player }, cause);
-        self.copied_event();
+        self.copied_event(false);
     }
 
     /// The activated ability on top of the stack was just put there by a player.
@@ -948,8 +948,8 @@ impl Game {
         }
     }
 
-    /// Whatever is on top of the stack was just cast or copied.
-    pub(crate) fn copied_event(&mut self) {
+    /// Whatever is on top of the stack was just cast or copied. The copy of a card can be cast too.
+    pub(crate) fn copied_event(&mut self, copied: bool) {
         let Some(item) = self.stack.last() else { return };
         let (Some(id), player) = (item.spell, item.ctx.you) else { return };
         let card = self.snap(id);
@@ -958,7 +958,7 @@ impl Game {
             .with(Key::Card, [Thing::Card(card)])
             .with(Key::SpellAbility, [Thing::Spell(Arc::new(spell))])
             .with(Key::Activator, [Thing::Player(player)]);
-        if self.card(id).token {
+        if copied {
             self.happen_watched(TriggerType::SpellCopy, cause.clone());
         }
         self.happen_watched(TriggerType::SpellCastOrCopy, cause);

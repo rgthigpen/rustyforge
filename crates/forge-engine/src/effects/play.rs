@@ -370,7 +370,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.remove_counters(o.id, &time(), 1);
+            g.remove_counters(o.id, &time(), 1, Some(ctx.you));
         }
         Ok(())
     }

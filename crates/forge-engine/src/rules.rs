@@ -208,6 +208,11 @@ impl Cmp {
 }
 
 impl Filter {
+    /// `Card.Self`
+    pub fn itself() -> Self {
+        Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::SelfCard)] }])
+    }
+
     /// `Card.IsRemembered`
     pub fn remembered() -> Self {
         Self(vec![Alternative { negated: false, base: Base::Card, props: vec![(false, Prop::Remembered)] }])

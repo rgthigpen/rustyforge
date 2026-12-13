@@ -1461,3 +1461,81 @@ fn a_guiltfeeder_counts_for_a_planeswalker_too() {
     p.run(1);
     assert_eq!(p.life(YOU), 17, "{}", p.log());
 }
+
+#[test]
+fn a_land_sacrificed_to_keep_the_gitrog_monster_draws_a_card() {
+    let mut p = with_lands();
+    p.field(ME, &["The Gitrog Monster"]);
+    p.moves(ME, &["yes"]);
+    p.run(1);
+    assert_eq!((p.game.player(ME).hand.len(), p.board(ME).len()), (1, 15), "{}", p.log());
+}
+
+#[test]
+fn a_watcher_of_hours_looks_while_it_is_suspended() {
+    let mut p = with_lands();
+    p.hand(ME, &["Watcher of Hours"]);
+    p.moves(ME, &["special Suspend Watcher of Hours"]);
+    p.run(3);
+    assert_eq!(p.log().matches("Whenever you remove a time counter").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn what_has_left_combat_is_not_unblocked() {
+    for (trap, triggers) in [(&["Trap"][..], 0), (&[][..], 1)] {
+        let mut p = with_lands();
+        p.field(ME, &["Guiltfeeder"]);
+        p.hand(YOU, trap);
+        p.moves(ME, &["attack Guiltfeeder"]);
+        if !trap.is_empty() {
+            p.moves(YOU, &["cast Trap"]);
+        }
+        p.run(1);
+        assert_eq!(p.log().matches("Guiltfeeder triggers").count(), triggers, "{}", p.log());
+    }
+}
+
+/// `StaticAbilityDisableTriggers` and `StaticAbilityPanharmonicon` look at each card that moved.
+#[test]
+fn rules_about_cards_that_move_leave_the_others_alone() {
+    for other in ["Karn, Argent Defender", "Teysa Karlov"] {
+        let mut p = with_lands();
+        p.field(ME, &["The Gitrog Monster", other]);
+        p.moves(ME, &["yes"]);
+        p.run(1);
+        assert_eq!(p.game.player(ME).hand.len(), 1, "{other}: {}", p.log());
+    }
+}
+
+#[test]
+fn teysa_karlov_doubles_what_notices_several_deaths() {
+    let mut p = with_lands();
+    p.field(ME, &["Teysa Karlov", "Soul Shredder", "Raging Goblin"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Raging Goblin"]);
+    p.run(1);
+    assert_eq!(p.log().matches("Soul Shredder triggers").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn a_hushbringer_does_not_stop_what_notices_a_graveyard_from_anywhere() {
+    let mut p = with_lands();
+    let dread = p.field(ME, &["Dread", "Hushbringer"])[0];
+    p.hand(ME, &["Murder"]);
+    p.moves(ME, &["cast Murder", "Dread"]);
+    p.run(1);
+    assert_eq!(p.zone(dread), Zone::Library, "{}", p.log());
+}
+
+#[test]
+fn wulfgar_only_doubles_for_creatures_of_his_controller() {
+    for (who, life) in [(ME, 22), (YOU, 21)] {
+        let mut p = with_lands();
+        p.field(ME, &["Wulfgar of Icewind Dale", "Lookout"]);
+        p.field(who, &["Raging Goblin"]);
+        p.moves(who, &["attack Raging Goblin"]);
+        p.run(if who == ME { 1 } else { 2 });
+        let gained = p.log().matches("Lookout triggers").count();
+        assert_eq!(gained, life - 20, "{}", p.log());
+    }
+}

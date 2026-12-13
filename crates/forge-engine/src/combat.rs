@@ -315,7 +315,8 @@ impl Game {
         }
         combat.blocks_declared = true;
         self.combat = Some(combat.clone());
-        for a in combat.attacks.iter().filter(|a| !a.blocked) {
+        // what has left is no attacker any more
+        for a in combat.attacks.iter().filter(|a| !a.blocked && self.on_battlefield(a.attacker)).collect::<Vec<_>>() {
             self.unblocked_event(a.attacker.id, a.defender);
         }
         let mut blocked: Vec<(Obj, Vec<CardId>)> = Vec::new();
