@@ -2674,6 +2674,1197 @@ fn a_dance_of_the_dead_ends_with_the_aura() {
     assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
 }
 
+#[test]
+fn a_harnessed_mind_stone_blinks_something() {
+    let mut p = with_lands();
+    p.field(ME, &["The Mind Stone", "Wall of Omens"]);
+    p.run(1);
+    assert!(!p.log().contains("triggers"), "{}", p.log());
+    p.moves(ME, &["use The Mind Stone", "Wall of Omens"]);
+    p.run(2);
+    assert_eq!(p.log().matches("The Mind Stone triggers").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_dual_nature_doubles_creatures_and_their_ends() {
+    let mut p = with_lands();
+    p.field(ME, &["Dual Nature"]);
+    p.hand(ME, &["Grizzly Bears", "Murder"]);
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    let bears = |p: &Position| p.board(ME).iter().filter(|n| **n == "Grizzly Bears").count();
+    assert_eq!(bears(&p), 2, "{}", p.log());
+    p.moves(YOU, &[]);
+    p.moves(ME, &["cast Murder", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(bears(&p), 0, "{}", p.log());
+}
+
+#[test]
+fn a_kaylas_music_box_plays_what_it_hid() {
+    let mut p = with_lands();
+    p.field(ME, &["Kayla's Music Box"]);
+    p.put(ME, Zone::Library, &["Shock"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["use Kayla's Music Box"]);
+    p.run(2);
+    assert_eq!(p.game.player(ME).exile.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn an_etrata_gives_back_what_cannot_be_turned_up() {
+    let mut p = with_lands();
+    p.field(ME, &["Etrata, Deadly Fugitive"]);
+    p.put(YOU, Zone::Library, &["Shock"]);
+    p.game.player_mut(YOU).library.rotate_right(1);
+    p.moves(ME, &["attack Etrata, Deadly Fugitive"]);
+    p.run(1);
+    assert_eq!(p.board(ME).len(), 17, "{}", p.log());
+}
+
+#[test]
+fn a_mystic_reflection_changes_what_enters_next() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Mystic Reflection"]);
+    let goblin = p.hand(ME, &["Raging Goblin"])[0];
+    p.moves(ME, &["cast Mystic Reflection", "main2", "cast Raging Goblin"]);
+    p.run(1);
+    assert_eq!(p.game.name(goblin), "Craw Wurm", "{}", p.log());
+}
+
+#[test]
+fn a_drana_lets_the_defender_choose() {
+    let mut p = with_lands();
+    p.field(ME, &["Drana, the Last Bloodchief"]);
+    let ids = p.put(ME, Zone::Graveyard, &["Craw Wurm", "Grizzly Bears"]);
+    p.moves(ME, &["attack Drana, the Last Bloodchief"]);
+    p.moves(YOU, &["Grizzly Bears"]);
+    p.run(1);
+    let bears = p.game.card(ids[1]);
+    assert_eq!((p.zone(ids[0]), bears.zone, bears.now.power), (Zone::Graveyard, Zone::Battlefield, 3), "{}", p.log());
+    assert!(bears.rules.types.has_subtype("Vampire"), "{}", p.log());
+}
+
+#[test]
+fn an_echocasting_symposium_gives_the_copy_to_its_target() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Echocasting Symposium"]);
+    p.moves(ME, &["cast Echocasting Symposium", "you"]);
+    p.run(1);
+    assert!(p.board(YOU).contains(&"Craw Wurm") && p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
+}
+
+#[test]
+fn a_damocles_base_offers_a_villainous_choice() {
+    let mut p = with_lands();
+    p.field(ME, &["Damocles Base, Sword of Kang", "Craw Wurm"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Damocles Base, Sword of Kang", "Craw Wurm", "attack Damocles Base, Sword of Kang"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.life(YOU)), (Zone::Graveyard, 15), "{}", p.log());
+}
+
+#[test]
+fn a_snowfall_helps_with_upkeeps_only() {
+    let mut p = with_lands();
+    p.hand(ME, &["Snowfall"]);
+    p.moves(ME, &["cast Snowfall"]);
+    p.run(1);
+    p.moves(ME, &["yes"]);
+    p.run(2);
+    assert!(p.board(ME).contains(&"Snowfall"), "{}", p.log());
+}
+
+#[test]
+fn a_mitotic_manipulation_wants_a_name_that_is_there() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Mitotic Manipulation"]);
+    p.put(ME, Zone::Library, &["Giant Spider", "Craw Wurm"]);
+    p.game.player_mut(ME).library.rotate_right(2);
+    p.moves(ME, &["cast Mitotic Manipulation", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Craw Wurm") && !p.board(ME).contains(&"Giant Spider"), "{}", p.log());
+}
+
+#[test]
+fn a_phantasmal_mount_and_its_rider_share_their_fate() {
+    for victim in ["Phantasmal Mount", "Grizzly Bears"] {
+        let mut p = with_lands();
+        p.field(ME, &["Phantasmal Mount", "Grizzly Bears"]);
+        p.hand(ME, &["Murder"]);
+        p.moves(ME, &["use Phantasmal Mount", "Grizzly Bears", "main2", "cast Murder", victim]);
+        p.run(1);
+        assert_eq!(p.board(ME).len(), 15, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_trouble_in_pairs_skips_extra_turns() {
+    let mut p = with_lands();
+    p.field(YOU, &["Trouble in Pairs"]);
+    p.hand(ME, &["Time Walk"]);
+    p.moves(ME, &["cast Time Walk"]);
+    p.run(2);
+    assert!(p.log().contains("Turn 2: you"), "{}", p.log());
+}
+
+#[test]
+fn an_elrond_counts_each_secret_vote() {
+    let mut p = with_lands();
+    let elf = p.hand(ME, &["Elrond of the White Council"])[0];
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["cast Elrond of the White Council"]);
+    p.run(1);
+    // they vote for fellowship, and choose the only creature they have
+    assert!(p.board(ME).contains(&"Craw Wurm") && p.zone(elf) == Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn an_observed_stasis_counts_tapped_creatures() {
+    let mut p = with_lands();
+    let wurms = p.field(YOU, &["Craw Wurm", "Grizzly Bears"]);
+    p.hand(ME, &["Observed Stasis"]);
+    p.run(1);
+    p.hand(YOU, &["Shock"]);
+    p.moves(YOU, &["attack Craw Wurm", "attack Grizzly Bears", "cast Shock", "me"]);
+    p.moves(ME, &["respond", "cast Observed Stasis", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).hand.len(), p.zone(wurms[0])), (16, 2, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn no_mana_pays_for_a_hogaak() {
+    let mut p = with_lands();
+    let hogaak = p.put(ME, Zone::Graveyard, &["Hogaak, Arisen Necropolis"])[0];
+    p.put(ME, Zone::Graveyard, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
+    p.run(1);
+    assert!(!p.log().contains("casts"), "{}", p.log());
+    p.field(ME, &["Grizzly Bears", "Craw Wurm"]);
+    p.run(1);
+    p.moves(ME, &["cast Hogaak, Arisen Necropolis"]);
+    p.run(1);
+    assert_eq!(p.zone(hogaak), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_myr_superion_wants_mana_from_creatures() {
+    let mut p = with_lands();
+    p.field(ME, &["Llanowar Elves", "Llanowar Elves"]);
+    let myr = p.hand(ME, &["Myr Superion"])[0];
+    p.moves(ME, &["cast Myr Superion"]);
+    p.run(1);
+    let tapped = p.game.battlefield.iter().filter(|id| p.game.card(**id).tapped);
+    let names: Vec<_> = tapped.map(|id| p.game.name(*id)).collect();
+    assert_eq!((p.zone(myr), names), (Zone::Battlefield, vec!["Llanowar Elves"; 2]), "{}", p.log());
+}
+
+#[test]
+fn a_sneaking_kunoichi_exiles_for_good() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    let fox = p.hand(ME, &["Turncoat Kunoichi"])[0];
+    p.moves(ME, &["attack Craw Wurm", "cast Turncoat Kunoichi with Sneak"]);
+    p.run(1);
+    assert_eq!((p.zone(fox), p.zone(bears)), (Zone::Battlefield, Zone::Exile), "{}", p.log());
+    assert!(!p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
+}
+
+fn tapped_lands(p: &Position, who: forge_engine::state::PlayerId) -> usize {
+    let mine = p.game.battlefield.iter().map(|id| p.game.card(*id));
+    mine.filter(|c| c.controller == who && c.tapped && c.rules.is(forge_cards::CoreType::Land)).count()
+}
+
+#[test]
+fn a_kaerveks_torch_is_dearer_to_answer() {
+    let mut p = with_lands();
+    p.hand(ME, &["Kaervek's Torch"]);
+    p.hand(YOU, &["Counterspell"]);
+    p.moves(ME, &["cast Kaervek's Torch", "3", "you"]);
+    p.moves(YOU, &["respond", "cast Counterspell"]);
+    p.run(1);
+    assert_eq!((tapped_lands(&p, ME), tapped_lands(&p, YOU)), (4, 4), "{}", p.log());
+}
+
+#[test]
+fn a_trinisphere_asks_for_three() {
+    let mut p = with_lands();
+    p.field(ME, &["Trinisphere"]);
+    p.hand(ME, &["Shock", "Craw Wurm"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(tapped_lands(&p, ME), 3, "{}", p.log());
+}
+
+#[test]
+fn a_juxtapose_swaps_the_dearest() {
+    let mut p = with_lands();
+    let mine = p.field(ME, &["Raging Goblin", "Grizzly Bears"]);
+    let theirs = p.field(YOU, &["Craw Wurm", "Goblin Piker"]);
+    p.hand(ME, &["Juxtapose"]);
+    p.moves(ME, &["cast Juxtapose", "you"]);
+    p.run(1);
+    let who = |id| p.game.card(id).controller;
+    assert_eq!((who(mine[1]), who(theirs[0])), (YOU, ME), "{}", p.log());
+    assert_eq!((who(mine[0]), who(theirs[1])), (ME, YOU), "{}", p.log());
+}
+
+#[test]
+fn what_merieke_took_dies_with_her() {
+    let mut p = with_lands();
+    p.field(ME, &["Merieke Ri Berit"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Murder"]);
+    p.moves(ME, &["use Merieke Ri Berit", "Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.game.card(wurm).controller, ME, "{}", p.log());
+    p.moves(ME, &["cast Murder", "Merieke Ri Berit"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_gideon_is_attacked_first() {
+    let mut p = with_lands();
+    let gideon = p.field(ME, &["Gideon Jura"])[0];
+    p.game.card_mut(gideon).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 6)];
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use Gideon Jura", "you"]);
+    p.run(2);
+    let loyalty: i32 = p.game.card(gideon).counters.iter().map(|(_, n)| n).sum();
+    assert_eq!((loyalty, p.life(ME)), (2, 20), "{}", p.log());
+}
+
+#[test]
+fn a_giant_oyster_holds_its_pearl() {
+    let mut p = with_lands();
+    p.field(ME, &["Giant Oyster"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.game.card_mut(wurm).tapped = true;
+    p.moves(ME, &["use Giant Oyster"]);
+    p.run(2);
+    assert!(p.game.card(wurm).tapped, "{}", p.log());
+    p.moves(ME, &["no"]);
+    p.run(1);
+    assert_eq!(m1m1(&p, wurm), 1, "{}", p.log());
+}
+
+#[test]
+fn a_brine_elemental_takes_an_untap_step() {
+    let mut p = with_lands();
+    p.field(ME, &["Brine Elemental"]);
+    p.run(1);
+    let mut p = with_lands();
+    p.hand(ME, &["Brine Elemental"]);
+    p.hand(YOU, &["Shock"]);
+    p.moves(ME, &["cast Brine Elemental with FaceDown"]);
+    p.run(2);
+    p.moves(ME, &["special TurnUp Brine Elemental"]);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(2);
+    assert_eq!(tapped_lands(&p, YOU), 1, "{}", p.log());
+}
+
+#[test]
+fn a_fight_or_flight_splits_the_attackers() {
+    let mut p = with_lands();
+    p.field(ME, &["Fight or Flight"]);
+    p.field(YOU, &["Craw Wurm", "Grizzly Bears"]);
+    p.moves(ME, &["Craw Wurm"]);
+    p.run(1);
+    p.moves(ME, &["Craw Wurm"]);
+    p.run(1);
+    assert!(p.log().contains("Fight or Flight triggers"), "{}", p.log());
+}
+
+#[test]
+fn gauntlets_of_chaos_swap_and_shed_auras() {
+    let mut p = with_lands();
+    p.field(ME, &["Gauntlets of Chaos"]);
+    let goblin = p.field(ME, &["Raging Goblin"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.moves(ME, &["use Gauntlets of Chaos", "Raging Goblin", "Craw Wurm"]);
+    p.run(1);
+    let who = |id| p.game.card(id).controller;
+    assert_eq!((who(goblin), who(wurm)), (YOU, ME), "{}", p.log());
+}
+
+#[test]
+fn a_tunnel_vision_digs_to_the_named_card() {
+    let mut p = with_lands();
+    p.put(YOU, Zone::Library, &["Shock", "Craw Wurm"]);
+    p.game.player_mut(YOU).library.rotate_right(2);
+    p.hand(ME, &["Tunnel Vision"]);
+    p.moves(ME, &["cast Tunnel Vision", "you", "Craw Wurm"]);
+    p.run(1);
+    let top = p.game.player(YOU).library[0];
+    assert_eq!((p.game.name(top), p.game.player(YOU).graveyard.len()), ("Craw Wurm", 1), "{}", p.log());
+}
+
+#[test]
+fn a_defiler_of_instinct_takes_life_for_red_mana() {
+    let mut p = Position::new();
+    p.field(ME, &["Defiler of Instinct"]);
+    let goblin = p.hand(ME, &["Raging Goblin"])[0];
+    p.moves(ME, &["cast Raging Goblin", "yes", "you"]);
+    p.run(1);
+    assert_eq!((p.zone(goblin), p.life(ME), p.life(YOU)), (Zone::Battlefield, 18, 19), "{}", p.log());
+}
+
+#[test]
+fn a_catalyst_stone_is_about_flashback() {
+    let mut p = with_lands();
+    p.field(ME, &["Catalyst Stone"]);
+    p.put(ME, Zone::Graveyard, &["Think Twice"]);
+    p.moves(ME, &["cast Think Twice with Flashback"]);
+    p.run(1);
+    assert_eq!(tapped_lands(&p, ME), 1, "{}", p.log());
+}
+
+#[test]
+fn a_selective_obliteration_spares_the_chosen_colour() {
+    let mut p = with_lands();
+    p.field(ME, &["Wastes", "Wastes"]);
+    let mine = p.field(ME, &["Grizzly Bears", "Raging Goblin"]);
+    let theirs = p.field(YOU, &["Craw Wurm", "Goblin Piker"]);
+    p.hand(ME, &["Selective Obliteration"]);
+    p.moves(ME, &["cast Selective Obliteration", "red"]);
+    p.moves(YOU, &["green"]);
+    p.run(1);
+    let zones = |ids: &[_]| ids.iter().map(|id| p.zone(*id)).collect::<Vec<_>>();
+    assert_eq!(zones(&mine), [Zone::Exile, Zone::Battlefield], "{}", p.log());
+    assert_eq!(zones(&theirs), [Zone::Battlefield, Zone::Exile], "{}", p.log());
+}
+
+#[test]
+fn a_wild_ricochet_turns_a_spell_around_and_copies_it() {
+    let mut p = with_lands();
+    p.hand(ME, &["Wild Ricochet"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(YOU, &["cast Lightning Bolt", "me"]);
+    p.moves(ME, &["respond", "cast Wild Ricochet", "yes", "you", "you"]);
+    p.run(1);
+    assert_eq!(p.life(ME) + p.life(YOU), 34, "{}", p.log());
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+#[test]
+fn a_hokori_leaves_one_land() {
+    let mut p = with_lands();
+    p.field(ME, &["Hokori, Dust Drinker"]);
+    for id in p.game.cards_in(Zone::Battlefield) {
+        if p.game.card(id).controller == YOU {
+            p.game.card_mut(id).tapped = true;
+        }
+    }
+    p.run(2);
+    assert_eq!(tapped_lands(&p, YOU), 14, "{}", p.log());
+}
+
+#[test]
+fn leeches_take_the_poison_away() {
+    let mut p = with_lands();
+    p.game.player_mut(ME).counters = vec![(forge_engine::rules::CounterKind::Named("POISON".into()), 3)];
+    p.hand(ME, &["Leeches"]);
+    p.moves(ME, &["cast Leeches", "me"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.game.player(ME).counters.len()), (17, 0), "{}", p.log());
+}
+
+#[test]
+fn a_teferi_keeps_opponents_to_sorcery_speed() {
+    let mut p = with_lands();
+    let teferi = p.field(ME, &["Teferi, Time Raveler"])[0];
+    p.game.card_mut(teferi).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 4)];
+    p.hand(YOU, &["Shock"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(2);
+    let log = p.log();
+    let (turn, cast) = (log.find("Turn 2"), log.find("you casts Shock"));
+    assert!(turn < cast, "{log}");
+}
+
+#[test]
+fn a_dwarven_catapult_divides_evenly() {
+    let mut p = with_lands();
+    let ids = p.field(YOU, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["Dwarven Catapult"]);
+    p.moves(ME, &["cast Dwarven Catapult", "5"]);
+    p.run(1);
+    assert_eq!((p.zone(ids[0]), p.zone(ids[1])), (Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn a_touch_of_moonglove_makes_deaths_hurt() {
+    let mut p = with_lands();
+    p.field(ME, &["Grizzly Bears"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Touch of Moonglove"]);
+    p.moves(ME, &["cast Touch of Moonglove", "attack Grizzly Bears"]);
+    p.moves(YOU, &["Craw Wurm blocks Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.board(YOU).len()), (18, 15), "{}", p.log());
+}
+
+#[test]
+fn a_samite_censer_bearer_protects_everyone() {
+    let mut p = with_lands();
+    p.field(ME, &["Samite Censer-Bearer", "Grizzly Bears", "Raging Goblin"]);
+    p.hand(ME, &["Pyroclasm"]);
+    p.moves(ME, &["use Samite Censer-Bearer", "main2", "cast Pyroclasm"]);
+    p.run(1);
+    assert_eq!(p.board(ME).len(), 16, "{}", p.log());
+}
+
+#[test]
+fn an_energy_vortex_wants_more_each_turn() {
+    let mut p = with_lands();
+    p.hand(ME, &["Energy Vortex"]);
+    p.moves(ME, &["cast Energy Vortex"]);
+    p.moves(YOU, &["no"]);
+    p.run(2);
+    assert!(p.life(YOU) == 17 || p.log().contains("Energy Vortex triggers"), "{}", p.log());
+}
+
+#[test]
+fn a_wild_evocation_plays_what_it_reveals() {
+    let mut p = with_lands();
+    p.field(ME, &["Wild Evocation"]);
+    p.hand(ME, &["Craw Wurm"]);
+    p.hand(YOU, &["Forest"]);
+    p.moves(ME, &["cast Craw Wurm"]);
+    p.run(2);
+    assert!(p.board(ME).contains(&"Craw Wurm") && p.board(YOU).len() == 16, "{}", p.log());
+}
+
+#[test]
+fn a_kill_suit_cultist_makes_damage_deadly() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.field(ME, &["Kill-Suit Cultist"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["use Kill-Suit Cultist", "Craw Wurm", "main2", "cast Shock", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_heartmender_mends() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Heartmender", "Craw Wurm"])[1];
+    p.game.card_mut(bears).counters = vec![(forge_engine::rules::CounterKind::M1M1, 2)];
+    p.run(1);
+    assert_eq!(m1m1(&p, bears), 1, "{}", p.log());
+}
+
+#[test]
+fn a_burn_from_within_takes_indestructible_away() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Burn from Within"]);
+    p.moves(ME, &["cast Burn from Within", "6", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_magnetic_web_pulls_everyone_in() {
+    let mut p = with_lands();
+    p.field(ME, &["Magnetic Web"]);
+    let ids = p.field(ME, &["Craw Wurm"]);
+    let theirs = p.field(YOU, &["Grizzly Bears"]);
+    for id in [ids[0], theirs[0]] {
+        p.game.card_mut(id).counters = vec![(forge_engine::rules::CounterKind::Named("MAGNET".into()), 1)];
+    }
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(theirs[0])), (20, Zone::Graveyard), "{}", p.log());
+}
+
+#[test]
+fn a_paroxysm_depends_on_the_top_card() {
+    let mut p = with_lands();
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Paroxysm"]);
+    p.moves(ME, &["cast Paroxysm", "Grizzly Bears"]);
+    p.run(2);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn an_eye_of_duskmantle_pays_life_for_what_was_surveilled() {
+    let mut p = with_lands();
+    p.field(ME, &["Eye of Duskmantle"]);
+    p.hand(ME, &["Consider"]);
+    p.put(ME, Zone::Library, &["Craw Wurm"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    p.moves(ME, &["cast Consider", "Craw Wurm", "main2", "cast Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Craw Wurm") && p.life(ME) == 14, "{}", p.log());
+}
+
+#[test]
+fn an_offsprings_revenge_makes_small_copies() {
+    let mut p = with_lands();
+    p.field(ME, &["Offspring's Revenge"]);
+    p.put(ME, Zone::Graveyard, &["Serra Angel"]);
+    p.moves(ME, &["attack Serra Angel"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 19, "{}", p.log());
+}
+
+#[test]
+fn an_absorbed_energy_makes_the_same_kind_cheaper() {
+    let mut p = with_lands();
+    p.hand(ME, &["Absorb Energy", "Counsel of the Soratami", "Grizzly Bears"]);
+    p.hand(YOU, &["Pyroclasm"]);
+    p.run(1);
+    p.moves(YOU, &["cast Pyroclasm"]);
+    p.moves(ME, &["respond", "cast Absorb Energy"]);
+    p.run(1);
+    p.moves(ME, &["cast Counsel of the Soratami"]);
+    p.run(1);
+    assert_eq!(tapped_lands(&p, ME), 2, "{}", p.log());
+}
+
+#[test]
+fn a_sawtooth_ogre_hurts_what_it_met() {
+    let mut p = with_lands();
+    p.field(ME, &["Sawtooth Ogre"]);
+    let spider = p.field(YOU, &["Giant Spider"])[0];
+    p.moves(ME, &["attack Sawtooth Ogre"]);
+    p.moves(YOU, &["Giant Spider blocks Sawtooth Ogre"]);
+    p.run(1);
+    assert_eq!(p.zone(spider), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn an_incite_rebellion_counts_for_each_player() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.field(YOU, &["Craw Wurm", "Grizzly Bears", "Raging Goblin"]);
+    p.hand(ME, &["Incite Rebellion"]);
+    p.moves(ME, &["cast Incite Rebellion"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 17), "{}", p.log());
+    assert_eq!((p.board(ME).len(), p.board(YOU).len()), (16, 16), "{}", p.log());
+}
+
+#[test]
+fn a_viviens_invocation_lets_the_creature_strike() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Library, &["Craw Wurm"]);
+    p.game.player_mut(ME).library.rotate_right(1);
+    let spider = p.field(YOU, &["Giant Spider"])[0];
+    p.hand(ME, &["Vivien's Invocation"]);
+    p.moves(ME, &["cast Vivien's Invocation", "Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Craw Wurm") && p.zone(spider) == Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_parallax_dementia_takes_its_creature_along() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Parallax Dementia"]);
+    p.moves(ME, &["cast Parallax Dementia"]);
+    p.run(4);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_depressurize_destroys_the_powerless() {
+    for (name, zone) in [("Giant Spider", Zone::Graveyard), ("Craw Wurm", Zone::Battlefield)] {
+        let mut p = with_lands();
+        let id = p.field(YOU, &[name])[0];
+        p.hand(ME, &["Depressurize"]);
+        p.moves(ME, &["cast Depressurize"]);
+        p.run(1);
+        assert_eq!(p.zone(id), zone, "{}", p.log());
+    }
+}
+
+#[test]
+fn a_lavinia_detains_the_small() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["Lavinia of the Tenth"]);
+    p.moves(ME, &["cast Lavinia of the Tenth"]);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 14, "{}", p.log());
+    p.run(1);
+    p.moves(YOU, &["attack Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 12, "{}", p.log());
+}
+
+#[test]
+fn a_primal_surge_goes_on_to_the_first_spell() {
+    let mut p = with_lands();
+    p.put(ME, Zone::Library, &["Craw Wurm", "Plains", "Shock", "Grizzly Bears"]);
+    p.game.player_mut(ME).library.rotate_right(4);
+    p.hand(ME, &["Primal Surge"]);
+    p.moves(ME, &["cast Primal Surge", "yes", "yes"]);
+    p.run(1);
+    let exile: Vec<_> = p.game.player(ME).exile.iter().map(|c| p.game.name(*c)).collect();
+    assert_eq!((p.board(ME).len(), exile), (17, vec!["Shock"]), "{}", p.log());
+}
+
+#[test]
+fn a_thought_dissector_stops_at_x() {
+    for (x, dead, found) in [("2", 2, false), ("3", 2, true)] {
+        let mut p = with_lands();
+        p.field(ME, &["Thought Dissector"]);
+        p.put(YOU, Zone::Library, &["Shock", "Shock", "Ornithopter"]);
+        p.game.player_mut(YOU).library.rotate_right(3);
+        p.moves(ME, &["use Thought Dissector", x]);
+        p.run(1);
+        assert_eq!(p.game.player(YOU).graveyard.len(), dead, "{}", p.log());
+        assert_eq!(p.board(ME).contains(&"Ornithopter"), found, "{}", p.log());
+        assert_eq!(p.board(ME).contains(&"Thought Dissector"), !found, "{}", p.log());
+    }
+}
+
+#[test]
+fn an_alpha_brawl_is_everyone_against_one() {
+    let mut p = with_lands();
+    let ids = p.field(YOU, &["Craw Wurm", "Grizzly Bears", "Giant Spider", "Goblin Piker"]);
+    p.hand(ME, &["Alpha Brawl"]);
+    p.moves(ME, &["cast Alpha Brawl", "Craw Wurm"]);
+    p.run(1);
+    let dead = ids.iter().filter(|id| p.zone(**id) == Zone::Graveyard).count();
+    assert_eq!(dead, 4, "{}", p.log());
+}
+
+#[test]
+fn an_extraordinary_journey_draws_for_what_comes_back() {
+    let mut p = with_lands();
+    p.hand(ME, &["Extraordinary Journey"]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.moves(ME, &["cast Extraordinary Journey", "1", "Grizzly Bears", "main2", "cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_thelon_eats_a_fungus() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Thelon of Havenwood", "Thallid"]);
+    p.put(YOU, Zone::Graveyard, &["Thallid"]);
+    p.moves(ME, &["use Thelon of Havenwood"]);
+    p.run(1);
+    assert_eq!((p.game.card(ids[1]).now.power, p.game.player(YOU).exile.len()), (3, 1), "{}", p.log());
+}
+
+#[test]
+fn a_molten_sentry_is_one_or_the_other() {
+    let mut p = with_lands();
+    let sentry = p.hand(ME, &["Molten Sentry"])[0];
+    p.moves(ME, &["cast Molten Sentry"]);
+    p.run(1);
+    let now = &p.game.card(sentry).now;
+    assert!([(5, 2), (2, 5)].contains(&(now.power, now.toughness)), "{}", p.log());
+}
+
+#[test]
+fn a_loreseekers_stone_is_dearer_with_a_full_hand() {
+    let mut p = with_lands();
+    p.field(ME, &["Loreseeker's Stone"]);
+    p.hand(ME, &["Craw Wurm", "Craw Wurm"]);
+    p.moves(ME, &["use Loreseeker's Stone"]);
+    p.run(1);
+    assert_eq!((tapped_lands(&p, ME), p.game.player(ME).hand.len()), (5, 5), "{}", p.log());
+}
+
+#[test]
+fn a_street_savvy_blocks_landwalkers() {
+    let mut p = with_lands();
+    p.field(ME, &["River Boa"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(YOU, &["Street Savvy"]);
+    p.run(1);
+    p.moves(YOU, &["cast Street Savvy", "Grizzly Bears"]);
+    p.run(1);
+    p.moves(ME, &["attack River Boa"]);
+    p.moves(YOU, &["Grizzly Bears blocks River Boa"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(bears)), (20, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn a_fealty_to_the_realm_follows_the_crown() {
+    let mut p = with_lands();
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Fealty to the Realm"]);
+    p.moves(ME, &["cast Fealty to the Realm"]);
+    p.run(1);
+    assert_eq!(p.game.card(wurm).controller, ME, "{}", p.log());
+}
+
+#[test]
+fn an_elder_brain_takes_a_hand() {
+    let mut p = with_lands();
+    p.field(ME, &["Elder Brain"]);
+    p.hand(YOU, &["Shock", "Grizzly Bears"]);
+    p.moves(ME, &["attack Elder Brain", "main2", "cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+    assert_eq!(p.game.player(YOU).hand.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn a_krasis_incubation_grows_what_it_held() {
+    let mut p = with_lands();
+    let wurm = p.field(ME, &["Craw Wurm"])[0];
+    p.hand(ME, &["Krasis Incubation"]);
+    p.moves(ME, &["cast Krasis Incubation", "Craw Wurm", "main2", "use Krasis Incubation"]);
+    p.run(1);
+    assert_eq!(p.game.card(wurm).now.power, 8, "{}", p.log());
+}
+
+#[test]
+fn an_obelisk_spider_drains_for_its_counters() {
+    let mut p = with_lands();
+    p.field(ME, &["Obelisk Spider"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.moves(ME, &["attack Obelisk Spider"]);
+    p.moves(YOU, &["Grizzly Bears blocks Obelisk Spider"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (21, 19), "{}", p.log());
+}
+
+#[test]
+fn a_game_of_chaos_doubles_the_stakes() {
+    let mut p = with_lands();
+    p.hand(ME, &["Game of Chaos"]);
+    // whoever won decides
+    p.moves(ME, &["cast Game of Chaos", "yes"]);
+    p.moves(YOU, &["no"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.life(YOU)), (19, 21), "{}", p.log());
+}
+
+#[test]
+fn an_ixalans_binding_forbids_the_name() {
+    let mut p = with_lands();
+    p.field(YOU, &["Grizzly Bears"]);
+    p.hand(YOU, &["Grizzly Bears", "Goblin Piker"]);
+    p.hand(ME, &["Ixalan's Binding"]);
+    p.moves(ME, &["cast Ixalan's Binding"]);
+    p.run(1);
+    p.moves(YOU, &["cast Goblin Piker"]);
+    p.run(1);
+    // casting the other one never becomes possible
+    let cast = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        p.moves(YOU, &["cast Grizzly Bears"]);
+        p.run(2);
+    }));
+    assert!(cast.is_err(), "{}", p.log());
+}
+
+#[test]
+fn a_rivals_duel_wants_strangers() {
+    let mut p = with_lands();
+    let ids = p.field(YOU, &["Raging Goblin", "Goblin Piker", "Craw Wurm"]);
+    p.hand(ME, &["Rivals' Duel"]);
+    p.moves(ME, &["cast Rivals' Duel", "Raging Goblin", "Goblin Piker", "Craw Wurm"]);
+    p.run(1);
+    let there = |id| p.zone(id) == Zone::Battlefield;
+    assert_eq!((there(ids[0]), there(ids[1]), there(ids[2])), (false, true, true), "{}", p.log());
+}
+
+#[test]
+fn a_hazduhr_takes_what_was_meant_for_another() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Hazduhr the Abbot", "Serra Angel"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(ME, &["use Hazduhr the Abbot", "2", "Serra Angel"]);
+    p.moves(YOU, &["main2", "cast Lightning Bolt", "Serra Angel"]);
+    p.run(1);
+    assert!(p.log().contains("Lightning Bolt deals 2 damage to Hazduhr the Abbot"), "{}", p.log());
+    assert!(p.log().contains("Lightning Bolt deals 1 damage to Serra Angel"), "{}", p.log());
+    assert_eq!(p.zone(ids[1]), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_runesword_exiles_what_its_bearer_killed() {
+    let mut p = with_lands();
+    p.field(ME, &["Runesword", "Craw Wurm"]);
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["attack Craw Wurm", "use Runesword"]);
+    p.moves(YOU, &["Grizzly Bears blocks Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    assert!(p.board(ME).contains(&"Runesword"), "{}", p.log());
+}
+
+#[test]
+fn a_delifs_cube_collects_instead_of_damage() {
+    let mut p = with_lands();
+    let cube = p.field(ME, &["Delif's Cube", "Craw Wurm"])[0];
+    p.moves(ME, &["use Delif's Cube", "attack Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.card(cube).counters.len()), (20, 1), "{}", p.log());
+}
+
+#[test]
+fn a_ward_of_piety_sends_damage_on() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Ward of Piety"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(ME, &["cast Ward of Piety", "Grizzly Bears", "main2"]);
+    p.run(1);
+    p.moves(ME, &["main1", "use Ward of Piety", "you"]);
+    p.moves(YOU, &["main2", "cast Lightning Bolt", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.life(YOU)), (Zone::Graveyard, 19), "{}", p.log());
+}
+
+#[test]
+fn an_impulsive_maneuver_is_all_or_twice() {
+    let mut p = with_lands();
+    p.field(ME, &["Impulsive Maneuvers", "Craw Wurm"]);
+    p.moves(ME, &["attack Craw Wurm"]);
+    p.run(1);
+    assert!([20, 8].contains(&p.life(YOU)), "{}", p.log());
+}
+
+#[test]
+fn who_becomes_anonymous_hides_among_others() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.hand(ME, &["Become Anonymous"]);
+    p.moves(ME, &["cast Become Anonymous"]);
+    p.run(1);
+    let hidden = p.game.battlefield.iter().map(|id| p.game.card(*id));
+    let hidden = hidden.filter(|c| c.controller == ME && c.now.power == 2 && c.tapped && c.now.toughness == 2);
+    assert_eq!((hidden.count(), p.board(ME).len()), (3, 18), "{}", p.log());
+}
+
+#[test]
+fn a_maddening_imp_punishes_who_stays_home() {
+    let mut p = with_lands();
+    p.field(ME, &["Maddening Imp", "Craw Wurm"]);
+    let ids = p.field(YOU, &["Grizzly Bears", "Wall of Omens"]);
+    p.moves(ME, &["use Maddening Imp"]);
+    p.run(2);
+    assert_eq!(p.life(ME), 18, "{}", p.log());
+    assert_eq!((p.zone(ids[0]), p.zone(ids[1])), (Zone::Battlefield, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn an_illusionists_gambit_sends_attackers_elsewhere() {
+    let mut p = with_lands();
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Illusionist's Gambit"]);
+    p.run(1);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.moves(ME, &["cast Illusionist's Gambit"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 20, "{}", p.log());
+}
+
+#[test]
+fn a_shrine_of_limitless_power_remembers_its_counters() {
+    let mut p = with_lands();
+    let shrine = p.field(ME, &["Shrine of Limitless Power"])[0];
+    p.game.card_mut(shrine).counters = vec![(forge_engine::rules::CounterKind::Named("CHARGE".into()), 2)];
+    p.hand(YOU, &["Shock", "Shock", "Shock", "Shock"]);
+    p.moves(ME, &["main2", "use Shrine of Limitless Power", "you"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).hand.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_fatespinner_takes_one_of_three() {
+    let mut p = with_lands();
+    p.field(ME, &["Fatespinner"]);
+    p.run(2);
+    // the draw step, which is named first
+    assert_eq!(p.game.player(YOU).hand.len(), 0, "{}", p.log());
+}
+
+#[test]
+fn a_daughter_of_autumn_shields_the_white() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Daughter of Autumn", "Serra Angel"]);
+    p.hand(YOU, &["Lightning Bolt"]);
+    p.moves(ME, &["use Daughter of Autumn", "main1"]);
+    p.moves(YOU, &["main2", "cast Lightning Bolt", "Serra Angel"]);
+    p.run(1);
+    assert!(p.log().contains("deals 1 damage to Daughter of Autumn"), "{}", p.log());
+    assert_eq!(p.zone(ids[1]), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_shadow_of_the_grave_returns_what_was_discarded() {
+    let mut p = with_lands();
+    p.field(ME, &["Doctor Doom, King of Latveria"]);
+    let shock = p.hand(ME, &["Shock", "Shadow of the Grave"])[0];
+    p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
+    p.moves(ME, &["main2", "cast Shadow of the Grave"]);
+    p.run(1);
+    assert!(p.zone(shock) == Zone::Hand && p.game.player(ME).graveyard.len() == 2, "{}", p.log());
+}
+
+#[test]
+fn a_satsuki_turns_the_pages() {
+    let mut p = with_lands();
+    let ids = p.field(ME, &["Satsuki, the Living Lore", "Maximum Carnage"]);
+    p.game.card_mut(ids[1]).counters = vec![(forge_engine::rules::CounterKind::Lore, 1)];
+    p.moves(ME, &["use Satsuki, the Living Lore"]);
+    p.run(1);
+    assert_eq!((p.zone(ids[1]), p.life(YOU)), (Zone::Graveyard, 15), "{}", p.log());
+}
+
+#[test]
+fn a_stilt_man_borrows_without_letting_go() {
+    let mut p = with_lands();
+    p.field(ME, &["Stilt-Man, Towering Terror"]);
+    let crown = p.field(YOU, &["Crown of Doom"])[0];
+    p.moves(ME, &["attack Stilt-Man, Towering Terror"]);
+    p.run(2);
+    assert_eq!(p.game.card(crown).controller, ME, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.game.card(crown).controller, YOU, "{}", p.log());
+}
+
+#[test]
+fn a_nicol_bolas_destroys_what_is_no_creature() {
+    let mut p = with_lands();
+    let bolas = p.field(ME, &["Nicol Bolas, Planeswalker"])[0];
+    p.game.card_mut(bolas).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 5)];
+    p.field(YOU, &["Craw Wurm"]);
+    p.moves(ME, &["use Nicol Bolas, Planeswalker", "Forest"]);
+    p.run(1);
+    let loyalty: i32 = p.game.card(bolas).counters.iter().map(|(_, n)| n).sum();
+    assert_eq!((loyalty, p.log().matches("is destroyed").count()), (8, 1), "{}", p.log());
+}
+
+#[test]
+fn a_dust_of_moments_reaches_the_suspended() {
+    let mut p = with_lands();
+    let kraken = p.hand(ME, &["Deep-Sea Kraken"])[0];
+    p.hand(ME, &["Dust of Moments"]);
+    p.moves(ME, &["special Suspend Deep-Sea Kraken", "cast Dust of Moments"]);
+    p.run(1);
+    let left: i32 = p.game.card(kraken).counters.iter().map(|(_, n)| n).sum();
+    assert_eq!(left, 7, "{}", p.log());
+}
+
+#[test]
+fn an_optimization_annex_adds_one_more() {
+    let mut p = with_lands();
+    let shrine = p.field(ME, &["Optimization Annex", "Shrine of Limitless Power", "Lt. Cmdr. Geordi La Forge"])[1];
+    p.run(1);
+    let charge = p.game.card(shrine).counters[0].1;
+    assert!([3, 4].contains(&charge), "{charge} {}", p.log());
+}
+
+#[test]
+fn a_xyru_specter_leaves_a_choice() {
+    let mut p = with_lands();
+    p.field(ME, &["Xyru Specter"]);
+    p.hand(YOU, &["Shock", "Shock", "Shock"]);
+    p.moves(ME, &["attack Xyru Specter"]);
+    p.run(1);
+    assert_eq!(p.game.player(YOU).hand.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn a_storyweave_remembers_who_came_next() {
+    let mut p = with_lands();
+    let saga = p.field(ME, &["Maximum Carnage"])[0];
+    p.game.card_mut(saga).counters = vec![(forge_engine::rules::CounterKind::Lore, 1)];
+    p.hand(ME, &["Storyweave"]);
+    p.moves(ME, &["main2", "cast Storyweave"]);
+    p.run(1);
+    assert!(p.log().contains("Maximum Carnage"), "{}", p.log());
+}
+
+#[test]
+fn a_secret_invasion_wears_the_exiled_face() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.hand(ME, &["Secret Invasion"]);
+    p.hand(YOU, &["Vindicate"]);
+    p.moves(ME, &["cast Secret Invasion", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.name(bears)), (Zone::Exile, "Craw Wurm"), "{}", p.log());
+    p.moves(YOU, &["cast Vindicate", "Secret Invasion"]);
+    p.run(1);
+    assert_eq!((p.zone(wurm), p.game.name(bears)), (Zone::Battlefield, "Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn a_plargg_and_nassari_offer_what_was_not_chosen() {
+    let mut p = with_lands();
+    p.field(ME, &["Plargg and Nassari"]);
+    for (who, card) in [(ME, "Shock"), (YOU, "Craw Wurm")] {
+        p.put(who, Zone::Library, &[card]);
+        p.game.player_mut(who).library.rotate_right(1);
+    }
+    p.moves(ME, &["Craw Wurm", "cast Craw Wurm"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
+}
+
+#[test]
+fn the_creation_of_avacyn_brings_back_what_it_hid() {
+    let mut p = with_lands();
+    let wurm = p.put(ME, Zone::Library, &["Craw Wurm"])[0];
+    p.hand(ME, &["The Creation of Avacyn"]);
+    p.moves(ME, &["cast The Creation of Avacyn", "Craw Wurm"]);
+    p.run(1);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+    p.run(2);
+    assert_eq!(p.life(ME), 14, "{}", p.log());
+    p.moves(ME, &["yes"]);
+    p.run(2);
+    assert_eq!(p.zone(wurm), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn a_teferi_untaps_what_is_mine_and_taps_the_rest() {
+    let mut p = with_lands();
+    let teferi = p.field(ME, &["Teferi, Who Slows the Sunset"])[0];
+    p.game.card_mut(teferi).counters = vec![(forge_engine::rules::CounterKind::Loyalty, 4)];
+    let bears = p.field(YOU, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Teferi, Who Slows the Sunset", "Grizzly Bears", "Forest"]);
+    p.run(1);
+    assert_eq!((p.game.card(bears).tapped, p.life(ME)), (true, 22), "{}", p.log());
+}
+
+#[test]
+fn a_hallowed_respite_taps_what_belongs_to_others() {
+    for (who, power, tapped) in [(ME, 3, false), (YOU, 2, true)] {
+        let mut p = with_lands();
+        let bears = p.field(who, &["Grizzly Bears"])[0];
+        p.hand(ME, &["Hallowed Respite"]);
+        p.moves(ME, &["cast Hallowed Respite"]);
+        p.run(1);
+        let card = p.game.card(bears);
+        assert_eq!((card.now.power, card.tapped), (power, tapped), "{}", p.log());
+    }
+}
+
+#[test]
+fn a_tamiyo_stuns_who_attacks_the_monarch() {
+    let mut p = with_lands();
+    p.hand(ME, &["Tamiyo, Upriser Crowned"]);
+    let wurm = p.field(YOU, &["Craw Wurm"])[0];
+    p.moves(ME, &["cast Tamiyo, Upriser Crowned"]);
+    p.moves(YOU, &["attack Craw Wurm"]);
+    p.run(2);
+    assert_eq!(p.game.card(wurm).counters.len(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_putrid_hexhag_curses_for_counters() {
+    let mut p = with_lands();
+    p.field(ME, &["Putrid Hexhag"]);
+    p.field(YOU, &["Grizzly Bears"]);
+    p.field(ME, &["Nesting Grounds", "Craw Wurm"]);
+    let wurm = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Craw Wurm").copied().expect("it is there");
+    p.game.card_mut(wurm).counters = vec![(forge_engine::rules::CounterKind::P1P1, 1)];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["use Nesting Grounds", "Craw Wurm", "Putrid Hexhag", "main2", "cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn a_barreling_attack_grows_for_each_blocker() {
+    let mut p = with_lands();
+    p.field(ME, &["Craw Wurm"]);
+    p.field(YOU, &["Grizzly Bears", "Goblin Piker"]);
+    p.hand(ME, &["Barreling Attack"]);
+    p.moves(ME, &["cast Barreling Attack", "Craw Wurm", "attack Craw Wurm"]);
+    p.moves(YOU, &["Grizzly Bears blocks Craw Wurm", "Goblin Piker blocks Craw Wurm"]);
+    p.run(1);
+    // eight damage, and three of it are enough for the two
+    assert_eq!(p.life(YOU), 15, "{}", p.log());
+}
+
+#[test]
+fn a_geth_takes_and_mills() {
+    let mut p = with_lands();
+    p.field(ME, &["Geth, Lord of the Vault"]);
+    let bears = p.put(YOU, Zone::Graveyard, &["Grizzly Bears", "Craw Wurm"])[0];
+    p.moves(ME, &["use Geth, Lord of the Vault", "2"]);
+    p.run(1);
+    assert_eq!((p.game.card(bears).controller, p.game.card(bears).tapped), (ME, true), "{}", p.log());
+    assert_eq!(p.game.player(YOU).graveyard.len(), 3, "{}", p.log());
+}
+
+#[test]
+fn a_draco_is_cheap_with_all_basic_lands() {
+    let mut p = with_lands();
+    let draco = p.hand(ME, &["Draco"])[0];
+    p.moves(ME, &["cast Draco"]);
+    p.run(1);
+    assert_eq!((p.zone(draco), tapped_lands(&p, ME)), (Zone::Battlefield, 6), "{}", p.log());
+    p.run(2);
+    assert_eq!(p.zone(draco), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn the_beamtown_bullies_lend_a_creature() {
+    let mut p = with_lands();
+    p.field(ME, &["The Beamtown Bullies"]);
+    let wurm = p.put(ME, Zone::Graveyard, &["Craw Wurm"])[0];
+    p.moves(ME, &["use The Beamtown Bullies"]);
+    p.run(2);
+    assert_eq!(p.zone(wurm), Zone::Exile, "{}", p.log());
+    assert!(p.log().contains("Craw Wurm attacks"), "{}", p.log());
+}
+
+#[test]
+fn a_cosmic_intervention_brings_the_fallen_back() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Cosmic Intervention", "Pyroclasm"]);
+    p.moves(ME, &["cast Cosmic Intervention", "main2", "cast Pyroclasm"]);
+    p.run(1);
+    assert_eq!((p.zone(bears), p.log().contains("is destroyed")), (Zone::Battlefield, true), "{}", p.log());
+}
+
+#[test]
+fn a_spellweaver_volute_copies_and_moves_on() {
+    let mut p = with_lands();
+    let ids = p.put(ME, Zone::Graveyard, &["Lightning Bolt", "Shock"]);
+    p.hand(ME, &["Spellweaver Volute", "Pyroclasm"]);
+    p.moves(ME, &["cast Spellweaver Volute", "Lightning Bolt", "main2", "cast Pyroclasm"]);
+    p.moves(ME, &["cast Lightning Bolt", "you"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.zone(ids[0])), (17, Zone::Exile), "{}", p.log());
+    assert!(p.board(ME).contains(&"Spellweaver Volute"), "{}", p.log());
+}
+
+/// Forge looks for the card as it was in the graveyard, so it suspects nobody: `AlterAttributeEffect` skips what
+/// has another timestamp by now.
+#[test]
+fn who_is_presumed_dead_comes_back_unsuspected() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Presumed Dead", "Murder"]);
+    p.moves(ME, &["cast Presumed Dead", "Grizzly Bears", "main2", "cast Murder", "Grizzly Bears"]);
+    p.run(1);
+    let card = p.game.card(bears);
+    assert!(card.zone == Zone::Battlefield && !card.now.kws.has(forge_engine::rules::Kw::Menace), "{}", p.log());
+}
+
 /// `AbilityUtils.resolve` settles what a cost triggered before the effect moves anything.
 #[test]
 fn what_is_sacrificed_for_a_triggered_ability_notices_its_death() {

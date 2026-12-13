@@ -2146,11 +2146,14 @@ impl<'a> Lower<'a> {
 
     /// An amount that can be the name of a shield, which then gets smaller with use.
     pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
+        let shield = |start| Ok(Amount::Count(Box::new(Count::Shield(start))));
         match self.face.svars.get(text) {
-            Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
+            // another effect stores how much it is before this one begins
+            Some(_) if self.is_named_by_effect(text) => shield(self.amount(text)?),
+            Some(SVar::Number(n)) if text.parse::<i32>().is_err() => shield(Amount::Fixed(*n)),
             // Java: `ReplaceDamageEffect` takes away from what an SVar with `Number$` says
             Some(SVar::Expr(e)) if e.source == "Number" && e.operators.is_empty() && e.body.parse::<i32>().is_ok() => {
-                Ok(Amount::Count(Box::new(Count::Shield(e.body.parse().unwrap_or_default()))))
+                shield(Amount::Fixed(e.body.parse().unwrap_or_default()))
             }
             Some(SVar::Expr(e)) => self.expr(e),
             _ => self.amount(text),

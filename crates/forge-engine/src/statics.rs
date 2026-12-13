@@ -628,18 +628,25 @@ impl Game {
         })
     }
 
-    pub(crate) fn must_attack(&self, id: CardId) -> bool {
+    /// How many rules want this creature to attack each of these.
+    ///
+    /// Java: `AttackRequirement` and `StaticAbilityMustAttack.entitiesMustAttack`.
+    pub(crate) fn attack_requirements(&self, id: CardId, whom: &[Target]) -> Vec<usize> {
         let card = self.snap(id);
-        // CR 506.2: nobody attacks themselves
-        let other = |t: &Target| matches!(t, Target::Player(p) if *p != self.active);
-        let wanted = |rule: &Rule, ctx: &Ctx| match rule {
-            Rule::MustAttack { creature, whom } => {
-                self.fits(creature, &card, ctx)
-                    && whom.as_ref().is_none_or(|d| self.defined(d, ctx, &[]).iter().any(other))
-            }
-            _ => false,
-        };
-        card.now.kws.has(Kw::MustAttack) || self.any_law(None, wanted)
+        let mut anyone = card.now.goaded_by.count_ones() as usize + usize::from(card.now.kws.has(Kw::MustAttack));
+        let mut wanted: Vec<Target> = self.card(id).must_attack.map(Target::Player).into_iter().collect();
+        self.each_law(
+            |r| matches!(r, Rule::MustAttack { .. }),
+            |rule, ctx| {
+                let Rule::MustAttack { creature, whom } = rule else { return };
+                match whom {
+                    _ if !self.fits(creature, &card, ctx) => {}
+                    None => anyone += 1,
+                    Some(d) => wanted.extend(self.defined(d, ctx, &[])),
+                }
+            },
+        );
+        whom.iter().map(|d| anyone + wanted.iter().filter(|w| *w == d).count()).collect()
     }
 
     pub(crate) fn cant_block(&self, blocker: &Snap) -> bool {

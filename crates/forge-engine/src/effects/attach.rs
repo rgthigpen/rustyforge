@@ -104,8 +104,9 @@ impl Game {
     }
 
     fn may_attach(&self, id: CardId, host: CardId) -> bool {
-        let c = self.card(id);
-        if id == host || self.card(host).zone != Zone::Battlefield || c.rules.is(CoreType::Creature) {
+        let (c, zone) = (self.card(id), self.card(host).zone);
+        let there = zone == Zone::Battlefield || c.rules.enchant.as_ref().is_some_and(|f| f.names_zone(zone));
+        if id == host || !there || c.rules.is(CoreType::Creature) {
             return false;
         }
         match &c.rules.enchant {

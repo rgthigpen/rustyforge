@@ -87,20 +87,19 @@ impl Game {
         }
         let mut forced = Vec::new();
         for id in able.iter().copied() {
-            if self.must_attack(id) || self.card(id).now.goaded_by != 0 || self.card(id).must_attack.is_some() {
-                forced.push(id);
+            let whom: Vec<_> = options.iter().filter(|(o, _)| *o == id).map(|(_, d)| *d).collect();
+            let wanted = self.attack_requirements(id, &whom);
+            if wanted.iter().all(|n| *n == 0) {
+                continue;
             }
-            if let Some(whom) = self.card(id).must_attack.map(Target::Player).filter(|t| defenders.contains(t)) {
+            forced.push(id);
+            // as many of them as possible have to be met, but nobody has to pay for that
+            let chosen = attacks.iter().find(|(a, _)| *a == id).and_then(|(_, d)| whom.iter().position(|o| o == d));
+            let met = chosen.map_or(0, |i| wanted[i]);
+            let free = (0..whom.len()).filter(|i| wanted[*i] > met && self.attack_cost(id, whom[*i]).is_none());
+            if let Some(best) = free.rev().max_by_key(|i| wanted[*i]) {
                 attacks.retain(|(a, _)| *a != id);
-                attacks.push((id, whom));
-            }
-            let must = self.must_attack(id) || self.card(id).now.goaded_by != 0;
-            if must
-                && attacks.iter().all(|(a, _)| *a != id)
-                && let Some((_, defender)) = options.iter().find(|(o, _)| *o == id)
-                && self.attack_cost(id, *defender).is_none()
-            {
-                attacks.push((id, *defender));
+                attacks.push((id, whom[best]));
             }
         }
         let first_free =
