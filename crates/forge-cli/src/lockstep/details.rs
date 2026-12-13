@@ -21,6 +21,38 @@ const KINDS: &str = " about act attack attackcost block card cardname choose coi
 /// What a recording has that is no difference, but should be known: how often, by what it is.
 pub type Notes = BTreeMap<String, usize>;
 
+/// For each kind of difference, which can be about a card: the games that have it.
+pub type Differing = BTreeMap<String, Vec<String>>;
+
+/// Puts every line of a difference under its kind, not only the first: what is in front of the colon, without
+/// numbers and without which player it is.
+pub fn sort_out(game: &str, problem: &str, differing: &mut Differing) {
+    let mut kinds: Vec<_> = problem
+        .lines()
+        .take_while(|l| !l.starts_with("  in turn "))
+        .map(|l| {
+            let what = l.split(": ").next().unwrap_or(l);
+            let player = |w: &str| matches!(w, "p0" | "p1" | "p2" | "p3");
+            let words = what.split(' ').map(|w| if player(w) { "a player's" } else { w });
+            let words = words.map(|w| if w.contains("(CardId(") { w.split('(').next().unwrap_or(w) } else { w });
+            words.collect::<Vec<_>>().join(" ").trim().to_owned()
+        })
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds.into_iter().for_each(|kind| differing.entry(kind).or_default().push(game.to_owned()));
+}
+
+pub fn tell_kinds(differing: &Differing) {
+    let mut kinds: Vec<_> = differing.iter().collect();
+    kinds.sort_by_key(|(_, games)| std::cmp::Reverse(games.len()));
+    println!("{} kinds of differences, by how many games have them:", kinds.len());
+    for (kind, games) in kinds {
+        println!("  {} {kind}: {}", games.len(), games.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
+    }
+    println!();
+}
+
 /// Splits a recording into its lines. Those that say how many there were to choose from belong to the line
 /// before them, where neighbours matter.
 pub fn read(text: &str, notes: &mut Notes) -> Vec<Record> {

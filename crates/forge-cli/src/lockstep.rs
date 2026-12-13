@@ -351,7 +351,7 @@ impl Follower {
             self.suspect = Some(format!("{AI_ODDITY}it divided less among its targets than there is"));
         }
         if differences.is_empty() {
-            differences.extend(self.never_asked(start));
+            differences.extend(self.never_asked(g, start));
         }
         if differences.is_empty() {
             self.note_unasked(g, start);
@@ -387,7 +387,7 @@ impl Follower {
     ///
     /// Java also writes down choices that were none, for example of one counter out of one, and not how many
     /// there were to choose from. So only those kinds are here that are never about that.
-    fn never_asked(&self, start: usize) -> Option<String> {
+    fn never_asked(&self, g: &Game, start: usize) -> Option<String> {
         let left = self.records[self.at.min(start)..start].iter().find(|r| {
             let kind = match r.kind() {
                 // whether a cost can be paid at all is written down as well
@@ -396,7 +396,19 @@ impl Follower {
             };
             kind && !r.used
         })?;
-        Some(format!("only in Java: {}", left.fields.join(" ")))
+        let what = match left.kind() {
+            kind @ "act" => format!("{kind} {}", left.get(2)),
+            kind @ "confirm" => format!("{kind} {}", left.get(2).split(' ').next().unwrap_or_default()),
+            kind => kind.to_owned(),
+        };
+        // the place of the card is not the same in every kind of line
+        let card = match left.kind() {
+            "act" => left.get(3),
+            "confirm" => left.get(2).rsplit(' ').next().unwrap_or_default(),
+            _ => left.get(2),
+        };
+        let card = card.parse().ok().and_then(|id| self.ids.get(&id)).map_or("no card", |id| g.name(*id));
+        Some(format!("only in Java, {what} of {card}: {}", left.fields.join(" ")))
     }
 
     /// Counters on cards that are not on the battlefield, such as the time counters of suspended ones.
@@ -3946,6 +3958,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     let all = games.len();
     let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
     let mut notes = details::Notes::new();
+    let mut differing = details::Differing::new();
     for Compared { name, states: compared, problem, offers: possible, notes: noted, cards, .. } in games {
         offers.add(&name, possible);
         noted.into_iter().for_each(|(what, n)| *notes.entry(what).or_default() += n);
@@ -3959,6 +3972,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
                 oddities.entry(what.to_owned()).or_default().push(name);
             }
             Some(p) => {
+                details::sort_out(&name, &p, &mut differing);
                 // one example of each kind is enough
                 let first = p.lines().next().unwrap_or_default();
                 let kind = first.split([':', '(']).next().unwrap_or(first).to_owned();
@@ -3971,6 +3985,9 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     kinds.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     for (n, example) in kinds.iter().take(if verbose { usize::MAX } else { 25 }) {
         println!("{n} like {example}\n");
+    }
+    if verbose {
+        details::tell_kinds(&differing);
     }
     println!("{same} of {all} games match Java completely; {states} states compared equal");
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
