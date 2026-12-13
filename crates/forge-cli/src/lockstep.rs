@@ -477,7 +477,7 @@ impl Follower {
                     .collect();
                 // the surest matches first, so that the others are left for what is not so clear
                 let mut places = vec![None; window.len()];
-                for (text, cause) in [(true, true), (true, false), (false, false)] {
+                for (text, cause) in [(true, true), (true, false), (false, true), (false, false)] {
                     for (place, i) in
                         window.iter().enumerate().filter(|(p, _)| places[*p].is_none()).collect::<Vec<_>>()
                     {

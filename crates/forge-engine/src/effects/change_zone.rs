@@ -723,7 +723,11 @@ impl Search {
 
         let mut open: Vec<CardId> = match &self.what {
             Some(d) if lost_itself(g, ctx, d) => Vec::new(),
-            Some(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Some(d) => {
+                let there = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id);
+                // a token that left the battlefield is gone
+                there.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+            }
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
                 from.iter().flat_map(|z| g.cards_in(*z)).collect()
             }
