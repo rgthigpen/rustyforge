@@ -328,13 +328,12 @@ impl Game {
     }
 
     fn group(&self, group: &Group, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
-        let known = |t: Target| if let Target::Card(o) = t { self.known(o) } else { None };
         match group {
             Group::In(zones, f) => {
                 let all = zones.iter().flat_map(|z| self.find(*z, f, ctx));
                 all.map(|id| self.snap(id)).collect()
             }
-            Group::Of(d) => self.defined(d, ctx, steps).into_iter().filter_map(known).collect(),
+            Group::Of(d) => self.as_they_were(d, ctx, steps),
             Group::Chosen => self.chosen(ctx).cards.iter().map(|id| self.snap(*id)).collect(),
             Group::Entered { to, from, filter } => {
                 let moves =

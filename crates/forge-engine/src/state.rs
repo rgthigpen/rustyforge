@@ -173,6 +173,7 @@ pub struct Player {
     pub drawn_this_step: i32,
     pub life_gained_this_turn: i32,
     pub life_lost_this_turn: i32,
+    pub damaged_this_turn: bool,
     pub discarded_this_turn: Vec<Arc<Snap>>,
     pub sacrificed_this_turn: Vec<Arc<Snap>>,
     pub lost: bool,
@@ -201,6 +202,8 @@ pub struct Cause {
     /// X of the spell or ability the event is about.
     pub x: Option<i32>,
     pub combat: bool,
+    /// Java kept copies of the cards as they were, so later changes do not count.
+    pub copies: bool,
     pub counter: Option<CounterKind>,
     /// Cards that moved together: where from, where to, before and after.
     pub moves: Vec<(Zone, Zone, Arc<Snap>, Arc<Snap>)>,

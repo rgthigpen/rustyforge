@@ -229,7 +229,18 @@ impl<'a> Lower<'a> {
             note(self.ability(a, &mut rules));
         }
         for t in &f.triggers {
-            note(self.trigger(t).map(|t| rules.triggers.push(Arc::new(t))));
+            let lowered = self.trigger(t).map(|mut t| {
+                // Java has one ability for all triggers that name it
+                let same = rules
+                    .triggers
+                    .iter()
+                    .find(|u| u.name == t.name && format!("{:?}", u.effect) == format!("{:?}", t.effect));
+                if let Some(first) = same {
+                    t.effect = Arc::clone(&first.effect);
+                }
+                rules.triggers.push(Arc::new(t));
+            });
+            note(lowered);
         }
         for s in &f.statics {
             note(self.static_ability(s).map(|s| rules.statics.push(Arc::new(s))));
@@ -494,6 +505,12 @@ impl<'a> Lower<'a> {
             }
         };
         let player = matches!(base, Base::Player | Base::You | Base::Opponent);
+        // this can be a player too, and few of these mean something for one
+        if base == Base::Any
+            && let Some(p) = a.props.iter().find(|p| !matches!(p.name.as_str(), "Other" | "wasDealtDamageThisTurn"))
+        {
+            return Err(format!("filter Any.{}", p.name));
+        }
         let props = a.props.iter().map(|p| {
             let (negated, prop) = if player { (false, player_prop(&p.name)?) } else { self.prop(&p.name)? };
             Ok((negated != p.negated, prop))
@@ -1342,6 +1359,7 @@ impl<'a> Lower<'a> {
             None => cost.as_ref().map(|_| Defined::You),
         };
         let trigger = Trigger {
+            name: r.need("Execute")?.to_owned(),
             event,
             effect,
             optional,

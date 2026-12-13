@@ -681,6 +681,8 @@ pub struct Trigger {
     pub zones: Option<Vec<Zone>>,
     /// Which chapter of a Saga it is.
     pub chapter: Option<i32>,
+    /// What the script calls its ability. Triggers that share it share its limits.
+    pub name: String,
     /// Paid when it resolves, or nothing happens.
     pub cost: Option<Cost>,
     pub text: String,
@@ -699,6 +701,7 @@ impl Trigger {
             tests: Vec::new(),
             zones: Some(vec![Zone::Battlefield]),
             chapter: None,
+            name: String::new(),
             cost: None,
             text: text.to_owned(),
         }

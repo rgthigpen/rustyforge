@@ -270,8 +270,10 @@ impl Game {
                 if self.resolved_too_often(trigger, &ctx) {
                     continue;
                 }
+                // triggers that do the same thing share the limit
+                let same = now.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
                 if let Some(limit) = trigger.per_turn
-                    && !self.use_trigger(now.obj, AbilityRef::Trigger(i), limit)
+                    && !self.use_trigger(now.obj, AbilityRef::Trigger(same.unwrap_or(i)), limit)
                 {
                     continue;
                 }
@@ -583,6 +585,7 @@ impl Game {
                         continue;
                     }
                     self.player_mut(*p).life -= n;
+                    self.player_mut(*p).damaged_this_turn = true;
                     match lost.iter_mut().find(|(q, _)| q == p) {
                         Some((_, total)) => *total += n,
                         None => lost.push((*p, *n)),
@@ -622,6 +625,7 @@ impl Game {
                 player: Some(source.controller),
                 amount: *n,
                 combat,
+                copies: true,
                 ..Cause::default()
             };
             self.happen(&Happened::Damage { source, target: *target, snap: snap.as_deref(), combat }, &cause);
@@ -693,7 +697,7 @@ impl Game {
             let by = dealt.iter().filter(|d| d.1 == target);
             let by: Vec<_> = by.map(|(s, .., n)| (Thing::Card(Arc::clone(s)), *n)).collect();
             let attacker = dealt.iter().find(|d| d.1 == target).map(|d| Thing::Player(d.0.controller));
-            let cause = Cause { combat, ..Cause::default() }
+            let cause = Cause { combat, copies: true, ..Cause::default() }
                 .with(Key::Target, thing(&target, snap))
                 .with(Key::AttackingPlayer, attacker)
                 .weighted(Key::Sources, by);

@@ -101,6 +101,10 @@ fn extreme(name: &str, of: impl Fn(&str) -> Lowered<Defined>) -> Lowered<Option<
 impl Game {
     pub(crate) fn fact_holds(&self, f: &Fact, card: &Snap, ctx: &Ctx) -> bool {
         let these = |d: &Defined| -> Vec<Obj> {
+            // the source as it was when this was asked of it, not what became of it
+            if *d == Defined::Source {
+                return vec![ctx.source.obj];
+            }
             let cards = self.defined(d, ctx, &[]).into_iter();
             cards.filter_map(|t| if let Target::Card(o) = t { Some(o) } else { None }).collect()
         };

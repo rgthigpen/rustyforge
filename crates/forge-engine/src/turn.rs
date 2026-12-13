@@ -93,6 +93,7 @@ impl Game {
             p.lands_played = 0;
             (p.drawn_this_turn, p.drawn_this_step, p.crimes) = (0, 0, 0);
             (p.life_gained_this_turn, p.life_lost_this_turn) = (0, 0);
+            p.damaged_this_turn = false;
             p.discarded_this_turn.clear();
             p.sacrificed_this_turn.clear();
         }

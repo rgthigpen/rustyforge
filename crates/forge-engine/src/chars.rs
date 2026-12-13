@@ -6,6 +6,7 @@ use forge_cards::mana::Colors;
 use forge_cards::{CoreType, Supertype};
 
 use crate::counters::counter_keywords;
+use crate::filters::Fact;
 use crate::rules::{
     Affected, Alternative, Amount, Base, Condition, Count, CounterKind, Defined, Effect, Filter, Kw, KwSet, MathOp,
     Prop, Static, Zone,
@@ -298,6 +299,7 @@ impl Game {
                 let holds = match prop {
                     Prop::IsYou => p == ctx.you,
                     Prop::ControlledBy(d) => self.defined_players(d, ctx, &[]).contains(&p),
+                    Prop::Fact(Fact::DealtDamageThisTurn) => self.player(p).damaged_this_turn,
                     Prop::Chosen => self.chosen(ctx).player == Some(p),
                     Prop::Active => p == self.active,
                     Prop::IsOpponent => p != ctx.you,
@@ -649,13 +651,16 @@ impl Game {
     /// The cards as they were when it happened, if this is about an event, or else as they are.
     pub(crate) fn as_they_were(&self, d: &Defined, ctx: &Ctx, steps: &[Step]) -> Vec<Arc<Snap>> {
         let cause = ctx.cause.as_deref();
+        let copies = cause.is_some_and(|c| c.copies);
+        // Java holds on to the card itself, which ends up the way it was when it left, or to a copy
+        let then = |s: &Arc<Snap>| if copies { Arc::clone(s) } else { self.known(s.obj).unwrap_or(Arc::clone(s)) };
         let snap = |t: Target| if let Target::Card(o) = t { self.known(o) } else { None };
         match d {
-            Defined::TriggerCard => cause.and_then(|c| c.card.clone()).into_iter().collect(),
-            Defined::TriggerTarget => cause.and_then(|c| c.target_snap.clone()).into_iter().collect(),
+            Defined::TriggerCard => cause.and_then(|c| c.card.as_ref()).map(then).into_iter().collect(),
+            Defined::TriggerTarget => cause.and_then(|c| c.target_snap.as_ref()).map(then).into_iter().collect(),
             Defined::Event(key) => {
                 let things = cause.into_iter().flat_map(|c| c.under(*key));
-                things.filter_map(|t| if let Thing::Card(s) = t { Some(Arc::clone(s)) } else { None }).collect()
+                things.filter_map(|t| if let Thing::Card(s) = t { Some(then(s)) } else { None }).collect()
             }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }

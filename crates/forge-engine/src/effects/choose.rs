@@ -98,7 +98,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 Some("Party") => ["Cleric", "Rogue", "Warrior", "Wizard"].map(str::to_owned).to_vec(),
                 Some(list) => list.split(" & ").map(str::to_owned).collect(),
                 None if r.flag("EachBasicType")? => {
-                    ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(str::to_owned).to_vec()
+                    // the order Java's hash set has them in
+                    ["Mountain", "Swamp", "Forest", "Plains", "Island"].map(str::to_owned).to_vec()
                 }
                 None => Vec::new(),
             };
