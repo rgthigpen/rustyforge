@@ -430,3 +430,17 @@ fn an_effect_goes_on_after_its_owner_but_only_once() {
     p.run(1);
     assert_eq!((effects(&p, YOU), effects(&p, THIRD)), (0, 0), "{}", p.log());
 }
+
+#[test]
+fn attacks_trigger_in_the_order_of_the_players() {
+    let mut p = Position::with_players(3);
+    p.field(ME, &["Ellie, Brick Master", "Craw Wurm", "Hill Giant"]);
+    // declared the other way round
+    p.moves(ME, &["attack Craw Wurm at third", "attack Hill Giant"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.life(THIRD)), (16, 13), "{}", p.log());
+    // what triggered last is first on the stack, and makes the first token
+    let log = p.log();
+    let hit = |who: &str| log.find(&format!("Cordyceps Infected deals 1 damage to {who}"));
+    assert!(hit("third").is_some() && hit("third") < hit("you"), "{log}");
+}

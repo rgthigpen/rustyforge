@@ -653,3 +653,18 @@ SVar:DBEffect:DB$ Effect | RememberObjects$ Remembered | StaticAbilities$ VowSta
 SVar:VowStatic:Mode$ CantAttack | ValidCard$ Card.IsRemembered | Target$ You,Planeswalker.YouCtrl | Description$ Each of these creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it.
 SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
 DeckHas:Ability$Counters
+
+Name:Ellie, Brick Master
+ManaCost:1 R
+Types:Legendary Creature Human Survivor
+PT:2/1
+K:Partner:Survivors
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Opponent | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Distract the Horde — Whenever a player attacks one of your opponents, that attacking player creates a tapped 1/1 black Fungus Zombie creature token named Cordyceps Infected that's attacking that opponent.
+SVar:TrigToken:DB$ Token | TokenScript$ cordyceps_infected | TokenOwner$ TriggeredAttackingPlayer | TokenTapped$ True | TokenAttacking$ TriggeredAttackedTarget
+DeckHas:Ability$Token & Type$Zombie|Fungus
+
+Name:Cordyceps Infected
+ManaCost:no cost
+Colors:black
+Types:Creature Fungus Zombie
+PT:1/1

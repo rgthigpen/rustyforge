@@ -1330,7 +1330,9 @@ impl Game {
     pub(crate) fn attackers_event(&mut self, attacks: &[(CardId, Target)]) {
         let Some((first, _)) = attacks.first() else { return };
         let player = self.card(*first).controller;
-        let mut attacked: Vec<Target> = Vec::new();
+        // in the order of those who can be attacked, whoever was declared first. Java: `Combat.getDefenders`
+        let is_attacked = |t: &Target| attacks.iter().any(|(_, to)| to == t);
+        let mut attacked: Vec<Target> = self.defenders(player).into_iter().filter(is_attacked).collect();
         attacks.iter().for_each(|(_, t)| {
             if !attacked.contains(t) {
                 attacked.push(*t);
