@@ -1086,7 +1086,7 @@ impl Game {
                     return false;
                 }
                 let mut host = self.known(a.source).unwrap_or_else(|| Arc::clone(&item.ctx.source));
-                if host.effect && !host.rules.name.starts_with("Emblem") {
+                if (host.effect || self.is_designation(a.source.id)) && !host.rules.name.starts_with("Emblem") {
                     match &self.card(a.source.id).effect_of {
                         Some(from) => host = self.known(from.obj).unwrap_or_else(|| Arc::clone(from)),
                         // it could be the monarch, which anything can target that does not ask for a source

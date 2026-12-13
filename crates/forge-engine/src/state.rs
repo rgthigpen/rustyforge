@@ -1209,8 +1209,11 @@ impl Game {
             attachments: None,
             attached: Vec::new(),
             attacking: attacks().any(|a| a.attacker == obj),
-            unblocked: matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
-                && attacks().any(|a| a.attacker == obj && !a.blocked),
+            unblocked: attacks().any(|a| a.attacker == obj && !a.blocked)
+                && (matches!(self.phase, Phase::DeclareBlockers | Phase::CombatDamage | Phase::EndCombat)
+                    // what enters attacking counts as unblocked at once. Java: `AttackingBand.setBlocked`, where the
+                    // rules only know that after blockers have been declared
+                    || self.combat.as_ref().is_some_and(|c| !c.declared.contains(&obj))),
             blocking: attacks().any(|a| a.blockers.contains(&obj)),
             commander: c.commander,
             intensity: c.intensity,
