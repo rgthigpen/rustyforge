@@ -87,6 +87,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                     aim.mark();
                     l.defined_with(d, aim.targets)?
                 }
+                // abilities have no card of their own there
+                Some("ValidStack Spell.Other") => Defined::Valid(Zone::Stack, l.filter("Card.Other")?),
                 Some(d) => return Err(r.bad("Defined", d)),
                 None => {
                     if !aim.targets {
@@ -145,7 +147,11 @@ impl Game {
             let things = ctx.cause.iter().flat_map(|c| c.under(*key));
             return things.filter_map(spell_item).collect();
         }
-        let cards = self.defined_cards(d, ctx, steps);
+        let mut cards = self.defined_cards(d, ctx, steps);
+        if matches!(d, Defined::Valid(Zone::Stack, _)) {
+            // Java looks through the stack from the top
+            cards.reverse();
+        }
         let on_stack = cards.iter().filter_map(|o| self.stack.iter().find(|i| i.spell == Some(o.id)));
         on_stack.cloned().collect()
     }

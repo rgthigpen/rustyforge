@@ -561,6 +561,13 @@ fn an_attacker_becomes_blocked_by_nothing() {
     p.moves(YOU, &["cast Curtain of Light"]);
     p.run(1);
     assert_eq!(p.life(YOU), 20, "{}", p.log());
+
+    let mut p = with(&["Grizzly Bears"]);
+    p.field(YOU, &["Trap Runner"]);
+    p.moves(ME, &["attack Grizzly Bears"]);
+    p.moves(YOU, &["use Trap Runner"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 20, "{}", p.log());
 }
 
 #[test]
@@ -682,5 +689,38 @@ fn it_becomes_the_chosen_color() {
         p.moves(YOU, &["Dunerider Outlaw blocks Wild Mongrel"]);
         p.run(1);
         assert_eq!(p.zone(outlaw), zone, "{}", p.log());
+    }
+}
+
+#[test]
+fn each_gets_as_many_counters_as_it_says_itself() {
+    let mut p = with(&["Canopy Gargantuan", "Grizzly Bears", "Wall of Wood"]);
+    p.run(1);
+    let power = |name| p.game.snap(*p.game.battlefield.iter().find(|id| p.game.name(**id) == name).unwrap()).now.power;
+    assert_eq!((power("Grizzly Bears"), power("Wall of Wood")), (4, 3), "{}", p.log());
+}
+
+#[test]
+fn all_other_spells_are_countered() {
+    let mut p = with(&["Mountain"]);
+    p.hand(ME, &["Shock"]);
+    p.field(YOU, &["Plains", "Plains", "Island", "Island", "Island"]);
+    p.hand(YOU, &["Swift Silence"]);
+    p.moves(ME, &["cast Shock", "you"]);
+    p.moves(YOU, &["respond", "cast Swift Silence"]);
+    p.run(1);
+    assert_eq!((p.life(YOU), p.game.player(YOU).hand.len()), (20, 1), "{}", p.log());
+}
+
+#[test]
+fn the_defending_player_must_not_have_such_creatures() {
+    for (theirs, attacks) in [("Serra Angel", false), ("Grizzly Bears", true)] {
+        let mut p = with(&["Orgg"]);
+        p.field(YOU, &[theirs]);
+        if attacks {
+            p.moves(ME, &["attack Orgg"]);
+        }
+        p.run(1);
+        assert_eq!(p.life(YOU), if attacks { 14 } else { 20 }, "{}", p.log());
     }
 }

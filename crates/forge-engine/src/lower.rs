@@ -1448,6 +1448,15 @@ impl<'a> Lower<'a> {
         Err(format!("filter {}", name.split(' ').next().unwrap_or(name)))
     }
 
+    /// `UnlessDefender$`, one property of a player. Java gives all of it to `Player.hasProperty`, so a `+`
+    /// in it belongs to the filter for what the player controls.
+    pub(crate) fn defender_is(self, name: &str) -> Lowered<Filter> {
+        let (no, name) = name.strip_prefix('!').map_or((false, name), |name| (true, name));
+        let mut who = alternative(Base::Player);
+        who.props.push((no, self.player_prop(name)?));
+        Ok(Filter(vec![who]))
+    }
+
     pub(crate) fn player_prop(self, name: &str) -> Lowered<Prop> {
         if let Some(what) = name.strip_prefix("controls") {
             let (filter, compare) = what.split_once('_').unwrap_or((what, "GE1"));

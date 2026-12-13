@@ -21,6 +21,8 @@ struct Put {
     to: To,
     kinds: Kinds,
     amount: Amount,
+    /// As many as each of them says about itself.
+    own_amount: Option<Amount>,
     divided: bool,
     up_to: Option<Amount>,
     /// Asks whether to do it at all.
@@ -146,6 +148,7 @@ struct Proliferate {
 /// Parameters of PutCounter that the plain effect does not know.
 const MORE: &[&str] = &[
     "Choices",
+    "CounterNumPerDefined",
     "CounterTypes",
     "EachExistingCounter",
     "EachFromSource",
@@ -389,6 +392,7 @@ fn put(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Put> {
         renown,
         kinds,
         amount: l.amount(amount)?,
+        own_amount: r.get("CounterNumPerDefined").map(|n| l.amount(n)).transpose()?,
         divided,
         up_to: r.get("UpTo").map(|_| l.amount(least)).transpose()?,
         optional: r.get("Optional").is_some(),
@@ -482,6 +486,11 @@ impl Act for Put {
                 let at = step.targets.iter().position(|u| g.follow(*u) == *t);
                 let Some(share) = at.and_then(|i| step.shares.get(i)) else { continue };
                 n = *share;
+            }
+            if let (Some(own), Target::Card(o)) = (&self.own_amount, t) {
+                // Java: `AbilityUtils.calculateAmount` with that card as the source
+                let of = Ctx { you: ctx.you, ..g.ctx(o.id) };
+                n = g.amount(own, &of, steps);
             }
             if let (Some(least), Target::Card(_)) = (&self.up_to, t) {
                 let least = g.amount(least, ctx, steps);

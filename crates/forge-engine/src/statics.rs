@@ -295,7 +295,7 @@ impl Lower<'_> {
                 M::CantAttack => vec![Rule::CantAttack {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
-                    unless: r.get("UnlessDefender").map(|p| self.filter(&format!("Player.{p}"))).transpose()?,
+                    unless: r.get("UnlessDefender").map(|p| self.defender_is(p)).transpose()?,
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
