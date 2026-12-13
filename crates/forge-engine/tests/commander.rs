@@ -270,3 +270,28 @@ fn a_creature_given_up_for_a_trigger_is_remembered() {
     p.run(1);
     assert!(p.board(ME).contains(&"Craw Wurm"), "{}", p.log());
 }
+
+#[test]
+fn a_ninja_commander_comes_out_of_the_command_zone() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Swamp"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let yuriko = p.put(ME, Zone::Command, &["Yuriko, the Tiger's Shadow"])[0];
+    p.game.make_commander(yuriko);
+    p.moves(ME, &["attack Grizzly Bears", "use Yuriko, the Tiger's Shadow"]);
+    p.run(1);
+    assert_eq!((p.zone(yuriko), p.zone(bears)), (Zone::Battlefield, Zone::Hand), "{}", p.log());
+    // she attacked in its place, and that is no casting, which would make her cost more
+    assert!(p.log().contains("Yuriko, the Tiger's Shadow deals 1 damage"), "{}", p.log());
+}
+
+#[test]
+fn a_ninja_attacks_already_when_it_is_noticed() {
+    let mut p = Position::new();
+    p.field(ME, &["Island", "Island", "Island"]);
+    p.field(ME, &["Grizzly Bears", "Craw Wurm"]);
+    p.hand(ME, &["A-Thousand-Faced Shadow"]);
+    p.moves(ME, &["attack Grizzly Bears", "attack Craw Wurm", "use A-Thousand-Faced Shadow", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Craw Wurm").count(), 2, "{}", p.log());
+}

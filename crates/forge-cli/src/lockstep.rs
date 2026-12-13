@@ -2427,7 +2427,13 @@ impl Follower {
                 return;
             }
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "None" && !self.ids.contains_key(&r.id(1)) {
-                let Some(i) = new.iter().position(|id| g.card(*id).printed.name == r.get(4)) else { return };
+                // Java can call a card by the name of a special printing here, and only here
+                let shown = || {
+                    let mut later = self.records[self.at..].iter();
+                    later.find(|l| l.kind() == "permanent" && l.id(1) == r.id(1)).map(|l| l.get(2))
+                };
+                let called = |name: &str| new.iter().position(|id| g.card(*id).printed.name == name);
+                let Some(i) = called(r.get(4)).or_else(|| called(shown()?)) else { return };
                 self.ids.insert(r.id(1), new.remove(i));
             }
         }
