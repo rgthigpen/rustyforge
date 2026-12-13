@@ -3428,7 +3428,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let end = records.len() - 1;
         records.drain(state + act..end);
     }
-    let first = records.iter().position(|r| r.kind() == "state").ok_or("no state was recorded")?;
+    let first = records.iter().position(|r| r.kind() == "state").ok_or(NO_STATE)?;
     // newer recordings say where each card was before the first turn
     let placed = records.iter().any(|r| r.kind() == "card" && r.get(4) == "Library");
     let players = state_players(&records[first..]).count();
@@ -3642,6 +3642,9 @@ struct Compared {
     cut_short: bool,
 }
 
+/// What is wrong with a recording that ends before there was anything to compare. It says nothing about the engine.
+const NO_STATE: &str = "no state was recorded";
+
 /// Replays every game in these folders.
 fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
     let mut files = Vec::new();
@@ -3710,7 +3713,11 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
     }
     let count = |how: &str| playable.iter().filter(|n| wanted(how, n)).count();
     let matching = games.iter().filter(|g| g.problem.is_none());
-    println!("{} of {} games match Java completely", matching.clone().count(), games.len());
+    let empty = games.iter().filter(|g| g.problem.as_deref() == Some(NO_STATE)).count();
+    println!("{} of {} games match Java completely", matching.clone().count(), games.len() - empty);
+    if empty > 0 {
+        println!("{empty} more have no state to compare");
+    }
     println!("{} of these only up to where the recording breaks off early", matching.filter(|g| g.cut_short).count());
     println!("{} of {all} playable cards were used in them:", count("--used"));
     println!("  {} by a player who chooses at random", count("--random"));
@@ -3723,6 +3730,7 @@ pub fn exercised(res: &Path, what: Option<&str>, folders: &[&str]) -> io::Result
 pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::Result<ExitCode> {
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd) = (0, 0, 0);
+    let mut empty = Vec::new();
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -3735,6 +3743,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
         exercised.extend(cards);
         match problem {
             None => same += 1,
+            Some(p) if p == NO_STATE => empty.push(name),
             Some(p) if p.starts_with(AI_ODDITY) => {
                 odd += 1;
                 let what = p.lines().next().unwrap_or_default().trim_start_matches(AI_ODDITY);
@@ -3754,7 +3763,10 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     for (n, example) in kinds.iter().take(if verbose { usize::MAX } else { 25 }) {
         println!("{n} like {example}\n");
     }
-    println!("{same} of {all} games match Java completely; {states} states compared equal");
+    println!("{same} of {} games match Java completely; {states} states compared equal", all - empty.len());
+    if !empty.is_empty() {
+        println!("{} more have no state to compare: game {}", empty.len(), empty.join(", "));
+    }
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
     offers.tell(verbose);
     if odd > 0 {

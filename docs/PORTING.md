@@ -130,6 +130,25 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
+## Where Java looks wrong
+
+Copied all the same, because Java decides. Paths are under `forge-game/src/main/java/forge/game`.
+
+- "Battle Cry" with a capital C has no trigger: `card/CardFactoryUtil.java` 678 looks for
+  `keyword.equals("Battle cry")`. Only Syr Joshua and Syr Saxon gives it with that spelling.
+
+## Refused for a reason
+
+Read this before you try these again.
+
+- Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
+  (`GainsStickerAbilitiesOf`). From reading the source,
+  `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time
+  it runs, and `TriggerHandler.registerActiveTrigger` tells triggers apart by their id. So the same
+  ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
+  often depends on how many of these calls happened in between. To play it as Java does means to copy each
+  place that calls either of them.
+
 ## Done
 
 - Bring in the newest `main` (`git merge main`) and solve the conflicts, keeping both sides' work.
