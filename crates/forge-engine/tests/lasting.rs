@@ -5,7 +5,7 @@ mod common;
 
 use common::{ME, Position, YOU};
 use forge_engine::rules::{Phase, Zone};
-use forge_engine::state::CardId;
+use forge_engine::state::{Attack, CardId, Combat, Target};
 use forge_engine::{Choice, Outcome};
 
 const LANDS: &[&str] =
@@ -949,4 +949,26 @@ fn a_land_is_not_played_for_another_cost() {
     let [forest, bears] = p.hand(ME, &["Forest", "Grizzly Bears"])[..] else { panic!() };
     p.run(0);
     assert_eq!((allowed(&mut p, forest).len(), allowed(&mut p, bears).len()), (1, 2));
+}
+
+/// Java: `Combat.isPlayerAttacked`, which is over once every attacker is gone.
+#[test]
+fn nobody_defends_once_the_attackers_are_dead() {
+    let mut p = with_lands();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(YOU, &["Hill Giant"]);
+    let yare = p.hand(ME, &["Yare"])[0];
+    p.run(0);
+    let attack = Attack {
+        attacker: p.game.obj(bears),
+        defender: Target::Player(YOU),
+        band: 0,
+        blocked: false,
+        blockers: Vec::new(),
+    };
+    p.game.combat = Some(Combat { attacks: vec![attack], ..Combat::default() });
+    assert_eq!(allowed(&mut p, yare).len(), 1);
+    p.game.battlefield.retain(|id| *id != bears);
+    p.game.card_mut(bears).zone = Zone::Graveyard;
+    assert_eq!(allowed(&mut p, yare), []);
 }
