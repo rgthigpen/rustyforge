@@ -116,7 +116,11 @@ impl Game {
             let immediate = if mana { Vec::new() } else { self.find_triggers(&w, true) };
             for t in immediate {
                 if self.use_trigger(&t) {
+                    let (once, host) = (t.trigger.once, t.ctx.source.obj.id);
                     self.trigger_now(io, &t.trigger, t.ctx)?;
+                    if once {
+                        self.end_effect(host);
+                    }
                     changed = true;
                 }
             }
@@ -278,6 +282,8 @@ impl Game {
                 // each time counts against a limit, and an ability about to reach it does not trigger again
                 let left = trigger.per_turn.map(|n| n.saturating_sub(self.trigger_uses(now.obj, ability)));
                 let times = if left.is_some_and(|n| n < 2) { 1 } else { 1 + more };
+                crate::seen::worked(&trigger.event);
+                crate::seen::worked(&trigger.conditions);
                 // Java: `TriggerHandler.runSingleTrigger`. What does not ask for the battlefield triggers for each
                 // card of a merged permanent.
                 if let (Event::ZoneChange { from, .. }, Happened::Moved { card, .. }) = (&trigger.event, &w.event)

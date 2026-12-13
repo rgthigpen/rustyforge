@@ -240,7 +240,8 @@ impl Landing {
     /// Whether the effect does nothing because its source is gone and cannot leave again.
     fn is_too_late(&self, g: &Game, ctx: &Ctx) -> bool {
         let here = |z| g.is_current(ctx.source.obj) && g.card(ctx.source.obj.id).zone == z;
-        self.until_left && !here(Zone::Battlefield) && !here(Zone::Stack)
+        // phased out it has not left
+        self.until_left && ![Zone::Battlefield, Zone::PhasedOut, Zone::Stack].into_iter().any(here)
     }
 
     /// The zone and the place in a library, once the player who decides that has chosen.
@@ -321,16 +322,20 @@ impl Landing {
         }
         let (mut how, mut entering) = (how, Vec::new());
         for id in ids {
-            // what counts is what it will be there
-            let there = how.face.map(|face| g.as_face(*id, face));
-            let rules = there.as_ref().map_or(&g.card(*id).rules, |there| &there.rules);
-            let (types, enchants) = (&rules.types, rules.enchant.is_some());
+            let there = how.face.map_or_else(|| g.snap(*id), |face| g.as_face(*id, face));
+            let types = &there.rules.types;
             if self.attach_to.is_some()
                 && to == Zone::Battlefield
                 && (types.has_subtype("Aura") || types.has_subtype("Equipment"))
             {
+                // what it can be attached to depends on the face that it will show
+                let usual = g.card(*id).face;
+                let turned = how.face.is_some_and(|face| g.show_face(*id, face));
                 let hosts = self.hosts(g, ctx, steps, *id, control);
-                if hosts.is_empty() && enchants {
+                if turned {
+                    g.show_face(*id, usual);
+                }
+                if hosts.is_empty() && there.rules.enchant.is_some() {
                     continue;
                 }
                 let choices = hosts.into_iter().map(Choice::Card).collect();
@@ -398,7 +403,9 @@ impl Landing {
             std::iter::once(*o).chain(others).map(|o| (o, *from))
         });
         let cards: Vec<_> = gone.collect();
-        if g.on_battlefield(ctx.source.obj) {
+        if g.on_battlefield(ctx.source.obj)
+            || g.is_current(ctx.source.obj) && g.card(ctx.source.obj.id).zone == Zone::PhasedOut
+        {
             g.until_left.push(UntilLeft { host: ctx.source.obj, cards });
         } else {
             g.returning.extend(cards);
@@ -638,6 +645,15 @@ fn move_all(l: Lower<'_>, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Op> {
     })))
 }
 
+/// Whether a card that moved to pay for its own ability would be moved. It is another card then, so
+/// nothing is.
+///
+/// Java: `equalsWithGameTimestamp` in both ways to resolve a `ChangeZoneEffect`. A triggered ability
+/// refers to the card as it was when that triggered, which is after it moved.
+fn lost_itself(g: &Game, ctx: &Ctx, what: &Defined) -> bool {
+    *what == Defined::Source && !g.is_current(ctx.source.obj)
+}
+
 impl Act for Known {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         if self.landing.is_too_late(g, ctx) {
@@ -646,6 +662,9 @@ impl Act for Known {
         let source = Some(ctx.source.obj.id);
         let place = self.landing.place(g, io, ctx, steps, ctx.you)?;
         let mut cards = g.defined_cards(&self.what, ctx, steps);
+        if lost_itself(g, ctx, &self.what) {
+            cards.clear();
+        }
         let owners = g.defined(&self.what, ctx, steps).into_iter().filter_map(|t| match t {
             Target::Card(o) => Some(g.card(o.id).owner),
             Target::Player(_) => None,
@@ -818,7 +837,12 @@ impl Search {
         }
 
         let mut open: Vec<CardId> = match &self.what {
-            Some(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
+            Some(d) if lost_itself(g, ctx, d) => Vec::new(),
+            Some(d) => {
+                let there = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id);
+                // a token that left the battlefield is gone
+                there.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+            }
             None if !from.contains(&Zone::Library) && !from.contains(&Zone::Hand) && self.who.is_none() => {
                 from.iter().flat_map(|z| g.cards_in(*z)).collect()
             }

@@ -163,7 +163,7 @@ fn question(game: &Game, d: &Decision) -> String {
         Question::Splice => "Splice onto this spell:".to_owned(),
         Question::PayAttack(_) => "Pay to attack or block with this?".to_owned(),
         Question::Enlist(_) => "Tap to add its power to this attacker:".to_owned(),
-        Question::NewTarget(old) => format!("New target instead of {old}:"),
+        Question::NewTarget { old, .. } => format!("New target instead of {old}:"),
         Question::Gift => "Promise a gift?".to_owned(),
         Question::Target { what, .. } => format!("Target {what}:"),
         Question::Share(name) => format!("How much to {name}?"),
@@ -175,7 +175,8 @@ fn question(game: &Game, d: &Decision) -> String {
         }
         Question::OrderTriggers => "Order of your triggers (the last one resolves first):".to_owned(),
         Question::May(text) => format!("Use this? {text}"),
-        Question::PayUnless(text) => format!("Pay to prevent this? {text}"),
+        Question::PayUnless { text, paid: false } => format!("Pay to prevent this? {text}"),
+        Question::PayUnless { text, paid: true } => format!("Pay as well, although somebody has? {text}"),
         Question::PayTrigger(text) => format!("Pay for this? {text}"),
         Question::Keyword => "Which keyword?".to_owned(),
         Question::Discard => "Discard:".to_owned(),

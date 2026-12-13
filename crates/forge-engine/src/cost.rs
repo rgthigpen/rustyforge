@@ -9,8 +9,8 @@ use forge_cards::mana::{ManaCost, ManaSymbol};
 
 use crate::amounts::{self, Measured};
 use crate::rules::{
-    Activated, Amount, Change, Cost, Count, Defined, Extra, Group, More, Op, Pay, Pip, PriceChange, Prop, SaBase,
-    SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
+    Activated, Amount, Change, Cost, Count, Defined, Extra, Filter, Group, More, Op, Pay, Pip, PriceChange, Prop,
+    SaBase, SaFilter, SaProp, SpendAs, Static, Tag, Times, Zone,
 };
 use crate::state::{CardId, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::statics::Rule;
@@ -184,6 +184,7 @@ impl Game {
             }
             let n = self.times(id, times, cost, bill);
             if n > 0 {
+                crate::seen::worked(p);
                 let mut total = more.clone();
                 for _ in 1..n {
                     total.add(more, true);
@@ -256,6 +257,7 @@ impl Game {
                 continue;
             }
             let n = self.times(*id, by, cost, bill);
+            crate::seen::worked(p);
             match mana {
                 Some(mana) => {
                     generic += mana.generic * n;
@@ -506,6 +508,15 @@ fn about_targets(a: &Amount) -> bool {
         },
         Amount::Math(a, _) => about_targets(a),
     }
+}
+
+/// Whether a filter asks for something that depends on what is targeted.
+pub(crate) fn waits_for_targets(f: &Filter) -> bool {
+    let asks = |p: &Prop| match p {
+        Prop::Power(_, a) | Prop::Toughness(_, a) | Prop::ManaValue(_, a) => about_targets(a),
+        _ => false,
+    };
+    f.0.iter().any(|a| a.props.iter().any(|(_, p)| asks(p)))
 }
 
 fn targets_in(group: &Group) -> bool {

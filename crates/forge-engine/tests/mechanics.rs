@@ -613,3 +613,278 @@ fn backup_shares_its_ability_with_another_creature() {
         assert_eq!(p.life(ME), if shared { 23 } else { 20 }, "{}", p.log());
     }
 }
+
+#[test]
+fn x_is_asked_for_if_only_life_is_paid_with_it() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 3]);
+    let wurm = p.field(YOU, &["Gorger Wurm"])[0];
+    let elf = p.field(YOU, &["Glistener Elf"])[0];
+    p.hand(ME, &["Toxic Deluge"]);
+    p.moves(ME, &["cast Toxic Deluge", "2"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(elf), p.zone(wurm)), (18, Zone::Graveyard, Zone::Battlefield), "{}", p.log());
+}
+
+#[test]
+fn cycling_discards_the_card_before_anything_is_sacrificed() {
+    let mut p = Position::new();
+    let forest = p.field(ME, &["Forest"])[0];
+    let edge = p.hand(ME, &["Edge of Autumn"])[0];
+    p.moves(ME, &["main2", "use Edge of Autumn"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).graveyard, [edge, forest], "{}", p.log());
+}
+
+#[test]
+fn hone_counters_make_the_equipped_creature_stronger() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 4]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.field(ME, &["Cobbled Wings"]);
+    p.hand(ME, &["Dwalin, Weaponmaster"]);
+    p.moves(ME, &["cast Dwalin, Weaponmaster", "use Cobbled Wings", "Grizzly Bears"]);
+    p.run(1);
+    let now = p.game.card(bears).now;
+    assert_eq!((now.power, now.toughness), (3, 2), "{}", p.log());
+}
+
+#[test]
+fn anybody_may_pay_even_if_somebody_has() {
+    let mut p = Position::new();
+    let prison = p.field(ME, &["Icy Prison"])[0];
+    p.field(ME, &["Island"; 3]);
+    let theirs = p.field(YOU, &["Forest"; 3]);
+    p.moves(ME, &["yes"]);
+    p.moves(YOU, &["yes"]);
+    p.run(1);
+    assert_eq!(p.zone(prison), Zone::Battlefield, "{}", p.log());
+    assert!(theirs.iter().all(|id| p.game.card(*id).tapped), "{}", p.log());
+}
+
+#[test]
+fn manabond_counters_turn_creatures_into_lands() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains", "Forest", "Forest"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Wrath of Sod"]);
+    p.moves(ME, &["cast Wrath of Sod"]);
+    p.run(1);
+    let types = |p: &Position, t| p.game.card(bears).rules.is(t);
+    assert!(types(&p, forge_cards::CoreType::Land) && !types(&p, forge_cards::CoreType::Creature), "{}", p.log());
+}
+
+#[test]
+fn a_creature_with_a_manabond_counter_makes_mana_of_its_color() {
+    let mut p = Position::new();
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(bears).counters.push((CounterKind::Named("MANABOND".into()), 1));
+    let elf = p.hand(ME, &["Glistener Elf"])[0];
+    p.moves(ME, &["main2", "cast Glistener Elf"]);
+    p.run(1);
+    assert_eq!((p.zone(elf), p.game.card(bears).tapped), (Zone::Battlefield, true), "{}", p.log());
+}
+
+#[test]
+fn a_card_exiled_to_pay_for_its_own_ability_stays_there() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Assemble from Parts"]);
+    p.moves(ME, &["cast Assemble from Parts", "use Grizzly Bears"]);
+    p.run(1);
+    // Java loses track of it, but still makes the token
+    assert_eq!(p.zone(bears), Zone::Exile, "{}", p.log());
+    assert_eq!(p.game.battlefield.len(), 5, "{}", p.log());
+}
+
+#[test]
+fn what_can_be_sacrificed_can_depend_on_the_target() {
+    let mut p = Position::new();
+    p.field(ME, &["Sidisi, Regent of the Mire"]);
+    let [wurm, elf] = p.field(ME, &["Gorger Wurm", "Glistener Elf"])[..] else { unreachable!() };
+    let bears = p.put(ME, Zone::Graveyard, &["Grizzly Bears"])[0];
+    p.moves(ME, &["use Sidisi, Regent of the Mire"]);
+    p.run(1);
+    let zones = [wurm, elf, bears].map(|id| p.zone(id));
+    assert_eq!(zones, [Zone::Battlefield, Zone::Graveyard, Zone::Battlefield], "{}", p.log());
+}
+
+#[test]
+fn a_card_without_a_mana_cost_can_be_spliced() {
+    let mut p = Position::new();
+    p.field(ME, &["Island"; 3]);
+    let evermind = p.hand(ME, &["Reach Through Mists", "Evermind"])[1];
+    p.moves(ME, &["main2", "cast Reach Through Mists", "Evermind"]);
+    p.run(1);
+    assert_eq!(p.zone(evermind), Zone::Hand);
+    // one from each, as nothing is drawn on the first turn
+    assert_eq!(p.game.player(ME).hand.len(), 3, "{}", p.log());
+}
+
+#[test]
+fn a_shield_for_the_next_damage_is_used_up() {
+    let mut p = Position::new();
+    p.field(YOU, &["Plains"]);
+    p.field(ME, &["Sami, Wildcat Captain"]);
+    p.hand(YOU, &["Healing Grace"]);
+    p.moves(ME, &["attack Sami, Wildcat Captain"]);
+    p.moves(YOU, &["main1", "cast Healing Grace", "you", "Sami, Wildcat Captain"]);
+    p.run(1);
+    // 3 life gained, and 3 of the 8 damage from its two strikes prevented
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn nothing_is_added_to_what_was_not_paid() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 5]);
+    p.field(ME, &["Grizzly Bears"]);
+    p.hand(ME, &["Devouring Rage"]);
+    p.moves(ME, &["cast Devouring Rage", "0", "Grizzly Bears", "attack Grizzly Bears"]);
+    p.run(1);
+    // by its text it gets +3/+0 even without a Spirit, but Java stops at a list that is not there
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+#[test]
+fn spells_can_get_affinity_from_something_else() {
+    let mut p = Position::new();
+    p.field(ME, &["Sami, Wildcat Captain", "Barbed Wire", "Barbed Wire", "Forest"]);
+    let elf = p.hand(ME, &["Grizzly Bears"])[0];
+    p.moves(ME, &["cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(elf), Zone::Battlefield, "{}", p.log());
+}
+
+#[test]
+fn an_effect_can_let_cards_be_played_from_exile() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.hand(ME, &["Act on Impulse"]);
+    p.moves(ME, &["main1", "cast Act on Impulse", "play Forest"]);
+    p.run(1);
+    assert_eq!(p.game.battlefield.iter().filter(|id| p.game.name(**id) == "Forest").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn what_enters_with_counters_for_a_price_needs_the_price() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 6]);
+    let despoiler = p.hand(ME, &["Ulamog's Despoiler"])[0];
+    p.moves(ME, &["cast Ulamog's Despoiler", "yes"]);
+    p.run(1);
+    // nobody has anything in exile
+    assert_eq!((p.zone(despoiler), p1p1(&p, despoiler)), (Zone::Battlefield, 0), "{}", p.log());
+}
+
+#[test]
+fn mana_with_a_card_is_no_mana_ability() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest", "Forest", "Sungrass Egg"]);
+    p.moves(ME, &["main2", "use Sungrass Egg"]);
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), 1, "{}", p.log());
+    assert!(p.log().contains("activates Sungrass Egg"), "{}", p.log());
+}
+
+#[test]
+fn as_many_cards_are_drawn_as_were_discarded_to_pay() {
+    let mut p = Position::new();
+    p.field(ME, &["Forgotten Creation"]);
+    let old = p.hand(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.moves(ME, &["yes"]);
+    p.run(1);
+    assert!(old.iter().all(|id| p.zone(*id) == Zone::Graveyard), "{}", p.log());
+    assert_eq!(p.game.player(ME).hand.len(), 2, "{}", p.log());
+}
+
+#[test]
+fn a_card_named_twice_gets_counters_twice() {
+    let mut p = Position::new();
+    let golem = p.field(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["use Serrated Biskelion", "Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!(p.zone(golem), Zone::Graveyard, "{}", p.log());
+}
+
+#[test]
+fn a_name_that_java_does_not_know_for_players_is_everyone() {
+    let mut p = Position::new();
+    let aura = p.field(ME, &["Krasis Incubation"])[0];
+    let bear = p.field(ME, &["Grizzly Bears"])[0];
+    p.game.card_mut(aura).attached_to = Some(bear);
+    p.field(ME, &["Forest", "Forest", "Island"]);
+    p.moves(ME, &["use Krasis Incubation"]);
+    p.run(1);
+    assert_eq!((poison(&p, ME), poison(&p, YOU), p1p1(&p, bear)), (2, 2, 2), "{}", p.log());
+}
+
+#[test]
+fn the_next_creature_spell_is_only_one() {
+    let mut p = Position::new();
+    p.field(ME, &["Forest"; 5]);
+    let bears = p.hand(ME, &["Grizzly Bears", "Grizzly Bears"]);
+    p.hand(ME, &["Savage Summoning"]);
+    p.moves(ME, &["cast Savage Summoning", "cast Grizzly Bears", "cast Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(bears.iter().map(|id| p1p1(&p, *id)).sum::<i32>(), 1, "{}", p.log());
+}
+
+#[test]
+fn a_mana_ability_can_have_targets_after_the_mana() {
+    let mut p = Position::new();
+    let engine = p.field(ME, &["Witch Engine"])[0];
+    let spell = p.hand(ME, &["Serrated Biskelion"])[0];
+    p.moves(ME, &["cast Serrated Biskelion"]);
+    p.run(1);
+    assert_eq!((p.zone(spell), p.game.card(engine).controller), (Zone::Battlefield, YOU), "{}", p.log());
+}
+
+#[test]
+fn a_creature_can_return_as_an_aura() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"]);
+    let rogue = p.field(ME, &["Vengeful Strangler"])[0];
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Vengeful Strangler"]);
+    p.run(1);
+    assert_eq!((p.zone(rogue), p.game.card(rogue).attached_to), (Zone::Battlefield, Some(bear)), "{}", p.log());
+}
+
+#[test]
+fn what_is_phased_out_has_not_left_the_battlefield() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains"; 4]);
+    // only with the ability that exiles until the Angel leaves
+    let mut angel = common::rules("Angel of Condemnation");
+    std::sync::Arc::make_mut(&mut angel).activated.remove(0);
+    p.game.place(angel, ME, Zone::Battlefield);
+    let bear = p.field(YOU, &["Grizzly Bears"])[0];
+    p.hand(ME, &["Galadriel's Dismissal"]);
+    p.moves(ME, &["use Angel of Condemnation", "Grizzly Bears", "cast Galadriel's Dismissal", "Angel of Condemnation"]);
+    p.run(1);
+    assert_eq!(p.zone(bear), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn a_permanent_can_phase_out_itself_without_a_target() {
+    let mut p = Position::new();
+    p.field(ME, &["Plains", "Plains"]);
+    let ship = p.hand(ME, &["U.S.S. Defiant, Mirror Migrant"])[0];
+    p.moves(ME, &["cast U.S.S. Defiant, Mirror Migrant"]);
+    p.run(1);
+    assert_eq!(p.zone(ship), Zone::PhasedOut, "{}", p.log());
+}
+
+#[test]
+fn a_saga_that_cannot_be_sacrificed_stays() {
+    let mut p = Position::new();
+    let saga = p.field(ME, &["Summon: Brynhildr"])[0];
+    let suit = p.field(ME, &["Assault Suit"])[0];
+    p.game.card_mut(suit).attached_to = Some(saga);
+    p.game.card_mut(saga).counters.push((CounterKind::Lore, 3));
+    p.run(1);
+    assert_eq!(p.zone(saga), Zone::Battlefield, "{}", p.log());
+}

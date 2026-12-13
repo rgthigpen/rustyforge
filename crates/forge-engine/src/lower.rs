@@ -79,7 +79,7 @@ const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX
 const EXILE_INSTEAD: &str = "DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard";
 
 /// Parameters that only matter to people or to Forge's own AI.
-fn is_cosmetic(key: &str) -> bool {
+pub fn is_cosmetic(key: &str) -> bool {
     key.contains("Desc")
         || key.starts_with("AI")
         || key.ends_with("Prompt")
@@ -378,7 +378,7 @@ impl<'a> Lower<'a> {
                 if let Some(f) = s.params.get("ManaRestriction") {
                     let only = |source| {
                         let rule = Rule::ManaFrom { source, others: false, other_cost: true };
-                        Static::Law(Law { rule, conditions: Vec::new(), zones: None })
+                        Static::Law(Law { rule, conditions: Vec::new(), zones: None, ignore: None })
                     };
                     note(self.filter(f).map(|f| rules.statics.push(Arc::new(only(f)))));
                 }
@@ -1489,6 +1489,7 @@ impl<'a> Lower<'a> {
             "TriggeredBlocker" if blocks => now(Defined::TriggerCard),
             "TriggeredSourceController" => controller(Defined::TriggerCard),
             "TriggeredTargetLKICopy" => Defined::TriggerTarget,
+            "TriggeredObjectLKICopy" if self.trigger == Some(TriggerType::Unattached) => Defined::TriggerTarget,
             "TriggeredTarget" => now(Defined::TriggerTarget),
             "TriggeredTargetController" => controller(Defined::TriggerTarget),
             "TriggeredPlayer" | "TriggeredActivator" => Defined::TriggerPlayer,
@@ -1789,7 +1790,13 @@ impl<'a> Lower<'a> {
                 op
             }
             ApiType::PutCounter => Op::PutCounters {
-                what: aim.defined_first("Self")?,
+                // Java: `AbilityUtils.getDefinedPlayers` takes a name that it does not know for everyone
+                what: match aim.defined_first("Self")? {
+                    what if r.get("Defined").is_some_and(|d| d.starts_with("AttachedBy ")) => {
+                        Defined::All(vec![Defined::Players, what])
+                    }
+                    what => what,
+                },
                 kind: counter_kind(r.need("CounterType")?)?,
                 amount: amount("CounterNum", "1")?,
             },
@@ -2156,6 +2163,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
         match self.face.svars.get(text) {
             Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
+            // Java: `ReplaceDamageEffect` takes away from what an SVar with `Number$` says
+            Some(SVar::Expr(e)) if e.source == "Number" && e.operators.is_empty() && e.body.parse::<i32>().is_ok() => {
+                Ok(Amount::Count(Box::new(Count::Shield(e.body.parse().unwrap_or_default()))))
+            }
             Some(SVar::Expr(e)) => self.expr(e),
             _ => self.amount(text),
         }
@@ -2334,6 +2345,13 @@ impl<'a> Lower<'a> {
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
             T::BecomesPlotted => Event::Plotted { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
+            T::Attached => Event::Attached {
+                what: filter("ValidSource")?,
+                to: filter("ValidTarget")?,
+                seen_from_it: filter("TargetRelativeToSource")?,
+            },
+            T::PhaseIn => Event::PhasedIn { card: filter("ValidCard")? },
+            T::Unattached => Event::Unattached { what: filter("ValidAttachment")?, from: filter("ValidObject")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::UnlockDoor => Event::Unlocked {
                 card: filter("ValidCard")?,
@@ -2498,6 +2516,17 @@ impl<'a> Lower<'a> {
         if s.modes.len() > 1 && s.modes.contains(&StaticMode::Continuous) {
             let others: Vec<_> = s.modes.iter().copied().filter(|m| *m != StaticMode::Continuous).collect();
             if let Some(mut out) = self.laws(&others, &r, &conditions)? {
+                if let Some(text) = r.get("IgnoreEffectCost") {
+                    if r.get("AffectedDefined") != Some("Enchanted") {
+                        return Err("param Continuous IgnoreEffectCost for anybody else".to_owned());
+                    }
+                    let cost = self.cost(&ScriptCost::parse(text).map_err(|e| format!("cost {e}"))?)?;
+                    for s in &mut out {
+                        if let Static::Law(law) = s {
+                            law.ignore = Some(Box::new(cost.clone()));
+                        }
+                    }
+                }
                 out.push(self.continuous(&r, conditions)?);
                 r.finish()?;
                 return Ok(out);
@@ -2603,7 +2632,7 @@ impl<'a> Lower<'a> {
                     ..Replacement::entering(itself, put, Vec::new(), "Unleash".to_owned())
                 }));
                 let marked = Some(self.filter("Creature.Self+counters_GE1_P1P1")?);
-                let law = Law { rule: Rule::CantBlock(marked), conditions: Vec::new(), zones: None };
+                let law = Law { rule: Rule::CantBlock(marked), conditions: Vec::new(), zones: None, ignore: None };
                 rules.statics.push(Arc::new(Static::Law(law)));
             }
             (Keyword::Bloodthirst, _) if k.details.parse::<i32>().is_ok() => {

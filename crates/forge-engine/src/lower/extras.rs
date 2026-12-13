@@ -183,7 +183,8 @@ impl Lower<'_> {
                 let (what, cost) = (field().to_owned(), field().to_owned());
                 let text = format!(
                     "AB$ ChangeZone | Cost$ {cost} Discard<1/CARDNAME> | ActivationZone$ Hand | Origin$ Library \
-                     | Destination$ Hand | ChangeType$ {what}"
+                     | Destination$ Hand | ChangeType$ {what} | SpellDescription$ Search your library for a {what} \
+                     card, reveal it, put it into your hand, then shuffle."
                 );
                 self.made_up(&text, &[], Tag::Cycling, rules)?;
             }

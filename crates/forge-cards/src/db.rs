@@ -26,10 +26,32 @@ pub struct CardDb {
     by_name: HashMap<String, usize>,
 }
 
+/// Types that only some editions have, as they list them. Java: `CardEdition`.
+fn edition_types(res: &Path) -> io::Result<String> {
+    let mut paths = Vec::new();
+    collect(&res.join("editions"), &mut paths)?;
+    paths.sort();
+    let texts = parallel(&paths, |path| fs::read_to_string(path));
+    let mut out = String::from("\n");
+    for text in texts {
+        let mut inside = false;
+        for line in text?.lines() {
+            if let Some(name) = line.trim().strip_prefix('[') {
+                inside = name.ends_with("Types]");
+            }
+            if inside {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl CardDb {
     /// Loads `folder` (`cardsfolder` or `tokenscripts`) using the type lists in `res`.
     pub fn load(res: &Path, folder: &str) -> io::Result<Self> {
-        let types = TypeLists::parse(&fs::read_to_string(res.join("lists/TypeLists.txt"))?);
+        let types = TypeLists::parse(&(fs::read_to_string(res.join("lists/TypeLists.txt"))? + &edition_types(res)?));
         let root = res.join(folder);
         let mut paths = Vec::new();
         collect(&root, &mut paths)?;

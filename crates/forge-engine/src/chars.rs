@@ -89,6 +89,14 @@ impl Game {
     }
 
     pub(crate) fn prop_holds(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
+        let holds = self.card_is(p, card, ctx);
+        if holds {
+            crate::seen::held(p);
+        }
+        holds
+    }
+
+    fn card_is(&self, p: &Prop, card: &Snap, ctx: &Ctx) -> bool {
         let types = card.types();
         let compare = |cmp: &crate::rules::Cmp, value: i32, to: &Amount| cmp.test(value, self.amount(to, ctx, &[]));
         match p {
@@ -331,6 +339,9 @@ impl Game {
                     Prop::HasCardsIn(z) => self.cards_of(p, *z) > 0,
                     _ => false,
                 };
+                if holds {
+                    crate::seen::held(prop);
+                }
                 holds != *negated
             });
             (base && props) != a.negated
@@ -409,6 +420,13 @@ impl Game {
         match a {
             Amount::Fixed(n) => *n,
             Amount::Count(c) => self.count(c, ctx, steps),
+            // Java: `AbilityUtils.calculateAmount`. Without anything that was paid it stops looking
+            Amount::Math(value, _)
+                if matches!(&**value, Amount::Count(c) if matches!(**c, Count::PaidWith(how, _)
+                    if ctx.paid.iter().all(|(paid, _)| *paid != how))) =>
+            {
+                0
+            }
             Amount::Math(value, ops) => ops.iter().fold(self.amount(value, ctx, steps), |n, op| {
                 let eval = |a: &Amount| self.amount(a, ctx, steps);
                 match op {
@@ -437,6 +455,14 @@ impl Game {
     }
 
     fn count(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
+        let n = self.count_of(c, ctx, steps);
+        if n != 0 {
+            crate::seen::counted(c);
+        }
+        n
+    }
+
+    fn count_of(&self, c: &Count, ctx: &Ctx, steps: &[Step]) -> i32 {
         let source = || self.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let players = |d: &Defined| self.defined_players(d, ctx, steps);
         let recalled = || -> Vec<Arc<Snap>> {
@@ -555,6 +581,7 @@ impl Game {
             }
             Count::Extra(extra) => ctx.extras.get(*extra),
             Count::SourceManaValue => mana_value(&source()),
+            Count::SpellManaValue => mana_value(&ctx.source),
             // Java: `Spell.getAlternateHost` is the card with the face that is cast, if it is another one
             Count::PlayedManaValue => match ctx.source.rules.face {
                 Face::LeftSplit | Face::RightSplit | Face::Backside | Face::Secondary => mana_value(&ctx.source),

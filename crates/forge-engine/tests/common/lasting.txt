@@ -364,3 +364,170 @@ T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigImmediate | TriggerDescrip
 SVar:TrigImmediate:AB$ ImmediateTrigger | Cost$ Sac<1/Creature.Other/another creature> | RememberObjects$ Sacrificed | Execute$ TrigDamage | TriggerDescription$ When you do, CARDNAME deals damage equal to the sacrificed creature's power to any target.
 SVar:TrigDamage:DB$ DealDamage | ValidTgts$ Any | NumDmg$ X
 SVar:X:TriggerRemembered$CardPower
+
+Name:Silent Arbiter
+ManaCost:4
+Types:Artifact Creature Construct
+PT:1/5
+S:Mode$ AttackRestrict | MaxAttackers$ 1 | Description$ No more than one creature can attack each combat.
+S:Mode$ BlockRestrict | MaxBlockers$ 1 | Description$ No more than one creature can block each combat.
+
+Name:Crawlspace
+ManaCost:3
+Types:Artifact
+S:Mode$ AttackRestrict | MaxAttackers$ 2 | ValidDefender$ You | Description$ No more than two creatures can attack you each combat.
+
+Name:Instill Energy
+ManaCost:G
+Types:Enchantment Aura
+K:Enchant:Creature
+A:AB$ Untap | Cost$ 0 | PlayerTurn$ True | ActivationLimit$ 1 | Defined$ Enchanted | SpellDescription$ Untap enchanted creature. Activate only during your turn and only once each turn.
+S:Mode$ CanAttackIfHaste | ValidCard$ Creature.EnchantedBy | Description$ Enchanted creature can attack as though it had haste.
+
+Name:Standard Bearer
+ManaCost:1 W
+Types:Creature Human Flagbearer
+PT:1/1
+S:Mode$ MustTarget | ValidSA$ Spell.OppCtrl,Activated.OppCtrl | ValidTarget$ Flagbearer | ValidZone$ Battlefield | Description$ While an opponent is choosing targets as part of casting a spell they control or activating an ability they control, that player must choose at least one Flagbearer on the battlefield if able.
+
+Name:Grafted Wargear
+ManaCost:3
+Types:Artifact Equipment
+K:Equip:0
+S:Mode$ Continuous | AffectedDefined$ Equipped | Affected$ Creature | AddPower$ 3 | AddToughness$ 2 | Description$ Equipped creature gets +3/+2.
+T:Mode$ Unattached | ValidAttachment$ Card.Self | ValidObject$ Permanent | Execute$ TrigSac | TriggerDescription$ Whenever CARDNAME becomes unattached from a permanent, sacrifice that permanent.
+SVar:TrigSac:DB$ SacrificeAll | Defined$ TriggeredObjectLKICopy | Controller$ You
+
+Name:Bramble Elemental
+ManaCost:3 G G
+Types:Creature Elemental
+PT:4/4
+T:Mode$ Attached | ValidSource$ Aura | ValidTarget$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever an Aura becomes attached to CARDNAME, create two 1/1 green Saproling creature tokens.
+SVar:TrigToken:DB$ Token | TokenAmount$ 2 | TokenOwner$ TriggeredTargetController | TokenScript$ r_1_1_elemental
+SVar:EnchantMe:Multiple
+
+Name:Taunt
+ManaCost:U
+Types:Sorcery
+A:SP$ DelayedTrigger | ValidTgts$ Player | Mode$ Phase | Phase$ Upkeep-> | DelayedTriggerDefinedPlayer$ Targeted | RememberObjects$ Targeted | Execute$ TrigEffect | Static$ True | SpellDescription$ During target player's next turn, creatures that player controls attack you if able.
+SVar:TrigEffect:DB$ Effect | RememberObjects$ DelayTriggerRemembered | StaticAbilities$ MustAttack | SubAbility$ DBCleanup
+SVar:MustAttack:Mode$ MustAttack | ValidCreature$ Creature.RememberedPlayerCtrl | MustAttack$ You | Description$ During target player's next turn, creatures that player controls attack you if able.
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True
+
+Name:Final Fortune
+ManaCost:R R
+Types:Instant
+A:SP$ AddTurn | NumTurns$ 1 | ExtraTurnDelayedTrigger$ DBDelTrig | ExtraTurnDelayedTriggerExecute$ TrigLose | SpellDescription$ Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.
+SVar:DBDelTrig:ThisTurn$ True | Mode$ Phase | Phase$ End of Turn | TriggerDescription$ At the beginning of that turn's end step, you lose the game.
+SVar:TrigLose:DB$ LosesGame | Defined$ You
+
+Name:Sundial of the Infinite
+ManaCost:2
+Types:Artifact
+A:AB$ EndTurn | Cost$ 1 T | PlayerTurn$ True | SpellDescription$ End the turn. Activate only during your turn. (Exile all spells and abilities from the stack. Discard down to your maximum hand size. Damage wears off, and "this turn" and "until end of turn" effects end.)
+
+Name:Ekundu Cyclops
+ManaCost:3 R
+Types:Creature Cyclops
+PT:3/4
+S:Mode$ AttackRequirement | ValidCard$ Creature.YouCtrl | ValidAttacker$ Card.Self | Description$ If a creature you control attacks, this creature also attacks if able.
+
+Name:Shimmering Efreet
+ManaCost:2 U
+Types:Creature Efreet
+PT:2/2
+K:Flying
+K:Phasing
+T:Mode$ PhaseIn | ValidCard$ Card.Self | Execute$ TrigWarp | TriggerDescription$ Whenever CARDNAME phases in, target creature phases out.
+SVar:TrigWarp:DB$ Phases | ValidTgts$ Creature | SpellDescription$ Target creature phases out.
+
+Name:Seeker of Slaanesh
+ManaCost:3 R
+Types:Creature Demon
+PT:3/3
+K:Haste
+S:Mode$ PlayerMustAttack | ValidPlayer$ Opponent | Description$ Allure of Slaanesh — Each opponent must attack with at least one creature each combat if able.
+
+Name:Doubling Season
+ManaCost:4 G
+Types:Enchantment
+R:Event$ CreateToken | ActiveZones$ Battlefield | ValidToken$ Card.YouCtrl | ReplaceWith$ DoubleToken | EffectOnly$ True | Description$ If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.
+SVar:DoubleToken:DB$ ReplaceToken | Type$ Amount
+R:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Permanent.YouCtrl+inZoneBattlefield | EffectOnly$ True | ReplaceWith$ DoubleCounters | Description$ If an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.
+SVar:DoubleCounters:DB$ ReplaceCounter | Amount$ Y
+SVar:Y:ReplaceCount$CounterNum/Twice
+
+Name:Counted Stone
+ManaCost:2
+Types:Artifact
+A:AB$ PutCounter | Cost$ AddCounter<1/CHARGE> | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on CARDNAME.
+
+Name:Volrath's Curse
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+S:Mode$ Continuous,CantAttack,CantBlock,CantBeActivated | AffectedDefined$ Enchanted | Affected$ Creature | ValidCard$ Card.EnchantedBy | IgnoreEffectCost$ Sac<1/Permanent> | Description$ Enchanted creature can't attack or block, and its activated abilities can't be activated. That creature's controller may sacrifice a permanent for that player to ignore this effect until end of turn.
+A:AB$ ChangeZone | Cost$ 1 U | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return CARDNAME to its owner's hand.
+
+Name:Kaldring, the Rimestaff
+ManaCost:1 U R
+Types:Legendary Snow Artifact
+A:AB$ Effect | Cost$ T | TgtZone$ Graveyard | ValidTgts$ Permanent.Snow+YouCtrl | TgtPrompt$ Choose target snow permanent card in your graveyard | StaticAbilities$ STPlay | ReplacementEffects$ ETBCreat | RememberObjects$ Targeted | ForgetOnMoved$ Graveyard,Stack | ForgetOnCast$ False | SpellDescription$ You may play target snow permanent card from your graveyard this turn. If you do, it enters tapped.
+SVar:STPlay:Mode$ Continuous | MayPlay$ True | Affected$ Card.IsRemembered | AffectedZone$ Graveyard | Description$ You may play target snow permanent card from your graveyard this turn.
+SVar:ETBCreat:Event$ Moved | ValidCard$ Card.IsRemembered | ValidCause$ SpellAbility.MayPlaySource | Destination$ Battlefield | ReplaceWith$ DBTap | ReplacementResult$ Updated | Description$ If you do, it enters tapped.
+SVar:DBTap:DB$ Tap | Defined$ ReplacedCard | ETB$ True | SubAbility$ DBExile
+SVar:DBExile:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile
+
+Name:Snowy Relic
+ManaCost:1
+Types:Snow Artifact
+
+Name:Snowy Forest
+ManaCost:no cost
+Types:Snow Land Forest
+
+Name:Drumbellower
+ManaCost:2 W
+Types:Creature Spirit
+PT:2/1
+K:Flying
+S:Mode$ UntapOtherPlayer | ValidCard$ Creature.YouCtrl | Description$ Untap all creatures you control during each other player's untap step.
+
+Name:Heavy Spell
+ManaCost:1 W
+Types:Instant
+A:SP$ Pump | ValidTgts$ Creature | KW$ HIDDEN This card doesn't untap during your next untap step. | Duration$ Permanent | SpellDescription$ Target creature doesn't untap during its controller's next untap step.
+
+Name:Wither Bear
+ManaCost:1 G
+Types:Creature Bear
+PT:2/2
+K:Wither
+
+Name:Metamorphic Alteration
+ManaCost:1 U
+Types:Enchantment Aura
+K:Enchant:Creature
+K:ETBReplacement:Other:ChooseCreature
+SVar:ChooseCreature:DB$ ChooseCard | Defined$ You | Mandatory$ True | Choices$ Creature.Other | SpellDescription$ As CARDNAME enters, choose a creature.
+T:Mode$ Attached | ValidSource$ Card.Self | Static$ True | Execute$ DBClone | TriggerDescription$ Enchanted creature is a copy of the chosen creature.
+SVar:DBClone:DB$ Clone | Defined$ ChosenCard | CloneTarget$ Enchanted | Duration$ UntilUnattached
+
+Name:Tomik, Orzhov Lawmage
+ManaCost:1 W
+Types:Legendary Creature Human Advisor
+PT:2/1
+K:Flying
+S:Mode$ Continuous | Affected$ Planeswalker.YouCtrl | AddStaticAbility$ PWTomik | Description$ Planeswalkers you control have "No more than one creature can attack this planeswalker each combat."
+SVar:PWTomik:Mode$ AttackRestrict | MaxAttackers$ 1 | ValidDefender$ Card.Self | Description$ No more than one creature can attack this planeswalker each combat.
+A:AB$ Pump | Cost$ T | ValidTgts$ Creature.counters_GE1_P1P1 | ValidTgtsDesc$ creature with a +1/+1 counter on it | KW$ Flying | SpellDescription$ Target creature with a +1/+1 counter on it gains flying until end of turn.
+
+Name:King of the Oathbreakers
+ManaCost:2 W B
+Types:Legendary Creature Spirit Noble
+PT:3/3
+K:Flying
+T:Mode$ BecomesTarget | ValidTarget$ Card.Self,Spirit.YouCtrl+Other+inZoneBattlefield | ValidSource$ Spell | TriggerZones$ Battlefield | Execute$ TrigPhaseOut | TriggerDescription$ Whenever CARDNAME or another Spirit you control becomes the target of a spell, it phases out. (Treat it and anything attached to it as though they don't exist until your next turn.)
+SVar:TrigPhaseOut:DB$ Phases | Defined$ TriggeredTargetLKICopy
+T:Mode$ PhaseIn | ValidCard$ Card.Self,Spirit.YouCtrl+Other | TriggerZones$ Battlefield | Execute$ TrigToken | TriggerDescription$ Whenever CARDNAME or another Spirit you control phases in, create a tapped 1/1 white Spirit creature token with flying.
+SVar:TrigToken:DB$ Token | TokenScript$ r_1_1_goblin | TokenOwner$ You | TokenTapped$ True

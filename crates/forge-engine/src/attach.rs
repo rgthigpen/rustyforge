@@ -73,7 +73,7 @@ impl Game {
                 // whatever becomes a creature comes off, reconfigure or not
                 && (self.card(id).rules.is(CoreType::Creature) || !self.can_attach(id, host, true))
             {
-                self.detach(id);
+                self.detach(id, self.snap(host));
                 changed = true;
             }
             let c = self.card(id);

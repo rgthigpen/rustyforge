@@ -250,7 +250,8 @@ impl Game {
             self.say(|g| format!("{} enters the battlefield", g.name(id)));
             let sneaks = self.card(id).cast.is_some_and(|c| c.alt == Some(Alt::Sneak));
             let by = item.ctx.source.cast.is_some().then_some((By::Cast, item.ctx.you));
-            let mut how = Arrival { attach_to, tapped: sneaks, by, ..Arrival::default() };
+            let thanks_to = item.ctx.source.cast.and_then(|c| c.way.allowed_by());
+            let mut how = Arrival { attach_to, tapped: sneaks, by, thanks_to, ..Arrival::default() };
             let player = item.steps.first().and_then(|s| s.targets.first());
             how.enchants.extend(player.and_then(|t| if let Target::Player(p) = t { Some((id, *p)) } else { None }));
             self.choose_entry(io, &[id], &mut how)?;
@@ -408,9 +409,10 @@ impl Game {
                 for p in self.defined_players(&unless.payer, ctx, steps) {
                     let own = ctx.clone();
                     let bill = Bill { ctx: &own, payer: p, of: Of::Effect, steps: Some(steps) };
-                    if !paid && self.can_pay(&unless.cost, &bill) {
-                        let question = Question::PayUnless(text.to_owned());
-                        paid = (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                    // the others may pay as well, for nothing
+                    if self.can_pay(&unless.cost, &bill) {
+                        let question = Question::PayUnless { text: text.to_owned(), paid };
+                        paid |= (unless.cost.mandatory || self.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
                             && self.pay(io, &unless.cost, &bill, None)?.is_some();
                     }
                 }
@@ -432,6 +434,7 @@ impl Game {
                 let targets = steps[i].targets.clone();
                 self.remember(ctx, targets);
             }
+            crate::seen::worked(&*effect);
             self.run(io, &effect.op, ctx, steps)?;
             if ctx.attempt.is_none() {
                 self.return_cards(io)?;
@@ -520,9 +523,15 @@ impl Game {
             }
             Op::PutCounters { what, kind, amount: n } => {
                 let n = amount(self, n);
-                let objects = self.with_counters(what, ctx, steps).into_iter();
-                let cards = objects.filter(|t| matches!(t, Target::Card(_)));
-                let puts = cards.map(|t| (t, kind.clone(), n));
+                // Java: `getDefinedEntities`. With several names the same card can be there twice
+                let objects: Vec<_> = match what {
+                    Defined::All(list) => list.iter().flat_map(|d| self.with_counters(d, ctx, steps)).collect(),
+                    what => {
+                        let objects = self.with_counters(what, ctx, steps).into_iter();
+                        objects.filter(|t| matches!(t, Target::Card(_))).collect()
+                    }
+                };
+                let puts = objects.into_iter().map(|t| (t, kind.clone(), n));
                 self.put_counters(io, puts.collect(), ctx.you)?;
             }
             Op::PutCountersAll { whose, filter, kind, amount: n } => {
@@ -595,9 +604,7 @@ impl Game {
                     && self.can_attach(ctx.source.obj.id, host, false)
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
-                    let time = self.tick();
-                    let card = self.card_mut(ctx.source.obj.id);
-                    (card.attached_to, card.timestamp) = (Some(host), time);
+                    self.set_host(ctx.source.obj.id, host);
                     self.reconfigured(ctx);
                 }
             }
