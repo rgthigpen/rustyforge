@@ -337,7 +337,7 @@ impl Game {
     }
 
     /// Everything but the cost (Java: `SpellAbilityRestriction`).
-    pub(crate) fn usable_now(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
+    pub fn usable_now(&self, p: PlayerId, id: CardId, index: usize, a: &Activated) -> bool {
         let used = self.uses(id, AbilityRef::Activated(index));
         let ever = self.card(id).uses_ever.iter().find(|(r, _)| *r == AbilityRef::Activated(index));
         if a.sorcery_speed && !self.sorcery_time(p)

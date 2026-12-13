@@ -16,7 +16,7 @@ use forge_cards::cost::Cost;
 use forge_cards::mana::ManaSymbol;
 use forge_engine::decide::Paying;
 use forge_engine::mana::ManaUse;
-use forge_engine::rules::{Activated, Amount, Cmp, CounterKind, Kinds, Kw, Op, Pay, Phase, Prop, Zone};
+use forge_engine::rules::{Activated, Amount, Cmp, Count, CounterKind, Kinds, Kw, Op, Pay, Phase, Prop, Zone};
 use forge_engine::state::{CardId, PlayerId, StackItem, Target};
 use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question};
 
@@ -45,6 +45,8 @@ impl Record {
 /// Starts the description of something Forge's AI does that its own rules do not allow a person.
 /// The game cannot be followed from there, but nothing is wrong here.
 const AI_ODDITY: &str = "Forge's AI broke the rules: ";
+
+const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
 const STATE: [&str; 5] = ["state", "player", "permanent", "onstack", "fight"];
@@ -373,8 +375,7 @@ impl Follower {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
                 if let Some(Target::Card(o)) = self.target(self.records[i].get(6))
-                    && needs_power_x(g, d.source?)
-                    && g.card(o.id).now.power != x
+                    && wrong_x(g, d.source?, o.id, x)
                 {
                     self.fail(format!("{AI_ODDITY}it chose a target for another X than it paid"));
                 }
@@ -560,7 +561,7 @@ impl Follower {
         self.records[i].used = true;
         self.acting_for_mana = self.records[i].get(5) == "mana";
         if self.sacrificed_twice(i) {
-            self.fail(format!("{AI_ODDITY}it paid a sacrifice with something already sacrificed for mana"));
+            self.fail(format!("{AI_ODDITY}it paid with something it had already given up for mana"));
         }
         let r = &self.records[i];
         if r.kind() == "pass" {
@@ -582,8 +583,18 @@ impl Follower {
                 _ => false,
             })
         };
-        let answer = picked.or_else(any).map(|i| vec![i]);
-
+        // abilities from keywords have Forge's reminder text, which is not here
+        let same_cost = || {
+            d.choices.iter().position(|c| {
+                matches!(c, Choice::Activate(id, n) if r.get(2) == "use" && *id == card
+                    && g.card(card).rules.activated[*n].cost_text == r.get(6))
+            })
+        };
+        let answer = picked.or_else(same_cost).or_else(any).map(|i| vec![i]);
+        if answer.is_none() && self.dying_blocker(g, d.player, r) {
+            self.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
+            return None;
+        }
         if answer.is_none() && r.get(6).contains("Sac<") {
             // what it sacrificed for mana is gone by the time it pays the sacrifice
             let gone = |i: usize| self.records[i].kind() == "move" && self.records[i].get(3) == "Graveyard";
@@ -608,6 +619,24 @@ impl Follower {
         }
         let (mut out, mut depth) = (Payment::default(), 0);
         for i in start + 1..self.until {
+            // an ability that was paid for, and then something else comes before it made any mana
+            if depth == 1 && self.records[i].kind() == "paid" && self.records[i].get(3) == "yes" {
+                let host = self.records[i].id(2);
+                let next =
+                    self.records[i + 1..self.until].iter().find(|r| matches!(r.kind(), "paying" | "paid" | "made"));
+                // triggers are paid for as well, but nothing is tapped for them
+                let mut before = self.records[start..i].iter().rev().skip_while(|r| r.kind() != "paying").skip(1);
+                let tapped = before
+                    .by_ref()
+                    .take_while(|r| !matches!(r.kind(), "paying" | "paid" | "made"))
+                    .any(|r| r.kind() == "tap" && r.id(1) == host);
+                if tapped
+                    && next.is_none_or(|r| r.kind() != "made" || r.id(2) != host)
+                    && let Some(card) = self.ids.get(&host).copied()
+                {
+                    out.uses.push(ManaUse { card, ability: makes_nothing(g, card), made: Vec::new(), x: 0 });
+                }
+            }
             let r = &mut self.records[i];
             match r.fields[0].as_str() {
                 "paying" => depth += 1,
@@ -795,7 +824,23 @@ impl Follower {
         Some(i)
     }
 
-    /// Whether what this action sacrifices had been sacrificed for mana before.
+    /// `choosePostBlockValueAbility` lets a creature that will die in combat use an ability without
+    /// asking `canPlay` whether it may be used now.
+    fn dying_blocker(&self, g: &Game, p: PlayerId, act: &Record) -> bool {
+        let Some(card) = self.ids.get(&act.id(3)).copied() else { return false };
+        let blocking = g.combat.iter().flat_map(|c| &c.attacks).flat_map(|a| &a.blockers).any(|b| b.id == card);
+        act.get(2) == "use"
+            && g.phase == Phase::DeclareBlockers
+            && blocking
+            && g.card(card)
+                .rules
+                .activated
+                .iter()
+                .enumerate()
+                .any(|(i, a)| same_text(g, card, &a.text, act.get(4)) && !g.usable_now(p, card, i, a))
+    }
+
+    /// Whether what this action sacrifices or exiles had been used that way for mana before.
     fn sacrificed_twice(&self, act: usize) -> bool {
         let source = self.records[act].id(3);
         let Some(costs) = self.find("costs", |r| r.id(1) == source) else { return false };
@@ -804,10 +849,13 @@ impl Follower {
         let paying = (act..costs).find(|i| of(i, "paying") && self.records[*i].get(3) != "{0}");
         let Some(paid) = paying.and_then(|start| (start..costs).find(|i| of(i, "paid"))) else { return false };
         let lists = self.records[costs].get(2).split(';');
-        let sacrificed: Vec<_> = lists.filter_map(|l| l.strip_prefix("Sacrificed=")).flat_map(list).collect();
+        let lists: Vec<_> = lists
+            .flat_map(|l| l.strip_prefix("Sacrificed=").or_else(|| l.strip_prefix("Exiled=")))
+            .flat_map(list)
+            .collect();
         self.records[act..paid]
             .iter()
-            .any(|r| r.kind() == "move" && r.get(3) == "Graveyard" && sacrificed.contains(&r.id(1)))
+            .any(|r| r.kind() == "move" && matches!(r.get(3), "Graveyard" | "Exile") && lists.contains(&r.id(1)))
     }
 
     /// Forge's AI sometimes tries something that then fails, and gets priority again.
@@ -938,6 +986,16 @@ fn makes(a: &Activated, kind: usize) -> bool {
     })
 }
 
+/// The ability of this card that can be used for mana without getting any, such as that of Arcane
+/// Signet without a commander.
+fn makes_nothing(g: &Game, card: CardId) -> usize {
+    let nothing = |a: &Activated| {
+        a.is_mana && a.effect.chain().any(|e| matches!(&e.op, Op::Mana(m) if m.kinds == Kinds::Identity))
+    };
+    let abilities = &g.card(card).rules.activated;
+    abilities.iter().position(|a| nothing(a)).or_else(|| abilities.iter().position(|a| a.is_mana)).unwrap_or(usize::MAX)
+}
+
 /// The mana ability of this card that a `made` line is about.
 fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
     let wanted = kinds(r.get(5));
@@ -964,11 +1022,19 @@ fn helpers(text: &str) -> impl Iterator<Item = (JavaId, Option<ManaSymbol>)> {
     })
 }
 
-/// Whether an ability of this card targets something "with power X".
-fn needs_power_x(g: &Game, card: CardId) -> bool {
-    g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref()).any(|t| {
-        t.filter.0.iter().flat_map(|a| &a.props).any(|(_, p)| matches!(p, Prop::Power(Cmp::Eq, Amount::Count(_))))
-    })
+/// Whether an ability of this card targets something "with power X" or "with mana value X", and
+/// this is not.
+fn wrong_x(g: &Game, card: CardId, target: CardId, x: i32) -> bool {
+    let target = g.card(target);
+    let wrong = |p: &Prop| match p {
+        Prop::Power(Cmp::Eq, Amount::Count(_)) => target.now.power != x,
+        Prop::ManaValue(Cmp::Eq, Amount::Count(c)) if **c == Count::XPaid => {
+            target.rules.mana_cost.as_ref().map_or(0, |m| m.mana_value()) != x
+        }
+        _ => false,
+    };
+    let targets = g.card(card).rules.activated.iter().filter_map(|a| a.effect.target.as_ref());
+    targets.flat_map(|t| &t.filter.0).flat_map(|a| &a.props).any(|(_, p)| wrong(p))
 }
 
 /// Only who and what, not which stay in a zone.
@@ -1028,6 +1094,9 @@ impl Agent for Seat {
             match f.next("pass", |_| true) {
                 Some(_) => {}
                 None => {
+                    if f.find("act", |r| f.dying_blocker(g, p, r)).is_some() {
+                        f.fail(format!("{AI_ODDITY}{DYING_BLOCKER}"));
+                    }
                     let act = f.next("act", |_| true).map(|r| r.fields.join(" "));
                     f.fail(format!("only passing is possible here, but Java did {act:?}"));
                 }
