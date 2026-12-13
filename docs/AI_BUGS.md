@@ -122,6 +122,7 @@ bad choice has to be made.
 | What happens | Java | Status |
 |---|---|---|
 | Leaves out a creature that has to block. It is put alone in front of an attacker with menace, then removed as an illegal block, and not tried in front of another attacker | `AiBlockController.makeRequiredBlocks`, `removeIllegalBlocks` | Read in Java |
+| Blocks with nothing although a creature has to block, if the attacker takes two blockers and another creature could help: Liberated Dwarf against Rohirrim Lancer because of Grappling Hook. It is the same for "blocks each combat if able" and "must be blocked if able". A person is refused; the replay goes on with the AI's block | `AiBlockController.makeRequiredBlocks` adds single blockers, `removeIllegalBlocks` takes them away. `PhaseHandler.declareBlockersFor` never asks `CombatUtil.validateBlocks`, which only `InputBlock.onOk` does | Read in Java, and `validateBlocks` run on that position |
 | Assigns less than lethal damage to a blocker and the rest past it, when something makes its damage larger. Lethal damage does not depend on that | `ComputerUtilCombat.getEnoughDamageToKill` counts the increase | Read in Java |
 | Does the same with a blocker that any damage would destroy, because of Mortal Wound, Hot Soup or Death Pits of Rath | `ComputerUtilCombat.getDamageToKill` takes 1 for whatever has the SVar `DestroyWhenDamaged` | Read in Java |
 

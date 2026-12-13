@@ -18,7 +18,7 @@ use std::{fs, io};
 use forge_cards::CoreType;
 use forge_cards::cost::{Cost, CostKind, CostPart};
 use forge_cards::mana::ManaSymbol;
-use forge_engine::decide::Paying;
+use forge_engine::decide::{Paying, Refusal, Then};
 use forge_engine::mana::ManaUse;
 use forge_engine::replace::Occasion;
 use forge_engine::rules::{
@@ -2939,6 +2939,24 @@ fn guarded_by_x(g: &Game, target: Target, from: CardId) -> bool {
 struct Seat(Rc<RefCell<Follower>>);
 
 impl Agent for Seat {
+    /// Nothing looks at the blocks of Forge's AI: `InputBlock.onOk` asks `CombatUtil.validateBlocks` only for a
+    /// person. `AiBlockController.makeRequiredBlocks` puts a creature that has to block alone in front of something
+    /// that takes two, `removeIllegalBlocks` takes it away again, and another one is never sent along.
+    fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
+        let Refusal::MustBlock { blocker, attacker } = *why else { return Then::Change };
+        let f = self.0.borrow();
+        let p = g.card(blocker).controller;
+        let declares = g.player(p).blocks_by.unwrap_or(p);
+        if f.problem.is_some() || f.is_random(declares) || !g.needs_several_blockers(attacker) {
+            return Then::Change;
+        }
+        let nobody = f.java(attacker).map(|id| format!("{id}<"));
+        let mut lines = f.records[f.at..f.until].iter().filter(|r| r.kind() == "block");
+        let unblocked = lines
+            .any(|r| player(r.get(1)) == Some(declares) && r.get(2).split(',').any(|a| Some(a) == nobody.as_deref()));
+        if unblocked { Then::LeaveUnblocked } else { Then::Change }
+    }
+
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {

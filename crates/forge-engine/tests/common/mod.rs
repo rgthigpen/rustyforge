@@ -8,7 +8,7 @@ use std::sync::Arc;
 use forge_cards::compile::compile;
 use forge_cards::script::RawCard;
 use forge_cards::types::TypeLists;
-use forge_engine::decide::Refusal;
+use forge_engine::decide::{Refusal, Then};
 use forge_engine::lower::lower;
 use forge_engine::rules::{CardRules, Zone};
 use forge_engine::state::{Attack, CardId, Target};
@@ -157,9 +157,9 @@ impl Agent for Scripted {
         false
     }
 
-    fn refused(&mut self, g: &Game, why: &Refusal) -> bool {
+    fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
-        self.2.is_some()
+        if self.2.is_some() { Then::AskAgain } else { Then::Change }
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
