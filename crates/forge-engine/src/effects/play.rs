@@ -1,13 +1,14 @@
 //! Playing cards while something resolves, and what leads there: madness and suspend.
 //! Java: `PlayEffect`, and the `Madness` and `Suspend` triggers in `CardFactoryUtil`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use forge_cards::cost::Cost as ScriptCost;
 use forge_cards::script::Layout;
 use forge_cards::{ApiType, CoreType};
 
 use super::{Act, Io};
+use crate::chars::mana_value;
 use crate::decide::{Choice, Question};
 use crate::events::Arrival;
 use crate::lasting::Until;
@@ -15,7 +16,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::rules::{
     AbilityChange, Alt, Amount, CardRules, Condition, Cost, CounterKind, Defined, Event, Face, Filter, Kw, KwSet, Op,
-    Phase, Trigger, Way, Zone,
+    Phase, SpendAs, Trigger, Way, Zone,
 };
 use crate::state::{Attack, CardId, Ctx, Game, Obj, PendingTrigger, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -37,14 +38,22 @@ pub(crate) struct Terms {
     pub alt: Option<Alt>,
     /// Exiled instead of going to the graveyard from the stack.
     pub exile: bool,
+    /// The card that says so, and who gets an effect for that.
+    pub by: Option<(CardId, PlayerId)>,
     /// Paid in addition.
     pub raise: Option<Cost>,
+    /// What mana can be spent as though it were other mana.
+    pub spend_as: Option<SpendAs>,
+    /// How much less of the generic mana it costs.
+    pub less: Option<Amount>,
 }
 
 #[derive(Clone, Debug)]
 enum Cards {
     These(Defined),
-    Valid(Zone, Filter),
+    /// Also if they have changed zones since.
+    Anywhere(Defined),
+    Valid(Vec<Zone>, Filter),
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +65,12 @@ pub(super) struct Play {
     amount: Option<Amount>,
     optional: bool,
     terms: Terms,
+    /// Which spells its terms exile, if not all.
+    exiled: Option<Filter>,
+    /// The mana values of all the spells together are at most this.
+    total: Option<Amount>,
+    /// The same card can be chosen again.
+    repeats: bool,
     /// Casts copies and leaves the cards where they are.
     copy: bool,
     remember: bool,
@@ -68,12 +83,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         return Ok(None);
     }
     let cards = match r.get("Valid") {
-        Some(f) if !aim.targets => {
-            let zone = r.get("ValidZone").map_or(Ok(Zone::Hand), crate::lower::zone)?;
-            Cards::Valid(zone, l.filter(f)?)
+        // this comes before everything else that says which cards
+        Some(f) => {
+            aim.mark();
+            r.get("Defined");
+            let zones = r.get("ValidZone").map_or(Ok(vec![Zone::Hand]), crate::lower::zones)?;
+            Cards::Valid(zones, l.filter(f)?)
         }
-        Some(_) => return Err("param Play Valid with targets".to_owned()),
-        None => Cards::These(aim.who("Self")?),
+        None => {
+            r.get("ValidZone");
+            let who = aim.who("Self")?;
+            if r.flag("ZoneRegardless")? { Cards::Anywhere(who) } else { Cards::These(who) }
+        }
     };
     let price = match (r.flag("WithoutManaCost")?, r.get("PlayCost")) {
         (true, None) => Price::Free,
@@ -84,6 +105,18 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         }
         (true, Some(_)) => return Err("param Play PlayCost".to_owned()),
     };
+    let spend_as = match r.get("ManaConversion") {
+        None => None,
+        Some(how) => Some(SpendAs::read(how).ok_or_else(|| r.bad("ManaConversion", how))?),
+    };
+    let less = match r.get("PlayReduceCost") {
+        None => None,
+        Some(n) => Some(Amount::Fixed(n.parse().map_err(|_| r.bad("PlayReduceCost", n))?)),
+    };
+    // these are only shown to whoever chooses
+    for shown in ["ShowCards", "ShowCardToActivator"] {
+        r.get(shown);
+    }
     let exile = match r.get("ReplaceGraveyard") {
         None => false,
         Some("Exile") => true,
@@ -102,7 +135,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
             n => Some(l.amount(n.unwrap_or("1"))?),
         },
         optional: r.flag("Optional")?,
-        terms: Terms { price, alt: None, exile, raise: None },
+        terms: Terms { price, alt: None, exile, by: None, raise: None, spend_as, less },
+        exiled: r.get("ReplaceGraveyardValid").map(|f| l.filter(f)).transpose()?,
+        total: r.get("WithTotalCMC").map(|n| l.amount(n)).transpose()?,
+        repeats: r.flag("AllowRepeats")?,
         copy: r.flag("CopyCard")?,
         remember: r.flag("RememberPlayed")?,
         forget: r.flag("ForgetPlayed")?,
@@ -114,7 +150,14 @@ impl Act for Play {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
         let cards = match &self.cards {
             Cards::These(d) => g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect(),
-            Cards::Valid(zone, f) => g.find(*zone, f, ctx),
+            Cards::Anywhere(d) => {
+                let cards = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
+                    Target::Card(o) => Some(o.id),
+                    Target::Player(_) | Target::Ability(_) => None,
+                });
+                cards.filter(|id| g.card(*id).zone != Zone::Nowhere).collect()
+            }
+            Cards::Valid(zones, f) => zones.iter().flat_map(|z| g.find(*z, f, ctx)).collect(),
         };
         let Some(&p) = g.defined_players(&self.who, ctx, steps).first() else { return Ok(()) };
         let amount = self.amount.as_ref().map(|n| g.amount(n, ctx, steps));
@@ -153,7 +196,15 @@ impl Play {
         let mut left = amount.unwrap_or(cards.len() as i32);
         // then it is enough to ask whether to play it
         let single = cards.len() == 1 && left == 1 && self.optional;
+        let mut most = self.total.as_ref().map(|n| g.amount(n, ctx, &[]));
+        let value = |g: &Game, id: CardId, way: &Way| mana_value(&g.as_face(id, g.face_cast(id, *way)));
         while !cards.is_empty() && left > 0 {
+            if let Some(most) = most {
+                cards.retain(|id| self.ways(g, ctx, p, *id).iter().any(|way| value(g, *id, way) <= most));
+                if cards.is_empty() {
+                    break;
+                }
+            }
             let id = if single {
                 cards[0]
             } else {
@@ -163,8 +214,11 @@ impl Play {
                 let Some(&id) = g.ask_cards(io, p, question, source, choices, min, 1)?.first() else { break };
                 id
             };
-            cards.retain(|c| *c != id);
-            let ways = self.ways(g, ctx, p, id);
+            if !self.repeats {
+                cards.retain(|c| *c != id);
+            }
+            let mut ways = self.ways(g, ctx, p, id);
+            ways.retain(|way| most.is_none_or(|most| value(g, id, way) <= most));
             if ways.is_empty() {
                 continue;
             }
@@ -177,18 +231,29 @@ impl Play {
                 id
             };
             let choices = ways.iter().map(|way| Choice::CastAs(id, *way)).collect();
-            let Some(&i) = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first() else {
+            let picked = g.ask(io, p, Question::PlayAs, Some(id), choices, 0, 1)?.first().copied();
+            if self.repeats {
+                // Java counts an attempt that comes to nothing
+                left -= i32::from(picked.is_none());
+            }
+            let Some(i) = picked else {
                 *g = before;
                 continue;
             };
             left -= 1;
             let way = ways[i];
+            most = most.map(|most| most - value(g, id, &way));
             if way.alt.is_none() && g.as_face(id, way.face).rules.is(CoreType::Land) {
                 g.play_land(io, p, id, way)?;
                 played.push(id);
                 continue;
             }
-            if g.cast(io, p, id, way, Some(&self.terms))? {
+            let mut terms = Terms { by: source.map(|id| (id, ctx.you)), ..self.terms.clone() };
+            if let Some(f) = &self.exiled {
+                let spell = g.as_face(id, g.face_cast(id, way));
+                terms.exile &= g.matches(f, &Snap { zone: Zone::Stack, controller: p, ..Snap::clone(&spell) }, ctx);
+            }
+            if g.cast(io, p, id, way, Some(&terms))? {
                 played.push(id);
             } else {
                 *g = before;
@@ -260,7 +325,8 @@ impl Act for Miracle {
         let o = ctx.source.obj;
         if g.is_current(o) {
             let price = Price::Instead(Box::new(self.0.clone()));
-            let play = Play::one(Terms { price, alt: None, exile: false, raise: None });
+            let play =
+                Play::one(Terms { price, alt: None, exile: false, by: None, raise: None, spend_as: None, less: None });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -281,7 +347,10 @@ impl Act for Madness {
             price: Price::Instead(Box::new(self.0.clone())),
             alt: Some(Alt::Madness),
             exile: false,
+            by: None,
             raise: None,
+            spend_as: None,
+            less: None,
         });
         if play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?.is_empty() {
             g.move_cards(io, &[o.id], Zone::Graveyard)?;
@@ -299,7 +368,7 @@ impl Act for Tick {
     fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            g.remove_time(o.id, 1);
+            g.remove_counters(o.id, &time(), 1);
         }
         Ok(())
     }
@@ -312,7 +381,15 @@ impl Act for PlaySuspended {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         let o = ctx.source.obj;
         if g.is_current(o) {
-            let play = Play::one(Terms { price: Price::Free, alt: Some(Alt::Suspended), exile: false, raise: None });
+            let play = Play::one(Terms {
+                price: Price::Free,
+                alt: Some(Alt::Suspended),
+                exile: false,
+                by: None,
+                raise: None,
+                spend_as: None,
+                less: None,
+            });
             play.play(g, io, ctx, ctx.you, vec![o.id], Some(1))?;
         }
         Ok(())
@@ -322,7 +399,8 @@ impl Act for PlaySuspended {
 impl Play {
     /// The player may cast one particular card for free, if it is one of these spells.
     pub(super) fn free(spell: Filter) -> Self {
-        let terms = Terms { price: Price::Free, alt: None, exile: false, raise: None };
+        let terms =
+            Terms { price: Price::Free, alt: None, exile: false, by: None, raise: None, spend_as: None, less: None };
         Self { spell: Some(spell), ..Self::one(terms) }
     }
 
@@ -335,6 +413,9 @@ impl Play {
             amount: Some(Amount::Fixed(1)),
             optional: true,
             terms,
+            exiled: None,
+            total: None,
+            repeats: false,
             copy: false,
             remember: false,
             forget: false,
@@ -364,7 +445,7 @@ impl Game {
 
     /// The first card a player draws in a turn can be revealed and cast.
     pub(crate) fn offer_miracle(&mut self, id: CardId) {
-        if let Some(cost) = self.card(id).rules.miracle.clone() {
+        for cost in self.card(id).rules.miracle.clone() {
             let text = format!("{} - Miracle", self.name(id));
             self.line_up(id, Arc::new(Miracle(cost)), &text, Vec::new());
             self.pending.iter_mut().next_back().into_iter().for_each(|t| t.ask_first = true);
@@ -380,7 +461,7 @@ impl Game {
 
     pub(crate) fn is_suspended(&self, id: CardId) -> bool {
         let card = self.card(id);
-        card.zone == Zone::Exile && card.rules.suspend.is_some() && self.snap(id).counters(&time()) > 0
+        card.zone == Zone::Exile && card.rules.has_suspend && self.snap(id).counters(&time()) > 0
     }
 
     pub(crate) fn suspend(&mut self, io: Io<'_, '_>, id: CardId, counters: i32) -> Result<(), Stop> {
@@ -399,16 +480,13 @@ impl Game {
         }
     }
 
-    fn remove_time(&mut self, id: CardId, n: i32) {
-        let had = self.snap(id).counters(&time());
-        self.remove_counters(id, &time(), n);
-        if had > 0 && had <= n && self.card(id).zone == Zone::Exile {
-            let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
+    /// The last time counter was removed from a suspended card.
+    pub(crate) fn play_suspended(&mut self, id: CardId) {
+        let text = "When the last time counter is removed from this card, if it's exiled, you may play it \
                         without paying its mana cost if able. If you can't, it remains exiled. If you cast a \
                         creature spell this way, it gains haste until you lose control of the spell or the \
                         permanent it becomes.";
-            self.line_up(id, Arc::new(PlaySuspended), text, Vec::new());
-        }
+        self.line_up(id, Arc::new(PlaySuspended), text, Vec::new());
     }
 }
 
@@ -456,7 +534,32 @@ pub struct Later {
     act: Arc<dyn Act>,
     ctx: Ctx,
     text: String,
-    upkeep: bool,
+    /// The next end step or cleanup step, or the next upkeep of its controller.
+    when: Phase,
+}
+
+/// Whoever controls the permanent that the spell became sacrifices it.
+#[derive(Debug)]
+struct SacrificeAfterFlash(Obj);
+
+impl Act for SacrificeAfterFlash {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, _: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        let permanent = Obj { stay: self.0.stay + 1, ..self.0 };
+        if g.on_battlefield(permanent) {
+            g.sacrifice(io, &[permanent.id])?;
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    /// A spell with `MayFlashSac` that was cast when no sorcery could be.
+    pub(crate) fn sacrifice_after_flash(&mut self, id: CardId, you: PlayerId) {
+        let text = format!("At the beginning of the next cleanup step, sacrifice {}.", self.name(id));
+        let ctx = Ctx { you, ..self.ctx(id) };
+        let act = Arc::new(SacrificeAfterFlash(self.obj(id)));
+        self.later.push(Later { act, ctx, text, when: Phase::Cleanup });
+    }
 }
 
 /// Cast it for free once more. Java: the `Rebound` replacement in `CardFactoryUtil`.
@@ -466,7 +569,15 @@ struct Rebound(Obj);
 impl Act for Rebound {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
         if g.is_current(self.0) {
-            let play = Play::one(Terms { price: Price::Free, alt: None, exile: false, raise: None });
+            let play = Play::one(Terms {
+                price: Price::Free,
+                alt: None,
+                exile: false,
+                by: None,
+                raise: None,
+                spend_as: None,
+                less: None,
+            });
             play.play(g, io, ctx, ctx.you, vec![self.0.id], Some(1))?;
         }
         Ok(())
@@ -492,18 +603,44 @@ impl Act for Unearth {
     }
 }
 
+/// What Forge keeps in the command zone although the rules here are kept elsewhere: it goes once the card it
+/// is about leaves this zone.
+fn notice(from: Zone) -> Arc<CardRules> {
+    let mut rules = super::effect_rules("CARDNAME's Effect".to_owned());
+    let event = Event::RememberedLeft { from: vec![from], to_any: true };
+    let end = Trigger::new(event, simple(Op::Act(Arc::new(super::effect::End))), String::new());
+    rules.triggers.push(Arc::new(Trigger { zones: Some(vec![Zone::Command]), immediate: true, ..end }));
+    rules.complete();
+    Arc::new(rules)
+}
+
+impl Game {
+    /// Says that a spell is exiled instead of going to a graveyard, which [`Game::leave_stack`] sees to. Java:
+    /// `PlayEffect.addReplaceGraveyardEffect`.
+    pub(crate) fn exiled_when_done(&mut self, id: CardId, by: CardId, you: PlayerId) {
+        static NOTICE: LazyLock<Arc<CardRules>> = LazyLock::new(|| notice(Zone::Stack));
+        self.card_mut(id).exile_after = true;
+        let (spell, host) = (self.obj(id), self.snap(by));
+        let effect = self.add_effect(Arc::clone(&NOTICE), you, &host, vec![Until::EndOfTurn]);
+        self.card_mut(effect).remembered.push(Target::Card(spell));
+    }
+}
+
 /// Makes a copy of the exiled source for each opponent, which has to attack them this turn.
 #[derive(Debug)]
 pub(crate) struct Encore(pub Arc<CardRules>);
 
 impl Act for Encore {
     fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
+        static NOTICE: LazyLock<Arc<CardRules>> = LazyLock::new(|| notice(Zone::Battlefield));
         let opponents = g.opponents(ctx.you);
         let new = opponents.iter().map(|_| g.create(Arc::clone(&self.0), ctx.you, Zone::Nowhere, true));
         let tokens: Vec<_> = new.collect();
         let made = g.move_cards(io, &tokens, Zone::Battlefield)?;
         for (o, opponent) in made.iter().zip(opponents) {
             g.card_mut(o.id).must_attack = Some(opponent);
+            let effect = g.add_effect(Arc::clone(&NOTICE), ctx.you, &ctx.source, vec![Until::EndOfTurn]);
+            g.card_mut(effect).remembered.extend([Target::Card(*o), Target::Player(opponent)]);
         }
         let haste = AbilityChange::keywords(KwSet::EMPTY.with(Kw::Haste));
         g.alter(made, vec![What::Abilities(Arc::new(haste))], vec![Until::EndOfTurn]);
@@ -553,7 +690,7 @@ impl Game {
             act: Arc::new(Depart(cards.iter().map(|id| self.obj(*id)).collect(), how)),
             ctx,
             text,
-            upkeep: false,
+            when: Phase::End,
         });
     }
 
@@ -566,7 +703,8 @@ impl Game {
             Some(Alt::Warp) => Departure::Warp,
             _ => return,
         };
-        if self.card(id).zone == Zone::Battlefield {
+        // Forge puts an Aura there in another way, and forgets about this
+        if self.card(id).zone == Zone::Battlefield && self.card(id).rules.enchant.is_none() {
             self.leave_later(id, &[id], how, you);
         }
     }
@@ -577,23 +715,22 @@ impl Game {
         self.move_cards(io, &[id], Zone::Exile)?;
         let text = format!("At the beginning of your next upkeep, you may cast {name} without paying its mana cost.");
         let ctx = Ctx { you, ..self.ctx(id) };
-        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, upkeep: true });
+        self.later.push(Later { act: Arc::new(Rebound(self.obj(id))), ctx, text, when: Phase::Upkeep });
         Ok(())
     }
 
     /// Puts what waited for this step in line.
     pub(crate) fn no_longer_later(&mut self, phase: Phase) {
         let active = self.active;
-        let due =
-            |l: &Later| if l.upkeep { phase == Phase::Upkeep && l.ctx.you == active } else { phase == Phase::End };
+        let due = |l: &Later| l.when == phase && (phase != Phase::Upkeep || l.ctx.you == active);
         let (now, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later).into_iter().partition(due);
         self.later = rest;
-        for Later { act, ctx, text, upkeep } in now {
+        for Later { act, ctx, text, when } in now {
             let id = ctx.source.obj.id;
             self.line_up(id, act, &text, Vec::new());
             if let Some(t) = self.pending.last_mut() {
                 t.ctx = ctx;
-                Arc::make_mut(&mut t.trigger).optional = upkeep.then_some(Defined::You);
+                Arc::make_mut(&mut t.trigger).optional = (when == Phase::Upkeep).then_some(Defined::You);
             }
         }
     }

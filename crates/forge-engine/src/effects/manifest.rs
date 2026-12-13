@@ -27,12 +27,16 @@ struct Manifest {
     who: Defined,
     amount: Amount,
     remember: bool,
+    /// With ward {2}. Java: `CloakEffect`.
+    cloak: bool,
+    tapped: bool,
+    shuffle: bool,
 }
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     let from = match api {
         ApiType::ManifestDread => From::Dread,
-        ApiType::Manifest => match (r.get("Choices"), r.get("ChoiceZone"), r.get("Defined")) {
+        ApiType::Manifest | ApiType::Cloak => match (r.get("Choices"), r.get("ChoiceZone"), r.get("Defined")) {
             (None, None, None | Some("TopOfLibrary")) => From::Top,
             (None, None, Some(d)) => From::These(l.defined(d)?),
             (filter, zone, None) => {
@@ -52,8 +56,10 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         None => Defined::You,
     };
     let amount = l.amount(r.get("Amount").unwrap_or("1"))?;
-    let remember = r.flag("RememberManifested")?;
-    Ok(Some(Op::Act(Arc::new(Manifest { from, who, amount, remember }))))
+    let cloak = api == ApiType::Cloak;
+    let remember = r.flag(if cloak { "RememberCloaked" } else { "RememberManifested" })?;
+    let (tapped, shuffle) = (r.flag("Tapped")?, r.flag("Shuffle")?);
+    Ok(Some(Op::Act(Arc::new(Manifest { from, who, amount, remember, cloak, tapped, shuffle }))))
 }
 
 impl Act for Manifest {
@@ -66,7 +72,7 @@ impl Act for Manifest {
                 From::Top => {
                     let top: Vec<_> = g.player(p).library.iter().take(n).copied().collect();
                     for id in top {
-                        made.extend(g.manifest(io, &[id], p)?);
+                        made.extend(g.manifest(io, self, &[id], p)?);
                     }
                 }
                 From::Dread => {
@@ -75,7 +81,7 @@ impl Act for Manifest {
                         let choices = top.iter().copied().map(Choice::Card).collect();
                         let question = Question::Find("a card to manifest".to_owned());
                         let Some(&id) = g.ask_cards(io, p, question, source, choices, 1, 1)?.first() else { continue };
-                        let moved = g.manifest(io, &[id], p)?;
+                        let moved = g.manifest(io, self, &[id], p)?;
                         top.retain(|c| *c != id);
                         // a card that could not enter goes where the other one goes
                         top.extend(moved.is_empty().then_some(id));
@@ -84,13 +90,16 @@ impl Act for Manifest {
                     }
                 }
                 From::These(d) => {
-                    let cards: Vec<_> = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect();
+                    let mut cards: Vec<_> = g.defined_cards(d, ctx, steps).into_iter().map(|o| o.id).collect();
+                    if self.shuffle {
+                        cards = g.in_random_order(io, p, cards);
+                    }
                     if cards.iter().all(|id| g.card(*id).zone == Zone::Library) {
                         for id in cards {
-                            made.extend(g.manifest(io, &[id], p)?);
+                            made.extend(g.manifest(io, self, &[id], p)?);
                         }
                     } else {
-                        made.extend(g.manifest(io, &cards, p)?);
+                        made.extend(g.manifest(io, self, &cards, p)?);
                     }
                 }
                 From::Chosen(zone, filter) => {
@@ -100,7 +109,7 @@ impl Act for Manifest {
                     let choices = cards.into_iter().map(Choice::Card).collect();
                     let question = Question::Find("cards to manifest".to_owned());
                     let cards = g.ask_cards(io, p, question, source, choices, n, n)?;
-                    made.extend(g.manifest(io, &cards, p)?);
+                    made.extend(g.manifest(io, self, &cards, p)?);
                 }
             }
             if self.remember {
@@ -112,11 +121,12 @@ impl Act for Manifest {
 }
 
 impl Game {
-    fn manifest(&mut self, io: Io<'_, '_>, ids: &[CardId], p: PlayerId) -> Result<Vec<Obj>, Stop> {
-        let how = Arrival { face: Some(Face::FaceDown), controller: Some(p), ..Arrival::default() };
+    fn manifest(&mut self, io: Io<'_, '_>, how: &Manifest, ids: &[CardId], p: PlayerId) -> Result<Vec<Obj>, Stop> {
+        let face = if how.cloak { Face::Cloaked } else { Face::FaceDown };
+        let how = Arrival { face: Some(face), tapped: how.tapped, controller: Some(p), ..Arrival::default() };
         // Java turns it face down first, so what looks at the card in its old zone sees a creature
         ids.iter().for_each(|id| {
-            self.show_face(*id, Face::FaceDown);
+            self.show_face(*id, face);
         });
         self.move_cards_with(io, ids, Zone::Battlefield, &how)?;
         let (there, failed): (Vec<_>, Vec<_>) =

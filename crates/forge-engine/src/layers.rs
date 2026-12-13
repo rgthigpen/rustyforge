@@ -15,8 +15,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet, Op,
-    Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet,
+    Mummy, Op, PaysWith, Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -57,6 +57,129 @@ pub struct Gained {
     pub triggers: Vec<Arc<Trigger>>,
     pub statics: Vec<Arc<Static>>,
     pub replacements: Vec<Arc<Replacement>>,
+    pub casting: Casting,
+}
+
+/// Abilities that matter where a card can be cast, while it is, or as it enters.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Casting {
+    pub ways: Vec<Arc<AltCast>>,
+    pub when_cast: Vec<Arc<Trigger>>,
+    pub mummy: Option<(Cost, Mummy)>,
+    pub cascade: u32,
+    pub rebound: bool,
+    pub foretell: bool,
+    pub has_suspend: bool,
+    pub plot: Option<Cost>,
+    pub madness: Option<Cost>,
+    pub miracle: Vec<Cost>,
+    pub enchant: Option<Filter>,
+    pub pays_with: PaysWith,
+}
+
+impl Casting {
+    /// Takes all of it out of these rules.
+    pub(crate) fn take(rules: &mut CardRules) -> Self {
+        use std::mem::take;
+        Self {
+            ways: take(&mut rules.ways),
+            when_cast: take(&mut rules.when_cast),
+            mummy: rules.mummy.take(),
+            cascade: take(&mut rules.cascade),
+            rebound: take(&mut rules.rebound),
+            foretell: take(&mut rules.foretell),
+            has_suspend: take(&mut rules.has_suspend),
+            plot: rules.plot.take(),
+            madness: rules.madness.take(),
+            miracle: take(&mut rules.miracle),
+            enchant: rules.enchant.take(),
+            pays_with: take(&mut rules.pays_with),
+        }
+    }
+
+    /// These and those.
+    pub(crate) fn add(&mut self, more: Self) {
+        let mut rules = CardRules::default();
+        self.add_to(&mut rules);
+        more.add_to(&mut rules);
+        *self = Self::take(&mut rules);
+    }
+
+    pub(crate) fn add_to(&self, rules: &mut CardRules) {
+        let Self {
+            ways,
+            when_cast,
+            mummy,
+            cascade,
+            rebound,
+            foretell,
+            has_suspend,
+            plot,
+            madness,
+            miracle,
+            enchant,
+            pays_with,
+        } = self;
+        rules.ways.extend(ways.iter().cloned());
+        rules.when_cast.extend(when_cast.iter().cloned());
+        if mummy.is_some() {
+            rules.mummy.clone_from(mummy);
+        }
+        rules.cascade += cascade;
+        rules.rebound |= rebound;
+        rules.foretell |= foretell;
+        rules.has_suspend |= has_suspend;
+        let first = |have: &mut Option<Cost>, new: &Option<Cost>| *have = have.take().or_else(|| new.clone());
+        first(&mut rules.plot, plot);
+        first(&mut rules.madness, madness);
+        rules.miracle.extend(miracle.iter().cloned());
+        if enchant.is_some() {
+            rules.enchant.clone_from(enchant);
+        }
+        rules.pays_with = rules.pays_with.and(*pays_with);
+    }
+
+    fn take_from(&self, rules: &mut CardRules) {
+        let Self {
+            ways,
+            when_cast,
+            mummy,
+            cascade,
+            rebound,
+            foretell,
+            has_suspend,
+            plot,
+            madness,
+            miracle,
+            enchant,
+            pays_with,
+        } = self;
+        rules.ways.retain(|w| !ways.iter().any(|lost| Arc::ptr_eq(w, lost)));
+        rules.when_cast.retain(|t| !when_cast.iter().any(|lost| Arc::ptr_eq(t, lost)));
+        if mummy.is_some() && rules.mummy == *mummy {
+            rules.mummy = None;
+        }
+        rules.cascade = rules.cascade.saturating_sub(*cascade);
+        rules.rebound &= !rebound;
+        rules.foretell &= !foretell;
+        rules.has_suspend &= !has_suspend;
+        let lose = |have: &mut Option<Cost>, lost: &Option<Cost>| {
+            if lost.is_some() && have == lost {
+                *have = None;
+            }
+        };
+        lose(&mut rules.plot, plot);
+        lose(&mut rules.madness, madness);
+        for lost in miracle {
+            if let Some(i) = rules.miracle.iter().position(|have| have == lost) {
+                rules.miracle.remove(i);
+            }
+        }
+        if enchant.is_some() && rules.enchant == *enchant {
+            rules.enchant = None;
+        }
+        rules.pays_with = rules.pays_with.without(*pays_with);
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,9 +200,10 @@ impl AbilityChange {
 
     /// Whether it touches more than yes-or-no keywords.
     fn changes_rules(&self) -> bool {
-        let Gained { kws: _, named, activated, triggers, statics, replacements } = &self.gain;
+        let Gained { kws: _, named, activated, triggers, statics, replacements, casting } = &self.gain;
         self.lose != Losing::Nothing
             || !self.lose_named.is_empty()
+            || *casting != Casting::default()
             || !(named.is_empty()
                 && activated.is_empty()
                 && triggers.is_empty()
@@ -315,6 +439,7 @@ impl CardRules {
             self.activated.retain(|a| !gain.activated.iter().any(|g| Arc::ptr_eq(a, g)));
             self.triggers.retain(|a| !gain.triggers.iter().any(|g| Arc::ptr_eq(a, g)));
             self.statics.retain(|a| !gain.statics.iter().any(|g| Arc::ptr_eq(a, g)));
+            gain.casting.take_from(self);
             self.replacements.retain(|a| !gain.replacements.iter().any(|g| Arc::ptr_eq(a, g)));
         }
     }
@@ -334,13 +459,29 @@ impl CardRules {
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
-        (self.foretell, self.exiled_instead, self.cascade) = (false, false, 0);
-        (self.plot, self.madness, self.miracle, self.suspend) = (None, None, None, None);
+        (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
+        (self.plot, self.madness, self.suspend) = (None, None, None);
+        self.miracle.clear();
         self.enchant = None;
     }
 
+    /// Adds every ability of another card.
+    pub(crate) fn gain_all(&mut self, other: &Self) {
+        let mut rest = other.clone();
+        Casting::take(&mut rest).add_to(self);
+        self.kws = self.kws.union(rest.kws);
+        self.named.extend(rest.named);
+        self.activated.extend(rest.activated);
+        self.triggers.extend(rest.triggers);
+        self.statics.extend(rest.statics);
+        self.replacements.extend(rest.replacements);
+        self.enters.extend(rest.enters);
+        self.exiled_instead |= rest.exiled_instead;
+    }
+
     pub(crate) fn gain(&mut self, gain: &Gained) {
-        let Gained { kws, named, activated, triggers, statics, replacements } = gain;
+        let Gained { kws, named, activated, triggers, statics, replacements, casting } = gain;
+        casting.add_to(self);
         self.kws = self.kws.union(*kws);
         self.activated.extend(activated.iter().cloned());
         self.triggers.extend(triggers.iter().cloned());
@@ -356,6 +497,17 @@ impl CardRules {
 }
 
 impl Card {
+    /// What it would be if it had never mutated.
+    pub(crate) fn before_mutating(&self) -> &Arc<CardRules> {
+        let ours = self.mutated.as_ref().map(|(_, rules)| rules);
+        let copy = self.changes.iter().rev().find_map(|a| match &a.what {
+            What::Copy(rules, _) if !ours.is_some_and(|ours| Arc::ptr_eq(ours, rules)) => Some(rules),
+            _ => None,
+        });
+        let original = copy.unwrap_or(&self.whole);
+        original.face(self.face).unwrap_or(original)
+    }
+
     /// The card with all its faces that this is, or is a copy of.
     pub(crate) fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
@@ -460,6 +612,10 @@ impl Card {
                 rules.gain(&change.gain);
             }
         }
+        // the tokens copy the card and nothing that changes it
+        if let Some((cost, kind)) = rules.mummy.take() {
+            rules.activated.push(Arc::new(crate::ways::mummy(base, cost, kind)));
+        }
         Arc::new(rules)
     }
 
@@ -561,6 +717,9 @@ impl Game {
             }
             let c = self.card_mut(id);
             c.changes.clear();
+            if let Some((time, rules)) = c.mutated.clone() {
+                c.put(Applied { time, order: 0, cda: false, what: What::Copy(rules, Memory::default()) });
+            }
             if c.zone == Zone::Battlefield && c.is_quick() {
                 let what = What::Abilities(Arc::clone(&HASTE));
                 c.put(Applied { time: c.timestamp, order: 0, cda: false, what });

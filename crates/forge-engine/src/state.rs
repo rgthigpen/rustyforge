@@ -149,8 +149,22 @@ pub struct Card {
     pub unearthed: bool,
     /// Whom it has to attack this turn if it can.
     pub must_attack: Option<PlayerId>,
+    /// The creature that it haunts from exile.
+    pub haunting: Option<Obj>,
+    /// Who may look at it while it is face down in exile.
+    pub seen_by: Vec<PlayerId>,
     /// Put onto the battlefield face down by an effect.
     pub manifested: bool,
+    /// The cards that make up a melded or mutated permanent, this one included, the one on top first.
+    pub merged: Vec<CardId>,
+    /// Everything that the permanent was made of with which it left the battlefield, in the same order.
+    /// Java: `AbilityKey.MergedCards`.
+    pub parts: Vec<CardId>,
+    /// What it is since it last mutated.
+    pub mutated: Option<(u64, Arc<CardRules>)>,
+    pub times_mutated: i32,
+    /// Whether it would be a token by itself. Only set if it has mutated.
+    pub own_token: bool,
     /// The copy of its other spell that can be cast, if it is prepared, and the way back from there.
     pub prepared: Option<CardId>,
     pub prepared_by: Option<CardId>,
@@ -736,6 +750,8 @@ pub struct Game {
     /// What left the battlefield during the current effect. Some of its abilities still trigger.
     pub departed: Vec<Arc<Snap>>,
     pub creature_died: bool,
+    /// What dealt combat damage to a player this turn, as it was then.
+    pub hit_players: Vec<Arc<Snap>>,
     /// Abilities that resolved this turn: the source, which of its effects, and whose it was.
     pub abilities_resolved: Vec<(Obj, usize, PlayerId)>,
     /// Spells as they were when they were cast this turn.
@@ -819,6 +835,7 @@ impl Game {
             applying: Vec::new(),
             departed: Vec::new(),
             creature_died: false,
+            hit_players: Vec::new(),
             abilities_resolved: Vec::new(),
             combats_over: 0,
             cast_this_turn: Vec::new(),
@@ -902,7 +919,14 @@ impl Game {
             unearthed: false,
             changed_sides: false,
             must_attack: None,
+            haunting: None,
+            seen_by: Vec::new(),
             manifested: false,
+            merged: Vec::new(),
+            parts: Vec::new(),
+            mutated: None,
+            times_mutated: 0,
+            own_token: false,
             prepared: None,
             prepared_by: None,
             transformed: 0,

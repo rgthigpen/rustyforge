@@ -55,8 +55,6 @@ pub struct Arrival {
     pub face: Option<Face>,
     /// Creatures that enter attacking, and whom.
     pub attacks: Vec<(CardId, Target)>,
-    /// It still remembers what it did while it was entering.
-    pub keeps_memory: bool,
     /// An effect in the command zone that is about what enters, as long as it stays.
     pub effect: Option<CardId>,
 }
@@ -131,6 +129,12 @@ pub enum Happened {
         card: Arc<Snap>,
     },
     TurnedUp {
+        card: Arc<Snap>,
+    },
+    Plotted {
+        card: Arc<Snap>,
+    },
+    Mutated {
         card: Arc<Snap>,
     },
     Unlocked {
@@ -253,6 +257,8 @@ impl Event {
                 | (Self::TargetedByOpponent, Happened::Targeted { .. })
                 | (Self::Transformed { .. }, Happened::Transformed { .. })
                 | (Self::TurnedUp { .. }, Happened::TurnedUp { .. })
+                | (Self::Plotted { .. }, Happened::Plotted { .. })
+                | (Self::Mutated { .. }, Happened::Mutated { .. })
                 | (Self::Unlocked { .. }, Happened::Unlocked { .. })
                 | (Self::FullyUnlocked { .. }, Happened::FullyUnlocked { .. })
                 | (Self::Used { .. }, Happened::Used { .. })
@@ -441,8 +447,11 @@ impl Game {
     /// The face that a card will show on the battlefield.
     pub(crate) fn face_entering(&self, id: CardId, how: &Arrival) -> Face {
         let card = self.card(id);
-        // a card only keeps showing another face from the stack to the battlefield
-        how.face.unwrap_or(if self.night == Some(true) && card.whole.daybound {
+        // a card only keeps showing another face from the stack to the battlefield, or if it was exiled face
+        // down and nothing has turned it over
+        how.face.unwrap_or(if card.zone == Zone::Exile && card.face.is_down() {
+            card.face
+        } else if self.night == Some(true) && card.whole.daybound {
             Face::Backside
         } else if card.zone == Zone::Stack {
             card.face
@@ -580,9 +589,7 @@ impl Game {
         card.uses.clear();
         card.modes_chosen.clear();
         card.uses_ever.clear();
-        if !how.keeps_memory {
-            card.remembered.clear();
-        }
+        // what it remembers and has imprinted goes along. Java: `CardCopyService.copyCard`
         card.chosen = how.chosen;
         card.targeted_by.clear();
         (card.attacks_this_turn, card.taps_this_turn) = (0, 0);
@@ -590,7 +597,6 @@ impl Game {
         card.counter_times.clear();
         card.detained.clear();
         card.got_counters.clear();
-        card.imprinted.clear();
         // Java: `SpellAbilityEffect.handleExiledWith`
         card.exiled_with = how.exiled_with.filter(|_| !card.token);
         card.came_from = Some(old.zone);
@@ -606,8 +612,11 @@ impl Game {
             card.spent = Arc::default();
         }
         (card.adventurer, card.transformed) = (None, 0);
+        card.parts.clear();
         (card.foretold, card.plotted, card.exile_after) = (false, false, false);
         (card.warped, card.unearthed, card.manifested) = (false, false, false);
+        card.seen_by.clear();
+        card.haunting = None;
         (card.must_attack, card.changed_sides) = (None, false);
         (card.entered_turn, card.new_since_upkeep) = (turn, true);
         if from_stack && to == Zone::Battlefield {
@@ -634,14 +643,20 @@ impl Game {
             card.tapped = how.tapped;
             card.attached_to = how.hosts.iter().find(|(c, _)| *c == id).map(|(_, host)| *host).or(how.attach_to);
         }
-        // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
-        let copy = self.card(id).prepared_by.is_some() && to == Zone::Exile;
-        let ceases = self.card(id).token && !copy && !matches!(to, Zone::Battlefield | Zone::Stack);
         self.ghosts.extend(before);
-        if let Some(list) = self.zone_list(owner, to).filter(|_| !ceases) {
-            match usize::try_from(how.position) {
-                Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), id),
-                _ => list.push(id),
+        let parts = if old.zone == Zone::Battlefield { self.come_apart(id, to) } else { vec![id] };
+        for part in parts {
+            // Java: `Zone.add` leaves out tokens, although they know where they went until they cease to exist
+            let card = self.card(part);
+            let copy = card.prepared_by.is_some() && to == Zone::Exile;
+            if card.token && !copy && !matches!(to, Zone::Battlefield | Zone::Stack) {
+                continue;
+            }
+            if let Some(list) = self.zone_list(card.owner, to) {
+                match usize::try_from(how.position) {
+                    Ok(at) if to == Zone::Library => list.insert(at.min(list.len()), part),
+                    _ => list.push(part),
+                }
             }
         }
         let mut counters = how.counters;
@@ -813,6 +828,8 @@ impl Game {
             (Event::Watched(mode), Happened::Watched(now)) => mode == now,
             (Event::Tapped { card: f }, Happened::Tapped { card })
             | (Event::TurnedUp { card: f }, Happened::TurnedUp { card })
+            | (Event::Plotted { card: f }, Happened::Plotted { card })
+            | (Event::Mutated { card: f }, Happened::Mutated { card })
             | (Event::Transformed { card: f }, Happened::Transformed { card }) => self.matches(f, card, ctx),
             (Event::Expended { player: f, amount: wanted }, Happened::Expended { player: p, amount }) => {
                 wanted == amount && player(f, *p)
@@ -862,6 +879,10 @@ impl Game {
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(player), ..Cause::default() };
         let cause = Cause { x: Some(card.x_paid), ..cause }.with(Key::SpellAbility, spell);
         self.cascade(id);
+        for trigger in self.card(id).rules.when_cast.clone() {
+            let ctx = self.ctx(id);
+            self.pending.push(PendingTrigger { trigger, ctx, ability: None, ask_first: false });
+        }
         self.happen(Happened::Cast { card, player }, cause);
         self.copied_event();
     }
@@ -1053,6 +1074,14 @@ impl Game {
         }
     }
 
+    /// Java: `Card.setPlotted`.
+    pub(crate) fn make_plotted(&mut self, id: CardId) {
+        self.card_mut(id).plotted = true;
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(Happened::Plotted { card }, cause);
+    }
+
     pub(crate) fn turned_up_event(&mut self, id: CardId) {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
@@ -1063,6 +1092,12 @@ impl Game {
         let card = self.snap(id);
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(from), ..Cause::default() };
         self.happen(Happened::ChangedSides { card, from }, cause);
+    }
+
+    pub(crate) fn mutated_event(&mut self, id: CardId) {
+        let card = self.snap(id);
+        let cause = Cause { card: Some(Arc::clone(&card)), player: Some(card.controller), ..Cause::default() };
+        self.happen(Happened::Mutated { card }, cause);
     }
 
     pub(crate) fn transformed_event(&mut self, id: CardId) {

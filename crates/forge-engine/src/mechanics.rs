@@ -143,6 +143,23 @@ impl Lower<'_> {
                 let draw = Op::Draw { who: crate::rules::Defined::You, amount: Amount::Fixed(1) };
                 self.overridden(&format!("{ENTERS} | CheckSVar$ Count$xPaid | SVarCompare$ GE5"), simple(draw))?
             }
+            Keyword::Haunt => {
+                crate::effects::haunt::keyword(self, k, rules)?;
+                return Ok(true);
+            }
+            Keyword::Recover => {
+                // with "other" for a creature that does not see itself die, which says nothing about other cards
+                let back = format!(
+                    "DB$ ChangeZone | Defined$ Self | Origin$ Graveyard | Destination$ Hand | UnlessCost$ {n} \
+                     | UnlessPayer$ You | UnlessSwitched$ True | UnlessResolveSubs$ WhenNotPaid | SubAbility$ KwExile\n\
+                     SVar:KwExile:DB$ ChangeZone | Defined$ Self | Origin$ Graveyard | Destination$ Exile"
+                );
+                self.scripted(
+                    "Mode$ ChangesZone | ValidCard$ Creature.Other+YouOwn | Origin$ Battlefield \
+                     | Destination$ Graveyard | TriggerZones$ Graveyard",
+                    &back,
+                )?
+            }
             _ => return Ok(false),
         };
         rules.triggers.push(Arc::new(trigger));

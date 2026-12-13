@@ -42,6 +42,33 @@ struct Landing {
     other: Option<OtherPlace>,
     memory: Memory,
     at_end: Option<AtEnd>,
+    /// Onto the battlefield face down.
+    face_down: bool,
+    hides: Hides,
+}
+
+/// Cards that are exiled face down.
+#[derive(Debug)]
+pub(super) struct Hides {
+    face_down: bool,
+    /// Whether the player who exiles them may look at them.
+    look: bool,
+}
+
+impl Hides {
+    pub fn read(r: &Reader<'_>) -> Lowered<Self> {
+        Ok(Self { face_down: r.flag("ExileFaceDown")?, look: r.flag("WithMayLook")? })
+    }
+
+    /// Turns a card face down that has moved, unless it went somewhere else.
+    pub fn hide(&self, g: &mut Game, o: Obj, by: PlayerId) {
+        if self.face_down && g.is_current(o) && g.card(o.id).zone == Zone::Exile {
+            g.show_face(o.id, Face::FaceDown);
+        }
+        if self.look {
+            g.card_mut(o.id).seen_by.push(by);
+        }
+    }
 }
 
 /// What cards are attached to as they enter: what the text refers to, or else anything that matches.
@@ -103,14 +130,17 @@ impl Memory {
         if self.remember_before {
             g.remember(ctx, [Target::Card(before)]);
         }
+        let others = g.other_parts(after);
         if self.remember {
             g.remember(ctx, [Target::Card(after)]);
+            g.remember(ctx, others.iter().copied().map(Target::Card));
         }
         if self.forget {
             g.change_memory(ctx, |remembered, _| remembered.retain(|t| !is_card(*t, after.id)));
         }
         if self.imprint {
             g.imprint(ctx, [after]);
+            g.imprint(ctx, others);
         }
     }
 }
@@ -200,6 +230,13 @@ impl Landing {
             ends_spell: true,
             other,
             memory: Memory::read(r)?,
+            face_down: match r.flag("FaceDown")? {
+                true if r.get("Destination") != Some("Battlefield") => {
+                    return Err("value ChangeZone FaceDown".to_owned());
+                }
+                face_down => face_down,
+            },
+            hides: Hides::read(r)?,
         })
     }
 
@@ -260,7 +297,11 @@ impl Landing {
             counters: self.counters.iter().map(|k| (k.clone(), amount)).collect(),
             exiled_with: g.exiling(ctx, to),
             spell_goes_on: !self.ends_spell,
-            face: self.transformed.then_some(Face::Backside),
+            face: match (self.transformed, self.face_down) {
+                (true, _) => Some(Face::Backside),
+                (_, true) => Some(Face::FaceDown),
+                _ => None,
+            },
             ..Arrival::default()
         };
         let able: Vec<_> = ids.iter().copied().filter(|id| !self.transformed || g.can_transform(*id, false)).collect();
@@ -312,6 +353,20 @@ impl Landing {
         }
         let effect = how.effect;
         let after = g.arrive(io, &entering, to, how)?;
+        for o in &after {
+            self.hides.hide(g, *o, ctx.you);
+            g.arrange_parts(io, o.id, position)?;
+            let parts = g.other_parts(*o);
+            for part in &parts {
+                for kind in &self.counters {
+                    g.add_counters(io, ctx.you, part.id, kind, amount)?;
+                }
+            }
+            // what was remembered as one permanent
+            if !parts.is_empty() && !self.memory.remember_before && g.memory(ctx).iter().any(|t| is_card(*t, o.id)) {
+                g.remember(ctx, parts.into_iter().map(Target::Card));
+            }
+        }
         if let Some(effect) = effect.filter(|e| g.card(*e).remembered.is_empty()) {
             g.end_effect(effect);
         }
@@ -341,7 +396,11 @@ impl Landing {
             return;
         }
         let gone = moved.iter().filter(|(_, from, o)| g.card(o.id).zone != *from && !g.card(o.id).token);
-        let cards: Vec<_> = gone.map(|(_, from, o)| (*o, *from)).collect();
+        let gone = gone.flat_map(|(_, from, o)| {
+            let others = g.other_parts(*o).into_iter().filter(|o| !g.card(o.id).token);
+            std::iter::once(*o).chain(others).map(|o| (o, *from))
+        });
+        let cards: Vec<_> = gone.collect();
         if g.on_battlefield(ctx.source.obj) {
             g.until_left.push(UntilLeft { host: ctx.source.obj, cards });
         } else {

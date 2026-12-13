@@ -375,10 +375,17 @@ impl<'a> Lower<'a> {
             note(lowered);
         }
         for s in &f.statics {
-            if s.modes[..] == [StaticMode::OptionalCost] {
+            if s.modes[..] == [StaticMode::OptionalCost] && s.params.get("ValidCard") == Some("Card.Self") {
                 note(self.optional_cost(s, &mut rules));
             } else if s.modes == [StaticMode::AlternativeCost] && crate::ways::is_own_cost(s) {
                 note(crate::ways::alternative_cost(self, s).map(|way| rules.ways.push(Arc::new(way))));
+                if let Some(f) = s.params.get("ManaRestriction") {
+                    let only = |source| {
+                        let rule = Rule::ManaFrom { source, others: false, other_cost: true };
+                        Static::Law(Law { rule, conditions: Vec::new(), zones: None })
+                    };
+                    note(self.filter(f).map(|f| rules.statics.push(Arc::new(only(f)))));
+                }
             } else {
                 note(self.static_ability(s).map(|s| rules.statics.extend(s.into_iter().map(Arc::new))));
             }
@@ -387,6 +394,9 @@ impl<'a> Lower<'a> {
             if !self.special_replacement(r, &mut rules) {
                 note(self.replacement(r).map(|r| rules.replacements.push(Arc::new(r))));
             }
+        }
+        if f.keywords.iter().any(|k| k.keyword == Some(Keyword::Paradigm)) {
+            note(self.paradigm().map(|last| rules.spell = rules.spell.take().map(|spell| spell.then(&last))));
         }
         if let Some(loyalty) = &f.loyalty {
             let own = self.amount(loyalty).and_then(|n| self.enters_with_own(CounterKind::Loyalty, n));
@@ -558,12 +568,29 @@ impl<'a> Lower<'a> {
                     let paid = Amount::Count(Box::new(Count::Extra(extra)));
                     count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((what, rest)) = e.body.split_once('.')
-                    && (what.starts_with("wasCastFrom") || matches!(what, "Escaped" | "Foretold" | "Madness"))
+                    && (what.starts_with("wasCastFrom")
+                        || matches!(what, "Escaped" | "Foretold" | "Freerunning" | "Madness"))
                 {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     let name = what[..1].to_lowercase() + &what[1..];
                     let filter = self.filter(&format!("Card.{name}"))?;
                     count(Count::SourceIs(filter, self.amount(yes)?, self.amount(no)?))
+                } else if let Some((name @ ("AltCost" | "Emerged"), rest)) = e.body.split_once('.') {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let cast = Prop::CastFor(if name == "AltCost" { Alt::AltCost } else { Alt::Emerge });
+                    let filter = self.filter_with("Card", cast)?;
+                    count(Count::SourceIs(filter, self.amount(yes)?, self.amount(no)?))
+                } else if let Some((name @ ("IfCastInOwnMainPhase" | "InOwnMainPhase"), rest)) = e.body.split_once('.')
+                {
+                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
+                    let (yes, no) = (self.amount(yes)?, self.amount(no)?);
+                    let main = Amount::Count(Box::new(Count::OwnMain));
+                    let now = Count::AtLeast(main, 1, yes, no.clone());
+                    if name == "InOwnMainPhase" {
+                        count(now)
+                    } else {
+                        count(Count::SourceIs(self.filter("Card.wasCast")?, Amount::Count(Box::new(now)), no))
+                    }
                 } else if let Some((word, rest)) = e.body.split_once('.')
                     && let Ok(c) = self.named_condition(word)
                 {
@@ -824,6 +851,7 @@ impl<'a> Lower<'a> {
         };
         let (name, rest) = body.split_once('.').unwrap_or((body, ""));
         Some(match name {
+            "TimesMutated" if rest.is_empty() => count(Count::TimesMutated),
             "PromisedGift" => {
                 let (yes, no) = rest.split_once('.')?;
                 self.amount(yes).and_then(|yes| count(Count::Gifted(yes, self.amount(no)?)))
@@ -834,11 +862,6 @@ impl<'a> Lower<'a> {
             "Hellbent" => either(Milestone::Hellbent, rest),
             "Monarch" => either(Milestone::Monarch, rest),
             "Initiative" => either(Milestone::Initiative, rest),
-            "InOwnMainPhase" | "IfInOwnMainPhase" | "IfCastInOwnMainPhase" => {
-                let (yes, no) = rest.split_once('.')?;
-                let cast = name.starts_with("IfCast");
-                self.amount(yes).and_then(|yes| count(Count::OwnMain { cast, yes, no: self.amount(no)? }))
-            }
             _ if body.starts_with("SecondMostProminentColor ") => {
                 self.filter(&body["SecondMostProminentColor ".len()..]).and_then(|f| count(Count::SecondColor(f)))
             }
@@ -1143,10 +1166,22 @@ impl<'a> Lower<'a> {
             "dashed" => return yes(Prop::CastFor(Alt::Dash)),
             "blitzed" => return yes(Prop::CastFor(Alt::Blitz)),
             "evoked" => return yes(Prop::CastFor(Alt::Evoke)),
+            "sharesOwnerWith" => return yes(Prop::SharesOwner),
+            "suspended" => return yes(Prop::Suspended),
+            "HauntedBy" => return yes(Prop::Haunted),
+            "CastSa Spell.MayPlaySource" => return yes(Prop::CastThanksToSource),
+            "CastSa Spell.Mayhem" => return yes(Prop::CastFor(Alt::Mayhem)),
+            "CastSa Spell.Warp" => return yes(Prop::CastFor(Alt::Warp)),
+            "impended" => return yes(Prop::CastFor(Alt::Impending)),
+            "prowled" => return yes(Prop::CastFor(Alt::Prowl)),
+            "spectacle" => return yes(Prop::CastFor(Alt::Spectacle)),
+            "sneaked" => return yes(Prop::CastFor(Alt::Sneak)),
             "foretold" => return yes(Prop::Foretold),
             "madness" => return yes(Prop::CastFor(Alt::Madness)),
             "IsImprinted" => return yes(Prop::In(Defined::Imprinted)),
             "ExiledWithSource" => return yes(Prop::ExiledWithSource),
+            "ThisTurnCast" => return yes(Prop::CastThisTurn),
+            "ExiledWithEffectSource" if self.in_effect => return yes(Prop::ExiledWithEffectSource),
             "TargetedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::AllTargets))),
             "TargetedPlayerOwn" => return yes(Prop::OwnedBy(Whose::Defined(Defined::AllTargets))),
             "RememberedPlayerCtrl" => return yes(Prop::ControlledBy(Whose::Defined(Defined::Remembered))),
@@ -1241,6 +1276,16 @@ impl<'a> Lower<'a> {
         }
         if let Some(k) = name.strip_prefix("without").and_then(evergreen) {
             return no(Prop::Kw(k));
+        }
+        if let Some(what) = name.strip_prefix("hasKeywordEnchant:") {
+            return yes(Prop::Enchants(self.filter(what)?));
+        }
+        if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
+            return yes(Prop::Landwalk(walk.to_owned()));
+        }
+        // "withFlash" would find flashback in Java
+        if let Some(k) = name.strip_prefix("hasKeyword").and_then(evergreen) {
+            return yes(Prop::Kw(k));
         }
         if let Some(k) = name.strip_prefix("with").and_then(evergreen) {
             return yes(Prop::Kw(k));
@@ -1396,6 +1441,8 @@ impl<'a> Lower<'a> {
             "Promised" => Defined::Promised,
             "EnchantedController" | "EquippedController" => controller(Defined::AttachedTo),
             "EnchantedOwner" | "EquippedOwner" => owner(Defined::AttachedTo),
+            // where they are now
+            "ExiledCards" => Defined::Now(Box::new(Defined::PaidWith(Paid::Exiled))),
             _ if paid(text).is_some() => paid(text).map_or(Defined::You, Defined::PaidWith),
             "DirectRemembered" => Defined::RememberedLki,
             "ChosenCard" => now(Defined::ChosenCards),
@@ -1455,8 +1502,9 @@ impl<'a> Lower<'a> {
             }
             _ if self.trigger.is_none() => return Err(format!("defined {text}")),
             _ if let Some(d) = self.trigger.and_then(|t| self.watched_object(t, text)) => d?,
-            "TriggeredCardLKICopy" | "TriggeredNewCardLKICopy" => Defined::TriggerCard,
-            "TriggeredCard" | "TriggeredNewCard" => now(Defined::TriggerCard),
+            "TriggeredNewCardLKICopy" | "TriggeredNewCard" => Defined::NewTriggerCard,
+            "TriggeredCardLKICopy" => Defined::TriggerCard,
+            "TriggeredCard" => now(Defined::TriggerCard),
             "TriggeredCardController" => controller(Defined::TriggerCard),
             "TriggeredCardOwner" => owner(Defined::TriggerCard),
             "TriggeredAttackerLKICopy" if blocks => Defined::TriggerTarget,
@@ -2100,6 +2148,12 @@ impl<'a> Lower<'a> {
         let effect = self.effect_from(a, &r)?;
         match a.kind {
             AbilityKind::Spell => {
+                if r.flag("NonBasicSpell")? {
+                    let cost = self.cost(a.cost.as_ref().ok_or("ability second spell")?)?;
+                    r.finish()?;
+                    rules.ways.push(Arc::new(crate::ways::cleave(cost, effect)));
+                    return Ok(());
+                }
                 if rules.spell.is_some() {
                     return Err("ability second spell".to_owned());
                 }
@@ -2311,6 +2365,7 @@ impl<'a> Lower<'a> {
             T::DayTimeChanges => Event::Did { deed: Deed::ChangeTime, player: None, card: None, first: false },
             T::Explores => Event::Explored { explorer: filter("ValidCard")?, found: filter("ValidExplored")? },
             T::Taps => Event::Tapped { card: need("ValidCard")? },
+            T::Mutates => Event::Mutated { card: need("ValidCard")? },
             T::ManaExpend => {
                 let n = r.need("Amount")?;
                 let amount = n.parse().map_err(|_| r.bad("Amount", n))?;
@@ -2339,6 +2394,7 @@ impl<'a> Lower<'a> {
                 Event::ChangedSides { card: filter("ValidCard")?, from: filter("ValidOriginalController")? }
             }
             T::Transformed => Event::Transformed { card: need("ValidCard")? },
+            T::BecomesPlotted => Event::Plotted { card: need("ValidCard")? },
             T::TurnFaceUp => Event::TurnedUp { card: need("ValidCard")? },
             T::FullyUnlock => Event::FullyUnlocked { card: filter("ValidCard")?, player: filter("ValidPlayer")? },
             T::UnlockDoor => Event::Unlocked {
@@ -2417,6 +2473,7 @@ impl<'a> Lower<'a> {
             zones,
             once: r.get("OneOff").is_some(),
             immediate,
+            mixed_up: None,
             finds_aura: mode == T::ChangesZone
                 && r.get("Origin") == Some("Battlefield")
                 && r.get("ValidCard").is_some_and(|c| c.starts_with("Card.EnchantedBy")),
@@ -2624,9 +2681,6 @@ impl<'a> Lower<'a> {
             (Keyword::Splice, _) => {
                 let (onto, cost) = k.details.split_once(':').ok_or("keyword Splice")?;
                 let cost = self.cost(&ScriptCost::parse(cost).map_err(|_| "keyword Splice cost".to_owned())?)?;
-                if cost != (Cost { mana: cost.mana.clone(), ..Cost::default() }) {
-                    return Err("keyword Splice cost".to_owned());
-                }
                 rules.splice = Some((self.filter(onto)?, cost));
             }
             (Keyword::Toxic, _) => {
