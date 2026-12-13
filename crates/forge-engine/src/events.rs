@@ -1478,6 +1478,8 @@ impl Game {
                         trigger: Some(t.trigger),
                         loyalty: false,
                         tag: crate::rules::Tag::Plain,
+                        exhaust: false,
+                        power_up: false,
                         text,
                     });
                     self.show_stacked(io, p);

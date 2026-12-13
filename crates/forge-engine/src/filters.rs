@@ -48,6 +48,8 @@ pub enum Fact {
     /// Blocking one of these.
     Blocking(Defined),
     BlockedBySource,
+    /// Also if the source is gone now.
+    WasBlockedBySource,
     /// Has counters, is equipped, or is enchanted by its controller.
     Modified,
     EqualSize,
@@ -171,6 +173,7 @@ impl Lower<'_> {
             "blocked" => Fact::Blocked,
             "unblocked" => Fact::Unblocked,
             "blockedBySource" => Fact::BlockedBySource,
+            "blockedBySourceLKI" => Fact::WasBlockedBySource,
             "blockingSource" => Fact::Blocking(Defined::Source),
             "modified" => Fact::Modified,
             "equalPT" => Fact::EqualSize,
@@ -355,6 +358,12 @@ impl Game {
             Fact::Blocking(d) => these(d).iter().any(|o| card.fight.blocks.contains(o)),
             // Java: `Combat.getBandOfAttacker` still finds an attacker that has left combat, even if it
             // has become another object since
+            Fact::WasBlockedBySource => {
+                let fights = self.combat.iter().flat_map(|c| &c.attacks).any(|a| a.attacker == card.obj);
+                let by_it =
+                    |[blocker, attacker]: &[Arc<Snap>; 2]| blocker.obj == ctx.source.obj && attacker.obj == card.obj;
+                fights && self.blocks_this_turn.iter().any(by_it)
+            }
             Fact::BlockedBySource => {
                 let attacks = self.combat.iter().flat_map(|c| c.attacks.iter().chain(&c.removed));
                 let source = ctx.source.obj;

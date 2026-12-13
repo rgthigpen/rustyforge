@@ -517,6 +517,7 @@ impl Game {
             Count::Crimes => self.player(ctx.you).crimes,
             Count::ChosenSize => len(&self.chosen(ctx).cards),
             Count::ImprintedSize => len(&self.imprinted(ctx)),
+            Count::Surveilled => self.player(ctx.you).surveilled,
             Count::Scried => self.player(ctx.you).scried,
             Count::DamageReceived => {
                 let to_it = Target::Card(ctx.source.obj);
@@ -997,6 +998,14 @@ impl Game {
             }
             Defined::RememberedLki => self.memory(ctx).into_iter().map(|t| self.follow(t)).collect(),
             Defined::Convoked => self.card(ctx.source.obj.id).convoked.iter().copied().map(Target::Card).collect(),
+            Defined::RememberedPlayers => {
+                self.memory(ctx).into_iter().filter(|t| matches!(t, Target::Player(_))).collect()
+            }
+            Defined::SpellTargets => {
+                let things = cause.into_iter().flat_map(|c| c.under(crate::watched::Key::SpellAbility));
+                let targets = |t: &Thing| if let Thing::Spell(s) = t { s.targets.clone() } else { Vec::new() };
+                things.flat_map(targets).collect()
+            }
             Defined::ImprintedLki => self.imprinted(ctx).into_iter().map(|t| self.follow(t)).collect(),
             Defined::Imprinted => {
                 let now = |t| if let Target::Card(o) = t { Target::Card(self.obj(o.id)) } else { t };

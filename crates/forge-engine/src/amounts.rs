@@ -144,7 +144,7 @@ impl Lower<'_> {
                 }
                 if let Some(filter) = what.strip_prefix("ThisTurnActivated_Activated.") {
                     // mana abilities are not among what is kept, so it has to be about others
-                    let named = |p: &str| matches!(p, "Equip" | "Cycling" | "Loyalty");
+                    let named = |p: &str| matches!(p, "Equip" | "Cycling" | "Loyalty" | "Exhaust" | "PowerUp");
                     if !filter.split('+').any(named) {
                         return Ok(None);
                     }
@@ -221,6 +221,8 @@ impl Lower<'_> {
                 }
             }
             "Targeted" => cards(Group::Of(Defined::TargetedCards), body),
+            // the spell may be gone already
+            "SpellTargeted" if body == "CardManaCostLKI" => cards(Group::Of(Defined::TargetedCards), "CardManaCost"),
             "ParentTargeted" => cards(of("ParentTarget")?, body),
             "Remembered" => cards(Group::Of(Defined::Remembered), body),
             "RememberedLKI" => cards(Group::Of(Defined::RememberedLki), body),

@@ -350,6 +350,7 @@ impl Lower<'_> {
             is_mana,
             loyalty,
             power_up,
+            exhaust: r.flag("Exhaust")?,
             sorcery_speed: r.flag("SorcerySpeed")? || loyalty,
             your_turn: r.flag("PlayerTurn")? || forecast,
             opponents_turn: r.flag("OpponentTurn")?,

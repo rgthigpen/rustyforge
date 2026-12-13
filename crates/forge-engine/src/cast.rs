@@ -635,6 +635,8 @@ impl Game {
             trigger: None,
             loyalty: false,
             tag: Tag::Plain,
+            exhaust: false,
+            power_up: false,
             text: self.name(id).to_owned(),
         });
         self.show_stacked(io, p);
@@ -695,6 +697,8 @@ impl Game {
             trigger: None,
             loyalty: ability.loyalty,
             tag: ability.tag,
+            exhaust: ability.exhaust,
+            power_up: ability.power_up,
             text: ability.text.clone(),
         });
         self.rode_event(id, &ability, &riders);

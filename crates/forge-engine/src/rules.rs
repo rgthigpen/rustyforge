@@ -496,6 +496,7 @@ pub enum Count {
     ChosenToCompare,
     /// How often you scried this turn.
     Scried,
+    Surveilled,
     /// Damage dealt to the source this turn.
     DamageReceived,
     /// Damage dealt to these players this turn.
@@ -835,6 +836,10 @@ pub enum Defined {
     Remembered,
     /// Remembered cards as they were, not wherever they are now.
     RememberedLki,
+    /// The players among what is remembered.
+    RememberedPlayers,
+    /// What the spell in the event targets.
+    SpellTargets,
     /// Imprinted cards as they were, if they are not there any more.
     ImprintedLki,
     /// The creatures that convoked the source.
@@ -1607,6 +1612,8 @@ pub struct Activated {
     pub loyalty: bool,
     /// It costs that much less in the turn the card entered.
     pub power_up: bool,
+    /// It can only be activated once, and says so with that word.
+    pub exhaust: bool,
     pub per_game: Option<u32>,
     /// Who may activate it, if not just its controller.
     pub activator: Option<Filter>,
@@ -1804,8 +1811,10 @@ pub struct Trigger {
     pub conditions: Vec<Condition>,
     pub recheck: bool,
     pub per_turn: Option<u32>,
-    /// How often it may resolve each turn.
+    /// What is checked again as it resolves, if not the conditions.
+    pub resolving: Vec<Condition>,
     pub per_game: Option<u32>,
+    /// How often it may resolve each turn.
     pub resolves_per_turn: Option<u32>,
     pub tests: Vec<Test>,
     /// Which chapter of a Saga it is.
@@ -1850,6 +1859,7 @@ impl Trigger {
             conditions: Vec::new(),
             recheck: true,
             per_turn: None,
+            resolving: Vec::new(),
             per_game: None,
             resolves_per_turn: None,
             tests: Vec::new(),

@@ -9,8 +9,9 @@ use crate::counters::Puts;
 use crate::decide::{Choice, Question, Wanted};
 use crate::lower::{Aim, Lower, Lowered, Reader, counter_kind, zone};
 use crate::rules::{Amount, CounterKind, Defined, Filter, Op, Zone};
-use crate::state::{Ctx, Game, Obj, PlayerId, Step, Target};
+use crate::state::{Cause, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
+use crate::watched::{Key, Thing};
 
 /// Java: `CountersPutEffect`, for everything but the plainest cases.
 #[derive(Debug)]
@@ -173,7 +174,7 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
         ApiType::PutCounter => {
             let several = r.peek("CounterType").is_some_and(|t| t.contains(','));
             let kind = r.peek("CounterType").unwrap_or_default().to_uppercase();
-            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "EXISTINGCOUNTER");
+            let player = matches!(kind.as_str(), "ENERGY" | "EXPERIENCE" | "POISON" | "RAD" | "EXISTINGCOUNTER");
             if !several && !player && !MORE.iter().any(|key| r.peek(key).is_some()) {
                 return Ok(None);
             }
@@ -314,9 +315,9 @@ fn which(name: &str) -> Lowered<Which> {
 }
 
 /// Counters that only players get have no rules here beyond being counted.
-fn player_or_card(name: &str) -> Lowered<CounterKind> {
+pub(crate) fn player_or_card(name: &str) -> Lowered<CounterKind> {
     match name.to_uppercase().as_str() {
-        known @ ("ENERGY" | "EXPERIENCE") => Ok(CounterKind::Named(known.into())),
+        known @ ("ENERGY" | "EXPERIENCE" | "POISON" | "RAD") => Ok(CounterKind::Named(known.into())),
         _ => counter_kind(name),
     }
 }
@@ -533,7 +534,8 @@ impl Act for Put {
         for o in monstrous {
             g.card_mut(o.id).monstrous = true;
             let card = g.snap(o.id);
-            g.card_event(TriggerType::BecomeMonstrous, card, Some(ctx.you));
+            let cause = Cause { amount: n, player: Some(ctx.you), ..Cause::default() };
+            g.happen_watched(TriggerType::BecomeMonstrous, cause.with(Key::Card, [Thing::Card(card)]));
         }
         let renowned: Vec<_> = objects.iter().filter(|_| self.renown).copied().collect();
         for t in renowned {

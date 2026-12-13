@@ -134,6 +134,9 @@ enum SpellProp {
     Loyalty,
     /// Which nothing on the stack is.
     ManaAbility,
+    /// Can only be activated once.
+    Exhaust,
+    PowerUp,
     /// Activated by a keyword such as equip.
     Tag(Tag),
     NumTargets(Cmp, i32),
@@ -176,6 +179,8 @@ pub enum Test {
     Combat(bool),
     /// More mana was spent on the spell than the power or the toughness of the source.
     Increment,
+    /// Where the card was before.
+    CameFrom(Vec<Zone>),
     /// What an amount is for the card, as if it were the source.
     OnCard(Amount, Cmp, Amount),
     /// The spell has a target that matches.
@@ -239,7 +244,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         T::ChangesZoneAll | T::CounterAddedOnce | T::CounterAddedAll | T::CounterRemovedOnce | T::DiscardedAll => {
             "Amount"
         }
-        T::CounterPlayerAddedAll => "Amount",
+        T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
         T::LifeLost => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie => "Result",
@@ -313,6 +318,9 @@ impl Lower<'_> {
             T::TapAll => tests.push(Test::Only(Key::Cards, self.filter(r.need("ValidCards")?)?)),
             T::Cycled | T::Untaps | T::LandPlayed | T::BecomeMonstrous | T::BecomeRenowned | T::Connives => {
                 any(&mut tests, "ValidCard", Key::Card)?;
+                if let Some(from) = r.get("Origin").filter(|from| mode == T::LandPlayed && *from != "Any") {
+                    tests.push(Test::CameFrom(from.split(',').map(zone).collect::<Lowered<_>>()?));
+                }
                 if mode == T::Cycled {
                     any(&mut tests, "ValidPlayer", Key::Player)?;
                 }
@@ -324,7 +332,7 @@ impl Lower<'_> {
                     any(&mut tests, "ValidSource", Key::Source)?;
                 }
                 if let Some(kind) = r.get("CounterType") {
-                    tests.push(Test::Counter(counter_kind(kind)?));
+                    tests.push(Test::Counter(crate::effects::counters::player_or_card(kind)?));
                 }
                 let param = if mode == T::CounterAdded { "CounterAmount" } else { "NewCounterAmount" };
                 let text = r.get(param).map(|n| if mode == T::CounterAdded { n.to_owned() } else { format!("EQ{n}") });
@@ -342,7 +350,8 @@ impl Lower<'_> {
             }
             T::SpellCastOrCopy | T::SpellCopy | T::AbilityCast | T::SpellAbilityCast => {
                 // mana abilities are not told about, so it has to be clear that it is not about them
-                let without_mana = |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty");
+                let without_mana =
+                    |sa: &str| sa.contains("!ManaAbility") || sa.contains("Loyalty") || sa.contains("Exhaust");
                 let walker = r.peek("ValidCard").is_some_and(|c| c.starts_with("Planeswalker."));
                 let abilities = match mode {
                     T::AbilityCast => true,
@@ -554,6 +563,8 @@ impl Lower<'_> {
                     "Loyalty" => SpellProp::Loyalty,
                     "ManaAbility" => SpellProp::ManaAbility,
                     "Equip" => SpellProp::Tag(Tag::Equip),
+                    "Exhaust" => SpellProp::Exhaust,
+                    "PowerUp" => SpellProp::PowerUp,
                     "Cycling" => SpellProp::Tag(Tag::Cycling),
                     _ if name.starts_with("IsTargeting ") => {
                         SpellProp::Targeting(self.defined(&name["IsTargeting ".len()..])?)
@@ -583,6 +594,7 @@ impl Lower<'_> {
         if mode == TriggerType::SpellCast && text.starts_with("TriggeredSpellAbility") {
             let spell = Defined::Event(Key::SpellAbility);
             return match text {
+                "TriggeredSpellAbilityTargets" => Some(Ok(Defined::SpellTargets)),
                 "TriggeredSpellAbility" => Some(Ok(spell)),
                 "TriggeredSpellAbilityController" => Some(Ok(Defined::ControllerOf(Box::new(spell)))),
                 _ => None,
@@ -712,6 +724,8 @@ impl Game {
                     }
                     SpellProp::Loyalty => s.item.loyalty,
                     SpellProp::ManaAbility => false,
+                    SpellProp::Exhaust => s.item.exhaust,
+                    SpellProp::PowerUp => s.item.power_up,
                     SpellProp::Tag(tag) => s.item.tag == *tag,
                     SpellProp::NumTargets(cmp, n) => cmp.test(distinct(&s.targets), *n),
                     SpellProp::Source(f) => self.matches(f, &s.source, ctx),
@@ -760,6 +774,10 @@ impl Game {
                     let spent = s.source.spent.len() as i32;
                     host.types().is(forge_cards::CoreType::Creature)
                         && (spent > host.now.power || spent > host.now.toughness)
+                }),
+                Test::CameFrom(zones) => cause.under(Key::Card).any(|t| match t {
+                    Thing::Card(s) => self.card(s.obj.id).came_from.is_some_and(|z| zones.contains(&z)),
+                    _ => false,
                 }),
                 Test::OnCard(value, cmp, to) => cause.card.as_ref().is_some_and(|card| {
                     let on_card = self.ctx_of(Arc::clone(card));

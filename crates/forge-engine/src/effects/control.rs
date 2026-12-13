@@ -179,6 +179,8 @@ pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
                 }
                 None => None,
             };
+            // Java only compares with it if there is something to compare
+            r.get("RepeatSVarCompare");
             let decider = l.defined(r.get("RepeatOptionalDecider").unwrap_or("You"))?;
             Arc::new(Repeat {
                 effect: l.nested(r.need("RepeatSubAbility")?)?,
@@ -536,6 +538,10 @@ pub(super) fn lower_more(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'
         }
         ApiType::Bookkeeping | ApiType::TargetOnly => {
             aim.mark();
+            if api == ApiType::Bookkeeping {
+                // Java does not look at that
+                r.get("Defined");
+            }
             let with = |key: &str| {
                 let parts = r.get(key).map(|d| d.split(" & ").map(|d| l.defined_with(d, aim.targets)));
                 parts.map(|p| p.collect::<Lowered<_>>().map(Defined::All)).transpose()

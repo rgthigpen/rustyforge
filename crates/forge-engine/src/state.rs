@@ -613,6 +613,8 @@ pub struct StackItem {
     pub loyalty: bool,
     /// The keyword that the ability belongs to.
     pub tag: crate::rules::Tag,
+    pub exhaust: bool,
+    pub power_up: bool,
     pub text: String,
 }
 

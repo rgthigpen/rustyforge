@@ -25,7 +25,7 @@ mod change_zone;
 mod choose;
 mod control;
 mod copy;
-mod counters;
+pub(crate) mod counters;
 mod damage;
 mod dig;
 pub(crate) mod dungeon;
@@ -232,7 +232,11 @@ impl Game {
         }
 
         if let Some(t) = item.trigger.clone() {
-            if t.recheck && !self.all_hold(&t.conditions, &item.ctx) || self.resolved_too_often(&t, &item.ctx) {
+            let checked = self.all_hold(&t.resolving, &item.ctx);
+            if !checked
+                || t.recheck && !self.all_hold(&t.conditions, &item.ctx)
+                || self.resolved_too_often(&t, &item.ctx)
+            {
                 return Ok(false);
             }
             if let Some(decider) = &t.optional {

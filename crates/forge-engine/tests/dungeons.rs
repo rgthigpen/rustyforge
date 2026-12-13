@@ -537,3 +537,28 @@ fn every_token_that_is_created_is_an_event() {
     p.run(1);
     assert_eq!(p.life(ME), 22, "{}", p.log());
 }
+
+#[test]
+fn getting_energy_and_exhausting_an_ability_are_events() {
+    let mut p = with_lands();
+    p.field(ME, &["Energy Siphon", "Exhaust Fan"]);
+    p.moves(ME, &["use Energy Siphon"]);
+    p.run(1);
+    assert_eq!(p.life(ME), 33, "{}", p.log());
+}
+
+/// Java: `WrappedAbility.resolve`, `ResolvingCheck`.
+#[test]
+fn a_state_trigger_changes_the_enchantment_once() {
+    let mut p = with_lands();
+    let hound = p.field(ME, &["Lurking Hound"])[0];
+    p.field(YOU, &["Mountain"]);
+    p.hand(YOU, &["Shock"]);
+    p.run(1);
+    p.moves(YOU, &["cast Shock", "me"]);
+    p.run(1);
+    let card = p.game.snap(hound);
+    assert!(card.types().is(forge_cards::CoreType::Creature), "{}", p.log());
+    assert!(!card.types().is(forge_cards::CoreType::Enchantment));
+    assert_eq!(p.log().matches("Lurking Hound triggers").count(), 1, "{}", p.log());
+}

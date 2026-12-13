@@ -629,6 +629,7 @@ impl<'a> Lower<'a> {
                         "xPaid" => count(Count::XPaid),
                         "ChosenNumber" => count(Count::ChosenNumber),
                         "YouScryThisTurn" => count(Count::Scried),
+                        "YouSurveilThisTurn" => count(Count::Surveilled),
                         "TotalDamageReceivedThisTurn" => count(Count::DamageReceived),
                         "ResolvedThisTurn" => count(Count::Resolved),
                         "RememberedSize" => count(Count::RememberedSize),
@@ -1356,6 +1357,7 @@ impl<'a> Lower<'a> {
             "EnchantedController" => Prop::Is(Box::new(Defined::ControllerOf(Box::new(Defined::AttachedTo)))),
             "Chosen" => Prop::ChosenPlayer,
             "LostLifeThisTurn" => Prop::Fact(Fact::LostLife),
+            "wasDealtDamageThisTurn" => Prop::Fact(Fact::DealtDamageThisTurn),
             "committedCrimeThisTurn" => Prop::Fact(Fact::Criminal),
             "CardOwner" => Prop::OwnsSource,
             "Activator" => Prop::ControlsSource,
@@ -1464,6 +1466,8 @@ impl<'a> Lower<'a> {
             // an effect made by `DamagePreventEffect` keeps it there
             "ShieldEffectTarget" if self.in_effect => Defined::Imprinted,
             "ImprintedLKI" => Defined::ImprintedLki,
+            "RememberedPlayer" => Defined::RememberedPlayers,
+            "ExiledWithSource" => Defined::ExiledWith,
             "CardController" => controller(Defined::Source),
             "Convoked" => Defined::Convoked,
             "CardOwner" => owner(Defined::Source),
@@ -1712,6 +1716,8 @@ impl<'a> Lower<'a> {
                 };
                 let payer =
                     self.defined_with(r.get("UnlessPayer").unwrap_or("TargetedController"), target.is_some())?;
+                // only for people
+                r.get("ShowCurrentCard");
                 let then = match r.get("UnlessResolveSubs") {
                     None => None,
                     Some("WhenPaid") => Some(true),
@@ -2537,6 +2543,14 @@ impl<'a> Lower<'a> {
                 Some(n) => Some(n.parse().map_err(|_| r.bad("ResolvedLimit", n))?),
             },
             conditions,
+            resolving: match r.get("ResolvingCheck") {
+                None => Vec::new(),
+                Some(key @ ("IsPresent" | "IsPresent2")) => {
+                    let there = Count::Cards(Zone::Battlefield, cx.filter(r.need(key)?)?);
+                    vec![Condition { value: Amount::Count(Box::new(there)), cmp: Cmp::Ge, to: Amount::Fixed(1) }]
+                }
+                Some(key) => return Err(r.bad("ResolvingCheck", key)),
+            },
             per_game: match r.get("GameActivationLimit") {
                 None => None,
                 Some(n) => Some(n.parse().map_err(|_| r.bad("GameActivationLimit", n))?),
@@ -2985,6 +2999,7 @@ pub(crate) fn activated(cost: Cost, effect: Arc<Effect>, text: String) -> Activa
         loyalty: false,
         power_up: false,
         per_game: None,
+        exhaust: false,
         activator: None,
         not_while_paying: false,
         conditions: Vec::new(),
