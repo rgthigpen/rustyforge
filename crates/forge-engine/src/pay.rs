@@ -791,7 +791,7 @@ impl Game {
                 let cards = self.payable_with(part, bill);
                 let value = |g: &Self, id: &CardId| g.value_of(*id);
                 let cards = self.pick(io, bill, Question::Pay(Paying::Exile), cards, n, Some(&value))?;
-                note(self, Paid::Exiled, &cards);
+                note(self, Paid::Collected, &cards);
                 for id in cards {
                     self.exile_to_pay(io, id, bill.source())?;
                 }

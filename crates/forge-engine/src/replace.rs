@@ -373,6 +373,25 @@ impl Game {
         Ok(outcome)
     }
 
+    /// Other cards that would change where this goes from the stack, instead of what the card itself says.
+    pub(crate) fn redirecting(&self, id: CardId, to: Zone) -> Vec<Choice> {
+        let was = self.snap(id);
+        let (what, from) = (Box::default(), was.zone);
+        let event = Attempt {
+            what: What::Move { was: Arc::clone(&was), from, to, how: what },
+            affected: Target::Card(was.obj),
+            card: Some(was),
+            outcome: None,
+            counting: None,
+        };
+        let found = self.replacers(&event, Layer::Other).into_iter().filter(|(host, _)| host.obj.id != id);
+        let choice = |(host, r): Replacer| Choice::Replacement {
+            source: host.obj.id,
+            text: r.text.replace("CARDNAME", &host.rules.name),
+        };
+        found.map(choice).collect()
+    }
+
     /// The affected player, or who controls the affected card.
     fn decider(&self, event: &Attempt) -> PlayerId {
         match (event.affected, &event.card) {

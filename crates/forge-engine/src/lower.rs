@@ -3131,6 +3131,7 @@ fn paid(name: &str) -> Option<Paid> {
         "Sacrificed" => Paid::Sacrificed,
         "Discarded" | "DiscardedCards" => Paid::Discarded,
         "Exiled" => Paid::Exiled,
+        "Collected" => Paid::Collected,
         "Returned" => Paid::Returned,
         "Revealed" | "RevealedCards" => Paid::Revealed,
         "Tapped" | "TappedCards" => Paid::Tapped,

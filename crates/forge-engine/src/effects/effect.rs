@@ -300,10 +300,12 @@ impl Act for Later {
         if self.numbers {
             amount += g.chosen(ctx).numbers.iter().sum::<i32>();
         }
+        let asks = |t: &Arc<Trigger>| t.cost.as_ref().is_some_and(|c| c.asks_x());
+        let pays_x = matches!(&ctx.root, Some(crate::state::Root::Trigger(t)) if asks(t));
         for _ in 0..g.amount(&self.times, ctx, steps) {
             let from = Ctx {
                 // only what was paid for the spell or ability itself counts
-                x: if ctx.cause.is_some() { 0 } else { ctx.x },
+                x: if ctx.cause.is_none() || pays_x { ctx.x } else { 0 },
                 recalled: recalled.clone(),
                 recalled_amount: amount,
                 targets: Vec::new(),

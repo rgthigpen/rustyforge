@@ -8,7 +8,7 @@ use forge_cards::script::Layout;
 use forge_cards::types::{TypeLine, TypeLists};
 use forge_cards::{CoreType, Keyword};
 
-use crate::decide::{Agent, Question};
+use crate::decide::{Agent, Choice, Question};
 use crate::events::Arrival;
 use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
 use crate::replace::{Attempt, What};
@@ -321,6 +321,17 @@ impl Game {
         let rebounds = rules.rebound && from_hand && owner == controller;
         let (adventure, omen) = (rules.types.has_subtype("Adventure"), rules.types.has_subtype("Omen"));
         let elsewhere = !failed && (adventure || omen || alt == Some(Alt::Buyback) || rebounds);
+        let others = if elsewhere && !card.exile_after { self.redirecting(id, to) } else { Vec::new() };
+        if !others.is_empty() {
+            // CR 616.1 as well
+            let own = Choice::Replacement { source: id, text: rules.name.clone() };
+            let all: Vec<_> = std::iter::once(own).chain(others).collect();
+            if self.ask(io, controller, Question::Replacement, None, all, 1, 1)? != [0] {
+                self.move_cards_with(io, &[id], to, how)?;
+                return Ok(());
+            }
+        }
+        let card = self.card(id);
         if elsewhere && card.exile_after && self.ask_yes(io, controller, Question::ExileInstead, Some(id))? {
             // CR 616.1: whoever controls it chooses which replacement comes first, and then there is
             // nothing left for the other one

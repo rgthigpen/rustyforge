@@ -435,6 +435,8 @@ impl Game {
                 self.moves_event();
             }
             self.refresh();
+            // Java: a static trigger that is always looked at
+            self.bless();
             self.state_triggers();
         }
         Ok(())

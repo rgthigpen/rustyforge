@@ -42,7 +42,7 @@ some lists against this (`sacrificed`, `discarded`), but mana is not part of the
 |---|---|---|
 | Sacrifices a permanent for mana, and the same one again for the cost: a Treasure for Shrapnel Blast | `AiCostDecision.visit(CostSacrifice)` | Read in Java |
 | Taps a creature for mana to pay what attacking costs, then taps it again to enlist it | `CostEnlist.doPayment` does not mind that it is tapped | Read in Java |
-| Pays two parts of one cost with the same cards. The second time nothing moves: the cumulative upkeep of Jötun Grunt, where the cards for every age counter are chosen before any of them has moved | `CostPayment.payComputerCosts` decides every part before it pays any | Read in Java |
+| Pays two parts of one cost with the same cards. The second time nothing moves: the cumulative upkeep of Jötun Grunt, where the cards for every age counter are chosen before any of them has moved. Lamplight Phoenix is exiled for its trigger, and then again as evidence | `CostPayment.payComputerCosts` decides every part before it pays any | Read in Java |
 | Taps something for mana after it was sacrificed for other mana: Blightsoil Druid or Centaur Nurturer, sacrificed to Phyrexian Tower | mana payment | Traced |
 | Taps an artifact for mana and counts the same one for "tap another artifact": Network Terminal with a Talisman | mana payment | Traced |
 | Exiles a card from its graveyard for mana, and the same one again for the cost that the mana is for: Molt Tender with Great Arashin City | mana payment | Traced |
@@ -56,6 +56,7 @@ choice, mana included.
 |---|---|---|
 | Taps its lands or makes mana, finds that the rest of the cost cannot be paid, and takes it all back | `ComputerUtil.handlePlayingSpellAbility`, "AI failed to play" and `abandonCast` | Read in Java |
 | When it takes back a payment, it also gets back mana that an earlier use of the same ability had spent | `ComputerUtil.abandonCast`, `CostPayment.refundPayment` and `ManaRefundService.refundManaPaid`, which returns whatever `getPayingMana` still holds | The method is read in Java. That it still holds the mana of an earlier use is traced |
+| Leaves out what a mana ability costs in addition when the mana is for an effect, such as "sacrifice it unless you pay": Thran Portal for Extraplanar Lens, without the 1 life | `ComputerUtilMana.payManaCost` gives the mana ability an `AiCostDecision` with the `effect` of what is paid for, and `CostAdjustment.adjust` adds nothing to the cost of an effect | Read in Java |
 | Discards fewer cards than a cost asks for, if it has fewer | `AiController.chooseCardsToDiscard` returns whatever there is | Read in Java |
 | Removes fewer counters than a cost asks for: only those it does not mind losing. Lieutenant Commander Data | `AiCostDecision.visit(CostRemoveAnyCounter)` returns whatever it has collected, unless that is nothing | Read in Java |
 | Pays less for X than the card allows (`XMin`): Mind Grind | `PlayerControllerAi.payManaCost` pays `new Cost(toPay, effect)`, which has lost the `CostPartMana` with the `XMin`. So the check in `ComputerUtilMana.calculateManaCost` never applies to a real payment | Read in Java |

@@ -285,7 +285,8 @@ impl Game {
                     && r.statics.is_empty()
                     && r.replacements.is_empty()
                     && r.triggers.is_empty()
-                    && r.activated.is_empty()
+                    // Java takes one that only costs mana for the spell of the card: `SpellAbility.isBasicSpell`
+                    && r.activated.iter().all(|a| a.cost.parts.is_empty())
                     && r.enters.is_empty()
                     && r.ways.is_empty()
                     && r.spell.is_none()

@@ -546,11 +546,19 @@ impl Game {
             let What::Move { how: changed, .. } = event.what else { return Ok(()) };
             how = *changed;
         }
+        // a copy of something prepared has a spell to copy only once it is that
+        let copies = |l: &crate::layers::Lasting| l.what.iter().any(|w| matches!(w, crate::layers::What::Copy(..)));
+        let is_copy = self.lasting.iter().any(|l| l.time > start && l.affected.contains(&old.obj) && copies(l));
+        let prepared = is_copy && std::mem::take(&mut how.prepared);
         self.put(id, &old, to, how);
         // what it got while it was entering is meant for what it is now
         let new = self.obj(id);
         for l in self.lasting.iter_mut().filter(|l| l.time > start) {
             l.affected.iter_mut().filter(|o| **o == old.obj).for_each(|o| *o = new);
+        }
+        if prepared {
+            self.refresh();
+            self.prepare(id, self.card(id).controller);
         }
         Ok(())
     }

@@ -562,3 +562,42 @@ fn a_state_trigger_changes_the_enchantment_once() {
     assert!(!card.types().is(forge_cards::CoreType::Enchantment));
     assert_eq!(p.log().matches("Lurking Hound triggers").count(), 1, "{}", p.log());
 }
+
+#[test]
+fn x_paid_for_a_trigger_is_known_to_the_trigger_that_it_makes() {
+    let mut p = with_lands();
+    let pup = p.field(ME, &["Eager Pup"])[0];
+    p.hand(ME, &["Rotting Bear"]);
+    p.moves(ME, &["cast Rotting Bear", "yes", "3"]);
+    p.run(1);
+    assert_eq!(p.game.snap(pup).counters(&CounterKind::P1P1), 3, "{}", p.log());
+}
+
+#[test]
+fn the_top_card_of_another_library_can_be_played_if_something_allows_it() {
+    let mut p = with_lands();
+    p.field(ME, &["Borrowed Library"]);
+    for card in p.put(YOU, Zone::Library, &["Shock"]) {
+        let library = &mut p.game.player_mut(YOU).library;
+        library.retain(|c| *c != card);
+        library.insert(0, card);
+    }
+    p.moves(ME, &["cast Shock", "you"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
+/// CR 616.1: what exiles a card instead of its own rule is as good as that, but nothing comes of it.
+#[test]
+fn its_controller_chooses_why_an_adventure_is_exiled() {
+    let silent = "If a card or token would be put into a graveyard from anywhere, exile it instead.";
+    for (choice, again) in [("Boulder Rush", true), (silent, false)] {
+        let mut p = with_lands();
+        p.field(ME, &["Silent Grave", "Grizzly Bears", "Mountain", "Mountain", "Mountain"]);
+        let knight = p.hand(ME, &["Rimrock Knight"])[0];
+        p.moves(ME, &["cast Boulder Rush", choice]);
+        p.run(1);
+        assert_eq!(p.zone(knight), Zone::Exile, "{}", p.log());
+        assert_eq!(p.game.card(knight).adventurer.is_some(), again, "{}", p.log());
+    }
+}

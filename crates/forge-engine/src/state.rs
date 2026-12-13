@@ -576,6 +576,8 @@ pub enum Paid {
     Sacrificed,
     Discarded,
     Exiled,
+    /// Exiled to collect evidence.
+    Collected,
     Returned,
     Revealed,
     Tapped,

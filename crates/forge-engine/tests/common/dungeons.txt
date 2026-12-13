@@ -339,3 +339,23 @@ ManaCost:1
 Types:Enchantment
 T:Mode$ Always | LifeTotal$ You | LifeAmount$ LE18 | TriggerZones$ Battlefield | Execute$ TrigAnimate | IsPresent$ Card.Self+Enchantment | ResolvingCheck$ IsPresent | TriggerDescription$ When you have 18 or less life, if CARDNAME is an enchantment, it becomes a 3/2 Beast creature.
 SVar:TrigAnimate:DB$ Animate | Defined$ Self | Power$ 3 | Toughness$ 2 | Types$ Creature,Beast | RemoveCardTypes$ True | Duration$ Permanent
+
+Name:Eager Pup
+ManaCost:1
+Types:Creature Beast
+PT:1/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl | TriggerZones$ Battlefield | Execute$ TrigNow | TriggerDescription$ Whenever another creature you control enters, you may pay {X}. When you do, put X +1/+1 counters on CARDNAME.
+SVar:TrigNow:AB$ ImmediateTrigger | Cost$ X | Execute$ TrigPut | TriggerDescription$ When you do, put X +1/+1 counters on CARDNAME.
+SVar:TrigPut:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ X
+SVar:X:Count$xPaid
+
+Name:Silent Grave
+ManaCost:1
+Types:Enchantment
+R:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Card | ReplaceWith$ Exile | Description$ If a card or token would be put into a graveyard from anywhere, exile it instead.
+SVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard
+
+Name:Borrowed Library
+ManaCost:1
+Types:Enchantment
+S:Mode$ Continuous | Affected$ Card.TopLibrary+OppOwn | AffectedZone$ Library | MayPlay$ True | MayPlayIgnoreType$ True | Description$ You may play the top card of each opponent's library, and you may spend mana as though it were mana of any color to cast spells this way.

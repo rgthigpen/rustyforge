@@ -44,9 +44,12 @@ impl Game {
         let player = self.player(p);
         let split = |s: &StackItem| s.spell.is_some_and(|id| self.card(id).rules.kws.has(Kw::SplitSecond));
         let split_second = self.stack.iter().any(split);
-        let others = self.players.iter().flat_map(|o| &o.exile).filter(|id| !player.exile.contains(id));
+        // something can allow to play what belongs to others
+        let theirs =
+            |o: &'_ crate::state::Player| [&o.exile[..], &o.graveyard, o.library.get(..1).unwrap_or_default()].concat();
+        let others = self.players.iter().filter(|o| !std::ptr::eq(*o, player)).flat_map(theirs);
         let own = player.hand.iter().chain(&player.graveyard).chain(&player.exile).chain(player.library.first());
-        for id in own.chain(others).copied() {
+        for id in own.copied().chain(others) {
             for way in self.ways(p, id) {
                 let usual = way == Way::default();
                 if way.alt.is_none() && self.as_face(id, way.face).rules.is(CoreType::Land) {
@@ -376,6 +379,12 @@ impl Game {
                     return true;
                 }
             } else if !cost.announces && !in_mana || !self.can_pay_mana(cost, &bill) {
+                // what is sacrificed for it, for example, can make it cheaper
+                let next = Ctx { x: x + 1, ..ctx.clone() };
+                let owed = |ctx: &Ctx| self.owed(cost, ctx.x, &bill.with(ctx)).mana_value();
+                if owed(&next) < owed(&ctx) {
+                    continue;
+                }
                 break;
             }
         }

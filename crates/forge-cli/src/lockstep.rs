@@ -64,7 +64,7 @@ const GONE: u64 = u64::MAX;
 const DYING_BLOCKER: &str = "a dying blocker used an ability when that is not allowed";
 
 /// Lines that make up one state.
-const STATE: [&str; 7] = ["state", "player", "permanent", "waiting", "effect", "onstack", "fight"];
+const STATE: [&str; 8] = ["state", "player", "permanent", "waiting", "effect", "dungeon", "onstack", "fight"];
 
 struct Follower {
     records: Vec<Record>,
@@ -293,7 +293,9 @@ impl Follower {
     fn paid_twice(&self, from: usize, to: usize) -> bool {
         let records = &self.records[from..to];
         let nowhere = |r: &Record| r.kind() == "move" && r.get(2) == r.get(3);
-        records.iter().any(nowhere) && records.iter().any(|r| r.kind() == "confirm" && r.get(2).starts_with("unless"))
+        // for what a trigger offers as well
+        let pays = |r: &Record| r.kind() == "confirm" && r.get(2).starts_with("unless") || r.kind() == "cost";
+        records.iter().any(nowhere) && records.iter().any(pays)
     }
 
     /// `AiCostDecision.visit(CostRemoveAnyCounter)` goes on with the counters it did not mind losing,
@@ -659,6 +661,7 @@ impl Follower {
                 let i = self.find("made", |r| Some(r.id(2)) == source)?;
                 number(self.records[i].get(6).parse().ok()?)
             }
+            Question::X if let Some(x) = source.and_then(|s| self.paid_x(d.player, s)) => number(x),
             Question::X if self.announced.iter().any(|(id, _)| Some(*id) == d.source) => {
                 let i = self.announced.iter().rposition(|(id, _)| Some(*id) == d.source)?;
                 number(self.announced.remove(i).1)
@@ -847,7 +850,11 @@ impl Follower {
             }
             Question::May(_) => {
                 let r = self.next("confirm", |r| !r.get(2).starts_with("unless"))?;
-                yes_no(r.get(3) == "yes")
+                let wants = r.get(3) == "yes";
+                // it can want to pay for a trigger, find nothing that it does not need, and leave it
+                let mine = |r: &Record| player(r.get(1)) == Some(d.player) && Some(r.id(2)) == source;
+                let leaves = self.find("cost", mine).is_some() && self.find("paying", mine).is_none();
+                yes_no(wants && !leaves)
             }
             Question::PayUnless(_) => {
                 let r =
@@ -1323,7 +1330,39 @@ impl Follower {
         }
         let (helpers, uses) = (&mut out.helpers, &out.uses);
         helpers.retain(|(id, _)| given_up.contains(id) && uses.iter().all(|u| u.card != *id));
+        if self.pays_for_effect(start) && out.uses.iter().any(|u| g.mana_costs_more(p, u.card, u.ability)) {
+            self.fail(format!("{AI_ODDITY}it left out what a mana ability costs in addition"));
+        }
         Some(out)
+    }
+
+    /// Whether what is paid for there is an effect: that comes after somebody passed, and not after a player
+    /// did something.
+    fn pays_for_effect(&self, start: usize) -> bool {
+        let before = self.records[..start].iter().rev().find(|r| matches!(r.kind(), "act" | "pass"));
+        before.is_some_and(|r| r.kind() == "pass")
+    }
+
+    /// The X that was paid for an effect, which only the mana tells.
+    fn paid_x(&self, p: PlayerId, source: JavaId) -> Option<i32> {
+        let about = |r: &Record| player(r.get(1)) == Some(p) && r.id(2) == source && r.get(3).contains("{X}");
+        let start = self.find("paying", about).filter(|i| self.pays_for_effect(*i))?;
+        let mut depth = 0;
+        let paid = self.records[start + 1..self.until].iter().find(|r| {
+            match r.kind() {
+                "paying" => depth += 1,
+                "paid" if depth == 0 => return true,
+                "paid" => depth -= 1,
+                _ => {}
+            }
+            false
+        })?;
+        let spent = paid.get(4).split(',').filter(|m| m.contains(':')).count() as i32;
+        let symbols =
+            self.records[start].get(3).split('}').map(|s| s.trim_start_matches('{')).filter(|s| !s.is_empty());
+        let (xs, others): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
+        let others: i32 = others.iter().map(|s| s.parse().unwrap_or(1)).sum();
+        Some((spent - others) / xs.len() as i32)
     }
 
     /// Adds the use of the mana ability that this line is about.
@@ -1748,7 +1787,9 @@ impl Follower {
         };
         let wanted = wanted.get(3) == "yes";
         let mine = |r: &Record| player(r.get(1)) == Some(d.player) && r.id(2) == source;
-        Some(wanted && self.next("cost", mine)?.get(3) == "yes")
+        // it can want to pay, find nothing to do that with that it does not need, and leave it
+        let wanted = wanted && self.next("cost", mine)?.get(3) == "yes";
+        Some(wanted && self.find("paying", mine).is_some())
     }
 
     /// What was chosen to be sacrificed. Older recordings only have what moved.
@@ -1980,7 +2021,18 @@ impl Follower {
         self.match_made(g);
         self.match_effects(g, self.at, self.until);
         let taken: BTreeSet<_> = self.ids.values().copied().collect();
-        let mut new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
+        let there = |id: &CardId| g.card(*id).token && !taken.contains(id);
+        // those that are gone again count as well
+        let gone = |id: &CardId| {
+            let card = g.card(*id);
+            card.zone == Zone::Nowhere && card.last.as_ref().is_some_and(|s| s.zone == Zone::Battlefield)
+        };
+        let all = || (0..g.cards.len()).map(|i| CardId(i as u32)).filter(there);
+        let mut new: Vec<_> = g.battlefield.iter().copied().filter(there).collect();
+        if all().any(|id| gone(&id)) {
+            new = all().filter(|id| gone(id) || g.card(*id).zone == Zone::Battlefield).collect();
+        }
+        let mut new = new.into_iter();
         for i in self.at..self.until {
             let r = &self.records[i];
             if r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield" && !self.ids.contains_key(&r.id(1)) {

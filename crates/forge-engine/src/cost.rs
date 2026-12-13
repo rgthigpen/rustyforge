@@ -153,6 +153,14 @@ impl Game {
         out
     }
 
+    /// Whether something makes this mana ability cost more than it says.
+    pub fn mana_costs_more(&self, p: PlayerId, id: CardId, ability: usize) -> bool {
+        let Some(a) = self.card(id).rules.activated.get(ability) else { return false };
+        let ctx = Ctx { you: p, ..self.ctx(id) };
+        let bill = Bill { ctx: &ctx, payer: p, of: Of::Ability(a), steps: None };
+        matches!(self.raised(&a.cost, &bill), Cow::Owned(_))
+    }
+
     /// The cost with everything that has to be paid in addition (Java: `adjust(Cost, ...)`).
     pub(crate) fn raised<'c>(&self, cost: &'c Cost, bill: &Bill<'_>) -> Cow<'c, Cost> {
         let mut out = Cow::Borrowed(cost);
