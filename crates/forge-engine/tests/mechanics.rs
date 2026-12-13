@@ -1061,3 +1061,180 @@ fn what_changed_sides_was_still_blocked() {
     p.run(1);
     assert_eq!(p.zone(cadets), Zone::Exile, "{}", p.log());
 }
+
+#[test]
+fn attractions_are_visited_and_end_in_the_junkyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.field(YOU, &["Mountain"]);
+    let booths = p.put(ME, Zone::AttractionDeck, &["Test Booth"; 3]);
+    p.hand(ME, &["Step Right Up"]);
+    p.hand(YOU, &["Vandalblast"]);
+    p.moves(ME, &["cast Step Right Up"]);
+    p.moves(YOU, &["cast Vandalblast", "Test Booth"]);
+    p.run(2);
+    let zones: Vec<_> = booths.iter().map(|b| p.zone(*b)).collect();
+    assert_eq!(zones.iter().filter(|z| **z == Zone::Junkyard).count(), 1, "{}", p.log());
+    assert_eq!(zones[2], Zone::AttractionDeck, "{}", p.log());
+    // the one that is left is visited, whatever the die shows
+    let before = p.game.player(ME).hand.len();
+    p.run(1);
+    assert_eq!(p.game.player(ME).hand.len(), before + 2, "{}", p.log());
+    assert_eq!(p.game.player(ME).attractions_visited, 1);
+}
+
+#[test]
+fn contraptions_are_cranked_when_the_counter_gets_to_them() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 4]);
+    let tables = p.put(ME, Zone::ContraptionDeck, &["Division Table"; 3]);
+    p.hand(ME, &["Work a Double"]);
+    // the counter gets to the second sprocket in the second upkeep with a Contraption
+    p.moves(ME, &["cast Work a Double", "1", "2"]);
+    p.run(1);
+    assert_eq!(p.zone(tables[2]), Zone::ContraptionDeck, "{}", p.log());
+    for left in [18, 16] {
+        p.moves(ME, &["then Division Table", "then you"]);
+        p.run(2);
+        assert_eq!(p.life(YOU), left, "{}", p.log());
+    }
+    p.run(2);
+    assert_eq!(p.life(YOU), 16, "nothing is on the third one\n{}", p.log());
+}
+
+#[test]
+fn reassembled_contraptions_change_sides_and_sprockets() {
+    let mut p = Position::new();
+    p.field(YOU, &["Mountain"; 4]);
+    p.put(YOU, Zone::ContraptionDeck, &["Division Table"; 2]);
+    p.hand(YOU, &["Work a Double"]);
+    p.field(ME, &["Suspicious Nanny"]);
+    p.run(1);
+    p.moves(YOU, &["cast Work a Double", "1", "1"]);
+    p.run(1);
+    p.moves(ME, &["attack Suspicious Nanny", "then Division Table", "3"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Division Table"), "{}", p.log());
+    assert_eq!(p.board(YOU).iter().filter(|n| **n == "Division Table").count(), 1, "{}", p.log());
+}
+
+#[test]
+fn another_rigger_assembles_two_contraptions() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain", "Steamflogger Boss"]);
+    p.put(ME, Zone::ContraptionDeck, &["Division Table"; 4]);
+    p.hand(ME, &["Wrench-Rigger"]);
+    p.moves(ME, &["cast Wrench-Rigger", "1", "3"]);
+    p.run(1);
+    assert_eq!(p.board(ME).iter().filter(|n| **n == "Division Table").count(), 2, "{}", p.log());
+}
+
+#[test]
+fn dice_are_counted_and_added_up() {
+    let mut p = Position::new();
+    let king = p.field(ME, &["Chicken à la King"; 4])[0];
+    let (saur, puzzle) = (p.field(ME, &["Resolute Veggiesaur"])[0], p.field(ME, &["Vexing Puzzlebox"])[0]);
+    p.moves(ME, &["use Chicken à la King"; 4]);
+    p.run(1);
+    let rolled: Vec<i32> = p
+        .game
+        .log
+        .iter()
+        .flatten()
+        .filter_map(|l| l.split_once("rolls [")?.1.strip_suffix(']')?.parse().ok())
+        .collect();
+    assert_eq!(rolled.len(), 4, "{}", p.log());
+    assert_eq!(p1p1(&p, saur), 1, "only for the third one\n{}", p.log());
+    assert_eq!(p1p1(&p, king), rolled.iter().filter(|r| **r == 6).count() as i32, "{}", p.log());
+    let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
+    assert_eq!(charge, rolled.iter().sum::<i32>(), "{}", p.log());
+}
+
+#[test]
+fn a_name_sticker_fills_the_blank() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 3]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    let goblin = p.hand(ME, &["_____ Goblin"])[0];
+    p.moves(ME, &["cast _____ Goblin", "then yes", "then Unsanctioned Ancient Juggler STK2: Ancient"]);
+    p.run(1);
+    assert_eq!(p.game.name(goblin), "Ancient Goblin", "{}", p.log());
+}
+
+#[test]
+fn stickers_cost_tickets_and_stay_on_the_card_in_the_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"; 4]);
+    p.put(ME, Zone::StickerSheets, &["Unsanctioned Ancient Juggler"]);
+    p.hand(ME, &["Ticketomaton"]);
+    let bears = p.field(ME, &["Grizzly Bears"])[0];
+    let tickets = forge_engine::rules::CounterKind::Named("TICKET".into());
+    p.game.player_mut(ME).counters.push((tickets.clone(), 1));
+    let size = "Unsanctioned Ancient Juggler STK9: 3/2";
+    p.moves(ME, &["cast Ticketomaton", "then Grizzly Bears", &format!("then {size}")]);
+    p.run(1);
+    assert_eq!((p.game.card(bears).now.power, p.game.card(bears).now.toughness), (3, 2), "{}", p.log());
+    assert!(p.game.player(ME).counters.iter().all(|(k, n)| *k != tickets || *n == 0), "{}", p.log());
+    p.hand(YOU, &["Shock"]);
+    p.field(YOU, &["Mountain"]);
+    p.moves(YOU, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    assert_eq!(p.zone(bears), Zone::Graveyard, "{}", p.log());
+    assert_eq!(p.game.card(bears).stickers.len(), 1);
+    assert_eq!(p.game.card(bears).now.power, 3, "{}", p.log());
+}
+
+#[test]
+fn the_lowest_die_does_not_count() {
+    let mut p = Position::new();
+    p.field(ME, &["Pixie Guide"]);
+    let puzzle = p.field(ME, &["Vexing Puzzlebox"])[0];
+    p.field(ME, &["Chicken à la King"]);
+    p.moves(ME, &["use Chicken à la King"]);
+    p.run(1);
+    let rolls =
+        p.game.log.iter().flatten().find_map(|l| l.split_once("rolls [")?.1.strip_suffix(']').map(str::to_owned));
+    let rolls: Vec<i32> = rolls.iter().flat_map(|r| r.split(", ")).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(rolls.len(), 2, "{}", p.log());
+    let charge = p.game.snap(puzzle).counters(&forge_engine::rules::CounterKind::Named("CHARGE".into()));
+    assert_eq!(Some(&charge), rolls.iter().max(), "{}", p.log());
+}
+
+#[test]
+fn creatures_that_died_had_the_power_others_gave_them() {
+    let mut p = Position::new();
+    let domri = p.field(ME, &["Domri, Anarch of Bolas"])[0];
+    p.game.card_mut(domri).counters.push((forge_engine::rules::CounterKind::Loyalty, 4));
+    p.field(ME, &["The Skullspore Nexus", "Mountain", "Grizzly Bears"]);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Grizzly Bears"]);
+    p.run(1);
+    let token = p.game.battlefield.iter().find(|id| p.game.name(**id) == "Fungus Dinosaur Token").copied().unwrap();
+    let now = &p.game.card(token).now;
+    assert_eq!((now.power, now.toughness), (4, 3), "{}", p.log());
+}
+
+#[test]
+fn a_creature_under_the_control_of_an_opponent_exiles_itself() {
+    let mut p = Position::new();
+    p.field(ME, &["Mountain"; 2]);
+    let anafenza = p.field(YOU, &["Anafenza, the Foremost"])[0];
+    let card = p.game.card_mut(anafenza);
+    card.damage = 2;
+    (card.controller, card.own_controller, card.side) = (ME, ME, ME);
+    p.hand(ME, &["Shock"]);
+    p.moves(ME, &["cast Shock", "Anafenza, the Foremost"]);
+    p.run(1);
+    assert_eq!(p.zone(anafenza), Zone::Exile, "{}", p.log());
+}
+
+#[test]
+fn warp_from_the_graveyard() {
+    let mut p = Position::new();
+    p.field(ME, &["Swamp"]);
+    let culler = p.put(ME, Zone::Graveyard, &["Timeline Culler"])[0];
+    p.moves(ME, &["cast Timeline Culler with Warp"]);
+    p.run(1);
+    assert_eq!(p.zone(culler), Zone::Exile, "{}", p.log());
+    assert_eq!(p.life(ME), 18);
+}

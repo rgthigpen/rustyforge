@@ -15,8 +15,8 @@ use crate::layers::Casting;
 use crate::mana::ManaUse;
 use crate::rules::{
     Activated, Affected, Alt, AltCast, Amount, Base, CardRules, Cost, Duration, Effect, Extra, Extras, Face, Filter,
-    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, Whose,
-    Zone,
+    Fresh, Kw, Op, Pay, Pays, PaysWith, Permit, Phase, Prop, Shared, Static, Tag, TargetLimit, TargetSpec, Way, What,
+    Whose, Zone,
 };
 use crate::state::{
     AbilityKind, AbilityRef, CardId, Cast, Cause, Ctx, Game, Mana, OnStack, Paid, PlayerId, Root, Snap, StackItem,
@@ -38,6 +38,15 @@ const MOST_X: i32 = 100;
 impl Game {
     pub(crate) fn sorcery_time(&self, p: PlayerId) -> bool {
         self.active == p && matches!(self.phase, Phase::Main1 | Phase::Main2) && self.stack.is_empty()
+    }
+
+    /// What `p` could do now with as much mana as anyone needs. Only to compare the rules apart from paying.
+    pub fn allowed(&self, p: PlayerId) -> Vec<Choice> {
+        let mut rich = self.clone();
+        let source = self.snap(CardId(0));
+        let mana = |kind: usize| Mana { kind, snow: true, source: Arc::clone(&source), spec: None };
+        rich.player_mut(p).pool.extend((0..6).flat_map(|kind| std::iter::repeat_n(mana(kind), 20)));
+        rich.actions(p, false)
     }
 
     /// Everything `p` can do with priority, passing first. Mana abilities only if `offer_mana`.
@@ -113,7 +122,15 @@ impl Game {
         let mut out = Vec::new();
         if let Some(permanent) = c.prepared_by {
             if c.zone == Zone::Exile && self.card(permanent).controller == p {
-                out.push(Way { face: Face::PreparedSpell, alt: None, permit: Some(Permit::Prepared) });
+                let permit = Some(Permit::Prepared);
+                if c.whole.face(Face::PreparedSpell).is_some() {
+                    out.push(Way { face: Face::PreparedSpell, alt: None, permit });
+                } else {
+                    // see `Game::prepare`: Java only makes the usual spell for the front (`CardState`)
+                    let rules = self.as_face(id, Face::Original).rules.clone();
+                    let spells = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell());
+                    out.extend(spells.map(|(i, _)| Way { face: Face::Original, alt: Some(i), permit }));
+                }
             }
             return out;
         }
@@ -135,7 +152,9 @@ impl Game {
                 out.push(way);
             }
             let usual = (!halves && (!rules.aftermath || c.zone == Zone::Graveyard)).then_some(None);
-            let listed = rules.ways.iter().enumerate().filter(|(_, alt)| alt.is_spell()).map(|(i, _)| Some(i));
+            // only the card itself can let it be warped
+            let castable = |alt: &AltCast| alt.is_spell() || alt.alt == Alt::Warp;
+            let listed = rules.ways.iter().enumerate().filter(|(_, alt)| castable(alt)).map(|(i, _)| Some(i));
             for alt in usual.into_iter().chain(listed) {
                 let way = Way { alt, ..way };
                 for permit in self.permits(p, &self.as_face(id, self.face_cast(id, way)), allowed) {
@@ -152,7 +171,7 @@ impl Game {
                     let only = self.may_play(Some(permit)).and_then(|m| m.only);
                     // Java: `GameActionUtil.getAlternativeCosts`
                     let other = alternative == Some(Alt::Warp)
-                        && (Way { permit: Some(permit), ..way }).allowed_by().is_some_and(|host| host != id);
+                        && (Way { permit: Some(permit), ..way }).allowed_by() != Some(id);
                     if fits
                         && !other
                         && only.is_none_or(|a| alternative == Some(a))
@@ -164,7 +183,9 @@ impl Game {
             }
             let adventurer = c.zone == Zone::Exile && c.adventurer == Some(p) && face == Face::Original;
             for (i, alt) in rules.ways.iter().enumerate() {
-                if waits && alt.is_spell() {
+                // only the card itself can let it be warped
+                let elsewhere = alt.is_spell() && alt.alt != Alt::Warp;
+                if waits && elsewhere {
                     out.push(Way { alt: Some(i), ..way });
                 }
                 if self.offers(p, id, alt) {
@@ -178,7 +199,7 @@ impl Game {
                         }
                     }
                 }
-                if adventurer && alt.is_spell() && self.is_time_for(p, id, alt.alt) {
+                if adventurer && elsewhere && self.is_time_for(p, id, alt.alt) {
                     out.push(Way { alt: Some(i), permit: Some(Permit::Adventure), ..way });
                 }
             }
@@ -305,14 +326,6 @@ impl Game {
             || way.alt.is_some_and(|i| matches!(listed.rules.ways[i].alt, Alt::MayFlash | Alt::Offering | Alt::Sneak));
         let instant =
             rules.is(CoreType::Instant) || source.now.kws.has(Kw::Flash) || flash || self.with_flash(p, &source);
-        // CR 205.4e
-        let legendary = !rules.is_permanent() && rules.types.supertypes.contains(&Supertype::Legendary);
-        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id)) {
-            return false;
-        }
-        if self.cant_cast(p, &source, self.sorcery_time(p)) {
-            return false;
-        }
         if !self.can_be_cast_now(p, &source) {
             return false;
         }
@@ -373,6 +386,13 @@ impl Game {
     /// Whether some X allows both paying the cost and choosing targets.
     /// "Cast this spell only if ..."
     pub(crate) fn can_be_cast_now(&self, p: PlayerId, spell: &Arc<Snap>) -> bool {
+        // CR 205.4e
+        let legendary = !spell.rules.is_permanent() && spell.rules.types.supertypes.contains(&Supertype::Legendary);
+        if legendary && !self.battlefield.iter().any(|id| self.is_legend(p, *id))
+            || self.cant_cast(p, spell, self.sorcery_time(p))
+        {
+            return false;
+        }
         spell.rules.cast_only.is_empty()
             || self.all_hold(&spell.rules.cast_only, &Ctx { you: p, ..self.ctx_of(Arc::clone(spell)) })
     }
@@ -471,7 +491,11 @@ impl Game {
             .with(Key::Card, [Thing::Card(self.snap(id))])
             .with(Key::Player, [Thing::Player(p)])
             .with(Key::Allowing, way.allowed_by().map(|id| Thing::Card(self.snap(id))));
+        // Java: `Player.playLand`. This triggers at once, and that the land has moved only afterwards
+        let held = std::mem::take(&mut self.waiting);
         self.happen_watched(TriggerType::LandPlayed, cause);
+        self.run_waiting(io)?;
+        self.waiting.splice(0..0, held);
         self.moves_event();
         Ok(())
     }
@@ -868,7 +892,36 @@ impl Game {
                 min == 0 || depends_on_targets(t) || self.enough_targets(t, ctx, min)
             });
             modes && targets
-        })
+        }) && self.enough_for_each(effect, ctx)
+    }
+
+    /// Whether the parts that each need another target than those before them can all have one.
+    fn enough_for_each(&self, effect: &Effect, ctx: &Ctx) -> bool {
+        fn fill(parts: &[(bool, usize, Vec<Target>)], from: usize, missing: usize, taken: &mut Vec<Target>) -> bool {
+            let [(unique, _, legal), rest @ ..] = parts else { return true };
+            if missing == 0 {
+                return rest.first().is_none_or(|(_, min, _)| fill(rest, 0, *min, taken));
+            }
+            (from..legal.len()).any(|i| {
+                if *unique && taken.contains(&legal[i]) {
+                    return false;
+                }
+                taken.push(legal[i]);
+                let done = fill(parts, i + 1, missing - 1, taken);
+                taken.pop();
+                done
+            })
+        }
+        if !effect.chain().any(|e| e.target.as_ref().is_some_and(|t| t.unique)) {
+            return true;
+        }
+        let specs = effect.chain().filter_map(|e| e.target.as_ref()).filter(|t| !depends_on_targets(t));
+        let part = |t: &TargetSpec| {
+            let min = usize::try_from(self.amount(&t.min, ctx, &[])).unwrap_or(0);
+            (t.unique, min, self.legal_targets(t, ctx, &[]))
+        };
+        let parts: Vec<_> = specs.map(part).collect();
+        parts.first().is_none_or(|(_, min, _)| fill(&parts, 0, *min, &mut Vec::new()))
     }
 
     /// Modes that can be chosen now.
@@ -1013,7 +1066,8 @@ impl Game {
                     return false;
                 }
                 let card = self.snap(o.id);
-                if card.zone == Zone::Stack && o == ctx.source.obj {
+                // nothing on the stack is its own target, and neither is a card for the spell that it is cast as
+                if o == ctx.source.obj && (card.zone == Zone::Stack || ctx.kind == AbilityKind::Spell) {
                     return false;
                 }
                 let protected = card.zone == Zone::Battlefield
@@ -1271,6 +1325,18 @@ fn spell_of(listed: &CardRules, rules: &CardRules, way: Way) -> Option<Arc<Effec
 }
 
 /// What casting a spell costs without anything optional. `rules` are those of the face the card shows.
+/// CR 118.8c: nobody has to cast a spell if that costs a card of a certain kind from a hidden zone. Java:
+/// `PlayEffect`.
+pub(crate) fn may_be_declined(rules: &CardRules, way: Way, terms: &Terms) -> bool {
+    let certain = |what: &What| match what {
+        What::Cards(f) => *f != Filter::any_card(),
+        What::Random => false,
+        What::Source | What::This(_) | What::Hand => true,
+    };
+    let parts = plain_cost(rules, way, Some(terms)).parts;
+    parts.iter().any(|p| matches!(&p.pay, Pay::Discard(what) | Pay::Reveal(_, what) if certain(what)))
+}
+
 fn plain_cost(rules: &CardRules, way: Way, terms: Option<&Terms>) -> Cost {
     if let Some(added) = way.alt.map(|i| &rules.ways[i]).filter(|w| w.pays.is_more()) {
         return plain_cost(rules, Way { alt: None, ..way }, terms).and(&added.cost);

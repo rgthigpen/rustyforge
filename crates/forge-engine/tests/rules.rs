@@ -7,7 +7,7 @@ use common::{ME, Position, YOU, rules};
 use forge_cards::CoreType;
 use forge_engine::rules::{CounterKind, Face, Kw, Zone};
 use forge_engine::state::{CardId, Target};
-use forge_engine::{Outcome, PlayerId};
+use forge_engine::{Choice, Outcome, PlayerId};
 
 const LANDS: &[&str] = &["Mountain", "Mountain", "Forest", "Forest", "Plains", "Island", "Swamp", "Swamp"];
 
@@ -2294,22 +2294,10 @@ fn a_ciphered_card_is_copied_whenever_its_creature_deals_damage() {
     let mut p = with_lands();
     p.field(ME, &["Grizzly Bears"]);
     let slice = p.hand(ME, &["Shadow Slice"])[0];
-    p.moves(
-        ME,
-        &[
-            "cast Shadow Slice",
-            "you",
-            "yes",
-            "Grizzly Bears",
-            "attack Grizzly Bears",
-            "yes",
-            "cast Shadow Slice",
-            "you",
-        ],
-    );
+    p.moves(ME, &["cast Shadow Slice", "you", "yes", "Grizzly Bears", "attack Grizzly Bears", "yes", "you"]);
     p.run(1);
     assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 20 - 3 - 2 - 3), "{}", p.log());
-    p.moves(ME, &["attack Grizzly Bears", "yes", "cast Shadow Slice", "you"]);
+    p.moves(ME, &["attack Grizzly Bears", "yes", "you"]);
     p.run(2);
     assert_eq!((p.zone(slice), p.life(YOU)), (Zone::Exile, 12 - 2 - 3), "{}", p.log());
 }
@@ -2398,7 +2386,7 @@ fn a_spell_can_be_given_casualty() {
 fn a_copy_of_a_card_with_a_chosen_name_can_be_cast() {
     let mut p = with_lands();
     p.hand(ME, &["The Duke of Midrange"]);
-    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "cast Lightning Bolt", "you"]);
+    p.moves(ME, &["cast The Duke of Midrange", "Lightning Bolt", "you"]);
     p.run(1);
     assert_eq!(p.life(YOU), 17, "{}", p.log());
 }
@@ -2497,7 +2485,7 @@ fn equipment_can_be_taken_off_as_a_cost() {
     p.game.card_mut(hammer).attached_to = Some(bear);
     p.put(ME, Zone::Library, &["Shock"]);
     // it can be used only once, because it is attached to nothing after that
-    p.moves(ME, &["use Sunforger", "Shock", "cast Shock", "you"]);
+    p.moves(ME, &["use Sunforger", "Shock", "you"]);
     p.run(1);
     assert_eq!((p.life(YOU), p.game.card(hammer).attached_to), (18, None), "{}", p.log());
 }
@@ -2553,6 +2541,13 @@ fn a_permission_can_be_for_one_way_to_cast_a_card() {
     p.moves(ME, &["cast Tenacious Underdog with Blitz"]);
     p.run(1);
     assert_eq!((p.life(ME), p.zone(dog)), (18, Zone::Graveyard), "it was sacrificed at the end\n{}", p.log());
+
+    let mut p = with_lands();
+    let culler = p.put(ME, Zone::Graveyard, &["Timeline Culler"])[0];
+    p.field(ME, &["Swamp"]);
+    p.moves(ME, &["cast Timeline Culler with Warp"]);
+    p.run(1);
+    assert_eq!((p.life(ME), p.zone(culler)), (18, Zone::Exile), "{}", p.log());
 }
 
 #[test]
@@ -2624,5 +2619,28 @@ fn teamwork_taps_creatures_with_enough_power() {
         assert_eq!((p.life(YOU), p.game.card(bear).tapped), (life, life == 18), "{}", p.log());
         assert_eq!(p.game.card(wurm).damage, 0, "it is over at the end of turn");
         assert!(p.log().contains("deals 5 damage to Craw Wurm"), "{}", p.log());
+    }
+}
+
+/// Found by comparing what could have been done: only Java knew that these had no targets.
+#[test]
+fn a_spell_is_only_offered_with_targets_for_all_of_it() {
+    let can = |p: &Position, id| {
+        let of = |c: &Choice| matches!(c, Choice::Cast(c) | Choice::CastAs(c, _) if *c == id);
+        p.game.allowed(ME).iter().any(of)
+    };
+    for (bears, able) in [(1, false), (2, true)] {
+        let mut p = with_lands();
+        p.field(YOU, &vec!["Grizzly Bears"; bears]);
+        let withdraw = p.hand(ME, &["Withdraw"])[0];
+        p.run(0);
+        assert_eq!(can(&p, withdraw), able, "it needs another creature for its second part");
+    }
+    for (others, able) in [(0, false), (1, true)] {
+        let mut p = with_lands();
+        p.put(YOU, Zone::Graveyard, &vec!["Shock"; others]);
+        let purge = p.put(ME, Zone::Graveyard, &["Coffin Purge"])[0];
+        p.run(0);
+        assert_eq!(can(&p, purge), able, "it leaves the graveyard before it has a target");
     }
 }

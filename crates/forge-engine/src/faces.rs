@@ -199,6 +199,8 @@ pub(crate) fn same_variants(face: &ScriptFace) -> Lowered<()> {
         text: String::new(),
         oracle: String::new(),
         variants: Vec::new(),
+        // these stay apart, see `CardRules::other_lights`
+        attraction_lights: Vec::new(),
         ..f.clone()
     };
     let base = plain(face);

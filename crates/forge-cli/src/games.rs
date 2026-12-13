@@ -10,8 +10,9 @@ use std::time::Instant;
 use forge_cards::CoreType;
 use forge_cards::mana::Colors;
 use forge_engine::agents::{Random, Simple};
+use forge_engine::commander;
 use forge_engine::rng::JavaRandom;
-use forge_engine::rules::CardRules;
+use forge_engine::rules::{CardRules, Zone};
 use forge_engine::{Agent, Game, Library, Outcome, PlayerId, Stop};
 
 use crate::format::Format;
@@ -132,10 +133,23 @@ pub fn write_decks(
         let mut rng = JavaRandom::new(seed + game);
         for player in 0..format.players {
             let cards = format.random_cards(&pool, &mut rng);
-            let lines = |cards: &Deck| cards.iter().map(|c| format!("1 {}\n", c.name)).collect::<String>();
-            let mut text = format!("[Main]\n{}", lines(&cards.main));
+            let lines = |cards: &Deck, own: Option<Zone>| {
+                let cards = cards.iter().filter(|c| c.own_deck() == own);
+                cards.map(|c| format!("1 {}\n", c.name)).collect::<String>()
+            };
+            let mut text = format!("[Main]\n{}", lines(&cards.main, None));
+            let own = [
+                ("Attractions", Zone::AttractionDeck),
+                ("Contraptions", Zone::ContraptionDeck),
+                ("Stickers", Zone::StickerSheets),
+            ];
+            for (name, own) in own.map(|(name, own)| (name, lines(&cards.main, Some(own)))) {
+                if !own.is_empty() {
+                    text += &format!("[{name}]\n{own}");
+                }
+            }
             if format.commander {
-                text += &format!("[Commander]\n{}", lines(&cards.commanders));
+                text += &format!("[Commander]\n{}", lines(&cards.commanders, None));
             }
             std::fs::write(Path::new(dir).join(format!("{game}-{player}.dck")), text)?;
         }
@@ -227,6 +241,17 @@ fn one_stress_game(pool: &Pool, seed: i64, format: Format, show: bool) -> (i64, 
     (seed, result)
 }
 
+/// Lands that can make mana of any color.
+const ANY_COLOR: [&str; 7] = [
+    "City of Brass",
+    "Forbidden Orchard",
+    "Gateway Plaza",
+    "Mana Confluence",
+    "Rupture Spire",
+    "Transguild Promenade",
+    "Vivid Meadow",
+];
+
 /// Two colours, 24 lands of which up to 4 are not basic, and 36 spells that they can pay for.
 /// With a `focus`, its cards decide the colours and half of the deck comes from them.
 pub fn random_deck(
@@ -244,7 +269,7 @@ pub fn random_deck(
         }
     }
     let allowed = Colors(colors.iter().fold(0, |all, c| all | 1 << c));
-    let fits = |c: &Arc<CardRules>| c.is(CoreType::Land) || c.mana_cost.is_some() && identity(c).0 & !allowed.0 == 0;
+    let fits = |c: &Arc<CardRules>| c.is(CoreType::Land) || c.own_deck().is_none() && identity(c).0 & !allowed.0 == 0;
     let focus: Deck = focus.iter().filter(|c| fits(c)).cloned().collect();
     let (mut lands, mut spells) = (Deck::new(), Deck::new());
     // few cards fit some colours, so stop looking at some point
@@ -262,12 +287,36 @@ pub fn random_deck(
     let mut deck = spells;
     let basic = 60 - deck.len() - lands.len();
     deck.extend(lands);
-    deck.extend((0..basic).map(|i| Arc::clone(&basics[colors[i % colors.len()]])));
+    // more than two colours are hard to get from basic lands alone
+    let any: Vec<_> = pool.iter().filter(|c| colors.len() > 2 && ANY_COLOR.contains(&c.name.as_str())).collect();
+    deck.extend((0..basic).map(|i| match any.len() {
+        n if n > 0 && i % 2 == 0 => Arc::clone(any[rng.below(n)]),
+        _ => Arc::clone(&basics[colors[i / 2 % colors.len()]]),
+    }));
+    add_own_decks(&mut deck, pool, rng);
     deck
 }
 
+/// What opens Attractions, assembles Contraptions or puts stickers on cards needs some.
+pub fn add_own_decks(deck: &mut Deck, pool: &[Arc<CardRules>], rng: &mut JavaRandom) {
+    for own in [Zone::AttractionDeck, Zone::ContraptionDeck, Zone::StickerSheets] {
+        if deck.iter().any(|c| c.needs_decks.contains(&own)) {
+            let from: Vec<_> = pool.iter().filter(|c| c.own_deck() == Some(own)).collect();
+            // three different sheets
+            if own == Zone::StickerSheets && !from.is_empty() {
+                let first = rng.below(from.len());
+                deck.extend((0..from.len().min(3)).map(|i| Arc::clone(from[(first + i) % from.len()])));
+                continue;
+            }
+            let wanted = if from.is_empty() { 0 } else { 12 };
+            deck.extend((0..wanted).map(|_| Arc::clone(from[rng.below(from.len())])));
+        }
+    }
+}
+
 fn identity(card: &CardRules) -> Colors {
-    card.mana_cost.as_ref().map_or(Colors::NONE, |m| m.colors())
+    // without a mana cost there has to be another way to cast it, such as suspend
+    card.mana_cost.as_ref().map_or_else(|| commander::identity(card), |m| m.colors())
 }
 
 /// The other player, in a two-player game.

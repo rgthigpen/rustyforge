@@ -453,6 +453,10 @@ impl Lines<'_> {
             }
             return text();
         }
+        // a sticker
+        if params.contains("Kind") {
+            return text();
+        }
         Expr::parse(&line.text).map_or_else(text, SVar::Expr)
     }
 }

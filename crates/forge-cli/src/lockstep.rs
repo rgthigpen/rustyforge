@@ -4,6 +4,8 @@
 //! between. [`Follower`] answers the engine's questions with those choices, so any difference in
 //! the next state is a difference in the rules.
 
+mod offers;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -28,7 +30,7 @@ use forge_engine::{Agent, Choice, Decision, Game, Library, Payment, Question, Wa
 
 type JavaId = u32;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Record {
     fields: Vec<String>,
     used: bool,
@@ -70,6 +72,8 @@ const MANA_GONE: &str = "it tapped something for mana that it had already sacrif
 const LEFT_SINCE: &str = "it doubles the counters on something that had left since it was chosen";
 const PAID_TWICE: &str = "it paid two parts of a cost with the same cards";
 
+/// `PlayerControllerAi.playSaFromPlayEffect` goes on with what has to be cast even if no targets were found.
+const NO_TARGETS: &str = "it chose no targets for a spell that it had to cast";
 /// Where an ability is said to be that has left the stack.
 const GONE: u64 = u64::MAX;
 const NO_EXTRA: &str = "it cast a spell without paying what that always costs in addition";
@@ -82,6 +86,7 @@ const STATE: [&str; 9] =
 
 struct Follower {
     records: Vec<Record>,
+    offers: offers::Offers,
     /// Start of the choices made after the last state that was compared.
     at: usize,
     /// End of them: the next state.
@@ -210,6 +215,8 @@ impl Follower {
             end += 1;
         }
         self.until = start;
+        self.match_made(g);
+        self.match_remaining_tokens(g);
         self.match_new_tokens(g);
         self.match_tokens(g, start, end);
         self.match_effects(g, start, end);
@@ -589,7 +596,14 @@ impl Follower {
             (6, "hand", &me.hand, false),
             (7, "graveyard", &me.graveyard, true),
             (8, "exile", &me.exile, false),
+            // older recordings do not have them either
+            (10, "attraction deck", &me.attraction_deck, true),
+            (11, "junkyard", &me.junkyard, true),
+            (12, "contraption deck", &me.contraption_deck, true),
         ] {
+            if i >= r.fields.len() && here.is_empty() {
+                continue;
+            }
             let mut java: Vec<_> = list(r.get(i)).map(|id| self.ids.get(&id).copied()).collect();
             let mut here: Vec<_> = here.iter().copied().map(Some).collect();
             if !ordered {
@@ -943,6 +957,10 @@ impl Follower {
                     self.fail(format!("{AI_ODDITY}it cast a spell without choosing any of its modes"));
                     return None;
                 }
+                if source.is_some_and(|id| self.was_aborted(id)) {
+                    self.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                    return None;
+                }
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let targets = self.records[i].get(6).split(';').nth(*part)?.to_owned();
                 let before = self.records[..self.at].iter();
@@ -1116,8 +1134,10 @@ impl Follower {
                     about_it && player(r.get(1)) == Some(d.player)
                 });
                 // it is asked whether to play the card first, and can still fail to do it after that
+                let mut asked = None;
                 if picks.is_none_or(|r| r.get(3) != "refused") {
-                    self.next("confirm", |r| r.get(2).starts_with("action"));
+                    let asks = self.next("confirm", |r| r.get(2).starts_with("action"));
+                    asked = asks.filter(|r| r.get(3) == "yes").map(|r| r.get(2).to_owned());
                 }
                 let mut source = source;
                 if let (None, Some(copy)) = (source, d.source.filter(|id| g.card(*id).token)) {
@@ -1133,6 +1153,11 @@ impl Follower {
                     (r.get(9).to_owned(), r.get(10).to_owned())
                 });
                 let land = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Battlefield");
+                // a card that was discovered does not go to the hand if it turns out that it can't be cast
+                let tried = self.find("move", |r| Some(r.id(1)) == source && r.get(3) == "Stack").is_some();
+                if tried && wanted.is_none() && asked.is_some_and(|by| self.discovers(&by)) {
+                    return Some(vec![0]);
+                }
                 let picked = d.choices.iter().position(|c| {
                     let Choice::CastAs(id, way) = c else { return false };
                     if g.as_face(*id, way.face).rules.is(CoreType::Land) {
@@ -1415,6 +1440,7 @@ impl Follower {
             Wanted::Colors => "colors",
             Wanted::Ability => "ability",
             Wanted::Vote => "vote",
+            Wanted::Sticker => "sticker",
             Wanted::Either => "binary",
         };
         player(r.get(1)) == Some(d.player) && r.get(3) == kind && d.source.is_none_or(|s| self.is(r.id(2), s))
@@ -1453,6 +1479,10 @@ impl Follower {
             Wanted::Number => Some(vec![find(&|c| *c == Choice::Number(text.parse().unwrap_or(i32::MIN)))?]),
             Wanted::Type | Wanted::Counter => {
                 Some(vec![find(&|c| matches!(c, Choice::Text(t) if t.eq_ignore_ascii_case(text)))?])
+            }
+            Wanted::Sticker => {
+                let fits = |c: &Choice| matches!(c, Choice::Text(t) if t == text);
+                if text == "-" { Some(Vec::new()) } else { Some(vec![find(&fits)?]) }
             }
             Wanted::Name => {
                 let named = find(&|c| *c == Choice::Text(text.to_owned()));
@@ -1926,7 +1956,9 @@ impl Follower {
         }
         let Some(card) = self.ids.get(&java).copied() else { return false };
         let paying = self.records[act..self.until].iter().find(|r| r.kind() == "paying" && r.id(2) == java);
-        let free = paying.is_some_and(|r| r.get(3) == "{0}");
+        // something else than mana can be the other cost
+        let other = self.records[act..self.until].iter().find(|r| r.kind() == "costs" && r.id(1) == java);
+        let free = paying.is_some_and(|r| r.get(3) == "{0}") && other.is_none_or(|r| r.get(4).is_empty());
         let offers = |c: &forge_engine::state::Card| {
             c.controller == p
                 && c.rules
@@ -2214,6 +2246,17 @@ impl Follower {
             && !later.any(|r| r.kind() == "paying" && r.id(2) == source)
     }
 
+    /// Whether this card went to the stack and right back. Java: `MagicStack.abortIllegalAddition`.
+    fn was_aborted(&self, id: JavaId) -> bool {
+        let start = self.records[..self.at].iter().rposition(|r| r.kind() == "state").unwrap_or(0);
+        let moves = self.records[start..self.until].iter().filter(|r| r.kind() == "move" || r.kind() == "stack");
+        let moves: Vec<_> = moves.collect();
+        moves.windows(2).any(|w| {
+            let moved = |r: &Record| r.kind() == "move" && r.id(1) == id;
+            moved(w[0]) && moved(w[1]) && w[0].get(3) == "Stack" && w[1].get(2) == "Stack"
+        })
+    }
+
     /// How much mana was paid beyond what else a special action of this card costs, if it has X in its cost.
     fn special_paid(&self, source: Option<JavaId>) -> Option<i32> {
         let own = |r: &Record| Some(r.id(2)) == source;
@@ -2228,6 +2271,13 @@ impl Follower {
         let (x, rest): (Vec<_>, Vec<_>) = symbols.partition(|s| *s == "X");
         let rest: i32 = rest.iter().map(|s| s.parse().unwrap_or(1)).sum();
         Some((paid.split(',').filter(|m| !m.is_empty()).count() as i32 - rest) / x.len() as i32)
+    }
+
+    /// Whether what `action 12` is about is an ability of card 12 that discovers.
+    fn discovers(&self, action: &str) -> bool {
+        let Some(id) = action.strip_prefix("action ").and_then(|id| id.parse::<JavaId>().ok()) else { return false };
+        let last = self.records[..self.until].iter().rev().find(|r| r.kind() == "stack" && r.id(2) == id);
+        last.is_some_and(|r| r.get(7).to_lowercase().contains("discover"))
     }
 
     /// How many counters or cards were given up for a triggered ability as it resolved, if any were.
@@ -2501,6 +2551,23 @@ impl Follower {
         }
     }
 
+    /// New tokens by the time of the next state. Some are gone before anybody could look, such as a 0/0, and if
+    /// that is why there are fewer here, the others are matched without them.
+    fn match_remaining_tokens(&mut self, g: &Game) {
+        let taken: BTreeSet<_> = self.ids.values().copied().collect();
+        let new = g.battlefield.iter().copied().filter(|id| g.card(*id).token && !taken.contains(id));
+        let new: Vec<_> = new.collect();
+        let window = &self.records[self.at..self.until];
+        let enters = |r: &&Record| r.kind() == "move" && r.get(2) == "-" && r.get(3) == "Battlefield";
+        let java = window.iter().filter(enters).map(|r| r.id(1)).filter(|id| !self.ids.contains_key(id));
+        let stays =
+            |id: &JavaId| !window.iter().any(|r| r.kind() == "move" && r.id(1) == *id && r.get(2) == "Battlefield");
+        let java: Vec<JavaId> = java.filter(stays).collect();
+        if java.len() == new.len() {
+            self.ids.extend(java.into_iter().zip(new));
+        }
+    }
+
     /// Tokens made since the last state, in the order both sides made them.
     fn match_new_tokens(&mut self, g: &Game) {
         self.match_made(g);
@@ -2577,10 +2644,15 @@ impl Follower {
         let mut picked = Vec::new();
         for i in self.at..self.until {
             let r = &self.records[i];
-            // the same card can have moved right before that, and all but one legend go
-            let legend = d.question == Question::KeepLegend;
-            let enough = picked.len() == d.max && !legend;
-            if r.used || legend && r.get(3) != "Graveyard" || r.kind() != "move" || enough {
+            // the same card can have moved right before that, and what was not picked can move as well
+            let other = match &d.question {
+                Question::KeepLegend => r.get(3) != "Graveyard",
+                Question::Find(what) if what == "looked-at cards to put into Battlefield" => r.get(3) != "Battlefield",
+                _ => false,
+            };
+            // all but one of them go
+            let enough = picked.len() == d.max && d.question != Question::KeepLegend;
+            if r.used || other || r.kind() != "move" || enough {
                 continue;
             }
             let found = d.choices.iter().position(|c| match c {
@@ -2679,7 +2751,9 @@ fn which_ability(g: &Game, card: CardId, r: &Record) -> usize {
     let fit = |a: &Activated| {
         let cost = if a.cost_text.is_empty() { "T" } else { &a.cost_text };
         let makes_all = wanted.iter().all(|k| makes(a, *k));
-        (a.is_mana, makes_all, cost == r.get(4), same_text(g, card, &a.text, r.get(8)))
+        let (costs, says) = (cost == r.get(4), same_text(g, card, &a.text, r.get(8)));
+        // something else can have changed what it makes
+        (a.is_mana, costs && says, makes_all, costs, says)
     };
     let abilities = g.card(card).rules.activated.iter().enumerate();
     abilities.max_by_key(|(i, a)| (fit(a), std::cmp::Reverse(*i))).map_or(usize::MAX, |(i, _)| i)
@@ -2825,6 +2899,8 @@ impl Agent for Seat {
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
         let mut f = self.0.borrow_mut();
         if f.problem.is_none() {
+            let follower = &mut *f;
+            follower.offers.fight(g, d, &follower.ids, follower.at, follower.until);
             match f.answer(g, d) {
                 Some(answer) if d.allows(&answer) => return answer,
                 _ if f.forgot_extra(g, d) => {
@@ -2852,6 +2928,10 @@ impl Agent for Seat {
         }
         f.compare(g, p);
         let failed = f.skip_failed_actions(g, p);
+        if f.problem.is_none() {
+            let f = &mut *f;
+            f.offers.compare(g, p, &f.ids, f.at, choices);
+        }
         // the engine does not ask when passing is all it allows
         if choices.len() == 1 && f.problem.is_none() {
             match f.next("pass", |_| true) {
@@ -3035,6 +3115,11 @@ impl Agent for Seat {
         f.match_new_tokens(g);
         let top = g.stack.last()?;
         let Some(r) = f.next("stack", |_| true).map(|r| r.fields.clone()) else {
+            let spell = f.ids.iter().find(|(_, id)| top.spell == Some(**id)).map(|(java, _)| *java);
+            if spell.is_some_and(|id| f.was_aborted(id)) {
+                f.fail(format!("{AI_ODDITY}{NO_TARGETS}"));
+                return None;
+            }
             f.fail(format!("stack: {} (p{}) went on it here but not in Java", top.ctx.source.rules.name, p.0));
             return None;
         };
@@ -3165,6 +3250,7 @@ fn describe(g: &Game, c: &Choice) -> String {
 
 struct Replayed {
     states: usize,
+    offers: offers::Offers,
     problem: Option<String>,
     other_x: Option<String>,
 }
@@ -3184,6 +3270,32 @@ fn skip_inner_picks(records: &mut [Record]) {
         let own = start > 0 && records[start - 1].kind() == "choose" && twin(&records[start - 1], &records[start]);
         if !own && records[start..i].iter().zip(&parts).all(|(r, part)| one(r, part)) {
             records[start..i].iter_mut().for_each(|r| r.used = true);
+        }
+    }
+}
+
+/// `AttachEffect` lets the player "choose" what an Aura spell enchants among its one target. If the Aura asks for
+/// something else too before it enters, such as Metamorphic Alteration, that answer is not the one to the question.
+fn skip_aura_targets(records: &mut [Record]) {
+    let mut targets: HashMap<String, String> = HashMap::new();
+    for i in 0..records.len() {
+        let r = &records[i];
+        if r.kind() == "stack" && r.get(1) == "spell" {
+            targets.insert(r.get(2).to_owned(), r.get(6).to_owned());
+        }
+        let Some(p) = records.get(i + 1) else { break };
+        let own = r.kind() == "choose" && r.get(3) == "entity" && targets.get(r.get(2)).is_some_and(|t| t == r.get(4));
+        let twin = p.kind() == "picks" && p.get(3) == "one" && (1..=2).chain(4..=4).all(|f| p.get(f) == r.get(f));
+        if !own || !twin {
+            continue;
+        }
+        let id = r.get(2);
+        let mut rest = records[i + 2..].iter().take_while(|r| r.kind() != "state");
+        let before = rest.by_ref().take_while(|r| !(r.kind() == "move" && r.get(1) == id && r.get(2) == "Stack"));
+        let asks = before.filter(|r| r.kind() == "choose" && r.get(2) == id).count() > 0;
+        if asks {
+            records[i].used = true;
+            records[i + 1].used = true;
         }
     }
 }
@@ -3215,6 +3327,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     forge_engine::seen::next_game();
     let mut records: Vec<_> =
         text.lines().map(|l| Record { fields: l.split('\t').map(str::to_owned).collect(), used: false }).collect();
+    let offers = offers::take(&mut records);
     // a game that was stopped can end in the middle of a state
     if let [.., last, end] = &records[..]
         && end.get(1) != "done"
@@ -3225,6 +3338,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         records.drain(state..end);
     }
     skip_inner_picks(&mut records);
+    skip_aura_targets(&mut records);
     // what was going on when Java was stopped is left out
     if records.last().is_some_and(|r| r.kind() == "end" && r.get(1).starts_with("failed"))
         && let Some(state) = records.iter().rposition(|r| r.kind() == "state")
@@ -3248,9 +3362,18 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             Ok::<_, String>(rules)
         }
     };
+    if let Some(hand) = records.iter().take(500).find(|r| r.kind() == "hand").and_then(|r| r.get(1).parse().ok()) {
+        for p in game.player_ids() {
+            (game.player_mut(p).hand_size, game.player_mut(p).max_hand) = (hand, Some(hand));
+        }
+    }
     for r in records.iter().filter(|r| r.kind() == "card") {
-        let rules = named(r.get(3))?;
+        let mut rules = named(r.get(3))?;
         let p = player(r.get(2)).ok_or("bad player")?;
+        // the printing of an Attraction decides which results visit it
+        if !r.get(5).is_empty() {
+            std::sync::Arc::make_mut(&mut rules).lights = r.get(5).split(',').filter_map(|l| l.parse().ok()).collect();
+        }
         let start = match r.get(4) {
             // some are there from the start, put there from an opening hand
             "Battlefield" => {
@@ -3259,6 +3382,9 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
             }
             "Hand" => Zone::Hand,
             "Command" => Zone::Command,
+            "AttractionDeck" => Zone::AttractionDeck,
+            "ContraptionDeck" => Zone::ContraptionDeck,
+            "StickerSheets" => Zone::StickerSheets,
             _ => Zone::Library,
         };
         let card = game.create(rules, p, Zone::Nowhere, false);
@@ -3295,7 +3421,8 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     }
     for r in state_players(&records[first..]).filter(|_| !placed) {
         let p = player(r.get(1)).ok_or("bad player")?;
-        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)] {
+        let own = [(10, Zone::AttractionDeck), (12, Zone::ContraptionDeck), (13, Zone::StickerSheets)];
+        for (i, zone) in [(5, Zone::Library), (6, Zone::Hand)].into_iter().chain(own) {
             for id in list(r.get(i)) {
                 let card = *ids.get(&id).ok_or("unlisted card")?;
                 game.card_mut(card).zone = zone;
@@ -3331,6 +3458,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
     let follower = Follower {
         has_payments: records.iter().any(|r| r.kind() == "paying"),
         records,
+        offers,
         at: if from_hands.is_empty() { at } else { start },
         until: first,
         ids,
@@ -3382,7 +3510,7 @@ fn replay_with(library: &Library, text: &str, take_x: bool) -> Result<Replayed, 
         let recent: Vec<_> = log.iter().rev().take(6).rev().map(|l| format!("    {l}")).collect();
         format!("{p}\n  in turn {} {:?}, after:\n{}", game.turn, game.phase, recent.join("\n"))
     });
-    Ok(Replayed { states: f.states, problem, other_x: f.other_x.clone() })
+    Ok(Replayed { states: f.states, offers: f.offers.clone(), problem, other_x: f.other_x.clone() })
 }
 
 /// The names of cards that were cast, activated or on the battlefield, and of those that a player who
@@ -3406,6 +3534,8 @@ fn used(text: &str) -> [BTreeSet<&str>; 2] {
             "permanent" => (get(1), ""),
             "stack" => (get(2), get(3)),
             "act" => (get(3), get(1)),
+            // the sheet that a sticker is from
+            "choose" if get(3) == "sticker" && get(4) != "-" => (get(5), get(1)),
             _ => continue,
         };
         seen.insert(card);
@@ -3422,6 +3552,7 @@ struct Compared {
     /// States that were equal.
     states: usize,
     problem: Option<String>,
+    offers: offers::Offers,
     /// What was cast, activated or on the battlefield, if all of the game matches.
     cards: Vec<String>,
     /// Those of them that a player who chooses at random played or used.
@@ -3446,9 +3577,9 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
             let at = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(at) else { break };
             let text = fs::read_to_string(file)?;
-            let (states, problem) = match replay(library, &text) {
-                Ok(r) => (r.states, r.problem),
-                Err(e) => (0, Some(e)),
+            let (states, problem, offers) = match replay(library, &text) {
+                Ok(r) => (r.states, r.problem, r.offers),
+                Err(e) => (0, Some(e), offers::Offers::default()),
             };
             let [cards, at_random] = match problem {
                 None => used(&text).map(|names| names.into_iter().map(str::to_owned).collect()),
@@ -3456,7 +3587,7 @@ fn replay_all(res: &Path, folders: &[&str]) -> io::Result<Vec<Compared>> {
             };
             let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let cut_short = text.lines().all(|l| l != "end\tdone");
-            done.push((at, Compared { name, states, problem, cards, at_random, cut_short }));
+            done.push((at, Compared { name, states, problem, offers, cards, at_random, cut_short }));
         }
         Ok(done)
     };
@@ -3512,11 +3643,13 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     let mut exercised = BTreeSet::new();
     let (mut same, mut states, mut odd) = (0, 0, 0);
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut offers = offers::Total::default();
     let mut oddities: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let games = replay_all(res, &[folder])?;
     let all = games.len();
     let cut_short = games.iter().filter(|g| g.cut_short && g.problem.is_none()).count();
-    for Compared { name, states: compared, problem, cards, .. } in games {
+    for Compared { name, states: compared, problem, offers: possible, cards, .. } in games {
+        offers.add(&name, possible);
         states += compared;
         exercised.extend(cards);
         match problem {
@@ -3542,6 +3675,7 @@ pub fn run(res: &Path, folder: &str, known: Option<&str>, verbose: bool) -> io::
     }
     println!("{same} of {all} games match Java completely; {states} states compared equal");
     println!("{cut_short} of these were only compared up to where the recording breaks off early");
+    offers.tell(verbose);
     if odd > 0 {
         println!("{odd} more match until Forge's AI did something its own rules do not allow");
     }
