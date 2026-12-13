@@ -1,7 +1,7 @@
 //! Sets up positions from card scripts and plays them from a list of moves.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,10 +17,11 @@ use forge_engine::{Agent, Choice, Decision, Game, Outcome, PlayerId, Question};
 const TYPES: &str = "[BasicTypes]\nForest\nMountain\nIsland\nPlains\nSwamp\n[LandTypes]\nGate\nUrza's\nMine\nPower-Plant\nTower\n\
     [EnchantmentTypes]\nAura\nRoom\nSaga\nRole\nCurse\n[SpellTypes]\nArcane\nAdventure\n[ArtifactTypes]\nEquipment\nBook\nFood\nTreasure\nIncubator\nVehicle\nSpacecraft\n\
     [CreatureTypes]\nCleric\nRigger\nRogue\nWarrior\nFrog\nHorror\nPhyrexian\nDemon\nWerewolf\nGoblin\nElf\nZombie\nBear\nBeast\nDinosaur\nWall\nBird\nTreefolk\nScarecrow\nGiant\nFaerie\nWizard\nHuman\nKnight\nDragon\nCat\nSamurai\nElemental\n\
-    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\n[WalkerTypes]\nJace\nKaito\n[BattleTypes]\nSiege\n";
+    Skeleton\nTroll\nShaman\nAngel\nSpirit\nWraith\nKor\nNomad\nSoldier\nMount\nBeaver\nFox\nPilot\nDwarf\nLizard\nLammasu\nImp\nSiren\nMerfolk\nArtificer\nFlagbearer\nCyclops\nEfreet\nVampire\nMinotaur\nInsect\nMutant\nWolf\nAvatar\nDog\nEldrazi\nFungus\nGargoyle\nAdvisor\nNoble\nDauthi\nKraken\nLeviathan\nOctopus\nSerpent\nGamma\nNightmare\nScientist\nHalfling\nMinion\nPegasus\nCitizen\nConstruct\nApe\nHomunculus\nTime\nVarmint\nBoar\nDevil\nMoonfolk\nWarlock\nBorg\nSpecter\nEye\nOgre\nSpider\nKavu\nOyster\nRebel\nHorse\nIllusion\nBerserker\nCentaur\nAssassin\nHydra\nMonger\nOctopus\nOrc\nPirate\nSymbiote\nUnicorn\nVillain\nDryad\nGoat\nKraken\nMercenary\nPhoenix\nSnake\nNinja\nOoze\nThopter\nTurtle\nRobot\nSphinx\nGolem\nBarbarian\nIncarnation\nMyr\nDruid\nAssembly-Worker\nCockatrice\nMouse\nShapeshifter\nSpike\nLhurgoyf\nDjinn\nElder\nBeholder\nWurm\nMonk\nScout\nGod\nHippogriff\nProcessor\nSorcerer\nSerpent\nTime Lord\nDoctor\nArcher\nCyberman\nGenasi\nDrake\nCrocodile\nRat\nScorpion\nTiefling\nTrilobite\nSurvivor\nNephilim\nElephant\nVedalken\nClown\nStarfish\nMite\nGlimmer\nLeech\n[WalkerTypes]\nBolas\nJace\nKaito\n[BattleTypes]\nSiege\n";
 
 /// Every card the tests use, as Forge scripts them.
-const CARDS: [&str; 13] = [
+const CARDS: [&str; 16] = [
+    include_str!("last.txt"),
     include_str!("cards.txt"),
     include_str!("battles.txt"),
     include_str!("costs.txt"),
@@ -32,8 +33,10 @@ const CARDS: [&str; 13] = [
     include_str!("mana.txt"),
     include_str!("mechanics.txt"),
     include_str!("batch2.txt"),
+    include_str!("share.txt"),
     include_str!("seldom.txt"),
     include_str!("watchers.txt"),
+    include_str!("pieces.txt"),
 ];
 
 pub const ME: PlayerId = PlayerId(0);
@@ -101,12 +104,15 @@ pub fn rules(name: &str) -> Arc<CardRules> {
             "lost_mine_of_phandelver" => "Lost Mine of Phandelver",
             "tomb_of_annihilation" => "Tomb of Annihilation",
             "w_1_1_cat" => "Cat Token",
+            "g_4_4_beast_trample" => "Beast Token",
             "g_x_x_fungus_dinosaur" => "Fungus Dinosaur Token",
             "c_a_treasure_sac" => "Treasure Token",
             "c_3_3_a_robot" => "Robot Token",
+            "c_a_map_sac_explore" => "Map Token",
             "ur_1_1_otter_prowess" => "Otter Token",
             "c_a_mutagen_sac" => "Mutagen Token",
-            other => panic!("no test token {other}"),
+            // tokens in `pieces.txt` are named after their scripts
+            other => other,
         }))
     };
     Arc::new(lower(&card, &types, &token).unwrap_or_else(|m| panic!("{name}: {m:?}")))
@@ -115,7 +121,10 @@ pub fn rules(name: &str) -> Arc<CardRules> {
 /// Follows a list of moves such as `cast Shock` or `attack Bear`, and otherwise does as little
 /// as possible. A move waits until it is offered. Anything else on the list answers the question
 /// that comes after a move; the engine does not ask when there is only one answer.
-struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>);
+/// Everything that each player could do at some time.
+pub type Offered = Rc<RefCell<BTreeSet<(PlayerId, String)>>>;
+
+struct Scripted(PlayerId, Rc<RefCell<VecDeque<String>>>, Option<Told>, Rc<RefCell<Vec<String>>>, Offered);
 
 /// Who was told what about an attack or blocks that are not allowed.
 pub type Told = Rc<RefCell<Vec<(PlayerId, String)>>>;
@@ -127,7 +136,7 @@ const WAITS: [&str; 6] = ["respond", "main1", "declareattackers", "declareblocke
 
 fn is_move(text: &str) -> bool {
     // `then ...` waits for a question that is not asked right after a move
-    let verbs = ["cast ", "use ", "play ", "attack ", "special ", "then "];
+    let verbs = ["cast ", "use ", "mana ", "play ", "attack ", "special ", "then "];
     text == NO_FIGHT || WAITS.contains(&text) || verbs.iter().any(|v| text.starts_with(v)) || text.contains(" blocks ")
 }
 
@@ -145,7 +154,9 @@ fn describe(g: &Game, c: &Choice) -> String {
             }
         }
         Choice::Special(id, kind) => format!("special {kind:?} {}", g.card(*id).whole.name),
-        Choice::Activate(id, _) | Choice::MakeMana(id, _) => format!("use {}", g.name(*id)),
+        Choice::Activate(id, _) => format!("use {}", g.name(*id)),
+        // with the place of the ability, as a land can have several
+        Choice::MakeMana(id, i) => format!("mana {i} {}", g.name(*id)),
         Choice::Card(id) => g.name(*id).to_owned(),
         Choice::Player(p) => g.player(*p).name.clone(),
         Choice::Attack(id, Target::Player(THIRD)) => format!("attack {} at third", g.name(*id)),
@@ -164,7 +175,8 @@ fn describe(g: &Game, c: &Choice) -> String {
 
 impl Agent for Scripted {
     /// Also there if passing is all that can be done, when nobody asks for a decision.
-    fn has_priority(&mut self, g: &Game, _: PlayerId, _: &[Choice]) -> bool {
+    fn has_priority(&mut self, g: &Game, p: PlayerId, choices: &[Choice]) -> bool {
+        self.4.borrow_mut().extend(choices.iter().map(|c| (p, describe(g, c))));
         if let Some(combat) = &g.combat {
             let blocked = |a: &Attack| if a.blocked { " blocked" } else { "" };
             let by = |a: &Attack| a.blockers.iter().map(|b| g.name(b.id)).collect::<Vec<_>>().join(", ");
@@ -180,6 +192,10 @@ impl Agent for Scripted {
     fn refused(&mut self, g: &Game, why: &Refusal) -> Then {
         self.2.iter().for_each(|told| told.borrow_mut().push((self.0, why.text(g))));
         if self.2.is_some() { Then::AskAgain } else { Then::Change }
+    }
+
+    fn offer_mana(&self) -> bool {
+        self.1.borrow().front().is_some_and(|m| m.starts_with("mana "))
     }
 
     fn decide(&mut self, g: &Game, d: &Decision) -> Vec<usize> {
@@ -241,6 +257,7 @@ pub struct Position {
     moves: Vec<Rc<RefCell<VecDeque<String>>>>,
     /// Who was fighting each time that changed and somebody had priority.
     pub fights: Rc<RefCell<Vec<String>>>,
+    pub offered: Offered,
 }
 
 impl Position {
@@ -257,6 +274,7 @@ impl Position {
             told: None,
             moves: (0..n).map(|_| Rc::default()).collect(),
             fights: Rc::default(),
+            offered: Rc::default(),
         }
     }
 
@@ -283,8 +301,13 @@ impl Position {
             .iter()
             .zip(0..)
             .map(|(m, p)| {
-                Box::new(Scripted(PlayerId(p), Rc::clone(m), self.told.clone(), Rc::clone(&self.fights)))
-                    as Box<dyn Agent>
+                Box::new(Scripted(
+                    PlayerId(p),
+                    Rc::clone(m),
+                    self.told.clone(),
+                    Rc::clone(&self.fights),
+                    Rc::clone(&self.offered),
+                )) as Box<dyn Agent>
             })
             .collect();
         let until = self.game.turn + turns;

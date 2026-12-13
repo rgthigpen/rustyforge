@@ -236,6 +236,8 @@ pub struct Modifiers {
     pub types: Option<Arc<TypeChange>>,
     /// Also the type that the source has chosen, or the second one.
     pub chosen_type: Option<bool>,
+    /// Also the creature types of the card that was imprinted last.
+    pub imprinted_types: bool,
     pub colors: Option<ColorChange>,
     pub abilities: Option<Arc<AbilityChange>>,
     pub copies: Option<CopiedAbilities>,
@@ -532,7 +534,7 @@ impl CardRules {
         self.enters.clear();
         self.ways.clear();
         (self.daybound, self.nightbound, self.rebound, self.aftermath) = (false, false, false, false);
-        (self.foretell, self.exiled_instead, self.cascade, self.has_suspend) = (false, false, 0, false);
+        (self.foretell, self.cascade, self.has_suspend) = (false, 0, false);
         (self.plot, self.madness, self.suspend, self.turn_up) = (None, None, None, None);
         self.miracle.clear();
         self.intensity = 0;
@@ -552,7 +554,6 @@ impl CardRules {
         self.statics.extend(rest.statics);
         self.replacements.extend(rest.replacements);
         self.enters.extend(rest.enters);
-        self.exiled_instead |= rest.exiled_instead;
     }
 
     pub(crate) fn gain(&mut self, gain: &Gained) {
@@ -585,7 +586,7 @@ impl Card {
     }
 
     /// The card with all its faces that this is, or is a copy of.
-    pub(crate) fn original(&self) -> &Arc<CardRules> {
+    pub fn original(&self) -> &Arc<CardRules> {
         let copy = self.changes.iter().rev().find_map(|a| match &a.what {
             What::Copy(rules, _) => Some(rules),
             _ => None,
@@ -858,8 +859,9 @@ impl Game {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
                 c.apply_changes();
-            } else if c.altered || !c.changes.is_empty() {
-                c.altered = !c.changes.is_empty();
+            } else if c.altered || !c.changes.is_empty() || !c.counters.is_empty() {
+                // counters change the size of a card wherever it is. Java: `Card.getNetPower`
+                c.altered = !c.changes.is_empty() || !c.counters.is_empty();
                 c.apply_changes();
             }
         }
@@ -1083,16 +1085,23 @@ impl Game {
             }
             Layer::Types => {
                 let Some(change) = &m.types else { return };
-                let change = if m.chosen_type.is_some() {
-                    let mut change = self.with_chosen_type(change, m.chosen_type, &self.ctx(l.host));
-                    // Java: `StaticAbilityContinuous`, nothing is overwritten if there is nothing new yet
-                    if change.add == TypeLine::default() {
-                        Arc::make_mut(&mut change).clear = Default::default();
+                let mut change = Arc::clone(change);
+                if m.chosen_type.is_some() {
+                    change = self.with_chosen_type(&change, m.chosen_type, &self.ctx(l.host));
+                }
+                // Java: `StaticAbilityContinuous`, which takes the last of them
+                if m.imprinted_types {
+                    let cards = self.defined(&Defined::Imprinted, &self.ctx(l.host), &[]);
+                    if let Some(Target::Card(o)) = cards.last() {
+                        let card = self.snap(o.id);
+                        let add = &mut Arc::make_mut(&mut change).add;
+                        crate::chars::creature_types(&card).into_iter().for_each(|t| add.add(t));
                     }
-                    change
-                } else {
-                    Arc::clone(change)
-                };
+                }
+                // and which overwrites nothing if there is nothing new yet
+                if (m.chosen_type.is_some() || m.imprinted_types) && change.add == TypeLine::default() {
+                    Arc::make_mut(&mut change).clear = Default::default();
+                }
                 for &id in affects {
                     self.card_mut(id).put(new(What::Types(Arc::clone(&change))));
                     self.card_mut(id).apply_changes();

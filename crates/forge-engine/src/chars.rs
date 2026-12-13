@@ -66,6 +66,7 @@ impl Game {
         let types = card.types();
         let base = match &a.base {
             Base::Card => !card.effect,
+            Base::Effect => card.effect,
             Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             // Java: `Card.isSpell`, and any spell for the same word in a filter for abilities
@@ -384,6 +385,16 @@ impl Game {
                         let hits = hits.filter(|(s, ..)| self.matches(by, s, ctx)).count() as i32;
                         cmp.test(hits, self.amount(n, ctx, &[]))
                     }
+                    Prop::Fact(Fact::Holds { zone, what, cmp, n }) => {
+                        let found = self.find(*zone, what, ctx).into_iter().filter(|id| self.is_in_zone_of(*id, p));
+                        cmp.test(found.count() as i32, self.amount(n, ctx, &[]))
+                    }
+                    Prop::Fact(Fact::MostCardsInHand) => {
+                        // Java: `withMostCardsInHand` is the first of those, and nobody if no hand has any
+                        let hand = |q: PlayerId| self.player(q).hand.len();
+                        let most = self.alive().into_iter().map(hand).max().filter(|n| *n > 0);
+                        self.alive().into_iter().find(|q| Some(hand(*q)) == most) == Some(p)
+                    }
                     Prop::Fact(Fact::MostLife) => {
                         self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
                     }
@@ -622,6 +633,9 @@ impl Game {
                     .is_some_and(|(m, s)| m.now.power > s.now.power || m.now.toughness > s.now.toughness);
                 i32::from(bigger)
             }
+            Count::AnyHolds(list) => {
+                i32::from(list.iter().any(|c| self.all_hold_in(std::slice::from_ref(c), ctx, steps)))
+            }
             // Java: `Trigger.meetsRequirementsOnTriggeredObjects`, which looks again as the ability resolves
             Count::Outspent => {
                 let cast = |t: &Thing| if let Thing::Spell(s) = t { Some(s.source.spent.len() as i32) } else { None };
@@ -632,6 +646,16 @@ impl Game {
                 i32::from(spent.zip(host).is_some_and(more))
             }
             Count::CombatsOver => self.combats_over,
+            Count::SpellsLastTurn { by_one: false } => self.last_casts.len() as i32,
+            Count::SpellsLastTurn { by_one: true } => {
+                let by = |p: PlayerId| self.last_casts.iter().filter(|q| **q == p).count() as i32;
+                self.alive().into_iter().map(by).max().unwrap_or(0)
+            }
+            Count::Leaders { hand } => {
+                let has = |p: PlayerId| if *hand { self.player(p).hand.len() as i32 } else { self.player(p).life };
+                let all: Vec<_> = self.alive().into_iter().map(has).collect();
+                all.iter().filter(|n| Some(*n) == all.iter().max()).count() as i32
+            }
             Count::IgnoredRolls => match ctx.attempt.as_ref().map(|e| &e.what) {
                 Some(What::Roll(r)) => r.ignored,
                 _ => 0,
@@ -1096,6 +1120,10 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::ReplacedCards => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(crate::replace::What::Do { cards, .. }) => cards.clone(),
+                _ => Vec::new(),
+            },
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }
@@ -1519,6 +1547,12 @@ pub(crate) fn creature_types(card: &Snap) -> Vec<&str> {
 }
 
 /// Whether they have a creature type in common.
+/// Java: `CardType.sharesLandTypeWith`.
+pub(crate) fn same_land_type(a: &Snap, b: &Snap) -> bool {
+    let (a, b) = (a.types(), b.types());
+    a.is(CoreType::Land) && b.is(CoreType::Land) && a.subtypes.iter().any(|t| b.has_subtype(t))
+}
+
 pub(crate) fn same_creature_type(a: &Snap, b: &Snap) -> bool {
     // of two lists, the one that is not "all of them" is the shorter one
     let (few, many) = if a.types().every_creature.is_some() { (b, a) } else { (a, b) };
@@ -1535,7 +1569,7 @@ fn card_types(cards: &[Arc<Snap>], permanent: bool) -> i32 {
 pub(crate) fn shares(what: Shared, a: &Snap, b: &Snap) -> bool {
     match what {
         // something face down has no name
-        Shared::Name => a.rules.name == b.rules.name && a.rules.face != Face::FaceDown,
+        Shared::Name => a.rules.name == b.rules.name && !a.rules.name.is_empty(),
         Shared::Color => a.rules.colors.intersects(b.rules.colors),
         Shared::CreatureType => same_creature_type(a, b),
         Shared::CardType => a.types().core.iter().any(|t| b.types().is(*t)),

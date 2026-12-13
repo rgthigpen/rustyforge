@@ -34,6 +34,8 @@ pub enum Rule {
         whom: Option<Filter>,
         /// Not if this describes the defending player.
         unless: Option<Filter>,
+        /// Not if it is the next opponent in the chosen direction, or if no direction was chosen.
+        unless_nearest: bool,
     },
     CantBlock(Option<Filter>),
     /// Java: a keyword that players have. Nothing can be looked for in libraries, or only in the player's own
@@ -127,6 +129,11 @@ pub enum Rule {
         /// Only because of a spell or ability of one of these players that is resolving.
         by: Option<Filter>,
     },
+    /// Players can foretell cards in the turns of others too.
+    ForetellAnyTurn {
+        player: Option<Filter>,
+        card: Option<Filter>,
+    },
     /// Loyalty abilities of these can be activated twice a turn.
     TwiceLoyal(Option<Filter>),
     /// These can't be attached to those.
@@ -139,6 +146,7 @@ pub enum Rule {
     },
     CantPutCounter {
         card: Option<Filter>,
+        /// On these instead.
         player: Option<Filter>,
         kind: Option<CounterKind>,
     },
@@ -325,6 +333,7 @@ impl Lower<'_> {
                     card: filter("ValidCard")?,
                     whom: filter("Target")?,
                     unless: r.get("UnlessDefender").map(|p| self.defender_is(p)).transpose()?,
+                    unless_nearest: r.get("DefenderNotNearestToYouInChosenDirection").is_some(),
                 }],
                 M::CantBlock => vec![Rule::CantBlock(filter("ValidCard")?)],
                 M::CantBlockBy => {
@@ -402,8 +411,13 @@ impl Lower<'_> {
                     vec![Rule::CantSacrifice { card: filter("ValidCard")?, by }]
                 }
                 M::NumLoyaltyAct if r.flag("Twice")? => vec![Rule::TwiceLoyal(filter("ValidCard")?)],
+                M::ForetellAnyTurn => {
+                    vec![Rule::ForetellAnyTurn { player: filter("ValidPlayer")?, card: filter("ValidCard")? }]
+                }
                 M::CantPutCounter => {
-                    let kind = r.get("CounterType").map(crate::effects::counters::player_or_card).transpose()?;
+                    let kind = r.get("CounterType").map(crate::lower::any_counter_kind).transpose()?;
+                    // Java does not look at that here
+                    r.get("AffectedZone");
                     let (card, player) = (filter("ValidCard")?, filter("ValidPlayer")?);
                     // Java: one that names both applies to neither, and one that names none to all
                     if card.is_some() == player.is_some() {
@@ -698,8 +712,13 @@ impl Game {
         // that is always about a player: whose planeswalker it is, or who protects the battle
         let player = self.defending_player(defender).map(Target::Player);
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantAttack { card: c, whom, unless } => {
+            Rule::CantAttack { card: c, whom, unless, unless_nearest } => {
+                let next = || self.chosen(ctx).left.map(|left| Target::Player(self.next_to(card.controller, left)));
+                let battle =
+                    matches!(defender, Target::Card(o) if self.card(o.id).rules.is(forge_cards::CoreType::Battle));
+                let near = || battle || next().is_none_or(|next| player == Some(next));
                 self.fits(c, &card, ctx)
+                    && !(*unless_nearest && near())
                     && self.fits_target(whom, defender, ctx)
                     && !(unless.is_some() && player.is_some_and(|p| self.fits_target(unless, p, ctx)))
             }
@@ -827,6 +846,15 @@ impl Game {
         self.any_law(None, |rule, ctx| matches!(rule, Rule::TwiceLoyal(c) if self.fits(c, &card, ctx)))
     }
 
+    /// Java: `StaticAbilityForetell.canForetellAnyTurn`.
+    pub(crate) fn can_foretell_any_turn(&self, p: PlayerId, id: CardId) -> bool {
+        let of = |f: &Option<Filter>, ctx: &Ctx| f.as_ref().is_none_or(|f| self.player_matches(f, p, ctx));
+        self.any_law(None, |rule, ctx| {
+            let Rule::ForetellAnyTurn { player, card } = rule else { return false };
+            of(player, ctx) && self.fits(card, &self.snap(id), ctx)
+        })
+    }
+
     pub(crate) fn cant_sacrifice(&self, id: CardId) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantSacrifice { .. })) {
             return false;
@@ -842,24 +870,22 @@ impl Game {
         })
     }
 
-    /// The same for a player.
-    pub(crate) fn player_cant_get_counter(&self, p: PlayerId, kind: &CounterKind) -> bool {
-        self.knows(|r| matches!(r, Rule::CantPutCounter { .. }))
-            && self.any_law(None, |rule, ctx| match rule {
-                Rule::CantPutCounter { player: Some(f), kind: k, .. } => {
-                    k.as_ref().is_none_or(|k| k == kind) && self.player_matches(f, p, ctx)
-                }
-                _ => false,
-            })
-    }
-
     pub(crate) fn cant_put_counter(&self, card: &Snap, kind: &CounterKind) -> bool {
         if !self.knows(|r| matches!(r, Rule::CantPutCounter { .. })) {
             return false;
         }
         self.any_law(None, |rule, ctx| match rule {
-            Rule::CantPutCounter { card: Some(c), kind: k, .. } => {
-                k.as_ref().is_none_or(|k| k == kind) && self.matches(c, card, ctx)
+            Rule::CantPutCounter { card: c, player: None, kind: k } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.fits(c, card, ctx)
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn cant_give_counter(&self, p: PlayerId, kind: &CounterKind) -> bool {
+        self.any_law(None, |rule, ctx| match rule {
+            Rule::CantPutCounter { card: None, player, kind: k } => {
+                k.as_ref().is_none_or(|k| k == kind) && self.fits_player(player, p, ctx)
             }
             _ => false,
         })

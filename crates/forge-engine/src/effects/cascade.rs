@@ -8,8 +8,10 @@ use forge_cards::{ApiType, CoreType, TriggerType};
 use super::play::Play;
 use super::{Act, Io};
 use crate::chars::mana_value;
+use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::Doing;
 use crate::rules::{Alternative, Amount, Base, Cmp, Defined, Filter, Op, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -46,8 +48,14 @@ impl Act for Discover {
                     g.remember(ctx, [Target::Card(o)]);
                 }
                 let play = Play::free(up_to(n));
-                let (played, failed) = play.attempt(g, io, ctx, p, vec![id], Some(1))?;
-                // Java asks whether to cast it or put it into the hand, and that stays the answer
+                // Java asks whether to cast it or put it into the hand, even if something forbids to
+                // cast it, and that stays the answer: then it stays in exile
+                let (played, failed) = if play.ways(g, ctx, p, id).is_empty() {
+                    let question = Question::May(format!("cast {} and not put it into the hand", g.name(id)));
+                    (Vec::new(), g.ask_yes(io, p, question, Some(ctx.source.obj.id))?)
+                } else {
+                    play.attempt(g, io, ctx, p, vec![id], Some(1))?
+                };
                 if played.is_empty() && !failed {
                     g.move_cards(io, &[id], Zone::Hand)?;
                 }
@@ -68,6 +76,9 @@ impl Act for Cascade {
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let less = mana_value(&source) - 1;
         let (found, mut rest) = g.exile_until(io, ctx.you, less)?;
+        let exiled: Vec<_> = rest.iter().chain(&found).map(|id| Target::Card(g.obj(*id))).collect();
+        g.does_with(io, Target::Player(ctx.you), Doing::Cascade, 1, None, exiled)?;
+        rest.retain(|id| g.card(*id).zone == Zone::Exile);
         if let Some(id) = found {
             Play::free(up_to(less)).play(g, io, ctx, ctx.you, vec![id], Some(1))?;
             if g.card(id).zone == Zone::Exile {

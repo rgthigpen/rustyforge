@@ -95,6 +95,10 @@ impl Act for Phases {
                 g.remember(ctx, [Target::Card(*o)]);
             }
         }
+        if self.both_ways {
+            // recordings show that what watches this does so before another effect of the same kind goes on
+            g.run_phased_in(io)?;
+        }
         if self.remember_all {
             g.remember(ctx, cards.into_iter().map(Target::Card));
         }
@@ -124,6 +128,8 @@ impl Game {
         }
         let card = self.card_mut(id);
         card.zone = Zone::PhasedOut;
+        // nothing on the battlefield changes it any more, and that has to be worked out once
+        card.altered = true;
         let by = card.controller;
         let o = self.obj(id);
         // it stops attacking and blocking at once, and what it blocked stays blocked. Java:

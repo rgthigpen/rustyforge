@@ -49,13 +49,22 @@ target/release/forge --res "$forge/forge-gui/res" decks "$out/decks" "$games" "$
     --players "${PLAYERS:-2}" ${COMMANDER:+--commander}
 parts=6
 [ "$games" -lt 60 ] && parts=2
+# Java does not let go of everything once a game is over, so each process only plays some 50 of them
+rounds=$(((games + parts * 50 - 1) / (parts * 50)))
 part=0
 while [ "$part" -lt "$parts" ]; do
     mkdir -p "$out/home/$part"
-    (cd "$forge/forge-gui-desktop" &&
-        "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" -Ddecides="${DECIDES:-ai}" -Doffers="${OFFERS:-false}" ${HAND:+-Dhand="$HAND"} \
-            -cp "$out/recorder:$classes:$jar" \
-            Record "$out/decks" "$out/games" "$games" "$seed" "$part" "$parts" "${PLAYERS:-2}" ${COMMANDER:+commander}) > "$out/record-$part.log" 2>&1 &
+    (
+        cd "$forge/forge-gui-desktop"
+        round=0
+        while [ "$round" -lt "$rounds" ]; do
+            # whatever goes wrong shows in the number of games
+            "${jdk}java" -Xmx2g -Djava.awt.headless=true -Duser.home="$out/home/$part" -Ddecides="${DECIDES:-ai}" -Doffers="${OFFERS:-false}" ${HAND:+-Dhand="$HAND"} \
+                -cp "$out/recorder:$classes:$jar" \
+                Record "$out/decks" "$out/games" "$games" "$seed" "$((round * parts + part))" "$((rounds * parts))" "${PLAYERS:-2}" ${COMMANDER:+commander} || true
+            round=$((round + 1))
+        done
+    ) > "$out/record-$part.log" 2>&1 &
     part=$((part + 1))
 done
 wait

@@ -137,6 +137,50 @@ fn trample_sends_the_rest_through() {
     assert_eq!(p.life(YOU), 14, "{}", p.log());
 }
 
+/// A 6/6 with trample meets these blockers, each of which gets as much as I say or what kills it.
+fn trampled(others: &[&str], blockers: &[&str], shares: &[&str]) -> Position {
+    let mut p = Position::new();
+    p.field(ME, &["Colossal Dreadmaw"]);
+    p.field(ME, others);
+    p.field(YOU, blockers);
+    let blocks: Vec<_> = blockers.iter().map(|b| format!("{b} blocks Colossal Dreadmaw")).collect();
+    p.moves(ME, &[&["attack Colossal Dreadmaw"], shares].concat());
+    p.moves(YOU, &blocks.iter().map(String::as_str).collect::<Vec<_>>());
+    p.run(1);
+    p
+}
+
+#[test]
+fn what_is_lethal_does_not_depend_on_what_changes_the_damage() {
+    // 2 and 3 are lethal even if 1 and 2 would do, and the 1 that is left counts twice. Java:
+    // `Card.getLethalDamage`, which `VAssignCombatDamage` asks for a person
+    let p = trampled(&["Furnace of Rath"], &["Grizzly Bears", "Hill Giant"], &[]);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+    // 2 are lethal even if all of it is prevented
+    let p = trampled(&[], &["Fog Bank"], &[]);
+    assert_eq!((p.life(YOU), p.board(YOU)), (16, vec!["Fog Bank"]), "{}", p.log());
+}
+
+#[test]
+fn nothing_tramples_past_a_blocker_that_gets_less_than_lethal_damage() {
+    let p = trampled(&["Furnace of Rath"], &["Grizzly Bears", "Hill Giant"], &["then 1"]);
+    // it dies because the damage is doubled, but all the rest has to go to the other one
+    assert_eq!((p.life(YOU), p.board(YOU).len()), (20, 0), "{}", p.log());
+    assert!(p.log().contains("deals 10 damage to Hill Giant"), "{}", p.log());
+}
+
+#[test]
+fn one_damage_is_lethal_with_deathtouch_and_the_rest_tramples() {
+    let mut p = with_lands();
+    p.field(ME, &["Typhoid Rats"]);
+    p.field(YOU, &["Craw Wurm"]);
+    p.hand(ME, &["Rancor"]);
+    p.moves(ME, &["cast Rancor", "Typhoid Rats", "attack Typhoid Rats"]);
+    p.moves(YOU, &["Craw Wurm blocks Typhoid Rats"]);
+    p.run(1);
+    assert_eq!(p.life(YOU), 18, "{}", p.log());
+}
+
 #[test]
 fn vigilance_does_not_tap() {
     let mut p = Position::new();

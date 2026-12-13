@@ -10,7 +10,7 @@ use crate::chars::mana_value;
 use crate::effects::stickers::{StickerKind, sticker_kind};
 use crate::lower::{Lower, Lowered};
 use crate::rules::{Amount, Cmp, Defined, Filter, KwSet, Zone};
-use crate::state::{Attack, Ctx, Game, Obj, PlayerId, Snap, Target};
+use crate::state::{Attack, CardId, Ctx, Game, Obj, PlayerId, Snap, Target};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
@@ -57,6 +57,10 @@ pub enum Fact {
     /// It could be attached to the source.
     FitsSource,
     AttackingYou,
+    /// Or a planeswalker that the player controls. With `true` also if the attacker has left since.
+    AttackingYouOrPlaneswalker(bool),
+    /// Nothing that the source remembers has a greater mana value.
+    GreatestRemembered,
     Blocked,
     Unblocked,
     /// Blocking one of these.
@@ -91,6 +95,14 @@ pub enum Fact {
     Keyword(String),
     /// About players: nobody has more life.
     MostLife,
+    /// About players: how many such cards they have there.
+    Holds {
+        zone: Zone,
+        what: Filter,
+        cmp: Cmp,
+        n: Amount,
+    },
+    MostCardsInHand,
     /// About players: how much more or less they have than another one.
     Compared {
         what: Owned,
@@ -187,6 +199,9 @@ impl Lower<'_> {
             "attackedLastTurn" => Fact::AttackedLastTurn,
             "CanEnchantSource" => Fact::FitsSource,
             "attackingYou" => Fact::AttackingYou,
+            "attackingYouOrYourPW" => Fact::AttackingYouOrPlaneswalker(false),
+            "attackingYouOrYourPWLKI" => Fact::AttackingYouOrPlaneswalker(true),
+            "greatestRememberedCMC" => Fact::GreatestRemembered,
             "attackingBattle" => Fact::AttackingBattle,
             "attackedBattleThisTurn" => Fact::AttackedBattle,
             "blocked" => Fact::Blocked,
@@ -234,7 +249,7 @@ impl Lower<'_> {
                 } else if let Some(d) = name.strip_prefix("sharesControllerWith ") {
                     Fact::SameController(of(d)?)
                 } else if let Some(z) = name.strip_prefix("inRealZone") {
-                    Fact::Really(crate::lower::zone(z)?)
+                    Fact::Really(crate::lower::zone(z.trim())?)
                 } else {
                     return extreme(name, of);
                 }
@@ -300,6 +315,8 @@ impl Game {
             Fact::LostLife
             | Fact::Criminal
             | Fact::MostLife
+            | Fact::Holds { .. }
+            | Fact::MostCardsInHand
             | Fact::OpponentOf(_)
             | Fact::Compared { .. }
             | Fact::HitBy { .. }
@@ -400,6 +417,27 @@ impl Game {
             Fact::AttackingBattle => card.fight.defender.is_some_and(battle),
             Fact::AttackedBattle => self.attacked_this_turn.iter().any(|(s, whom)| s.obj == card.obj && battle(*whom)),
             Fact::AttackingYou => card.fight.defender == Some(Target::Player(ctx.you)),
+            // Java: `Game.getChangeZoneLKIInfo` keeps what has left until the stack is empty
+            Fact::AttackingYouOrPlaneswalker(past) => {
+                let attacks = self.combat.iter().flat_map(|c| &c.attacks);
+                let mut own = attacks.filter(|a| {
+                    a.attacker == card.obj && card.attacking
+                        || *past && a.attacker.id == card.obj.id && !self.is_current(a.attacker)
+                });
+                own.any(|a| match a.defender {
+                    Target::Player(p) => p == ctx.you,
+                    Target::Card(o) => {
+                        self.known(o).is_some_and(|s| s.types().is(CoreType::Planeswalker) && s.controller == ctx.you)
+                    }
+                    Target::Ability(_) => false,
+                })
+            }
+            Fact::GreatestRemembered => {
+                let all = these(&Defined::Remembered);
+                let value = |id: CardId| mana_value(&self.snap(id));
+                let most = all.iter().map(|o| value(o.id)).max();
+                all.iter().any(|o| o.id == card.obj.id) && Some(value(card.obj.id)) == most
+            }
             Fact::Blocked => card.fight.blocked == Some(true),
             Fact::Unblocked => card.fight.blocked == Some(false),
             Fact::Blocking(d) => these(d).iter().any(|o| card.fight.blocks.contains(o)),

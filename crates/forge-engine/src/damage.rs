@@ -138,6 +138,7 @@ impl Game {
         let mut lethal: Vec<(Obj, i32)> = Vec::new();
         self.last_excess.clear();
         let mut lost = vec![0; self.players.len()];
+        let why = if combat { None } else { self.cause_now() };
         // counters come after everything else
         let (mut poisoned, mut withered) = (Vec::new(), Vec::new());
         for source in sources {
@@ -199,6 +200,7 @@ impl Game {
                     copies: true,
                     ..Cause::default()
                 };
+                let cause = cause.with(Key::Cause, why.clone().map(Thing::Spell));
                 let event =
                     Happened::Damage { source: Arc::clone(&source), target: *target, snap: snap.clone(), combat };
                 if combat || matches!(target, Target::Card(_)) {
@@ -208,7 +210,7 @@ impl Game {
                 }
                 if let Target::Card(o) = target {
                     for (_, kind) in SHIELDED.iter().filter(|(t, _)| self.card(o.id).rules.is(*t)).collect::<Vec<_>>() {
-                        self.remove_counters(o.id, kind, *n, None);
+                        self.damage_counters(io, o.id, kind, *n)?;
                     }
                 }
                 dealt.push((Arc::clone(&source), *target, snap, *n));

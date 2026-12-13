@@ -138,10 +138,36 @@ the recorder tries out some attacks and blocks each time and writes down whether
 Left out are mana abilities and whether a person could pay where Forge's AI finds no mana, or where what it
 says cannot be trusted: such a line says `mana`, and only whether the rest is allowed is compared.
 
+"Matches Java completely" only speaks for what is compared. Corrupt a line of a matching recording and replay it
+to see whether something is. Recordings have a `version` line since version 2. Only those have types and colours,
+counters outside the battlefield, phased-out cards, what is attached to a player, the state after somebody has won,
+what each trigger is about, and out of how many something was chosen. Older ones match without any of that. What
+cards remember is written down (`keeps`) but not compared yet.
+
+The replayer counts lines that it does not know instead of stopping, so a new line in the recorder needs no new
+version. `tools/lockstep/RecordTest.java` checks that the recorder writes down again what it has taken back.
+
+Some rules rest on the Java source alone, because no recording can show them yet:
+
+- Attacks on several players trigger in the order of `Combat.getDefenders` (`PhaseHandler`), whoever was
+  declared first. A recording does not say which of several equal triggers is about which player, and a random
+  player puts its triggers on the stack in any order. So a game in which one player has such triggers for
+  several players at once can differ in `combat:` without anything being wrong here. Recordings since version 2 say
+  it in their `about` lines, and their triggers are put in the same order.
+
 After a change to attacking or blocking, `tools/combats.sh $FORGE $FORGE_JAR 5000 SEED` asks Java about some 70,000
 declarations on random boards full of cards that have rules about it, without playing a game. What is allowed is
 decided in `declare.rs`, which follows `AttackConstraints` and `CombatUtil.validateBlocks` step by step, so compare it
 with those first. The boards have no bands, no battles and at most three players.
+
+## Known differences
+
+What is not yet as in Java, and what it would take to see it.
+
+| What happens here | What Java does |
+|---|---|
+| Replacement effects of permanents judge a move by the battlefield before the part of the effect that moves it, as collected in `Game::table` (`Game::replacers`) | So does Java if that part has a `CardZoneTable`. A move without one falls back on `Game.getLastStateBattlefield` (`GameAction.getLastState`), which is the battlefield before the whole spell or ability resolved (`MagicStack.resolveStack`). An earlier part that took away a permanent with a replacement effect would show it |
+| A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative), and the engine cannot play it yet: another one is picked. This shrinks with every card that becomes playable | `ChooseCardNameEffect` takes any face of any card, `CardDb.streamAllFaces` |
 
 ## Suspected bugs in Java
 
@@ -152,14 +178,29 @@ its AI belong in [AI_BUGS.md](AI_BUGS.md).
 |---|---|---|
 | Any number of counters of any kind are removed, and more count as removed than there were: three +1/+1 counters can be chosen as three, then two, then one. Eventide's Shadow draws that many cards | `CountersRemoveEffect.removeAnyType`, line 255: `tgtCounters.remove(chosenType)` is called on a `Multiset` and takes away one, not all of the kind. The comment above it says that nobody should be able to choose the same kind again | Seed 6103600, games 62, 68 and 107 |
 | Grip of Chaos can make a triggered ability its own target. It then asks and does nothing instead of fizzling | `SpellAbility.canTargetSpellAbility` takes the ability out of its `WrappedAbility` before `this.equals(topSA)`, but `this` is still the wrapper, which has another id. Activated abilities are not wrapped and leave themselves out | Seed 6104200, game 237 |
+| "Battle Cry" with a capital C has no trigger. Only Syr Joshua and Syr Saxon gives it with that spelling | `CardFactoryUtil`, line 678, looks for `keyword.equals("Battle cry")` | Read in the source |
+| Brazen Bluff always exiles the spell, although its controller may say no | `ChangeZoneEffect.removeFromStack` does not look at `Optional$` | Random games |
+| What leaves the battlefield is turned to its front before replacement effects look at it. "If a creature would die" does nothing for a Dragon-Kami's Egg, whose front is a Saga, although the Egg is a creature | `GameAction.changeZone`, where `setState(CardStateName.Original)` comes before `ReplacementType.Moved` | In recordings |
+| A card that is discovered and must not be cast, for example because of Drannith Magistrate, is offered anyway. Whoever says yes leaves it in exile instead of getting it into the hand | `DiscoverEffect` | In recordings |
+| Paradox Haze never triggers | `PhaseHandler` counts an upkeep before its triggers run, and `isFirstUpkeep` asks whether none has been counted yet | Read in Java |
+| Triggers of a player who has lost, from an effect that goes on without them, wait for ever | `MagicStack.chooseOrderOfSimultaneousStackEntry` | Read in Java |
 
-## Known differences
+## Refused for a reason
 
-What we do differently from Java for now, and knowingly.
+Read this before you try these again.
 
-| What happens | Java | Here |
-|---|---|---|
-| A card is picked at random out of all cards (Rootha, Ardent Artisan; Change the Narrative) | Any face of any card, `CardDb.streamAllFaces` | The same list, but if the engine cannot play the card yet, another one is picked. This shrinks with every card that becomes playable |
+- Pin Collection and Clandestine Chameleon have the abilities of stickers on other cards
+  (`GainsStickerAbilitiesOf`). From reading the source,
+  `GameAction.checkStaticAbilities` makes new `Trigger` objects for those each time
+  it runs, and `TriggerHandler.registerActiveTrigger` tells triggers apart by their id. So the same
+  ability is there several times, and triggers several times, until `resetActiveTriggers` starts over. How
+  often depends on how many of these calls happened in between. To play it as Java does means to copy each
+  place that calls either of them.
+- Night Shift of the Living Dead, Xenosquirrels and Monitor Monitor change a die after it was rolled. From
+  reading `RollDiceEffect.rollDiceForPlayer`: who picked a die to change for the first two is asked again until they
+  pay, so Java never gets any further with a player who does not want to, and `payCostDuringRoll` of Forge's
+  AI always refuses. A die that was changed is also gone from the list that `SubsForEach`,
+  `UseDifferenceBetweenRolls` and `StoreResults` use, which can leave it empty. There is nothing sound to compare with.
 
 ## Done
 

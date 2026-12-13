@@ -12,7 +12,7 @@ use crate::decide::Question;
 use crate::layers::{AbilityChange, Casting, Gained, What};
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Alt, CardRules, Defined, Face, Op, Zone};
-use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
 #[derive(Debug)]
@@ -90,6 +90,20 @@ impl Act for Plot {
     }
 }
 
+impl Game {
+    /// Java: `Card.setForetold`, and `setForetoldCostByEffect` if it can be cast for its mana cost less two.
+    pub(crate) fn foretell_it(&mut self, o: Obj, by_effect: bool) {
+        self.card_mut(o.id).foretold = true;
+        let cost = self.card(o.id).whole.mana_cost.clone();
+        if let Some(mut mana) = cost.filter(|_| by_effect) {
+            mana.generic -= mana.generic.clamp(0, 2);
+            let casting = Casting { ways: vec![Arc::new(crate::ways::foretold(mana))], ..Casting::default() };
+            let change = AbilityChange { gain: Gained { casting, ..Gained::default() }, ..AbilityChange::default() };
+            self.alter(vec![o], vec![What::Abilities(Arc::new(change))], Vec::new());
+        }
+    }
+}
+
 /// Makes cards their owner's commanders, or ends that.
 #[derive(Debug)]
 struct Lead {
@@ -144,7 +158,9 @@ impl Game {
             self.show_face(copy, Face::PreparedSpell);
         }
         self.player_mut(by).exile.push(copy);
-        self.card_mut(copy).prepared_by = Some(id);
+        let time = self.tick();
+        let spell = self.card_mut(copy);
+        (spell.prepared_by, spell.timestamp) = (Some(id), time);
         self.card_mut(id).prepared = Some(copy);
     }
 

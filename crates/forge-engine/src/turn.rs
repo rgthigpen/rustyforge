@@ -217,6 +217,7 @@ impl Game {
         self.extra_phases.clear();
         let casts = std::mem::take(&mut self.casts);
         let spells = self.last_active.replace(p).map(|last| casts.iter().filter(|c| **c == last).count());
+        self.last_casts = casts;
         self.player_event(forge_cards::TriggerType::TurnBegin, p, 0, None);
         // whether anything attacked in the current combat
         let mut attacked = false;
@@ -352,10 +353,18 @@ impl Game {
         let able: Vec<_> = own.iter().copied().filter(able).collect();
         let mut untapped = Vec::new();
         for id in self.within_untap_limits(io, p, able)? {
-            if (!self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))?)
-                && self.untap(id, Some(p))
-            {
-                untapped.push(id);
+            if !self.has(id, Kw::MayStayTapped) || self.ask_yes(io, p, Question::Untap, Some(id))? {
+                // only in this step does anything happen instead
+                let what = crate::replace::What::Untap(Some(p));
+                if self.card(id).tapped && self.could_be_replaced(&what) {
+                    let mut event = self.about_card(id, what);
+                    if self.replace(io, &mut event)?.is_some_and(|o| o != crate::replace::Outcome::Updated) {
+                        continue;
+                    }
+                }
+                if self.untap(id, Some(p)) {
+                    untapped.push(id);
+                }
             }
         }
         for id in self.battlefield.clone() {
@@ -605,6 +614,7 @@ impl Game {
             self.return_cards(io)?;
             self.reset_triggers();
             self.refresh();
+            self.as_they_transform(io)?;
             if cfg!(debug_assertions) {
                 self.check().map_err(Stop::Broken)?;
             }
