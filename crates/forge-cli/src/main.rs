@@ -5,6 +5,7 @@ mod dump;
 mod games;
 mod idle;
 mod lockstep;
+mod offered;
 mod playable;
 mod terminal;
 
@@ -33,8 +34,10 @@ Usage: forge [--res DIR] COMMAND
   playable --names          list the cards the engine can play
   playable --for REASON     list the cards that wait for something, and what else they need
   idle [-v]       list parts of playable cards that are read but make no difference
-  proven DIR... [-v]        replay recorded games and list the building blocks of playable cards that did
-                            nothing in any of them
+  offered [CARD|FILE]
+                  list playable cards, and abilities of theirs, that nobody is ever offered
+  proven DIR... [FILE] [-v]  replay recorded games and list the building blocks of playable cards that did
+                            nothing in any of them, nor in the tests run with FORGE_SHOWN=FILE
   decks DIR N [SEED [KNOWN]]  write random decks for N games. KNOWN is an older list of names:
                             half of each deck is then cards that were not on it
   lockstep DIR [KNOWN] [-v] replay games recorded from Java and compare every state. With KNOWN, also
@@ -50,11 +53,16 @@ DIR is Forge's `res` folder. Default: $FORGE_RES, or ../forge/forge-gui/res";
 /// The building blocks that playable cards have and that had no effect in the games of these folders.
 fn proven(res: &Path, folders: &[&str], verbose: bool) -> io::Result<ExitCode> {
     seen::start();
+    // a file says what unit tests have shown, see `Position::run`
+    let (tests, folders): (Vec<_>, Vec<_>) = folders.iter().partition(|f| Path::new(f).is_file());
     for folder in folders {
         // how far the games agree is said there; what worked up to a difference counts
         let _ = lockstep::run(res, folder, None, false)?;
     }
-    let seen = seen::all();
+    let mut seen = seen::all();
+    for file in tests {
+        seen.extend(std::fs::read_to_string(file)?.lines().map(str::to_owned));
+    }
     let library = Library::load(res)?;
     let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut known = 0;
@@ -115,6 +123,8 @@ fn main() -> ExitCode {
         }),
         ["proven", ref folders @ ..] if !folders.is_empty() => proven(&res, folders, verbose),
         ["idle"] => idle::run(&res, verbose),
+        ["offered"] => offered::run(&res, None),
+        ["offered", name] => offered::run(&res, Some(name)),
         ["play", a, b, ref rest @ ..] if rest.len() <= 1 => games::play(&res, a, b, number(rest, 0, None)),
         ["sim", a, b, ref rest @ ..] if rest.len() <= 2 => {
             games::simulate(&res, a, b, number(rest, 0, Some(100)), number(rest, 1, Some(1)))

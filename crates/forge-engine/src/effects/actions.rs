@@ -113,6 +113,7 @@ impl Act for Connive {
                     let n = usize::try_from(n).unwrap_or(0).min(hand.len());
                     let choices = hand.into_iter().map(Choice::Card).collect();
                     let gone = g.ask_cards(io, p, Question::Discard, Some(source), choices, n, n)?;
+                    let gone = g.in_graveyard_order(io, &gone);
                     let land = |id: &CardId| g.card(*id).rules.is(CoreType::Land);
                     let spells = gone.iter().filter(|id| !land(id)).count() as i32;
                     let still_there = g.on_battlefield(o);
@@ -217,11 +218,7 @@ impl Act for Withdraw {
                 continue;
             }
             let Some(combat) = &mut g.combat else { return Ok(()) };
-            let (gone, stay) = std::mem::take(&mut combat.attacks).into_iter().partition(|a| a.attacker == o);
-            combat.attacks = stay;
-            combat.removed.extend::<Vec<_>>(gone);
-            // an attacker stays blocked without its blocker
-            combat.attacks.iter_mut().chain(&mut combat.removed).for_each(|a| a.blockers.retain(|b| *b != o));
+            combat.withdraw(o);
             if self.remember {
                 g.remember(ctx, [Target::Card(o)]);
             }

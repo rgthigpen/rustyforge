@@ -681,10 +681,11 @@ impl Game {
                 let Event::TappedForMana { .. } = &t.event else { continue };
                 let mut ctx = self.ctx(id);
                 if self.tapped_for_mana_matches(&t.event, &card, p, made, &ctx) && self.all_hold(&t.conditions, &ctx) {
-                    ctx.cause = Some(Arc::new(self.tapped_for_mana_cause(&card, p, made)));
+                    let cause = Arc::new(self.tapped_for_mana_cause(&card, p, made));
+                    ctx.cause = Some(Arc::clone(&cause));
                     let event =
                         Happened::TappedForMana { card: Arc::clone(&card), player: p, made, attached: Vec::new() };
-                    let times = 1 + self.trigger_counts(t, &self.snap(id), &event, &[]).1;
+                    let times = 1 + self.trigger_counts(t, &ctx, (&event, &cause), &[], &mut None).1;
                     for e in (0..times).flat_map(|_| t.effect.chain()) {
                         if let Op::Mana(m) = &e.op
                             && self.defined_players(&m.who, &ctx, &[]).contains(&p)

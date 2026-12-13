@@ -10,7 +10,7 @@ use forge_cards::{CoreType, Keyword};
 
 use crate::decide::{Agent, Question};
 use crate::events::Arrival;
-use crate::lower::{CARD, Lower, Lowered, Missing, Tokens};
+use crate::lower::{CARD, Lower, Lowered, Missing, Reader, Tokens};
 use crate::quirks::Quirk;
 use crate::replace::{Attempt, What};
 use crate::rules::{Alt, CardRules, Cost, CounterKind, Event, Face, Gained, Named, Way, Zone};
@@ -125,6 +125,34 @@ pub(crate) static FACE_DOWN: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     Arc::new(CardRules { types: Arc::new(types), power: 2, toughness: 2, face: Face::FaceDown, ..CardRules::default() })
 });
 
+/// What an effect says that the cards it turns face down are, if it does. Java: `CardFactoryUtil.setFaceDownState`.
+pub(crate) type Looks = Option<Arc<CardRules>>;
+
+impl Lower<'_> {
+    pub(crate) fn looks(self, r: &Reader<'_>) -> Lowered<Looks> {
+        let number = |key| r.get(key).map(|n| n.parse::<i32>().map_err(|_| r.bad(key, n))).transpose();
+        let (power, toughness) = (number("FaceDownPower")?, number("FaceDownToughness")?);
+        let types = r.get("FaceDownSetType");
+        if power.is_none() && toughness.is_none() && types.is_none() {
+            return Ok(None);
+        }
+        let mut rules = CardRules::clone(&FACE_DOWN);
+        (rules.power, rules.toughness) = (power.unwrap_or(rules.power), toughness.unwrap_or(rules.toughness));
+        if let Some(text) = types {
+            let mut types = TypeLine::default();
+            for name in text.split(" & ") {
+                if self.type_or_color(name).is_none() {
+                    return Err(r.bad("FaceDownSetType", name));
+                }
+                types.add(name);
+            }
+            rules.types = Arc::new(types);
+        }
+        rules.complete();
+        Ok(Some(Arc::new(rules)))
+    }
+}
+
 /// The same with ward {2}. Java: `Card.cloak`, and `FaceDownKeyword$ Ward:2` for disguise.
 pub(crate) static CLOAKED: LazyLock<Arc<CardRules>> = LazyLock::new(|| {
     let mut rules = CardRules { face: Face::Cloaked, ..CardRules::clone(&FACE_DOWN) };
@@ -153,6 +181,15 @@ pub(crate) fn same_variants(face: &ScriptFace) -> Lowered<()> {
     };
     let base = plain(face);
     if face.variants.iter().all(|(_, v)| plain(v) == base) { Ok(()) } else { Err("layout variants".to_owned()) }
+}
+
+impl crate::state::Card {
+    /// Forgets what some effect said that it is when it is face down.
+    pub(crate) fn look_as_usual(&mut self) {
+        if self.whole.faces.iter().any(|f| f.face == Face::FaceDown) {
+            Arc::make_mut(&mut self.whole).faces.retain(|f| f.face != Face::FaceDown);
+        }
+    }
 }
 
 impl Game {
@@ -186,10 +223,24 @@ impl Game {
             return false;
         }
         card.face = face;
+        if !face.is_down() {
+            card.look_as_usual();
+        }
         card.printed = Arc::clone(card.whole.face(face).unwrap_or(&card.whole));
         card.rules = Arc::clone(card.base());
         card.now = Chars::of(&card.rules);
         true
+    }
+
+    /// Says what a card will be when it is face down.
+    pub(crate) fn set_looks(&mut self, id: CardId, looks: &Looks) {
+        let card = self.card_mut(id);
+        if !card.face.is_down() {
+            card.look_as_usual();
+            if let Some(looks) = looks {
+                Arc::make_mut(&mut card.whole).faces.push(Arc::clone(looks));
+            }
+        }
     }
 
     /// Takes an Aura or Equipment off what it is attached to.

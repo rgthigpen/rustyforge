@@ -150,6 +150,7 @@ impl Lower<'_> {
             "Kicked 1" => paid(Extra::Kicker),
             "Kicked 2" => paid(Extra::SecondKicker),
             "Bargain" => paid(Extra::Bargain),
+            "Teamwork" => paid(Extra::Teamwork),
             "OptionalCost" => paid(Extra::Generic),
             "Surge" | "Foretold" => {
                 let how = if name == "Surge" { Alt::Surge } else { Alt::Foretold };
@@ -310,6 +311,7 @@ impl Lower<'_> {
             CostKind::ExileFromTop => exile(vec![Zone::Library], Owners::Payer)?,
             CostKind::ExileAnyGrave => exile(vec![Zone::Graveyard], Owners::Anyone)?,
             CostKind::ExileSameGrave => exile(vec![Zone::Graveyard], Owners::OnePlayer)?,
+            CostKind::ExileFromStack => exile(vec![Zone::Stack], Owners::Anyone)?,
             CostKind::ExileCtrlOrGrave => exile(vec![Zone::Battlefield, Zone::Graveyard], Owners::Payer)?,
             CostKind::Return => Pay::Return(what()?),
             CostKind::Reveal => {
@@ -593,6 +595,7 @@ impl Lower<'_> {
                 "Disturb" => SaProp::CastFor(Alt::Disturb),
                 "isCastFaceDown" => SaProp::CastFor(Alt::FaceDown),
                 "Bargain" => SaProp::Paid(Extra::Bargain),
+                "Teamwork" => SaProp::Paid(Extra::Teamwork),
                 "YouCtrl" => SaProp::YouControl,
                 "OppCtrl" => SaProp::OpponentControls,
                 _ if name.starts_with("cmc") && base == SaBase::Spell => {

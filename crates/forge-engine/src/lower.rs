@@ -627,13 +627,15 @@ impl<'a> Lower<'a> {
                 } else if let Some(("Morbid", rest)) = e.body.split_once('.') {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
                     count(Count::Morbid(self.amount(yes)?, self.amount(no)?))
-                } else if let Some(("AltCost", rest)) = e.body.split_once('.') {
+                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain" | "Teamwork"), rest)) =
+                    e.body.split_once('.')
+                {
                     let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    let paid = self.filter_with("Card", Prop::CastFor(Alt::AltCost))?;
-                    count(Count::SourceIs(paid, self.amount(yes)?, self.amount(no)?))
-                } else if let Some((name @ ("OptionalGenericCostPaid" | "Bargain"), rest)) = e.body.split_once('.') {
-                    let (yes, no) = rest.split_once('.').ok_or_else(missing)?;
-                    let extra = if name == "Bargain" { Extra::Bargain } else { Extra::Generic };
+                    let extra = match name {
+                        "Bargain" => Extra::Bargain,
+                        "Teamwork" => Extra::Teamwork,
+                        _ => Extra::Generic,
+                    };
                     let paid = Amount::Count(Box::new(Count::Extra(extra)));
                     count(Count::AtLeast(paid, 1, self.amount(yes)?, self.amount(no)?))
                 } else if let Some((what, rest)) = e.body.split_once('.')
@@ -1190,6 +1192,7 @@ impl<'a> Lower<'a> {
             "kicked 1" => return yes(Prop::Paid(Extra::Kicker)),
             "kicked 2" => return yes(Prop::Paid(Extra::SecondKicker)),
             "bargained" => return yes(Prop::Paid(Extra::Bargain)),
+            "Teamwork" => return yes(Prop::Paid(Extra::Teamwork)),
             "cameUnderControlSinceLastUpkeep" => return yes(Prop::NewSinceUpkeep),
             "Paired" => return yes(Prop::Paired),
             "PairedWith" => return yes(Prop::PairedWithSource),
@@ -1379,6 +1382,10 @@ impl<'a> Lower<'a> {
         }
         if let Some(walk) = name.strip_prefix("hasKeyword").filter(|k| k.starts_with("Landwalk:")) {
             return yes(Prop::Landwalk(walk.to_owned()));
+        }
+        // scripts always ask for both, so it does not matter which of them an ability is
+        if matches!(name, "withCycling" | "withTypeCycling") {
+            return yes(Prop::Cycles);
         }
         if let Some(who) = name.strip_prefix("ProtectedBy ") {
             return yes(Prop::ProtectedBy(Some(Box::new(self.defined(who)?))));
@@ -2318,11 +2325,14 @@ impl<'a> Lower<'a> {
 
     /// An amount that can be the name of a shield, which then gets smaller with use.
     pub(crate) fn shield_amount(self, text: &str) -> Lowered<Amount> {
+        let shield = |start| Ok(Amount::Count(Box::new(Count::Shield(start))));
         match self.face.svars.get(text) {
-            Some(SVar::Number(n)) if text.parse::<i32>().is_err() => Ok(Amount::Count(Box::new(Count::Shield(*n)))),
+            // another effect stores how much it is before this one begins
+            Some(_) if self.is_named_by_effect(text) => shield(self.amount(text)?),
+            Some(SVar::Number(n)) if text.parse::<i32>().is_err() => shield(Amount::Fixed(*n)),
             // Java: `ReplaceDamageEffect` takes away from what an SVar with `Number$` says
             Some(SVar::Expr(e)) if e.source == "Number" && e.operators.is_empty() && e.body.parse::<i32>().is_ok() => {
-                Ok(Amount::Count(Box::new(Count::Shield(e.body.parse().unwrap_or_default()))))
+                shield(Amount::Fixed(e.body.parse().unwrap_or_default()))
             }
             Some(SVar::Expr(e)) => self.expr(e),
             _ => self.amount(text),
@@ -2780,6 +2790,9 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         match (keyword, &k.args) {
+            (Keyword::Trample, _) if k.details == "Planeswalker" => {
+                rules.kws = rules.kws.with(Kw::Trample).with(Kw::TramplesOver);
+            }
             (Keyword::Enchant, _) => rules.set_enchant(self.filter(k.details.split(':').next().unwrap_or_default())?),
             // Java: CardFactoryUtil.addReplacementEffect
             (Keyword::Unleash, KeywordArgs::None) => {
@@ -2955,6 +2968,9 @@ impl<'a> Lower<'a> {
                 let itself = Some(self.filter("Card.Self")?);
                 let on = Occasion::Countered { card: itself };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
+            }
+            // about building a deck, which is over when a game starts. Java: `DeckFormat`
+            "A deck can have any number of cards named CARDNAME." | "DeckLimit" | "CARDNAME can be your commander." => {
             }
             "AlternateAdditionalCost" => self.one_of_costs(raw.split_once(':').map_or("", |(_, c)| c), rules)?,
             "Class" => return self.class_level(raw.strip_prefix("Class:").unwrap_or_default(), rules),

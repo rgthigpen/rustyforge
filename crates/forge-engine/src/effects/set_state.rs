@@ -7,6 +7,7 @@ use forge_cards::ApiType;
 use super::{Act, Io};
 use crate::decide::Question;
 use crate::events::Arrival;
+use crate::faces::Looks;
 use crate::lower::{Aim, Lower, Lowered, Reader};
 use crate::rules::{Defined, Face, Op, Zone};
 use crate::state::{Ctx, Game, Paid, Step, Target};
@@ -26,9 +27,10 @@ struct SetState {
     mode: Mode,
     optional: bool,
     remember: bool,
+    looks: Looks,
 }
 
-pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api != ApiType::SetState {
         return Ok(None);
     }
@@ -41,7 +43,7 @@ pub(super) fn lower(_: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_
     };
     let what = aim.who("Self")?;
     let (optional, remember) = (r.flag("Optional")?, r.flag("RememberChanged")?);
-    Ok(Some(Op::Act(Arc::new(SetState { what, mode, optional, remember }))))
+    Ok(Some(Op::Act(Arc::new(SetState { what, mode, optional, remember, looks: l.looks(r)? }))))
 }
 
 impl Act for SetState {
@@ -70,7 +72,10 @@ impl Act for SetState {
                 Mode::Flip => g.show_face(o.id, Face::Flipped),
                 // an instant or sorcery can only be shown, and stays as it is
                 Mode::Up => (!here || g.card(o.id).whole.is_permanent()) && g.turn_up(io, o.id, false)?,
-                Mode::Down => g.turn_down(o.id),
+                Mode::Down => {
+                    g.set_looks(o.id, &self.looks);
+                    g.turn_down(o.id)
+                }
             };
             if changed && self.remember {
                 g.remember(ctx, [Target::Card(o)]);
