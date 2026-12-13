@@ -786,6 +786,13 @@ public final class Record {
         }
 
         @Override
+        public Card chooseCardToKeepStickers(CardCollectionView options) {
+            Card keeper = super.chooseCardToKeepStickers(options);
+            out.line("choose", Recorder.who(player), 0, "entity", Recorder.target(keeper));
+            return keeper;
+        }
+
+        @Override
         public int chooseStickerNamePosition(Sticker sticker, Card target) {
             int n = super.chooseStickerNamePosition(sticker, target);
             if (!target.stickerWouldFillBlank()) {
