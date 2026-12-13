@@ -67,6 +67,7 @@ impl Game {
         let types = card.types();
         let base = match &a.base {
             Base::Card => !card.effect,
+            Base::Effect => card.effect,
             Base::Emblem => card.effect && card.rules.name.starts_with("Emblem"),
             Base::Permanent => card.rules.is_permanent(),
             // Java: `Card.isSpell`, and any spell for the same word in a filter for abilities
@@ -383,6 +384,10 @@ impl Game {
                         let hits = self.combat_damage_this_turn.iter().filter(|(_, t, _)| *t == Target::Player(p));
                         let hits = hits.filter(|(s, ..)| self.matches(by, s, ctx)).count() as i32;
                         cmp.test(hits, self.amount(n, ctx, &[]))
+                    }
+                    Prop::Fact(Fact::Holds { zone, what, cmp, n }) => {
+                        let found = self.find(*zone, what, ctx).into_iter().filter(|id| self.is_in_zone_of(*id, p));
+                        cmp.test(found.count() as i32, self.amount(n, ctx, &[]))
                     }
                     Prop::Fact(Fact::MostLife) => {
                         self.alive().into_iter().all(|q| self.player(q).life <= self.player(p).life)
@@ -1097,6 +1102,10 @@ impl Game {
                 let parts = self.parts_of_targets(&ctx.targets);
                 ctx.targets.iter().map(|t| self.follow(*t)).chain(parts).collect()
             }
+            Defined::ReplacedCards => match ctx.attempt.as_ref().map(|e| &e.what) {
+                Some(crate::replace::What::Do { cards, .. }) => cards.clone(),
+                _ => Vec::new(),
+            },
             Defined::AllTargetedPlayers => {
                 ctx.targets.iter().filter(|t| matches!(t, Target::Player(_))).copied().collect()
             }

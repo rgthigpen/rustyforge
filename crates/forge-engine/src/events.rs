@@ -9,7 +9,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::effects::Io;
 use crate::lasting::Until;
 use crate::quirks::Quirk;
-use crate::replace::{Attempt, Outcome, What};
+use crate::replace::{Attempt, Doing, Outcome, What};
 use crate::rules::{
     AbilityChange, Alternative, CounterKind, Deed, Enters, Event, Extras, Face, Filter, Kw, Op, Phase, Prop, Trigger,
     Use, Zone,
@@ -531,14 +531,7 @@ impl Game {
             self.end_effect(id);
             return Ok(());
         }
-        let card = self.card(id);
-        let mad = how.how == Some(Moved::Discarded) && card.rules.madness.is_some();
         let to = if self.to_junkyard(id, to) { Zone::Junkyard } else { to };
-        let exiled = to == Zone::Graveyard && (card.rules.exiled_instead || mad)
-            // a finality counter sends what would die into exile
-            || to == Zone::Graveyard && card.zone == Zone::Battlefield && card.counters(&finality()) > 0
-            || card.zone == Zone::Battlefield && card.unearthed;
-        let to = if exiled { Zone::Exile } else { to };
         let now = self.snap(id);
         let then = self.open_batch.as_ref().and_then(|b| b.field.iter().find(|s| s.obj == now.obj).cloned());
         let old = then.unwrap_or(now);
@@ -567,7 +560,11 @@ impl Game {
             let rules = if to == Zone::Battlefield {
                 self.rules_on_arrival(id, controller)
             } else {
-                Arc::clone(self.card(id).base())
+                // it is turned to its front first, and only then something can happen to it instead. Java:
+                // `GameAction.changeZone` sets the original state before it runs the replacement effects
+                let card = self.card(id);
+                let turned = to != Zone::Stack && !matches!(card.face, Face::Original | Face::PreparedSpell);
+                Arc::clone(if turned { card.original() } else { card.base() })
             };
             how.prepared = to == Zone::Battlefield && rules.enters.contains(&Enters::Prepared);
             if old.zone == Zone::Stack && to == Zone::Battlefield {
@@ -1113,11 +1110,15 @@ impl Game {
         }
     }
 
+    /// The spell or ability that is resolving.
+    pub(crate) fn cause_now(&self) -> Option<Arc<Spell>> {
+        self.resolving_item.as_ref().map(|by| Arc::new(Spell::of(by, Arc::clone(&by.ctx.source))))
+    }
+
     /// Java: the end of `CounterEffect.removeFromStack`.
     pub(crate) fn countered_event(&mut self, item: &StackItem, card: Arc<Snap>) {
         self.countered.push(Arc::new(item.clone()));
-        let by = self.resolving_item.clone();
-        let by = by.map(|by| Thing::Spell(Arc::new(Spell::of(&by, Arc::clone(&by.ctx.source)))));
+        let by = self.cause_now().map(Thing::Spell);
         let spell = Spell::of(item, Arc::clone(&card));
         let cause = Cause { card: Some(Arc::clone(&card)), player: Some(item.ctx.you), ..Cause::default() }
             .with(Key::Card, [Thing::Card(card)])
@@ -1331,6 +1332,9 @@ impl Game {
         let time = self.tick();
         let card = self.card_mut(id);
         (card.attached_to, card.timestamp) = (Some(host), time);
+        if self.could_be_replaced(&What::Do { what: Doing::Attach, n: 1, to: None, cards: Vec::new() }) {
+            self.just_attached.push((self.obj(id), self.obj(host)));
+        }
         self.attached_event(id, host);
     }
 
@@ -1549,6 +1553,37 @@ impl Game {
 
     // --- life, damage and cards ---
 
+    /// Lets replacement effects change what a player or a permanent is about to do. `None` if something else
+    /// happens instead, or how much of it.
+    pub(crate) fn does(&mut self, io: Io<'_, '_>, who: Target, what: Doing, n: i32) -> Result<Option<i32>, Stop> {
+        self.does_with(io, who, what, n, None, Vec::new())
+    }
+
+    /// What has to be chosen for something because it was just attached. Java: `Card.attachToEntity`.
+    pub(crate) fn settle_attached(&mut self, io: Io<'_, '_>) -> Result<(), Stop> {
+        for (what, host) in std::mem::take(&mut self.just_attached) {
+            self.does_with(io, Target::Card(what), Doing::Attach, 1, Some(Target::Card(host)), Vec::new())?;
+            self.refresh();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn does_with(
+        &mut self,
+        io: Io<'_, '_>,
+        who: Target,
+        what: Doing,
+        n: i32,
+        to: Option<Target>,
+        cards: Vec<Target>,
+    ) -> Result<Option<i32>, Stop> {
+        let card = if let Target::Card(o) = who { self.known(o) } else { None };
+        let what = What::Do { what, n, to, cards };
+        let mut event = Attempt { what, affected: who, card, outcome: None, counting: None };
+        let outcome = self.replace(io, &mut event)?;
+        Ok(outcome.is_none_or(|o| o == Outcome::Updated).then(|| event.amount()))
+    }
+
     pub(crate) fn gain_life(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<(), Stop> {
         if n <= 0 || self.player(p).lost || self.cant_gain_life(p) {
             return Ok(());
@@ -1597,6 +1632,9 @@ impl Game {
 
     pub(crate) fn draw(&mut self, io: Io<'_, '_>, p: PlayerId, n: i32) -> Result<Vec<Obj>, Stop> {
         let mut drawn = Vec::new();
+        if n > 0 && self.does(io, Target::Player(p), Doing::DrawCards, n)?.is_none() {
+            return Ok(drawn);
+        }
         for _ in 0..n {
             if self.can_draw(p, 1) < 1 {
                 break;
@@ -1815,8 +1853,4 @@ impl Game {
         self.lined_up.retain(|n| !before.contains(n));
         Ok(true)
     }
-}
-
-fn finality() -> CounterKind {
-    CounterKind::Named("FINALITY".into())
 }

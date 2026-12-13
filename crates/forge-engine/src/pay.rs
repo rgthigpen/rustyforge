@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use forge_cards::CoreType;
 use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
+use forge_cards::{CoreType, TriggerType};
 
 use crate::annals::Used;
 use crate::cost::{Bill, Of, Owed, waits_for_targets};
@@ -11,14 +11,15 @@ use crate::decide::{Agent, Choice, Paying, Question, Wanted};
 use crate::events::Arrival;
 use crate::mana::{ManaUse, Plan, Spend};
 use crate::quirks::Quirk;
-use crate::replace::{Attempt, What as About};
+use crate::replace::{Attempt, Doing, What as About};
 use crate::rules::{
     Amount, Cost, CounterKind, Deed, Filter, Kw, Owners, Part, Pay, Phase, Prop, Static, Tag, What, Zone,
 };
 use crate::state::{
-    AbilityKind, AbilityRef, CardId, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
+    AbilityKind, AbilityRef, CardId, Cause, Ctx, Game, Mana, Moved, Paid, PlayerId, Root, Snap, StackItem, Target,
 };
 use crate::turn::Stop;
+use crate::watched::{Key, Thing};
 
 type Io<'a, 'b> = &'a mut [Box<dyn Agent + 'b>];
 
@@ -679,8 +680,12 @@ impl Game {
                 self.untap(id, None);
             }
             Pay::Life => {
-                self.lose_life(io, p, n)?;
-                receipt.life = n;
+                if n > 0 && self.does(io, Target::Player(p), Doing::PayLife, n)?.is_some() {
+                    self.lose_life(io, p, n)?;
+                    receipt.life = n;
+                    let paid = Cause { player: Some(p), amount: n, ..Cause::default() };
+                    self.happen_watched(TriggerType::PayLife, paid.with(Key::Player, [Thing::Player(p)]));
+                }
             }
             Pay::HalfLife => {
                 let half = (self.player(p).life + 1).div_euclid(2).max(0);

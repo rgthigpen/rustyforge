@@ -11,6 +11,7 @@ use crate::chars::mana_value;
 use crate::decide::Question;
 use crate::events::Arrival;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::Doing;
 use crate::rules::{Alternative, Amount, Base, Cmp, Defined, Filter, Op, Prop, Zone};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -78,6 +79,9 @@ impl Act for Cascade {
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
         let less = mana_value(&source) - 1;
         let (found, mut rest) = g.exile_until(io, ctx.you, less)?;
+        let exiled: Vec<_> = rest.iter().chain(&found).map(|id| Target::Card(g.obj(*id))).collect();
+        g.does_with(io, Target::Player(ctx.you), Doing::Cascade, 1, None, exiled)?;
+        rest.retain(|id| g.card(*id).zone == Zone::Exile);
         if let Some(id) = found {
             Play::free(up_to(less)).play(g, io, ctx, ctx.you, vec![id], Some(1))?;
             if g.card(id).zone == Zone::Exile {

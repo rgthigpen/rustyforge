@@ -13,6 +13,7 @@ use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader, simple};
 use crate::mechanics::Marks;
 use crate::poison::rad;
+use crate::replace::Doing;
 use crate::rules::{
     AbilityChange, CardRules, CounterKind, Deed, Defined, Enters, Event, Filter, Gained, Op, Phase, Trigger, Use, Zone,
 };
@@ -353,6 +354,9 @@ impl Act for Become {
             // nobody has a Lesson outside the game, so only discarding a card to draw one is left
             Self::Learned(who) => {
                 for p in g.defined_players(who, ctx, steps) {
+                    if g.does(io, Target::Player(p), Doing::Learn, 1)?.is_none() {
+                        continue;
+                    }
                     let hand = g.player(p).hand.iter().copied().map(Choice::Card).collect();
                     let card = g.ask_cards(io, p, Question::Discard, Some(ctx.source.obj.id), hand, 0, 1)?;
                     if !g.discard_by(io, &card, Some(ctx.you))?.is_empty() {

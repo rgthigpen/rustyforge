@@ -262,6 +262,8 @@ pub enum Base {
     Card,
     /// An effect in the command zone that lasts for the rest of the game.
     Emblem,
+    /// Anything that is only there to have an effect, emblems included.
+    Effect,
     Permanent,
     Spell,
     /// Anything damage can be dealt to.
@@ -995,6 +997,8 @@ pub enum Defined {
     Replaced,
     /// Where the damage comes from.
     ReplacedSource,
+    /// All the cards that the event is about.
+    ReplacedCards,
     /// The card an effect in the command zone comes from.
     EffectSource,
     /// What a delayed trigger remembers, as it was then.
@@ -2604,8 +2608,6 @@ pub struct CardRules {
     pub suspend: Option<(Amount, Cost)>,
     /// Whether it has suspend, wherever that comes from.
     pub has_suspend: bool,
-    /// Exiled instead of going to a graveyard.
-    pub exiled_instead: bool,
     pub daybound: bool,
     pub nightbound: bool,
 

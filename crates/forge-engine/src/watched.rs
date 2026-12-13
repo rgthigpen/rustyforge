@@ -277,6 +277,10 @@ pub enum Test {
     /// Some of the damage is from such a source to such a target, and only that counts from here on.
     Damage(Option<Filter>, Option<Filter>),
     SingleTarget,
+    /// What was damaged, from the point of view of what caused that.
+    LikeCause(Filter),
+    /// The same for its source.
+    LikeSource(Filter),
     /// Only during the turn of the trigger's controller, or only not then.
     YourTurn(bool),
 }
@@ -314,6 +318,7 @@ fn keys(mode: TriggerType) -> Option<&'static [Key]> {
             &[Key::Card, Key::SpellAbility, Key::Activator]
         }
         T::DiscardedAll | T::MilledOnce => &[Key::Player, Key::Cards],
+        T::PayLife => &[Key::Player],
         T::LifeLost | T::RolledDie | T::RolledDieOnce | T::FlippedCoin => &[Key::Player],
         T::Clashed | T::Vote => &[],
         T::VisitAttraction | T::ClaimPrize | T::CrankContraption | T::StickerPlaced => &[Key::Player, Key::Card],
@@ -338,7 +343,7 @@ fn amount_name(mode: TriggerType) -> Option<&'static str> {
         | T::DiscardedAll
         | T::MilledOnce => "Amount",
         T::CounterPlayerAddedAll | T::BecomeMonstrous => "Amount",
-        T::LifeLost | T::AbilityCast => "LifeAmount",
+        T::LifeLost | T::PayLife | T::AbilityCast => "LifeAmount",
         T::ExcessDamage => "DamageAmount",
         T::RolledDie | T::RolledDieOnce => "Result",
         _ => return None,
@@ -598,7 +603,13 @@ impl Lower<'_> {
                     tests.push(Test::Flag(Flag::Won, result == "Win"));
                 }
             }
-            T::LifeLost | T::RolledDieOnce | T::Proliferate | T::Investigated | T::CommitCrime | T::FacesDilemma => {
+            T::PayLife
+            | T::LifeLost
+            | T::RolledDieOnce
+            | T::Proliferate
+            | T::Investigated
+            | T::CommitCrime
+            | T::FacesDilemma => {
                 any(&mut tests, "ValidPlayer", Key::Player)?;
             }
             // only says which opponents people get to see
@@ -705,6 +716,15 @@ impl Lower<'_> {
                 if let Some(text) = r.get("DamageAmount") {
                     let (cmp, Amount::Fixed(n)) = self.compare(text)? else { return Err(r.bad("DamageAmount", text)) };
                     tests.push(Test::Amount(cmp, n));
+                }
+                if let Some(f) = r.get("ValidCause") {
+                    tests.push(Test::Spell(Key::Cause, self.spell_filter(f)?));
+                }
+                if let Some(f) = r.get("TargetRelativeToCause") {
+                    tests.push(Test::LikeCause(self.filter(f)?));
+                }
+                if let Some(f) = r.get("TargetRelativeToSource") {
+                    tests.push(Test::LikeSource(self.filter(f)?));
                 }
             }
             _ => {}
@@ -1143,6 +1163,16 @@ impl Game {
                     !left.is_empty()
                 }
                 Test::SingleTarget => spell(&cause).is_some_and(|s| distinct(&s.targets) == 1),
+                Test::LikeCause(f) => {
+                    let by = cause.under(Key::Cause).find_map(|t| if let Thing::Spell(s) = t { Some(s) } else { None });
+                    by.is_some_and(|s| {
+                        let theirs = Ctx { targets: s.targets.clone(), ..s.item.ctx.clone() };
+                        self.target_fits(&cause, f, &theirs)
+                    })
+                }
+                Test::LikeSource(f) => {
+                    cause.card.as_ref().is_some_and(|s| self.target_fits(&cause, f, &self.ctx_of(Arc::clone(s))))
+                }
                 Test::YourTurn(yours) => (self.active == ctx.you) == *yours,
             };
             if !pass {
@@ -1152,7 +1182,15 @@ impl Game {
         Some(cause)
     }
 
-    /// Keeps only what matches under a key and says how many that are.
+    /// Whether the other object of an event matches.
+    fn target_fits(&self, cause: &Cause, f: &Filter, ctx: &Ctx) -> bool {
+        match (cause.target, &cause.target_snap) {
+            (Some(Target::Player(p)), _) => self.player_matches(f, p, ctx),
+            (_, Some(card)) => self.matches(f, card, ctx),
+            _ => false,
+        }
+    }
+
     /// Whether what moved in this cause is what an ability about cards moving together looks for, however
     /// many it wants.
     pub(crate) fn caused_by(&self, tests: &[Test], mut cause: Cause, ctx: &Ctx) -> bool {
@@ -1163,6 +1201,7 @@ impl Game {
         })
     }
 
+    /// Keeps only what matches under a key and says how many that are.
     fn narrow(&self, cause: &mut Cause, key: Key, filter: &Filter, ctx: &Ctx) -> i32 {
         let Some((_, list)) = cause.objects.iter_mut().find(|(k, _)| *k == key) else { return 0 };
         list.retain(|(t, _)| self.thing_matches(filter, t, ctx));

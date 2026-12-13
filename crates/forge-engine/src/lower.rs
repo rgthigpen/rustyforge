@@ -77,8 +77,6 @@ const COMPUTED: &[&str] = &[
 ];
 
 const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-/// What replaces going to a graveyard, always written the same way.
-const EXILE_INSTEAD: &str = "DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard";
 
 /// Parameters that only matter to people or to Forge's own AI.
 pub fn is_cosmetic(key: &str) -> bool {
@@ -858,7 +856,9 @@ impl<'a> Lower<'a> {
                 | (Some(ReplacementType::LifeReduced | ReplacementType::CopySpell), "Amount")
                 | (Some(ReplacementType::AddCounter), "CounterNum")
                 | (Some(ReplacementType::CreateToken), "TokenNum")
-                | (Some(ReplacementType::RollDice), "Number") => count(Count::Replaced),
+                | (Some(ReplacementType::RollDice | ReplacementType::DrawCards | ReplacementType::Mill), "Number")
+                | (Some(ReplacementType::Scry | ReplacementType::Proliferate), "Num")
+                | (Some(ReplacementType::PayLife), "Amount") => count(Count::Replaced),
                 (Some(ReplacementType::RollDice), "Ignore") => count(Count::IgnoredRolls),
                 _ => Err(missing()),
             },
@@ -1246,6 +1246,7 @@ impl<'a> Lower<'a> {
         let base = match a.base.as_str() {
             "Card" | "card" => Base::Card,
             "Emblem" => Base::Emblem,
+            "Effect" => Base::Effect,
             "Permanent" => Base::Permanent,
             "Spell" => Base::Spell,
             "Any" => Base::Any,
@@ -1618,6 +1619,13 @@ impl<'a> Lower<'a> {
             "TriggeredTarget" | "TriggeredDefendingPlayer" if self.trigger.is_some() => {
                 Prop::Is(Box::new(self.defined(name)?))
             }
+            // `HasCardsInCommand_Effect.namedSomething_GE1`
+            _ if name.starts_with("HasCardsIn") && name.contains('_') => {
+                let (place, rest) = name["HasCardsIn".len()..].split_once('_').unwrap_or_default();
+                let (filter, compare) = rest.rsplit_once('_').ok_or_else(|| format!("filter player {name}"))?;
+                let (cmp, n) = self.compare(compare)?;
+                Prop::Fact(Fact::Holds { zone: zone(place)?, what: self.filter(filter)?, cmp, n })
+            }
             _ if name.starts_with("HasCardsIn") => Prop::HasCardsIn(zone(&name["HasCardsIn".len()..])?),
             _ => return Err(format!("filter player {}", name.split(' ').next().unwrap_or(name))),
         })
@@ -1754,6 +1762,7 @@ impl<'a> Lower<'a> {
             "ReplacedCardController" | "ReplacedTargetController" if self.replacing.is_some() => {
                 controller(Defined::Replaced)
             }
+            "ReplacedCards" if self.replaces(ReplacementType::Cascade) => Defined::ReplacedCards,
             "ReplacedSource" if self.replaces(ReplacementType::DamageDone) => Defined::ReplacedSource,
             "ReplacedCause" if self.replaces(ReplacementType::AssembleContraption) => Defined::ReplacedSource,
             "ReplacedSourceController" if self.replaces(ReplacementType::DamageDone) => {
@@ -1808,6 +1817,10 @@ impl<'a> Lower<'a> {
             "SourceController" => controller(Defined::Source),
             // there is only one other player
             "NextPlayerToYourRight" | "NextOpponentToYourLeft" | "NextPlayerToYourLeft" => Defined::Opponents,
+            _ if text.starts_with("Opponent.HasCardsIn") => {
+                Defined::Where(Box::new(Defined::Opponents), self.filter(text)?)
+            }
+            // players by what is true of them, even if that is about other players
             _ if ["Player.", "Opponent.", "You."].iter().any(|b| text.starts_with(b))
                 && text.contains(' ')
                 && !text.contains(" & ") =>
@@ -2245,11 +2258,17 @@ impl<'a> Lower<'a> {
             }
             ApiType::Tap => Op::Tap { what: who("Self")? },
             ApiType::Untap if r.params.get("UntapUpTo").is_none() => Op::Untap { what: who("Self")? },
-            ApiType::TapAll | ApiType::UntapAll if r.peek("RememberTapped").is_none() => Op::TapAll {
-                whose: whose()?,
-                filter: self.filter_by_type(r.need("ValidCards")?)?,
-                untap: api == ApiType::UntapAll,
-            },
+            ApiType::TapAll | ApiType::UntapAll
+                if ["RememberTapped", "TapperController", "RememberUntapped", "ControllerUntaps"]
+                    .iter()
+                    .all(|key| r.peek(key).is_none()) =>
+            {
+                Op::TapAll {
+                    whose: whose()?,
+                    filter: self.filter_by_type(r.need("ValidCards")?)?,
+                    untap: api == ApiType::UntapAll,
+                }
+            }
             ApiType::Counter
                 if [
                     "Defined",
@@ -2449,6 +2468,17 @@ impl<'a> Lower<'a> {
                 let (cmp, to) = self.compare(text)?;
                 let value = Amount::Count(Box::new(Count::Measured(Measured::ActivationsOfThis)));
                 out.push(Condition { value, cmp, to });
+            }
+            if let Some(them) = r.get("ConditionPlayerContains") {
+                let targets = r.get("ValidTgts").is_some();
+                let list = self.defined_with(r.need("ConditionPlayerDefined")?, targets)?;
+                let players = |d| Amount::Count(Box::new(Count::Players(d)));
+                let them = self.defined_with(them, targets)?;
+                // all of them, and there is one
+                let none = Amount::Fixed(0);
+                let missing = Defined::Except(Box::new(them.clone()), Box::new(list));
+                out.push(Condition { value: players(missing), cmp: Cmp::Eq, to: none.clone() });
+                out.push(Condition { value: players(them), cmp: Cmp::Gt, to: none });
             }
             // with two players, whose turn it is if it is not yours
             out.extend(r.get("ConditionOpponentTurn").map(|_| your_turn(false)));
@@ -3009,11 +3039,6 @@ impl<'a> Lower<'a> {
         };
         let known = |keys: &[&str]| rep.params.iter().all(|(k, _)| is_cosmetic(k) || keys.contains(&k));
         let usual = ["Event", "ValidCard", "Destination", "ReplaceWith"];
-        // a card that never reaches a graveyard
-        if has("Destination", "Graveyard") && a.params == Params::parse(EXILE_INSTEAD).0 && known(&usual) {
-            rules.exiled_instead = true;
-            return true;
-        }
         let only = [&usual[..], &["ReplacementResult"]].concat();
         if has("Destination", "Battlefield") && known(&only) && crate::effects::attributes::is_enters_prepared(a) {
             rules.enters.push(Enters::Prepared);
@@ -3394,7 +3419,7 @@ impl<'a> Lower<'a> {
             }
             "This spell can't be countered." | "CARDNAME can't be countered." => {
                 let itself = Some(self.filter("Card.Self")?);
-                let on = Occasion::Countered { card: itself, by: None };
+                let on = Occasion::Countered { card: itself, cause: None };
                 rules.replacements.push(Arc::new(Replacement::never(on, raw.to_owned())));
             }
             // about building a deck, which is over when a game starts. Java: `DeckFormat`

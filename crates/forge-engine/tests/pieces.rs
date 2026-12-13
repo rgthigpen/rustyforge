@@ -1423,8 +1423,8 @@ fn what_is_discovered_but_cannot_be_cast_stays_in_exile() {
         p.field(ME, &["Ellie and Alan, Paleontologists"]);
         p.put(ME, Zone::Graveyard, &["Craw Wurm"]);
         let lancer = on_top(&mut p, ME, &["A-Cobbled Lancer"])[0];
-        let answer = if cast { "then yes" } else { "then no" };
-        p.moves(ME, &["main1", "use Ellie and Alan, Paleontologists", answer]);
+        let moves = ["main1", "use Ellie and Alan, Paleontologists", "then cast A-Cobbled Lancer"];
+        p.moves(ME, &moves[..if cast { 3 } else { 2 }]);
         p.run(1);
         assert_eq!(p.zone(lancer), if cast { Zone::Exile } else { Zone::Hand }, "{}", p.log());
     }

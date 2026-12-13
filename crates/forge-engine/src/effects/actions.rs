@@ -10,6 +10,7 @@ use crate::decide::{Choice, Question, Wanted};
 use crate::lasting::Until;
 use crate::layers::What;
 use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::replace::Doing;
 use crate::rules::{Amount, CardRules, CounterKind, Defined, Duration, Effect, Op};
 use crate::state::{CardId, Ctx, Game, PlayerId, Step, Target};
 use crate::turn::Stop;
@@ -140,6 +141,9 @@ impl Act for Connive {
                 let chosen = g.choose_objects(io, p, source, &left, (1, 1))?;
                 let Some(&Target::Card(o)) = chosen.first() else { break };
                 left.retain(|t| *t != Target::Card(o));
+                if g.does(io, Target::Card(o), Doing::Connive, 1)?.is_none() {
+                    continue;
+                }
                 g.draw(io, p, n)?;
                 g.moves_event();
                 g.collect_triggers(false);

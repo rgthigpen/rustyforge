@@ -40,10 +40,10 @@ impl Lower<'_> {
         match c.mana_restriction.as_deref() {
             None => {}
             Some(name) if self.x_names.contains(&name) => out.times_x = Some(std::mem::take(&mut out.mana)),
-            // so often as the script says
-            Some("NumTimes") => {
-                out.x = Some(self.amount("NumTimes")?);
+            // or something counts how often
+            Some(name) if self.face.svars.get(name).is_some() => {
                 out.times_x = Some(std::mem::take(&mut out.mana));
+                out.x = Some(self.amount(name)?);
             }
             // and the mana cost of what this is attached to
             Some("EnchantedCost") => out.mana_of = Some((Defined::AttachedTo, 0)),

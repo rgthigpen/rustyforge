@@ -50,6 +50,7 @@ mod manifest;
 pub(crate) mod merge;
 pub(crate) mod named;
 mod notes;
+mod odds;
 mod phasing;
 mod plain;
 pub(crate) mod play;
@@ -128,6 +129,7 @@ const FAMILIES: &[Family] = &[
     // before what else is kept in mind
     notes::lower,
     small::lower,
+    odds::lower,
     actions::lower,
     animate::lower,
     assimilate::lower,
@@ -337,6 +339,7 @@ impl Game {
         }
         self.resolving_item = Some(Arc::new(item.clone()));
         self.run_steps(io, &mut item.ctx, &item.steps, 0, &item.text)?;
+        self.settle_attached(io)?;
         self.resolving_item = None;
         Ok(false)
     }
@@ -703,6 +706,7 @@ impl Game {
                     && self.card(ctx.source.obj.id).attached_to != Some(host)
                 {
                     self.set_host(ctx.source.obj.id, host);
+                    self.settle_attached(io)?;
                     self.reconfigured(ctx.source.obj.id, ctx.you);
                 }
             }
@@ -757,6 +761,14 @@ impl Game {
             return Ok(false);
         }
         let card = self.snap(o.id);
+        let event = replace::What::Counter;
+        if self.could_be_replaced(&event) {
+            let card = Some(Arc::clone(&card));
+            let mut event = Attempt { what: event, affected: Target::Card(o), card, outcome: None, counting: None };
+            if self.replace(io, &mut event)?.is_some_and(|o| o != Outcome::Updated) {
+                return Ok(false);
+            }
+        }
         let item = self.stack.iter().find(|s| s.spell == Some(o.id)).cloned();
         self.say(|g| format!("{} is countered", g.name(o.id)));
         self.stack.retain(|s| s.spell != Some(o.id));
@@ -791,7 +803,9 @@ impl Game {
         // what each Aura is attached to is settled before any of them is there
         let mut entering = Vec::new();
         for id in here {
-            let attached = how.attach_to.is_some() || how.hosts.iter().any(|(c, _)| *c == id);
+            let attached = how.attach_to.is_some()
+                || how.hosts.iter().any(|(c, _)| *c == id)
+                || how.enchants.iter().any(|(c, _)| *c == id);
             if let Some(enchant) = enchants(self, id, &how).filter(|_| !attached) {
                 // a copy can be a creature, and those are never attached
                 let creature = match how.face {

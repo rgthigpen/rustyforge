@@ -853,7 +853,7 @@ public final class Record {
 
         @Override
         public Integer announceRequirements(SpellAbility sa, int min, int max, String title) {
-            if (sa.getApi() != ApiType.ChooseNumber) {
+            if (sa.getApi() != ApiType.ChooseNumber && sa.getApi() != ApiType.BidLife) {
                 return super.announceRequirements(sa, min, max, title);
             }
             return chose(sa, "number", () -> super.announceRequirements(sa, min, max, title), n -> n == null ? 0 : n);
@@ -1072,7 +1072,8 @@ public final class Record {
                     .map(x -> x.getId() + "<" + b.getId()));
             tryBlocks(defender, combat);
             super.declareBlockers(defender, combat);
-            out.line("block", Recorder.who(player), blocks(combat));
+            // Forge does not check what its AI declares, so whether a person could have
+            out.line("block", Recorder.who(player), blocks(combat), CombatUtil.validateBlocks(combat, defender) == null ? "legal" : "illegal");
         }
 
         @Override
@@ -1099,6 +1100,11 @@ public final class Record {
         @Override
         public boolean confirmTrigger(WrappedAbility sa) {
             return yes("trigger " + sa.getHostCard().getId(), super.confirmTrigger(sa));
+        }
+
+        @Override
+        public boolean confirmBidAction(SpellAbility sa, PlayerActionConfirmMode mode, String message, int bid, Player winner) {
+            return yes("action " + sa.getHostCard().getId(), super.confirmBidAction(sa, mode, message, bid, winner));
         }
 
         @Override

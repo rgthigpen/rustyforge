@@ -992,6 +992,12 @@ impl Follower {
             }
             // something turned face up for X. Only what was paid says how much
             Question::X if self.special_paid(source).is_some() => number(self.special_paid(source)?),
+            // life that is paid as something enters is only to be seen in what is left
+            Question::X if self.find("stack", |r| Some(r.id(2)) == source).is_none() => {
+                let next = self.records.get(self.until..)?.iter();
+                let mut lives = next.filter(|r| r.kind() == "player" && player(r.get(1)) == Some(d.player));
+                number(g.player(d.player).life - lives.next()?.get(2).parse::<i32>().ok()?)
+            }
             Question::X => {
                 let i = self.find("stack", |r| Some(r.id(2)) == source)?;
                 let x: i32 = self.records[i].get(4).parse().ok()?;
@@ -3112,6 +3118,13 @@ impl Agent for Seat {
         let declares = g.player(p).blocks_by.unwrap_or(p);
         if f.problem.is_some() || f.is_random(declares) {
             return Then::Change;
+        }
+        // newer recordings have Java's own judgement, and only if that is the same are the blocks left as they are
+        let line = f.records[f.at..f.until].iter().find(|r| r.kind() == "block" && player(r.get(1)) == Some(declares));
+        match line.map(|r| r.get(3)) {
+            Some("illegal") => return Then::Keep,
+            Some("legal") => return Then::Change,
+            _ => {}
         }
         if !g.needs_several_blockers(attacker) {
             f.check_lost_block(g, blocker);

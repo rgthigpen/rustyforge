@@ -43,19 +43,34 @@ struct Lose {
 #[derive(Debug)]
 struct Shuffle {
     these: Filter,
-    /// Each gets one that the next player has, or else everybody what they own.
-    one_each: bool,
+    how: Deal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Deal {
+    /// Everybody gets what they own.
+    Owners,
+    /// Each gets one that the player to their right has. One player chooses them all.
+    OneFromRight,
+    /// Each gets everything that the next player in the chosen direction has.
+    AllFromNext,
+    /// Each chooses one that the next player in the chosen direction has.
+    OneFromNext,
+    Random,
 }
 
 /// Java: `ControlGainEffect`.
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
     if api == ApiType::GainControlVariant {
-        let one_each = match r.need("ChangeController")? {
-            "CardOwner" => false,
-            "ChooseFromPlayerToTheirRight" => true,
+        let how = match r.need("ChangeController")? {
+            "CardOwner" => Deal::Owners,
+            "ChooseFromPlayerToTheirRight" => Deal::OneFromRight,
+            "NextPlayerInChosenDirection" => Deal::AllFromNext,
+            "ChooseNextPlayerInChosenDirection" => Deal::OneFromNext,
+            "Random" => Deal::Random,
             how => return Err(r.bad("ChangeController", how)),
         };
-        return Ok(Some(Op::Act(Arc::new(Shuffle { these: l.filter(r.need("AllValid")?)?, one_each }))));
+        return Ok(Some(Op::Act(Arc::new(Shuffle { these: l.filter(r.need("AllValid")?)?, how }))));
     }
     if api != ApiType::GainControl {
         return Ok(None);
@@ -123,21 +138,39 @@ impl Act for Shuffle {
         // they are the source's controller's, whoever uses the ability
         let you = g.known(ctx.source.obj).map_or(ctx.you, |s| s.controller);
         let these = g.find(Zone::Battlefield, &self.these, &Ctx { you, ..ctx.clone() });
+        // `ControlGainVariantEffect` rotates the list of players itself, so that this stays
+        g.first_seat = ctx.you;
+        // Java goes through the cards player by player
+        let mut these = these;
+        these.sort_by_key(|id| g.place_of(g.card(*id).controller));
+        let left = g.chosen(ctx).left;
+        let players = g.in_turn_order(g.alive(), Some(ctx.you));
+        let source = Some(ctx.source.obj.id);
         let mut gains = Vec::new();
-        for p in g.player_ids().filter(|p| !g.player(*p).lost).collect::<Vec<_>>() {
-            if self.one_each {
-                // to the right is against the order of turns
-                let alive: Vec<_> = g.player_ids().filter(|p| !g.player(*p).lost).collect();
-                let at = alive.iter().position(|a| *a == p).unwrap_or(0);
-                let right = alive[(at + alive.len() - 1) % alive.len()];
-                let open = these.iter().copied().filter(|id| g.card(*id).controller == right).map(Choice::Card);
-                let question = Question::Find(format!("a permanent for {}", g.player(p).name));
-                let source = Some(ctx.source.obj.id);
-                let open: Vec<_> = open.collect();
-                let min = open.len().min(1);
-                gains.extend(g.ask_cards(io, ctx.you, question, source, open, min, 1)?.into_iter().map(|id| (id, p)));
-            } else {
-                gains.extend(these.iter().filter(|id| g.card(**id).owner == p).map(|id| (*id, p)));
+        for p in players.iter().copied() {
+            let from = match (self.how, left) {
+                (Deal::OneFromRight, _) => Some(g.next_to(p, false)),
+                (Deal::AllFromNext | Deal::OneFromNext, Some(left)) => Some(g.next_to(p, left)),
+                _ => None,
+            };
+            let theirs = || these.iter().copied().filter(|id| Some(g.card(*id).controller) == from);
+            match self.how {
+                Deal::Owners => gains.extend(these.iter().filter(|id| g.card(**id).owner == p).map(|id| (*id, p))),
+                Deal::AllFromNext => gains.extend(theirs().map(|id| (id, p))),
+                Deal::OneFromRight | Deal::OneFromNext => {
+                    let open: Vec<_> = theirs().map(Choice::Card).collect();
+                    let chooser = if self.how == Deal::OneFromRight { ctx.you } else { p };
+                    let question = Question::Find(format!("a permanent for {}", g.player(p).name));
+                    let min = open.len().min(1);
+                    let found = g.ask_cards(io, chooser, question, source, open, min, 1)?;
+                    gains.extend(found.into_iter().map(|id| (id, p)));
+                }
+                Deal::Random => {}
+            }
+        }
+        if self.how == Deal::Random {
+            for id in these {
+                gains.extend(g.random_one("ControlGainVariantEffect", &players).map(|p| (id, p)));
             }
         }
         let time = g.tick();
