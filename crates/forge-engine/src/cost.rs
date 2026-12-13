@@ -259,6 +259,10 @@ impl Game {
             // before there are targets, hope for the best
             let n = match bill.steps {
                 None if about_targets(n) => 20,
+                Some(steps) if about_targets(n) => {
+                    let targets = steps.iter().flat_map(|s| &s.targets).copied().collect();
+                    self.amount(n, &Ctx { targets, ..bill.ctx.clone() }, steps).max(0)
+                }
                 steps => self.amount(n, bill.ctx, steps.unwrap_or_default()).max(0),
             };
             match mana {
@@ -348,6 +352,17 @@ impl Game {
                 let ctx = Ctx { you: self.card(id).controller, ..self.ctx(bill.source()) };
                 self.amount(a, &ctx, &[])
             }
+            Times::TypesShared(of) => {
+                let others = self.defined_cards(of, &self.ctx(id), &[]);
+                let others: Vec<_> = others.into_iter().filter_map(|o| self.known(o)).collect();
+                let card = self.card_of(bill);
+                let shared = |t: &&CoreType| others.iter().any(|c| c.types().is(**t));
+                i32::try_from(card.types().core.iter().filter(shared).count()).unwrap_or(0)
+            }
+            Times::ChosenColors => {
+                let chosen = self.chosen_colors(&self.ctx(id)).0;
+                (self.card_of(bill).rules.colors.0 & chosen).count_ones() as i32
+            }
             Times::Opponents => i32::try_from(self.opponents(bill.payer).len()).unwrap_or(0),
             Times::Targets => i32::try_from(steps.iter().map(|s| s.targets.len()).sum::<usize>()).unwrap_or(0) - 1,
             Times::Modes => i32::try_from(chosen_modes(steps).len()).unwrap_or(0) - 1,
@@ -372,8 +387,14 @@ impl Game {
             (SaBase::Spell, Of::Spell) | (SaBase::Activated, Of::Ability(_)) | (SaBase::Any, _) => {}
             _ => return false,
         }
-        let ctx = self.ctx(id);
+        let mut ctx = self.ctx(id);
         let card = self.card_of(bill);
+        if let Of::Ability(a) = bill.of
+            && !p.conditions.is_empty()
+        {
+            let (ability, source) = (std::sync::Arc::new(a.clone()), std::sync::Arc::clone(&card));
+            ctx.paying = Some(std::sync::Arc::new(crate::annals::Used { ability, source, by: bill.payer }));
+        }
         let holds = p.card.as_ref().is_none_or(|f| self.matches(f, &card, &ctx))
             && p.activator.as_ref().is_none_or(|f| self.player_matches(f, bill.payer, &ctx))
             && (p.sa.is_empty() || p.sa.iter().any(|f| self.sa_matches(f, bill, &ctx)))

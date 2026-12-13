@@ -752,3 +752,36 @@ fn damage_to_what_has_left_is_still_counted() {
     p.run(1);
     assert_eq!((p.zone(wurm), p.game.player(YOU).hand.len()), (Zone::Graveyard, 2), "{}", p.log());
 }
+
+#[test]
+fn spells_cost_less_for_types_that_lie_in_exile() {
+    let mut p = with(&["Forest"; 4]);
+    p.hand(ME, &["Cemetery Prowler", "Grizzly Bears"]);
+    p.put(ME, Zone::Graveyard, &["Serra Angel"]);
+    p.moves(ME, &["cast Cemetery Prowler", "cast Grizzly Bears"]);
+    p.run(1);
+    assert!(p.board(ME).contains(&"Grizzly Bears"), "{}", p.log());
+}
+
+#[test]
+fn regenerating_is_counted() {
+    let mut p = with(&["Swamp", "Swamp", "Swamp"]);
+    p.hand(ME, &["Murder"]);
+    p.field(YOU, &["Spiny Starfish", "Island"]);
+    p.moves(ME, &["cast Murder", "Spiny Starfish"]);
+    p.moves(YOU, &["respond", "use Spiny Starfish"]);
+    p.run(1);
+    assert_eq!(p.board(YOU), ["Island", "Spiny Starfish", "Starfish Token"], "{}", p.log());
+}
+
+#[test]
+fn an_ability_can_cost_less_for_some_targets() {
+    for (target, tapped) in [("Grizzly Bears", 1), ("Serra Angel", 2)] {
+        let mut p = with(&["Plains", "Plains", "Raft Security Officer"]);
+        p.field(YOU, &["Grizzly Bears", "Serra Angel"]);
+        p.moves(ME, &["use Raft Security Officer", target]);
+        p.run(1);
+        let lands = p.game.battlefield.iter().map(|id| p.game.card(*id)).filter(|c| c.rules.name == "Plains");
+        assert_eq!(lands.filter(|c| c.tapped).count(), tapped, "{}", p.log());
+    }
+}

@@ -525,7 +525,9 @@ impl ChooseCard {
                     let min = usize::from(so_far > total);
                     match g.choose_objects(io, p, source, &open, (min, 1))?.first() {
                         Some(one) => chosen.push(*one),
-                        None => break,
+                        // Java asks whether that was meant
+                        None if g.ask_yes(io, p, Question::May("choose no more".to_owned()), Some(source))? => break,
+                        None => {}
                     }
                 }
             }

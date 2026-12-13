@@ -2178,6 +2178,10 @@ pub enum Times {
     Relative(Amount),
     /// Worked out for the card that costs more or less.
     Affected(Amount),
+    /// Once for each card type that it shares with these.
+    TypesShared(Defined),
+    /// Once for each of the chosen colors that it has.
+    ChosenColors,
     Opponents,
     /// Once for each target beyond the first.
     Targets,

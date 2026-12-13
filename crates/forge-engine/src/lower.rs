@@ -1748,7 +1748,9 @@ impl<'a> Lower<'a> {
                 let (name, rest) = text.split_once('.').unwrap_or_default();
                 // what an attacker attacks can be a planeswalker as well, but these are only about players
                 let defender = name == "TriggeredDefender" && rest == "Opponent";
-                let players = defender || ["Player", "Opponent", "You"].contains(&name);
+                let players = defender
+                    || ["Player", "Opponent", "You", "Registered"].contains(&name)
+                    || ["Owner", "Controller", "Player"].iter().any(|end| name.ends_with(end));
                 let of = self.defined_with(name, targets)?;
                 let base = if players { "Player" } else { "Card" };
                 let parts: Vec<_> = rest.split(',').map(|p| format!("{base}.{p}")).collect();

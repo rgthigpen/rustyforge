@@ -469,13 +469,18 @@ impl Game {
             thanks_to: way.allowed_by(),
             ..Arrival::default()
         };
+        let before = self.waiting.len();
         self.arrive(io, &[id], Zone::Battlefield, how)?;
-        // Java: after `playChosenSpellAbility` in `PhaseHandler`
         let cause = Cause { player: Some(p), ..Cause::default() }
             .with(Key::Card, [Thing::Card(self.snap(id))])
             .with(Key::Player, [Thing::Player(p)])
             .with(Key::Allowing, way.allowed_by().map(|id| Thing::Card(self.snap(id))));
         self.happen_watched(TriggerType::LandPlayed, cause);
+        // Java: `Player.playLand`. What waits because the land moved is only looked at after this, so an effect
+        // that lets a card be played still remembers it
+        if let Some(played) = self.waiting.pop() {
+            self.waiting.insert(before.min(self.waiting.len()), played);
+        }
         self.moves_event();
         Ok(())
     }

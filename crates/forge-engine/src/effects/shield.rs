@@ -220,7 +220,6 @@ impl Act for Heal {
         for o in cards {
             let card = g.card_mut(o.id);
             (card.damage, card.deathtouched) = (0, false);
-            g.annals.regenerated.push(o);
         }
         Ok(())
     }
@@ -236,6 +235,7 @@ impl Act for Regeneration {
             if g.tap_by(o.id, Some(controller)) {
                 tapped.push(o.id);
             }
+            g.annals.regenerated.push(o);
             g.remove_from_combat(o);
             if g.card(ctx.source.obj.id).effect_of.is_some() {
                 let effect = g.card_mut(ctx.source.obj.id);

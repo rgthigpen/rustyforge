@@ -9,12 +9,14 @@ use forge_cards::mana::{Colors, ManaCost, ManaSymbol};
 use forge_cards::{ApiType, StaticMode};
 
 use super::{Lower, Lowered, Reader, activated, counter_kind, during, list, zone};
+use crate::amounts::Measured;
 use crate::cost::is_plain;
 use crate::rules::{
     ANY_COLOR, Activated, Alt, Amount, COLORLESS_MANA, Change, Cmp, Condition, Cost, Count, Defined, Duration, Effect,
     Event, Extra, Filter, Gained, Kinds, KwSet, Like, ManaSpec, More, Op, Owners, Part, Pay, PriceChange, Produced,
     Prop, SaBase, SaFilter, SaProp, Spent, Tag, Times, Valid, What, Zone,
 };
+use crate::tallies::Tally;
 
 impl Lower<'_> {
     /// What an X in a mana cost is, if the script says how to work it out. Otherwise the player
@@ -652,11 +654,40 @@ impl Lower<'_> {
         let relative = r.flag("Relative")?;
         let times = |text: &str| -> Lowered<Times> {
             Ok(match text {
-                "AffectedX" => Times::Affected(self.amount(text)?),
+                "AffectedX" => {
+                    let n = self.amount(text)?;
+                    let tally = match &n {
+                        Amount::Count(c) => match &**c {
+                            Count::Measured(Measured::Tally(tally)) => Some(tally),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match tally {
+                        // Java takes the types of the card that costs less, but looks for the others from here
+                        Some(Tally::TypesShared(d)) => Times::TypesShared(d.clone()),
+                        _ => Times::Affected(n),
+                    }
+                }
                 "Undaunted" => Times::Opponents,
                 "Strive" => Times::Targets,
                 "Escalate" => Times::Modes,
-                _ if relative => Times::Relative(self.amount(text)?),
+                _ if relative => {
+                    let n = self.amount(text)?;
+                    let tally = match &n {
+                        Amount::Count(c) => match &**c {
+                            Count::Measured(Measured::Tally(tally)) => Some(tally),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    // here that is the card with the spell or ability that costs less
+                    let itself = |d: &Defined| *d == Defined::OriginalHost;
+                    match tally {
+                        Some(Tally::ChosenColors(d)) if itself(d) => Times::ChosenColors,
+                        _ => Times::Relative(n),
+                    }
+                }
                 _ => {
                     let amount = self.amount(text)?;
                     // such an X is about the spell, which this does not look at

@@ -617,6 +617,8 @@ pub struct Ctx {
     /// What a delayed trigger was told to remember.
     pub recalled: Vec<Target>,
     pub recalled_amount: i32,
+    /// How cards among those were at that time, if the script wants to know that.
+    pub recalled_then: Vec<Arc<Snap>>,
     /// While a replacement effect is applied: the event it changes.
     pub attempt: Option<Box<Attempt>>,
     /// Whether it counts cards as they were before the event that it changes.
@@ -629,6 +631,8 @@ pub struct Ctx {
     pub root: Option<Root>,
     /// Tells things on the stack apart. 0 until something has to.
     pub item: u64,
+    /// The ability whose cost is being worked out, which counts as activated. Java: `Game.costPaymentStack`.
+    pub paying: Option<Arc<crate::annals::Used>>,
 }
 
 /// What happened to a card to pay a cost.

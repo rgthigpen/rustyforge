@@ -607,3 +607,42 @@ SVar:TrigRepeat:DB$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ TrigD
 SVar:TrigDraw:DB$ Draw | Defined$ Remembered | NumCards$ X
 SVar:X:TriggeredCard$TotalDamageThisTurn Card.RememberedPlayerCtrl
 SVar:HasAttackEffect:TRUE
+
+Name:Starfish Token
+ManaCost:no cost
+Colors:blue
+Types:Creature Starfish
+PT:0/1
+
+Name:Raft Security Officer
+ManaCost:1 W
+Types:Creature Human Soldier
+PT:1/3
+A:AB$ Tap | Cost$ 2 T | ValidTgts$ Creature | ReduceCost$ X | SpellDescription$ Tap target creature. This ability costs {1} less to activate if it targets a creature with power 3 or less.
+SVar:X:AllTargeted$Valid Creature.powerLE3
+
+Name:Cemetery Prowler
+ManaCost:1 G G
+Types:Creature Wolf
+PT:3/4
+K:Vigilance
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigExile | TriggerDescription$ When CARDNAME enters or attacks, exile a card from a graveyard.
+T:Mode$ Attacks | ValidCard$ Card.Self | Execute$ TrigExile | Secondary$ True | TriggerDescription$ Whenever CARDNAME enters or attacks, exile a card from a graveyard.
+SVar:TrigExile:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card | ChangeNum$ 1 | SelectPrompt$ Select a card in a graveyard | Mandatory$ True | Hidden$ True | AILogic$ ExilePreference:MostProminentNonLandNonExiledOwnType
+S:Mode$ ReduceCost | ValidCard$ Card | Type$ Spell | Amount$ AffectedX | Activator$ You | Description$ Spells you cast cost {1} less to cast for each card type they share with cards exiled with CARDNAME.
+SVar:AffectedX:Count$TypesSharedWith ValidExile Card.ExiledWithSource
+
+Name:Spiny Starfish
+ManaCost:2 U
+Types:Creature Starfish
+PT:0/1
+A:AB$ Regenerate | Cost$ U | SpellDescription$ Regenerate CARDNAME.
+T:Mode$ Phase | Phase$ End of Turn | Execute$ TrigToken | CheckSVar$ X | TriggerDescription$ At the beginning of each end step, if CARDNAME regenerated this turn, create a 0/1 blue Starfish creature token for each time it regenerated this turn.
+SVar:TrigToken:DB$ Token | TokenAmount$ X | TokenScript$ u_0_1_starfish | TokenOwner$ You
+SVar:X:Count$RegeneratedThisTurn
+
+Name:Slaughter the Strong
+ManaCost:1 W W
+Types:Sorcery
+A:SP$ ChooseCard | Defined$ Player | WithTotalPower$ 4 | Reveal$ True | SubAbility$ SacAllOthers | AILogic$ NegativePowerFirst | SpellDescription$ Each player chooses any number of creatures they control with total power 4 or less, then sacrifices all other creatures they control.
+SVar:SacAllOthers:DB$ SacrificeAll | ValidCards$ Creature.!ChosenCard

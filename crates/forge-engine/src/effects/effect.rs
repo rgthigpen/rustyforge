@@ -300,6 +300,9 @@ impl Act for Later {
                 recalled.push(t);
             }
         }
+        // `TriggeredCardLKICopy` is a copy of the card as it was
+        let copied = self.remember.contains(&Defined::TriggerCard);
+        let recalled_then = if copied { g.as_they_were(&Defined::TriggerCard, ctx, steps) } else { Vec::new() };
         let starts = match &self.turn_of {
             Some(who) => match g.defined_players(who, ctx, steps)[..] {
                 [p, ..] => Starts::NextTurnOf(p),
@@ -320,6 +323,7 @@ impl Act for Later {
                 x: if ctx.cause.is_some() && !ctx.x_is_own { 0 } else { ctx.x },
                 recalled,
                 recalled_amount: amount,
+                recalled_then: recalled_then.clone(),
                 targets: Vec::new(),
                 attempt: None,
                 before_event: false,

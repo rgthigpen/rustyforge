@@ -501,7 +501,7 @@ impl Game {
                 removed.map(|(.., n)| n).sum()
             }
             Past::Used(f) => {
-                let such = self.annals.used.iter().filter(|u| {
+                let such = self.annals.used.iter().chain(ctx.paying.as_deref()).filter(|u| {
                     let of = Ctx { you: u.by, ..self.ctx_of(Arc::clone(&u.source)) };
                     let bill = Bill { ctx: &of, payer: u.by, of: Of::Ability(&u.ability), steps: None };
                     self.sa_matches(f, &bill, ctx)

@@ -12,7 +12,7 @@ use crate::lower::{activated, simple};
 use crate::replace::{self, Attempt, Occasion, Outcome, Replacement};
 use crate::rules::{
     AbilityChange, Activated, Alternative, Amount, Base, Cost, CounterKind, Defined, Filter, Gained, Kinds, KwSet,
-    Like, Losing, Op, Produced, Prop, Valid,
+    Like, Losing, Op, Produced, Prop, Valid, Zone,
 };
 use crate::state::{CardId, Cause, Ctx, Game, PlayerId, Snap, Step, Target};
 use crate::turn::Stop;
@@ -248,7 +248,11 @@ impl Game {
 
     pub(crate) fn can_have_counters(&self, t: Target, kind: &CounterKind) -> bool {
         match t {
-            Target::Card(o) => self.is_current(o) && !self.cant_put_counter(&self.snap(o.id), kind),
+            Target::Card(o) => {
+                self.is_current(o)
+                    && self.card(o.id).zone != Zone::PhasedOut
+                    && !self.cant_put_counter(&self.snap(o.id), kind)
+            }
             Target::Player(p) => !self.player(p).lost,
             Target::Ability(_) => false,
         }
@@ -287,7 +291,7 @@ impl Game {
         let t = Target::Card(self.obj(id));
         let had = self.count_on(t, kind);
         let n = n.min(had);
-        if n <= 0 {
+        if n <= 0 || self.card(id).zone == Zone::PhasedOut {
             return 0;
         }
         let suspended = self.is_suspended(id);

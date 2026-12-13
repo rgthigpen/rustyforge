@@ -44,12 +44,14 @@ impl Game {
             gathered: None,
             recalled: Vec::new(),
             recalled_amount: 0,
+            recalled_then: Vec::new(),
             attempt: None,
             counters_paid: 0,
             if_chosen: None,
             before_event: false,
             root: None,
             item: 0,
+            paying: None,
         }
     }
 
@@ -1326,6 +1328,11 @@ impl Game {
                     Thing::Player(_) => None,
                 };
                 things.filter_map(card).collect()
+            }
+            Defined::Recalled => {
+                let then = |o: &Obj| ctx.recalled_then.iter().find(|s| s.obj.id == o.id).cloned();
+                let card = |t: &Target| if let Target::Card(o) = t { then(o).or_else(|| self.known(*o)) } else { None };
+                ctx.recalled.iter().filter_map(card).collect()
             }
             d => self.defined(d, ctx, steps).into_iter().filter_map(snap).collect(),
         }

@@ -1146,10 +1146,12 @@ impl Follower {
             Question::Sacrifice if let Some(answer) = self.sacrificed(d) => Some(answer),
             Question::Discard | Question::Find(_) => match self.picked(d) {
                 Some(answer) => answer,
-                None if d.min == 0 && self.chose_nothing(d) => Some(Vec::new()),
                 // recordings from before picks were written down; `DigEffect` moves what was picked
                 // in reverse
                 None if matches!(&d.question, Question::Find(what) if what.starts_with("looked-at")) => {
+                    if d.min == 0 && self.chose_nothing(d) {
+                        return Some(Vec::new());
+                    }
                     self.moved(g, d).map(|picked| picked.into_iter().rev().collect())
                 }
                 None => self.moved(g, d),
@@ -1309,8 +1311,10 @@ impl Follower {
                 };
                 let find = |same| d.choices.iter().position(|c| of(c, same));
                 // what an effect says about a card comes from that effect in Java, and from the card here
+                // and a keyword says in Java what it means as well
+                let same = |t: &str| text.strip_prefix(t).is_some_and(|more| more.is_empty() || more.starts_with(" ("));
                 let said =
-                    || d.choices.iter().position(|c| matches!(c, Choice::Replacement { text: t, .. } if *t == text));
+                    || d.choices.iter().position(|c| matches!(c, Choice::Replacement { text: t, .. } if same(t)));
                 Some(vec![find(true).or_else(|| find(false)).or_else(said)?])
             }
             // what it decided is written down with the next state

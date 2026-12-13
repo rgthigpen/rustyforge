@@ -388,6 +388,10 @@ impl Original {
                 // as it was when it had the ability, even if it has died since
                 return g.known(ctx.source.obj).into_iter().collect();
             }
+            if *d == Defined::TriggerCard {
+                // a copy of the card as it was when this triggered, face down if it was
+                return g.as_they_were(d, ctx, steps);
+            }
             let found = g.defined(d, ctx, steps).into_iter().filter_map(|t| match t {
                 Target::Card(o) => g.known(o),
                 Target::Player(_) | Target::Ability(_) => None,
@@ -416,7 +420,12 @@ impl Original {
                         let choices: Vec<_> = open.iter().map(|s| Target::Card(s.obj)).collect();
                         let picked = g.choose_objects(io, p, ctx.source.obj.id, &choices, (0, 1))?;
                         let Some(one) = open.iter().find(|s| picked.first() == Some(&Target::Card(s.obj))) else {
-                            break;
+                            // Java asks whether that was meant
+                            let question = Question::May("choose no more".to_owned());
+                            if g.ask_yes(io, p, question, Some(ctx.source.obj.id))? {
+                                break;
+                            }
+                            continue;
                         };
                         let one = Arc::clone(one);
                         open.retain(|s| s.rules.name != one.rules.name);
