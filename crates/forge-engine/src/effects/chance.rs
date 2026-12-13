@@ -1,0 +1,217 @@
+//! Dice and coins.
+
+use std::sync::Arc;
+
+use forge_cards::{ApiType, TriggerType};
+
+use super::{Act, Io};
+use crate::decide::{Choice, Question, Wanted};
+use crate::lower::{Aim, Lower, Lowered, Reader};
+use crate::rules::{Amount, Defined, Effect, Op};
+use crate::state::{Ctx, Game, PlayerId, Step, Target};
+use crate::turn::Stop;
+use crate::watched::Flag;
+
+/// Java: `RollDiceEffect`.
+#[derive(Debug)]
+struct Roll {
+    who: Defined,
+    amount: Amount,
+    sides: Amount,
+    modifier: Amount,
+    /// What happens for results from one number to another.
+    results: Vec<(i32, i32, Arc<Effect>)>,
+    otherwise: Option<Arc<Effect>>,
+    /// Names other effects know the total by, one result its roller picks, and one of the others.
+    total: Option<String>,
+    chosen: Option<String>,
+    other: Option<String>,
+    difference: bool,
+    each: bool,
+}
+
+/// Java: `FlipCoinEffect`.
+#[derive(Debug)]
+struct Flip {
+    who: Defined,
+    amount: Amount,
+    /// Nobody calls it: heads is as good as winning.
+    no_call: bool,
+    won: Option<Arc<Effect>>,
+    lost: Option<Arc<Effect>>,
+    until_lost: bool,
+    remember_winner: bool,
+    remember_loser: bool,
+}
+
+pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
+    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
+    let named = |key: &str| r.get(key).map(str::to_owned);
+    let op: Arc<dyn Act> = match api {
+        ApiType::RollDice => {
+            let (mut results, mut otherwise) = (Vec::new(), None);
+            for pair in r.get("ResultSubAbilities").iter().flat_map(|t| t.split(',')) {
+                let (key, name) = pair.trim().split_once(':').ok_or_else(|| r.bad("ResultSubAbilities", pair))?;
+                let effect = l.nested(name)?;
+                if key == "Else" {
+                    otherwise = Some(effect);
+                    continue;
+                }
+                let (from, to) = key.split_once('-').unwrap_or((key, key));
+                match (from.parse(), to.parse()) {
+                    (Ok(from), Ok(to)) => results.push((from, to, effect)),
+                    _ => return Err(r.bad("ResultSubAbilities", key)),
+                }
+            }
+            Arc::new(Roll {
+                who: aim.who("You")?,
+                amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+                sides: l.amount(r.get("Sides").unwrap_or("6"))?,
+                modifier: l.amount(r.get("Modifier").unwrap_or("0"))?,
+                results,
+                otherwise,
+                total: named("ResultSVar"),
+                chosen: named("ChosenSVar"),
+                other: named("OtherSVar"),
+                difference: r.get("UseDifferenceBetweenRolls").is_some(),
+                each: r.get("SubsForEach").is_some(),
+            })
+        }
+        ApiType::FlipCoin => {
+            aim.mark();
+            let no_call = r.get("NoCall").is_some();
+            let (won, lost) =
+                if no_call { ("HeadsSubAbility", "TailsSubAbility") } else { ("WinSubAbility", "LoseSubAbility") };
+            let amount = r.get("Amount");
+            if no_call && amount.is_some() {
+                return Err("param FlipCoin Amount with NoCall".to_owned());
+            }
+            Arc::new(Flip {
+                who: l.defined_with(r.get("Flipper").unwrap_or("You"), aim.targets)?,
+                amount: l.amount(amount.unwrap_or("1"))?,
+                no_call,
+                won: nested(won)?,
+                lost: nested(lost)?,
+                until_lost: r.get("FlipUntilYouLose").is_some(),
+                remember_winner: r.get("RememberWinner").is_some(),
+                remember_loser: r.get("RememberLoser").is_some(),
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Op::Act(op)))
+}
+
+impl Game {
+    fn roll_die(&mut self, io: Io<'_, '_>, p: PlayerId, sides: i32) -> i32 {
+        let given = io[usize::from(p.0)].die(self, sides);
+        given.unwrap_or_else(|| self.rng.below(sides.max(1) as usize) as i32 + 1)
+    }
+
+    fn flip_coin(&mut self, io: Io<'_, '_>, p: PlayerId) -> bool {
+        let given = io[usize::from(p.0)].coin(self, p);
+        given.unwrap_or_else(|| self.rng.below(2) == 1)
+    }
+}
+
+impl Ctx {
+    /// Sets a number the script gives a name.
+    pub(crate) fn set(&mut self, name: &str, n: i32) {
+        self.vars.retain(|(k, _)| k != name);
+        self.vars.push((name.to_owned(), n));
+    }
+}
+
+impl Act for Roll {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let (n, sides) = (g.amount(&self.amount, ctx, steps), g.amount(&self.sides, ctx, steps));
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let modifier = g.amount(&self.modifier, ctx, steps);
+            let mut rolls: Vec<i32> = (0..n).map(|_| g.roll_die(io, p, sides)).collect();
+            rolls.sort_unstable();
+            g.say(|g| format!("{} rolls {rolls:?}", g.player(p).name));
+            let modified: Vec<i32> = rolls.iter().map(|r| r + modifier).collect();
+            for r in &modified {
+                g.player_event(TriggerType::RolledDie, p, *r, None);
+            }
+            if n > 0 {
+                g.player_event(TriggerType::RolledDieOnce, p, 0, None);
+            }
+            let mut total: i32 = modified.iter().sum();
+            if self.difference {
+                total = rolls.last().unwrap_or(&0) - rolls.first().unwrap_or(&0);
+            }
+            if let Some(name) = &self.total {
+                ctx.set(name, total);
+            }
+            if let Some(name) = &self.chosen {
+                let mut different = rolls.clone();
+                different.dedup();
+                let chosen = g.choose_number(io, p, ctx.source.obj.id, different)?;
+                ctx.set(name, chosen);
+                if let Some(name) = &self.other {
+                    let first = rolls.first().copied().unwrap_or(0);
+                    ctx.set(name, rolls.iter().skip(1).copied().find(|r| *r != chosen).unwrap_or(first));
+                }
+            }
+            for result in if self.each { rolls } else { vec![total] } {
+                let effect = self.results.iter().find(|(from, to, _)| (*from..=*to).contains(&result));
+                if let Some(effect) = effect.map(|(.., e)| e).or(self.otherwise.as_ref()) {
+                    g.run_nested(io, effect, ctx, steps)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Flip {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let n = g.amount(&self.amount, ctx, steps);
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let (mut wins, mut flips) = (0, 0);
+            loop {
+                let mut won = false;
+                for _ in 0..n {
+                    let call = if self.no_call {
+                        true
+                    } else {
+                        let question = Question::Choose(Wanted::Either);
+                        let choices = vec![Choice::Text("heads".to_owned()), Choice::Text("tails".to_owned())];
+                        g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)? == [0]
+                    };
+                    won = g.flip_coin(io, p) == call;
+                    g.say(|g| format!("{} {} a coin flip", g.player(p).name, if won { "wins" } else { "loses" }));
+                    wins += i32::from(won);
+                    flips += 1;
+                    if !self.no_call {
+                        g.player_event(TriggerType::FlippedCoin, p, 0, won.then_some(Flag::Won));
+                    }
+                }
+                if !(self.until_lost && won && flips < 1000) {
+                    break;
+                }
+            }
+            // Java counts what was lost against how many flips there were to be at first
+            let losses = (wins - n).abs();
+            for (count, name, remember, effect) in
+                [(wins, "Wins", self.remember_winner, &self.won), (losses, "Losses", self.remember_loser, &self.lost)]
+            {
+                if count <= 0 {
+                    continue;
+                }
+                if remember {
+                    g.remember(ctx, [Target::Player(p)]);
+                }
+                if let Some(effect) = effect {
+                    ctx.set(name, count);
+                    g.run_nested(io, effect, ctx, steps)?;
+                }
+            }
+            if n > 0 {
+                g.player_event(TriggerType::FlippedCoinOnce, p, 0, None);
+            }
+        }
+        Ok(())
+    }
+}

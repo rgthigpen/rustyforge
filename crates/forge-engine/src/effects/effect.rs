@@ -197,7 +197,7 @@ fn later(l: Lower<'_>, r: &Reader<'_>, api: ApiType, targets: bool) -> Lowered<L
     } else {
         let (effect, cost) = l.recalling().executed(r.need("Execute")?)?;
         Trigger {
-            optional: cost.as_ref().is_some_and(|c| !c.mandatory),
+            optional: cost.as_ref().filter(|c| !c.mandatory).map(|_| Defined::You),
             cost,
             ..Trigger::new(Event::Reflexive, effect, String::new())
         }
@@ -232,7 +232,7 @@ impl Act for MakeEffect {
             return Ok(());
         }
         let number = self.number.as_ref().map(|n| g.amount(n, ctx, steps));
-        let chosen = g.chosen(ctx);
+        let chosen = g.chosen(ctx).clone();
         let prevented = g.card(ctx.source.obj.id).prevented;
         let imprinted = self.imprint.as_ref().map_or_else(Vec::new, |d| g.defined_cards(d, ctx, steps));
         let source = g.known(ctx.source.obj).unwrap_or_else(|| Arc::clone(&ctx.source));
@@ -246,8 +246,8 @@ impl Act for MakeEffect {
             card.remembered.clone_from(&memory);
             card.prevented = prevented;
             card.needs_counter.clone_from(&self.needs_counter);
-            card.chosen_number = number;
             card.chosen = chosen.clone();
+            card.chosen.number = number.or(card.chosen.number);
             card.imprinted = imprinted.iter().copied().map(Target::Card).collect();
         }
         Ok(())

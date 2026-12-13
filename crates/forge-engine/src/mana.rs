@@ -433,6 +433,8 @@ impl Game {
             || a.first_combat && self.combats_over > 0
             || a.per_turn.is_some_and(|n| used >= n)
             || a.per_game.is_some_and(|n| ever.map_or(0, |(_, n)| *n) >= n)
+            || a.loyalty && self.used_loyalty(id)
+            || !self.card(id).detained.is_empty()
         {
             return false;
         }
@@ -446,6 +448,14 @@ impl Game {
         }
         a.conditions.is_empty()
             || self.all_hold(&a.conditions, &Ctx { you: p, kind: AbilityKind::Activated, ..self.ctx(id) })
+    }
+
+    /// Whether one of its loyalty abilities was activated this turn.
+    fn used_loyalty(&self, id: CardId) -> bool {
+        let c = self.card(id);
+        let loyal = |i: &usize| c.rules.activated[*i].loyalty;
+        let mut own = (0..c.rules.activated.len()).filter(loyal).map(|i| AbilityRef::activated(&c.rules, i));
+        own.any(|a| c.uses.iter().any(|(used, _)| *used == a))
     }
 
     fn mana_ways(&self, id: CardId, index: usize, a: &Activated, bill: &Bill<'_>) -> Vec<Way> {
@@ -550,7 +560,7 @@ impl Game {
             Kinds::Fixed(kinds) => vec![kinds.iter().cycle().take(n * kinds.len()).map(|k| 1 << k).collect()],
             Kinds::Like(like) => one(self.like(like, ctx)),
             Kinds::Chosen { or, each } => {
-                let set = or | self.chosen(ctx).colors.0;
+                let set = or | self.chosen_colors(ctx).0;
                 if !*each || set.count_ones() < 2 { one(set) } else { vec![vec![set; n]] }
             }
             Kinds::ColorsOf(cards) => {
@@ -721,7 +731,7 @@ impl Game {
                 let set = match &made.kinds {
                     Kinds::Like(like) => self.like(like, ctx),
                     Kinds::One(set) => *set,
-                    Kinds::Chosen { or, .. } => or | self.chosen(ctx).colors.0,
+                    Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     _ => 0,
                 };
                 let chosen = self.choose_kind(io, p, set, id, ctx)?;
@@ -731,7 +741,7 @@ impl Game {
             Kinds::Each(_) | Kinds::Different(_) | Kinds::Chosen { .. } => {
                 let mut set = match &made.kinds {
                     Kinds::Each(set) | Kinds::Different(set) => *set,
-                    Kinds::Chosen { or, .. } => or | self.chosen(ctx).colors.0,
+                    Kinds::Chosen { or, .. } => or | self.chosen_colors(ctx).0,
                     _ => 0,
                 };
                 for _ in 0..n {

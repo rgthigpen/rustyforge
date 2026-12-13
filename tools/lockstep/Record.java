@@ -14,11 +14,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import com.google.common.eventbus.Subscribe;
+import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Multiset;
 
 import forge.GuiDesktop;
@@ -27,6 +30,7 @@ import forge.StaticData;
 import forge.card.ICardFace;
 import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
+import forge.card.ColorSet;
 import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameEndReason;
@@ -49,8 +53,10 @@ import forge.game.event.GameEventCardChangeZone;
 import forge.game.event.GameEventCardCounters;
 import forge.game.event.GameEventCardTapped;
 import forge.game.event.EventValueChangeType;
+import forge.game.event.GameEventFlipCoin;
 import forge.game.event.GameEventManaPool;
 import forge.game.event.GameEventPlayerPriority;
+import forge.game.event.GameEventRollDie;
 import forge.game.event.GameEventShuffle;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
@@ -498,6 +504,18 @@ public final class Record {
         }
 
         @Subscribe
+        public void rolled(GameEventRollDie e) {
+            line("die", e.sides(), e.result());
+        }
+
+        @Subscribe
+        public void flipped(GameEventFlipCoin e) {
+            if (!e.startingToss()) {
+                line("coin", game.getPlayer(e.flipper().getId()).getName(), e.heads() ? "heads" : "tails");
+            }
+        }
+
+        @Subscribe
         public void shuffled(GameEventShuffle e) {
             if (started) {
                 Player p = game.getPlayer(e.player().getId());
@@ -518,6 +536,99 @@ public final class Record {
         private boolean yes(String what, boolean answer) {
             out.line("confirm", Recorder.who(player), what, answer ? "yes" : "no");
             return answer;
+        }
+
+        /** Other choices. Those that a choice makes to decide itself are left out. */
+        private int inside;
+
+        private <T> T chose(SpellAbility sa, String kind, Supplier<T> choice, Function<T, Object> text) {
+            T made;
+            inside++;
+            try {
+                made = choice.get();
+            } finally {
+                inside--;
+            }
+            if (inside == 0) {
+                String answer = made == null ? "" : String.valueOf(text.apply(made));
+                out.line("choose", Recorder.who(player), sa == null ? 0 : sa.getHostCard().getId(), kind, answer.replace('\t', ' ').replace('\n', ' '));
+            }
+            return made;
+        }
+
+        private static String targets(Iterable<? extends GameEntity> list) {
+            return StreamSupport.stream(list.spliterator(), false).map(Recorder::target).collect(Collectors.joining(","));
+        }
+
+        @Override
+        public <T extends GameEntity> List<T> chooseEntitiesForEffect(FCollectionView<T> options, int min, int max, DelayedReveal reveal, SpellAbility sa, String title, Player target, Map<String, Object> params) {
+            return chose(sa, "entity", () -> super.chooseEntitiesForEffect(options, min, max, reveal, sa, title, target, params), RecordingController::targets);
+        }
+
+        @Override
+        public List<SpellAbility> chooseSpellAbilitiesForEffect(List<SpellAbility> options, SpellAbility sa, String title, int num, Map<String, Object> params) {
+            return chose(sa, "ability", () -> super.chooseSpellAbilitiesForEffect(options, sa, title, num, params),
+                    chosen -> chosen.stream().map(s -> String.valueOf(options.indexOf(s))).collect(Collectors.joining(",")));
+        }
+
+        @Override
+        public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> valid, boolean optional) {
+            return chose(sa, "type", () -> super.chooseSomeType(kind, sa, valid, optional), t -> t);
+        }
+
+        @Override
+        public CounterType chooseCounterType(List<CounterType> options, SpellAbility sa, String prompt, Map<String, Object> params) {
+            return chose(sa, "counter", () -> super.chooseCounterType(options, sa, prompt, params), t -> t);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, int min, int max, Map<String, Object> params) {
+            return chose(sa, "number", () -> super.chooseNumber(sa, title, min, max, params), n -> n);
+        }
+
+        @Override
+        public int chooseNumber(SpellAbility sa, String title, List<Integer> options, Player related) {
+            return chose(sa, "number", () -> super.chooseNumber(sa, title, options, related), n -> n);
+        }
+
+        @Override
+        public boolean chooseBinary(SpellAbility sa, String question, BinaryChoiceType kind, Boolean usual) {
+            return chose(sa, "binary", () -> super.chooseBinary(sa, question, kind, usual), b -> b ? "yes" : "no");
+        }
+
+        @Override
+        public boolean chooseBinary(SpellAbility sa, String question, BinaryChoiceType kind, Map<String, Object> params) {
+            return chose(sa, "binary", () -> super.chooseBinary(sa, question, kind, params), b -> b ? "yes" : "no");
+        }
+
+        @Override
+        public Object vote(SpellAbility sa, String prompt, List<Object> options, ListMultimap<Object, Player> votes, Player forPlayer, boolean optional) {
+            return chose(sa, "vote", () -> super.vote(sa, prompt, options, votes, forPlayer, optional),
+                    v -> options.indexOf(v));
+        }
+
+        @Override
+        public String chooseCardName(SpellAbility sa, java.util.function.Predicate<forge.card.ICardFace> cpp, String valid, String message) {
+            return chose(sa, "name", () -> super.chooseCardName(sa, cpp, valid, message), n -> n);
+        }
+
+        @Override
+        public boolean chooseCardsPile(SpellAbility sa, CardCollectionView pile1, CardCollectionView pile2, String faceUp) {
+            return chose(sa, "binary", () -> super.chooseCardsPile(sa, pile1, pile2, faceUp), first -> first ? "yes" : "no");
+        }
+
+        @Override
+        public boolean willPutCardOnTop(Card c) {
+            boolean top = super.willPutCardOnTop(c);
+            if (inside == 0) {
+                out.line("choose", Recorder.who(player), c.getId(), "binary", top ? "yes" : "no");
+            }
+            return top;
+        }
+
+        @Override
+        public ColorSet chooseColors(String message, SpellAbility sa, int min, int max, ColorSet options) {
+            return chose(sa, "colors", () -> super.chooseColors(message, sa, min, max, options), ColorSet::getColor);
         }
 
         @Override
@@ -583,20 +694,6 @@ public final class Record {
         }
 
         @Override
-        public String chooseSomeType(String kind, SpellAbility sa, java.util.Collection<String> types, boolean isOptional) {
-            String chosen = super.chooseSomeType(kind, sa, types, isOptional);
-            out.line("type", Recorder.who(player), sa.getHostCard().getId(), chosen);
-            return chosen;
-        }
-
-        @Override
-        public forge.card.ColorSet chooseColors(String message, SpellAbility sa, int min, int max, forge.card.ColorSet options) {
-            forge.card.ColorSet chosen = super.chooseColors(message, sa, min, max, options);
-            out.line("color", Recorder.who(player), chosen.getColor());
-            return chosen;
-        }
-
-        @Override
         public boolean confirmStaticApplication(Card host, PlayerActionConfirmMode mode, String message, String logic) {
             return yes("static " + host.getId(), super.confirmStaticApplication(host, mode, message, logic));
         }
@@ -630,6 +727,9 @@ public final class Record {
          * {@code refused} is nothing at all, although the effect did not allow that.
          */
         private void picks(SpellAbility sa, String how, Iterable<? extends GameObject> picked) {
+            if (inside > 0) {
+                return;
+            }
             out.line("picks", Recorder.who(player), sa == null ? "-" : sa.getHostCard().getId(), how,
                     StreamSupport.stream(picked.spliterator(), false).map(Recorder::target).collect(Collectors.joining(",")));
         }
@@ -647,7 +747,7 @@ public final class Record {
         @Override
         public <T extends GameEntity> T chooseSingleEntityForEffect(FCollectionView<T> optionList, DelayedReveal delayedReveal, SpellAbility sa,
                 String title, boolean isOptional, Player targetedPlayer, Map<String, Object> params) {
-            T picked = super.chooseSingleEntityForEffect(optionList, delayedReveal, sa, title, isOptional, targetedPlayer, params);
+            T picked = chose(sa, "entity", () -> super.chooseSingleEntityForEffect(optionList, delayedReveal, sa, title, isOptional, targetedPlayer, params), Recorder::target);
             if (!optionList.isEmpty()) {
                 picks(sa, picked == null && !isOptional ? "refused" : "one", picked == null ? List.of() : List.of(picked));
             }
@@ -657,7 +757,7 @@ public final class Record {
         @Override
         public CardCollectionView chooseCardsForEffect(CardCollectionView sourceList, SpellAbility sa, String title, int min, int max,
                 boolean isOptional, Map<String, Object> params) {
-            CardCollectionView picked = super.chooseCardsForEffect(sourceList, sa, title, min, max, isOptional, params);
+            CardCollectionView picked = chose(sa, "entity", () -> super.chooseCardsForEffect(sourceList, sa, title, min, max, isOptional, params), RecordingController::targets);
             if (picked != null && !sourceList.isEmpty()) {
                 picks(sa, "all", picked);
             }
@@ -744,7 +844,7 @@ public final class Record {
 
         @Override
         public String chooseCardName(SpellAbility sa, List<ICardFace> faces, String message) {
-            String name = super.chooseCardName(sa, faces, message);
+            String name = chose(sa, "name", () -> super.chooseCardName(sa, faces, message), n -> n);
             out.line("cardname", Recorder.who(player), name);
             return name;
         }
@@ -764,7 +864,7 @@ public final class Record {
 
         @Override
         public int chooseNumber(SpellAbility sa, String title, int min, int max) {
-            int n = super.chooseNumber(sa, title, min, max);
+            int n = chose(sa, "number", () -> super.chooseNumber(sa, title, min, max), i -> i);
             out.line("number", Recorder.who(player), sa.getHostCard().getId(), n);
             return n;
         }
@@ -831,8 +931,14 @@ public final class Record {
         public List<AbilitySub> chooseModeForAbility(SpellAbility sa, List<AbilitySub> possible, int min, int num, boolean allowRepeat) {
             List<AbilitySub> chosen = super.chooseModeForAbility(sa, possible, min, num, allowRepeat);
             if (chosen != null) {
-                out.line("modes", sa.getHostCard().getId(), chosen.stream()
-                        .map(s -> s.getParamOrDefault("SpellDescription", "").replace('\t', ' ')).collect(Collectors.joining("\t")));
+                // a mode without a description goes by the name that its ability has in the script
+                List<AbilitySub> all = sa.getAdditionalAbilityList("Choices");
+                String[] names = sa.getParamOrDefault("Choices", "").split(",");
+                out.line("modes", sa.getHostCard().getId(), chosen.stream().map(s -> {
+                    int i = all == null ? -1 : all.indexOf(s);
+                    String name = i >= 0 && i < names.length ? names[i].trim() : "";
+                    return s.getParamOrDefault("SpellDescription", name).replace('\t', ' ');
+                }).collect(Collectors.joining("\t")));
             }
             return chosen;
         }

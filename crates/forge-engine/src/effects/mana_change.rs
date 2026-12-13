@@ -120,7 +120,7 @@ const MOST_WAYS: usize = 200;
 
 impl Game {
     fn chosen_kind(&self, ctx: &Ctx) -> Option<usize> {
-        let colors = self.chosen(ctx).colors;
+        let colors = self.chosen_colors(ctx);
         (colors.count() > 0).then(|| colors.0.trailing_zeros() as usize)
     }
 

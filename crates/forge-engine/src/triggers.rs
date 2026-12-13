@@ -67,6 +67,15 @@ impl Game {
         self.waiting.push(Waiting { event, cause: Arc::new(cause), before, found: None });
     }
 
+    /// Something happened after `before`, which is the battlefield as abilities that look back see it.
+    pub(crate) fn happen_after(&mut self, event: Happened, cause: Cause, before: Arc<Vec<Arc<Snap>>>) {
+        let mut waiting = Waiting { event, cause: Arc::new(cause), before, found: None };
+        if !self.frozen {
+            waiting.found = Some(self.find_triggers(&waiting, false));
+        }
+        self.waiting.push(waiting);
+    }
+
     /// Settles what triggers on everything that happened so far. What enters the battlefield can be
     /// left out, because what sees it enter is only clear once everything entering with it has.
     pub(crate) fn collect_triggers(&mut self, except_entering: bool) {
@@ -77,6 +86,11 @@ impl Game {
                 self.waiting[i].found = Some(found);
             }
         }
+    }
+
+    /// Whether an ability that has triggered like this is not in line for the stack yet.
+    pub(crate) fn is_waiting(&self, like: impl Fn(&PendingTrigger) -> bool) -> bool {
+        self.waiting.iter().flat_map(|w| w.found.iter().flatten()).any(like)
     }
 
     /// Like [`Game::collect_triggers`], and what has left by now no longer sees what happens next.
@@ -130,8 +144,10 @@ impl Game {
             ctx.source = self.known(ctx.source.obj).unwrap_or(ctx.source);
             let fires = match w {
                 Some(w) => {
-                    ctx.cause = Some(self.cause_for(&d.trigger.event, w, &ctx));
-                    self.event_matches(&d.trigger.event, &w.event, &ctx)
+                    let matches = self.event_matches(&d.trigger.event, &w.event, &ctx);
+                    let cause = if matches { self.cause_for(&d.trigger, w, &ctx) } else { None };
+                    ctx.cause.clone_from(&cause);
+                    cause.is_some()
                 }
                 None => d.trigger.event == Event::Reflexive,
             };
@@ -207,17 +223,32 @@ impl Game {
             if looks_back && (arrived || along) || !looks_back && gone {
                 continue;
             }
+            // nor does a permanent notice the cards it left a graveyard with
+            let left_with = |zones: &[Zone]| {
+                zones == [Zone::Graveyard]
+                    && now.zone == Zone::Battlefield
+                    && w.cause.moves.iter().any(|(.., new)| new.obj == now.obj)
+            };
+            if matches!(&trigger.event, Event::Moves { from: Some(from), .. } if left_with(from)) {
+                continue;
+            }
             let source = then.filter(|_| looks_back).unwrap_or(now);
             let mut ctx = self.ctx_of(Arc::clone(source));
             ctx.kind = AbilityKind::Triggered;
-            ctx.cause = Some(self.cause_for(&trigger.event, w, &ctx));
+            // the event itself may ask about its cause
+            ctx.cause = Some(Arc::clone(&w.cause));
+            if !self.event_matches(&trigger.event, &w.event, &ctx) {
+                continue;
+            }
+            let Some(cause) = self.cause_for(trigger, w, &ctx) else { continue };
+            ctx.x = cause.x.unwrap_or(ctx.x);
+            ctx.cause = Some(cause);
             ctx.root = Some(Root::Trigger(Arc::clone(trigger)));
-            let ability = AbilityRef::trigger(&source.rules, index);
+            // triggers that do the same thing share the limit
+            let same = source.rules.triggers.iter().position(|t| !t.name.is_empty() && t.name == trigger.name);
+            let ability = AbilityRef::trigger(&source.rules, same.unwrap_or(index));
             let used_up = || trigger.per_turn.is_some_and(|n| self.trigger_uses(now.obj, ability) >= n);
-            if self.event_matches(&trigger.event, &w.event, &ctx)
-                && self.all_hold(&trigger.conditions, &ctx)
-                && !used_up()
-            {
+            if self.all_hold(&trigger.conditions, &ctx) && !self.resolved_too_often(trigger, &ctx) && !used_up() {
                 // what happens at once is not a triggered ability, except for mana
                 let more = match (trigger.immediate, &w.event) {
                     (true, Happened::TappedForMana { .. }) => {
@@ -246,13 +277,17 @@ impl Game {
         }
     }
 
-    /// What an ability knows about the event: only the cards it is about count for it.
-    fn cause_for(&self, event: &Event, w: &Waiting, ctx: &Ctx) -> Arc<Cause> {
-        let (Event::Did { card: Some(f), .. }, Happened::Did { cards, .. }) = (event, &w.event) else {
-            return Arc::clone(&w.cause);
-        };
-        let amount = cards.iter().filter(|c| self.matches(f, c, ctx)).count() as i32;
-        Arc::new(Cause { amount, ..Cause::clone(&w.cause) })
+    /// What an ability knows about the event, or `None` if it asks for something else. Only what it is
+    /// about counts for it.
+    fn cause_for(&self, trigger: &Trigger, w: &Waiting, ctx: &Ctx) -> Option<Arc<Cause>> {
+        if let (Event::Did { card: Some(f), .. }, Happened::Did { cards, .. }) = (&trigger.event, &w.event) {
+            let amount = cards.iter().filter(|c| self.matches(f, c, ctx)).count() as i32;
+            return Some(Arc::new(Cause { amount, ..Cause::clone(&w.cause) }));
+        }
+        if trigger.tests.is_empty() {
+            return Some(Arc::clone(&w.cause));
+        }
+        self.passes(&trigger.tests, &w.cause, ctx).map(Arc::new)
     }
 
     fn trigger_uses(&self, source: Obj, ability: AbilityRef) -> u32 {

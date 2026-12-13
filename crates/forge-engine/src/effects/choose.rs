@@ -1,4 +1,4 @@
-//! Choosing a colour, a type or a player for a card to refer to later.
+//! Choosing things that the same card refers to later.
 
 use std::sync::Arc;
 
@@ -6,125 +6,243 @@ use forge_cards::ApiType;
 use forge_cards::mana::Colors;
 
 use super::{Act, Io};
-use crate::decide::{Choice, Question};
-use crate::lower::{Aim, Lower, Lowered, Reader};
-use crate::replace::What;
-use crate::rules::{Defined, Filter, Op, Zone};
-use crate::state::{CardId, Chosen, Ctx, Game, Step, Target};
+use crate::decide::{Choice, Question, Wanted};
+use crate::lower::{Aim, Lower, Lowered, Reader, zone};
+use crate::rules::{Amount, Defined, Effect, Filter, Op, Zone};
+use crate::state::{CardId, Ctx, Game, Obj, PlayerId, Step, Target};
 use crate::turn::Stop;
 
+/// Java: `ChooseCardEffect`.
 #[derive(Debug)]
-struct Choose {
+struct ChooseCard {
     who: Defined,
-    what: Kind,
+    from: Vec<Zone>,
+    filter: Option<Filter>,
+    defined: Option<Defined>,
+    /// Only what the chooser controls, or someone else does.
+    controlled_by: Option<Option<Defined>>,
+    amount: Amount,
+    min: Option<Amount>,
+    each: Vec<String>,
+    mandatory: bool,
+    forget_others: bool,
+    remember: bool,
+    imprint: bool,
+    forget: bool,
 }
 
+/// Java: `ChoosePlayerEffect`.
 #[derive(Debug)]
-enum Kind {
-    /// Java: `ChooseColorEffect`.
-    Color(Vec<&'static str>),
-    /// Java: `ChooseTypeEffect`.
-    Type(Vec<String>),
-    /// Java: `ChoosePlayerEffect`.
-    Player(Defined),
-    /// Java: `ChooseSourceEffect`. Something that could deal damage.
-    Source { filter: Option<Filter>, remember: bool },
+struct ChoosePlayer {
+    who: Defined,
+    choices: Defined,
+    optional: bool,
+    forget_others: bool,
+    remember: bool,
+    then: Option<Arc<Effect>>,
+    otherwise: Option<Arc<Effect>>,
+}
+
+/// Java: `ChooseSourceEffect`. Something that could deal damage.
+#[derive(Debug)]
+struct ChooseSource {
+    who: Defined,
+    filter: Option<Filter>,
+    remember: bool,
+}
+
+/// Java: `ChooseTypeEffect`.
+#[derive(Debug)]
+struct ChooseType {
+    who: Defined,
+    types: Vec<String>,
+}
+
+/// Java: `ChooseColorEffect`.
+#[derive(Debug)]
+struct ChooseColor {
+    who: Defined,
+    colors: Vec<&'static str>,
+    min: usize,
+    max: usize,
+}
+
+/// Java: `ChooseNumberEffect`.
+#[derive(Debug)]
+struct ChooseNumber {
+    who: Defined,
+    min: Amount,
+    max: Amount,
+}
+
+/// Java: `ChooseCardNameEffect`.
+#[derive(Debug)]
+struct Name {
+    who: Defined,
+    valid: Option<Filter>,
+}
+
+/// Java: `CleanUpEffect`.
+#[derive(Debug)]
+struct Cleanup {
+    memory: bool,
+    these: Option<Defined>,
+    cards: bool,
+    imprinted: bool,
+    player: bool,
+    types: bool,
+    colors: bool,
+    names: bool,
 }
 
 const COLORS: [&str; 5] = ["white", "blue", "black", "red", "green"];
 
 pub(super) fn lower(l: Lower<'_>, api: ApiType, r: &Reader<'_>, aim: &Aim<'_, '_>) -> Lowered<Option<Op>> {
-    let what = match api {
-        ApiType::ChooseColor => {
-            let listed = |key: &str| r.get(key).map(|list| list.split(',').map(str::to_lowercase).collect::<Vec<_>>());
-            let (only, not) = (listed("Choices"), listed("Exclude").unwrap_or_default());
-            let offered =
-                |c: &&str| only.as_ref().is_none_or(|l| l.iter().any(|o| o == c)) && !not.iter().any(|n| n == c);
-            Kind::Color(COLORS.into_iter().filter(offered).collect())
-        }
-        ApiType::ChooseType => {
-            let not: Vec<_> = r.get("InvalidTypes").into_iter().flat_map(|l| l.split(',')).collect();
-            let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
-                (Some(list), _) => list.split(',').map(str::to_owned).collect(),
-                (None, "Creature") => l.types.creatures().iter().cloned().collect(),
-                (None, "Basic Land") => ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(str::to_owned).to_vec(),
-                (None, kind) => return Err(r.bad("Type", kind)),
+    let nested = |key: &str| r.get(key).map(|name| l.nested(name)).transpose();
+    let op: Arc<dyn Act> = match api {
+        ApiType::ChooseCard => {
+            let who = match r.get("Defined") {
+                Some(d) => {
+                    aim.mark();
+                    l.defined_with(d, aim.targets)?
+                }
+                None => aim.who("You")?,
             };
-            types.retain(|t| !not.contains(&t.as_str()));
-            Kind::Type(types)
+            let from = r.get("ChoiceZone").unwrap_or("Battlefield").split(',').map(zone).collect::<Lowered<_>>()?;
+            let each = match r.get("ChooseEach") {
+                // in the order of the hash set that Java keeps them in
+                Some("Party") => ["Warrior", "Rogue", "Wizard", "Cleric"].map(str::to_owned).to_vec(),
+                Some(list) => list.split(" & ").map(str::to_owned).collect(),
+                None if r.flag("EachBasicType")? => {
+                    // the order Java's hash set has them in
+                    ["Mountain", "Swamp", "Forest", "Plains", "Island"].map(str::to_owned).to_vec()
+                }
+                None => Vec::new(),
+            };
+            let basics = r.get("EachBasicType").is_some();
+            Arc::new(ChooseCard {
+                who,
+                from,
+                filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
+                defined: r.get("DefinedCards").map(|d| l.defined_with(d, aim.targets)).transpose()?,
+                controlled_by: match r.get("ControlledByPlayer") {
+                    None => None,
+                    Some("Chooser") => Some(None),
+                    // two players sit on both sides of each other
+                    Some("Left" | "Right") => return Err("value ChooseCard ControlledByPlayer$ Left".to_owned()),
+                    Some(d) => Some(Some(l.defined_with(d, aim.targets)?)),
+                },
+                amount: l.amount(r.get("Amount").unwrap_or("1"))?,
+                min: r.get("MinAmount").map(|n| l.amount(n)).transpose()?,
+                each,
+                mandatory: {
+                    // Java only looks for `Mandatory$` here
+                    r.get("Optional");
+                    r.get("Mandatory").is_some() || basics
+                },
+                forget_others: r.get("ForgetOtherRemembered").is_some(),
+                remember: r.get("RememberChosen").is_some(),
+                imprint: r.get("ImprintChosen").is_some(),
+                forget: r.get("ForgetChosen").is_some(),
+            })
         }
-        ApiType::ChoosePlayer => Kind::Player(l.defined(r.get("Choices").unwrap_or("Player"))?),
-        ApiType::ChooseSource => Kind::Source {
+        ApiType::NameCard => {
+            r.get("ValidDescription");
+            r.get("SelectPrompt");
+            Arc::new(Name { who: aim.who("You")?, valid: r.get("ValidCards").map(|f| l.filter(f)).transpose()? })
+        }
+        ApiType::Cleanup => {
+            let on = |key: &str| r.get(key).is_some();
+            Arc::new(Cleanup {
+                memory: on("ClearRemembered"),
+                these: r.get("ForgetDefined").map(|d| l.defined(d)).transpose()?,
+                cards: on("ClearChosenCard"),
+                imprinted: on("ClearImprinted"),
+                player: on("ClearChosenPlayer"),
+                types: on("ClearChosenType"),
+                colors: on("ClearChosenColor"),
+                names: on("ClearNamedCard"),
+            })
+        }
+        ApiType::ChoosePlayer => Arc::new(ChoosePlayer {
+            who: aim.who("You")?,
+            choices: l.defined_with(r.get("Choices").unwrap_or("Player"), aim.targets)?,
+            optional: r.get("Optional").is_some(),
+            forget_others: r.get("ForgetOtherRemembered").is_some(),
+            remember: r.get("RememberChosen").is_some(),
+            then: nested("ChooseSubAbility")?,
+            otherwise: nested("CantChooseSubAbility")?,
+        }),
+        ApiType::ChooseSource => Arc::new(ChooseSource {
+            who: aim.who("You")?,
             filter: r.get("Choices").map(|f| l.filter(f)).transpose()?,
             remember: r.flag("RememberChosen")?,
-        },
+        }),
+        ApiType::ChooseType => {
+            let mut types: Vec<String> = match (r.get("ValidTypes"), r.need("Type")?) {
+                (Some(list), _) => list.split(',').map(str::to_owned).collect(),
+                (None, kind) => l.types_to_choose(kind).ok_or_else(|| r.bad("Type", kind))?,
+            };
+            if let Some(list) = r.get("InvalidTypes") {
+                types.retain(|t| !list.split(',').any(|i| i == t));
+            }
+            Arc::new(ChooseType { who: aim.who("You")?, types })
+        }
+        ApiType::ChooseColor => {
+            let listed: Option<Vec<&str>> = r.get("Choices").map(|c| c.split(',').collect());
+            let excluded: Vec<&str> = r.get("Exclude").map(|c| c.split(',').collect()).unwrap_or_default();
+            let open = |c: &&str| listed.as_ref().is_none_or(|l| l.contains(c)) && !excluded.contains(c);
+            let colors: Vec<_> = COLORS.into_iter().filter(open).collect();
+            let two = r.get("TwoColors").is_some();
+            let max = if two {
+                2
+            } else if r.get("OrColors").is_some() {
+                colors.len()
+            } else {
+                1
+            };
+            let min = if r.get("UpTo").is_some() {
+                0
+            } else if two {
+                2
+            } else {
+                1
+            };
+            Arc::new(ChooseColor { who: aim.who("You")?, colors, min, max })
+        }
+        ApiType::ChooseNumber => {
+            r.get("ListTitle");
+            Arc::new(ChooseNumber {
+                who: aim.who("You")?,
+                min: l.amount(r.get("Min").unwrap_or("0"))?,
+                max: l.amount(r.get("Max").unwrap_or("99"))?,
+            })
+        }
         _ => return Ok(None),
     };
-    Ok(Some(Op::Act(Arc::new(Choose { who: aim.who("You")?, what }))))
-}
-
-impl Act for Choose {
-    fn colors(&self) -> Option<u8> {
-        let Kind::Color(colors) = &self.what else { return None };
-        Some(COLORS.iter().enumerate().filter(|(_, c)| colors.contains(c)).fold(0, |set, (k, _)| set | 1 << k))
-    }
-
-    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
-        let source = Some(ctx.source.obj.id);
-        for p in g.defined_players(&self.who, ctx, steps) {
-            let texts = |list: Vec<String>| list.into_iter().map(Choice::Text).collect::<Vec<_>>();
-            let mut pick = |question, choices: Vec<Choice>| -> Result<Option<usize>, Stop> {
-                Ok(g.ask(io, p, question, source, choices, 1, 1)?.first().copied())
-            };
-            let choose: Box<dyn Fn(&mut Chosen)> = match &self.what {
-                Kind::Color(colors) => {
-                    let names = colors.iter().map(|c| (*c).to_owned()).collect();
-                    // for mana it can be settled already
-                    let kind = ctx.choose.first().copied();
-                    let settled = kind.and_then(|k| colors.iter().position(|c| COLORS.get(k) == Some(c)));
-                    let picked = if settled.is_some() { settled } else { pick(Question::Color, texts(names))? };
-                    let Some(i) = picked else { continue };
-                    let name = colors[i][..1].to_uppercase() + &colors[i][1..];
-                    let color = Colors::from_name(&name).unwrap_or_default();
-                    Box::new(move |c| c.colors = color)
-                }
-                Kind::Type(types) => {
-                    let Some(i) = pick(Question::Type, texts(types.clone()))? else { continue };
-                    let name = types[i].clone();
-                    Box::new(move |c| c.kind = Some(name.clone()))
-                }
-                Kind::Player(from) => {
-                    let players = g.defined_players(from, ctx, steps);
-                    let choices = players.iter().copied().map(Choice::Player).collect();
-                    let Some(i) = pick(Question::Player, choices)? else { continue };
-                    let player = players[i];
-                    Box::new(move |c| c.player = Some(player))
-                }
-                Kind::Source { filter, remember } => {
-                    let choices = g.damage_sources(filter.as_ref(), ctx);
-                    let cards = choices.iter().copied().map(Choice::Card).collect();
-                    let Some(i) = pick(Question::Source, cards)? else { continue };
-                    let card = g.obj(choices[i]);
-                    if *remember {
-                        g.remember(ctx, [Target::Card(card)]);
-                    }
-                    Box::new(move |c| c.cards = vec![card])
-                }
-            };
-            // something that enters is told while it is not there yet
-            let entering = ctx.attempt.as_deref_mut().filter(|e| e.affected == Target::Card(ctx.source.obj));
-            if let Some(What::Move { how, .. }) = entering.map(|e| &mut e.what) {
-                choose(&mut how.chosen);
-            } else if g.is_current(ctx.source.obj) {
-                choose(&mut g.card_mut(ctx.source.obj.id).chosen);
-            }
-            choose(&mut Arc::make_mut(&mut ctx.source).chosen);
-        }
-        Ok(())
-    }
+    Ok(Some(Op::Act(op)))
 }
 
 impl Game {
+    /// Asks for cards and players to do something with.
+    pub(crate) fn choose_objects(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        source: CardId,
+        from: &[Target],
+        (min, max): (usize, usize),
+    ) -> Result<Vec<Target>, Stop> {
+        let choices = from.iter().map(|t| match t {
+            Target::Card(o) => Choice::Card(o.id),
+            Target::Player(p) => Choice::Player(*p),
+        });
+        let max = max.min(from.len());
+        let question = Question::Choose(Wanted::Objects);
+        let picked = self.ask(io, p, question, Some(source), choices.collect(), min.min(max), max)?;
+        Ok(picked.into_iter().map(|i| from[i]).collect())
+    }
+
     /// Permanents, spells, sources of abilities on the stack and what those are about, and emblems.
     fn damage_sources(&self, filter: Option<&Filter>, ctx: &Ctx) -> Vec<CardId> {
         let mut out = self.battlefield.clone();
@@ -148,36 +266,231 @@ impl Game {
         out.retain(|id| filter.is_none_or(|f| self.matches(f, &self.snap(*id), ctx)));
         out
     }
+
+    pub(crate) fn choose_number(
+        &self,
+        io: Io<'_, '_>,
+        p: PlayerId,
+        source: CardId,
+        numbers: Vec<i32>,
+    ) -> Result<i32, Stop> {
+        let choices = numbers.iter().copied().map(Choice::Number).collect();
+        let picked = self.ask(io, p, Question::Choose(Wanted::Number), Some(source), choices, 1, 1)?;
+        Ok(picked.first().map_or(0, |i| numbers[*i]))
+    }
 }
 
-/// Java: `CleanUpEffect` with `ClearChosenCard`.
-#[derive(Debug)]
-struct ForgetChosen {
-    remembered: bool,
-    cards: bool,
-    colors: bool,
+fn cards(ts: &[Target]) -> Vec<Obj> {
+    ts.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None }).collect()
 }
 
-pub(crate) fn forget_chosen(remembered: bool, cards: bool, colors: bool) -> Arc<dyn Act> {
-    Arc::new(ForgetChosen { remembered, cards, colors })
-}
-
-impl Act for ForgetChosen {
-    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, _: &[Step]) -> Result<(), Stop> {
-        let forget = |chosen: &mut Chosen| {
-            if self.cards {
-                chosen.cards.clear();
+impl Act for ChooseSource {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.defined_players(&self.who, ctx, steps) {
+            let sources = g.damage_sources(self.filter.as_ref(), ctx);
+            let choices = sources.into_iter().map(Choice::Card).collect();
+            let picked = g.ask_cards(io, p, Question::Source, Some(ctx.source.obj.id), choices, 1, 1)?;
+            let Some(card) = picked.first().map(|id| g.obj(*id)) else { continue };
+            if self.remember {
+                g.remember(ctx, [Target::Card(card)]);
             }
-            if self.colors {
-                chosen.colors = Colors::NONE;
+            g.chosen_mut(ctx).cards = vec![card];
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseCard {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let source = ctx.source.obj.id;
+        let choosers = g.in_turn_order(g.defined_players(&self.who, ctx, steps), None);
+        let all: Vec<Target> = match &self.defined {
+            Some(d) => g.defined(d, ctx, steps).into_iter().filter(|t| matches!(t, Target::Card(_))).collect(),
+            None => {
+                let found = self.from.iter().flat_map(|z| g.cards_in(*z));
+                let fits = |id: &CardId| self.filter.as_ref().is_none_or(|f| g.matches(f, &g.snap(*id), ctx));
+                found.filter(fits).map(|id| Target::Card(g.obj(id))).collect()
             }
         };
-        if g.is_current(ctx.source.obj) {
-            forget(&mut g.card_mut(ctx.source.obj.id).chosen);
+        let most = g.amount(&self.amount, ctx, steps);
+        let least = self.min.as_ref().map_or(most, |n| g.amount(n, ctx, steps));
+        let mut chosen: Vec<Target> = Vec::new();
+        for p in if most > 0 { choosers } else { Vec::new() } {
+            let mut open = all.clone();
+            if let Some(by) = &self.controlled_by {
+                let by = by.as_ref().map_or_else(|| vec![p], |d| g.defined_players(d, ctx, steps));
+                open.retain(|t| matches!(t, Target::Card(o) if by.contains(&g.card(o.id).controller)));
+            }
+            if !self.each.is_empty() {
+                for name in &self.each {
+                    let mut of = open.clone();
+                    of.retain(|t| matches!(t, Target::Card(o) if g.snap(o.id).types().has(name)));
+                    if !of.is_empty() {
+                        let min = usize::from(self.mandatory);
+                        chosen.extend(g.choose_objects(io, p, source, &of, (min, 1))?);
+                    }
+                }
+                continue;
+            }
+            let (min, max) = (least.max(0) as usize, most as usize);
+            let min = if self.mandatory { min.min(open.len()) } else { 0 };
+            chosen.extend(g.choose_objects(io, p, source, &open, (min, max))?);
         }
-        forget(&mut Arc::make_mut(&mut ctx.source).chosen);
-        if self.remembered {
+        g.chosen_mut(ctx).cards = cards(&chosen);
+        if most <= 0 {
+            return Ok(());
+        }
+        if self.forget_others {
             g.forget_all(ctx);
+        }
+        if self.remember {
+            g.remember(ctx, chosen.iter().copied());
+        }
+        if self.imprint {
+            let cards = chosen.iter().filter_map(|t| if let Target::Card(o) = t { Some(*o) } else { None });
+            g.imprint(ctx, cards.collect::<Vec<_>>());
+        }
+        if self.forget {
+            chosen.iter().for_each(|t| g.forget(ctx, *t));
+        }
+        Ok(())
+    }
+}
+
+impl Act for Name {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        // Only names of cards in this game make a difference, so any other is the same as none of them.
+        // A player who should not know what the others brought has to be shown more than these.
+        let mut names = Vec::new();
+        for (i, c) in g.cards.iter().enumerate().filter(|(_, c)| !c.token) {
+            let mut snap = crate::state::Snap::clone(&g.snap(CardId(i as u32)));
+            snap.rules = Arc::clone(&c.printed);
+            if self.valid.as_ref().is_none_or(|f| g.matches(f, &snap, ctx)) {
+                names.push(c.printed.name.clone());
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names.push(String::new());
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = names.iter().map(|n| match n.as_str() {
+                "" => Choice::Text("another card".to_owned()),
+                n => Choice::Text(n.to_owned()),
+            });
+            let question = Question::Choose(Wanted::Name);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices.collect(), 1, 1)?;
+            if let Some(i) = picked.first() {
+                g.say(|g| format!("{} names {}", g.player(p).name, names[*i]));
+                g.chosen_mut(ctx).names.push(names[*i].clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for Cleanup {
+    fn run(&self, g: &mut Game, _: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        if self.memory {
+            g.forget_all(ctx);
+        }
+        if let Some(d) = &self.these {
+            g.defined(d, ctx, steps).into_iter().for_each(|t| g.forget(ctx, t));
+        }
+        if self.imprinted {
+            g.change_memory(ctx, |_, imprinted| imprinted.clear());
+        }
+        let chosen = g.chosen_mut(ctx);
+        if self.cards {
+            chosen.cards.clear();
+        }
+        if self.player {
+            chosen.player = None;
+        }
+        if self.types {
+            chosen.types = None;
+        }
+        if self.colors {
+            chosen.colors = None;
+        }
+        if self.names {
+            chosen.names.clear();
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChoosePlayer {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let choices: Vec<_> = g.defined_players(&self.choices, ctx, steps).into_iter().map(Target::Player).collect();
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let min = usize::from(!self.optional);
+            let chosen = g.choose_objects(io, p, ctx.source.obj.id, &choices, (min, 1))?;
+            let Some(Target::Player(chosen)) = chosen.first().copied() else {
+                if let Some(effect) = &self.otherwise {
+                    g.run_nested(io, effect, ctx, steps)?;
+                }
+                continue;
+            };
+            g.chosen_mut(ctx).player = Some(chosen);
+            if self.forget_others {
+                g.forget_all(ctx);
+            }
+            if self.remember {
+                g.remember(ctx, [Target::Player(chosen)]);
+            }
+            if let Some(effect) = &self.then {
+                g.run_nested(io, effect, ctx, steps)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseType {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = self.types.iter().cloned().map(Choice::Text).collect();
+            let question = Question::Choose(Wanted::Type);
+            let picked = g.ask(io, p, question, Some(ctx.source.obj.id), choices, 1, 1)?;
+            g.chosen_mut(ctx).types = picked.first().map(|i| self.types[*i].clone());
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseColor {
+    fn colors(&self) -> Option<u8> {
+        Some(COLORS.iter().enumerate().filter(|(_, c)| self.colors.contains(c)).fold(0, |set, (k, _)| set | 1 << k))
+    }
+
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let choices = self.colors.iter().map(|c| Choice::Text((*c).to_owned())).collect();
+            // for mana it can be settled already
+            let kind = ctx.choose.first().copied();
+            let settled = kind.and_then(|k| self.colors.iter().position(|c| COLORS.get(k) == Some(c)));
+            let question = Question::Choose(Wanted::Colors);
+            let picked = match settled {
+                Some(i) => vec![i],
+                None => g.ask(io, p, question, Some(ctx.source.obj.id), choices, self.min, self.max)?,
+            };
+            let chosen = picked.iter().filter_map(|i| COLORS.iter().position(|c| *c == self.colors[*i]));
+            let mask = chosen.fold(0, |mask, i| mask | 1 << i);
+            if mask == 0 {
+                return Ok(());
+            }
+            g.chosen_mut(ctx).colors = Some(Colors(mask));
+        }
+        Ok(())
+    }
+}
+
+impl Act for ChooseNumber {
+    fn run(&self, g: &mut Game, io: Io<'_, '_>, ctx: &mut Ctx, steps: &[Step]) -> Result<(), Stop> {
+        let (min, max) = (g.amount(&self.min, ctx, steps), g.amount(&self.max, ctx, steps));
+        for p in g.in_turn_order(g.defined_players(&self.who, ctx, steps), None) {
+            let n = g.choose_number(io, p, ctx.source.obj.id, (min..=max).collect())?;
+            g.chosen_mut(ctx).number = Some(n);
         }
         Ok(())
     }

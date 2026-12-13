@@ -58,6 +58,8 @@ struct Lists {
     /// Those that contain a space, which need care when splitting a type line.
     multiword: Vec<String>,
     creatures: Arc<BTreeSet<String>>,
+    /// The same names by the heading they are under, in order.
+    sections: Vec<(String, Vec<String>)>,
 }
 
 impl TypeLists {
@@ -65,19 +67,31 @@ impl TypeLists {
     pub fn parse(text: &str) -> Self {
         let mut all: HashMap<String, Kinds> = HashMap::new();
         let mut section = Kinds::default();
+        let mut sections: Vec<(String, Vec<String>)> = Vec::new();
         for line in text.lines().map(crate::text::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(name) = line.strip_prefix('[') {
-                section = Kinds::section(name.trim_end_matches(']'));
+                let name = name.trim_end_matches(']');
+                section = Kinds::section(name);
+                sections.push((name.to_owned(), Vec::new()));
                 continue;
             }
-            let kinds = all.entry(line.split(':').next().unwrap_or(line).to_owned()).or_default();
+            let name = line.split(':').next().unwrap_or(line).to_owned();
+            if let Some((_, names)) = sections.last_mut() {
+                names.push(name.clone());
+            }
+            let kinds = all.entry(name).or_default();
             *kinds = kinds.union(section);
         }
         let mut multiword: Vec<String> = all.keys().filter(|l| l.contains(' ')).cloned().collect();
         // longest first, so a name never hides a longer one that starts with it
         multiword.sort_by_key(|n| std::cmp::Reverse(n.len()));
         let creatures = all.iter().filter(|(_, k)| k.has(Kinds::CREATURE)).map(|(n, _)| n.clone()).collect();
-        Self(Arc::new(Lists { all, multiword, creatures: Arc::new(creatures) }))
+        Self(Arc::new(Lists { all, multiword, creatures: Arc::new(creatures), sections }))
+    }
+
+    /// The names under a heading such as `CreatureTypes`.
+    pub fn section(&self, heading: &str) -> &[String] {
+        self.0.sections.iter().find(|(h, _)| h == heading).map_or(&[], |(_, names)| names)
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -228,6 +242,13 @@ impl TypeLine {
 
     pub fn is(&self, t: CoreType) -> bool {
         self.core.contains(&t)
+    }
+
+    /// Whether it has a type of any kind with this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.has_subtype(name)
+            || self.core.iter().any(|t| t.name() == name)
+            || self.supertypes.iter().any(|t| t.name() == name)
     }
 
     pub fn has_subtype(&self, name: &str) -> bool {

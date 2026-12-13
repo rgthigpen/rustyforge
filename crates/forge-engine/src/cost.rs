@@ -7,6 +7,7 @@ use std::sync::Arc;
 use forge_cards::CoreType;
 use forge_cards::mana::{ManaCost, ManaSymbol};
 
+use crate::amounts::{self, Measured};
 use crate::rules::{
     Activated, Amount, Change, Cost, Count, Defined, Extra, Group, More, Op, Pay, PriceChange, Prop, SaBase, SaFilter,
     SaProp, Static, Tag, Times, Zone,
@@ -240,6 +241,14 @@ impl Game {
         }
         if matches!(bill.of, Of::Effect | Of::Upkeep | Of::Special) {
             return owed;
+        }
+        // Java: the part about power-up in `CostAdjustment.adjust`
+        let source = self.card(bill.source());
+        if matches!(bill.of, Of::Ability(a) if a.power_up)
+            && source.entered_turn == self.turn
+            && let Some(mana) = &source.rules.mana_cost
+        {
+            owed.less(mana);
         }
         let changes = self.price_changes(bill);
         let mut generic = 0;
@@ -486,8 +495,8 @@ fn about_targets(a: &Amount) -> bool {
     match a {
         Amount::Fixed(_) => false,
         Amount::Count(c) => match &**c {
-            Count::TargetPower | Count::TargetToughness | Count::TargetManaValue => true,
             Count::Of(group, _) => targets_in(group),
+            Count::Measured(Measured::Cards(amounts::Group::Of(d), _) | Measured::Players(d, ..)) => is_target(d),
             _ => false,
         },
         Amount::Math(a, _) => about_targets(a),
@@ -496,10 +505,17 @@ fn about_targets(a: &Amount) -> bool {
 
 fn targets_in(group: &Group) -> bool {
     match group {
-        Group::Defined(d) => {
-            matches!(d, Defined::Targets | Defined::AllTargets | Defined::TargetedCards | Defined::ParentTargets)
-        }
+        Group::Defined(d) => is_target(d),
         Group::Where(of, _) => targets_in(of),
+        _ => false,
+    }
+}
+
+fn is_target(d: &Defined) -> bool {
+    use Defined as D;
+    match d {
+        D::Targets | D::AllTargets | D::TargetedCards | D::TargetedPlayers | D::ParentTargets => true,
+        D::ControllerOf(d) | D::OwnerOf(d) | D::Now(d) => is_target(d),
         _ => false,
     }
 }

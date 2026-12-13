@@ -237,7 +237,7 @@ pub enum What {
         was: Arc<Snap>,
         from: Zone,
         to: Zone,
-        how: Arrival,
+        how: Box<Arrival>,
     },
     Destroy {
         regenerate: bool,
@@ -346,7 +346,13 @@ impl Game {
     /// Whether any card has something to do with this kind of event.
     pub(crate) fn could_be_replaced(&self, what: &What) -> bool {
         let shielded = |c: &Card| matches!(what, What::Damage(_)) && c.zone == Zone::Battlefield && c.rules.shields();
-        self.cards.iter().any(|c| c.rules.replacements.iter().any(|r| r.on.is_about(what)) || shielded(c))
+        let counters = |c: &Card| {
+            matches!(what, What::Damage(_) | What::Destroy { .. })
+                && c.zone == Zone::Battlefield
+                && c.counters(&crate::counters::shield()) > 0
+        };
+        let about = |c: &Card| c.rules.replacements.iter().any(|r| r.on.is_about(what));
+        self.cards.iter().any(|c| about(c) || shielded(c) || counters(c))
     }
 
     /// Whether something says that this can't happen.
@@ -419,7 +425,7 @@ impl Game {
         // a move is judged by the battlefield before everything that moves together with it did
         let batch = self.open_batch.as_ref().filter(|_| matches!(event.what, What::Move { .. }));
         for (i, c) in self.cards.iter().enumerate() {
-            if c.rules.replacements.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
+            if c.rules.replacements.is_empty() && c.counters.is_empty() && batch.is_none_or(|b| b.field.is_empty()) {
                 continue;
             }
             let id = CardId(i as u32);
@@ -431,6 +437,11 @@ impl Game {
                 if c.zone == Zone::Battlefield && !batch.there.contains(&self.obj(id)) {
                     continue;
                 }
+            }
+            // destroying only counts if a spell or ability does it
+            let by_effect = !matches!(event.what, What::Destroy { .. }) || self.resolving.is_some();
+            if c.zone == Zone::Battlefield && by_effect && c.counters(&crate::counters::shield()) > 0 {
+                look(&|| self.snap(id), &*crate::counters::SHIELD, Zone::Battlefield);
             }
             let entering = matches!(event.what, What::Move { to: Zone::Battlefield, .. });
             if entering && event.affected == Target::Card(self.obj(id)) {

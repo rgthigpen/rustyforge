@@ -15,8 +15,8 @@ use crate::lasting::Until;
 use crate::lower::{activated, simple};
 use crate::replace::Replacement;
 use crate::rules::{
-    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, CounterKind, Defined, Face, Filter, Kinds, Kw,
-    KwSet, Op, Produced, Prop, Static, Trigger, Zone,
+    Activated, Affected, Alt, Amount, Base, CardRules, Cost, Count, Defined, Face, Filter, Kinds, Kw, KwSet, Op,
+    Produced, Prop, Static, Trigger, Zone,
 };
 use crate::state::{Card, CardId, Chars, Ctx, Game, Obj, PlayerId, Snap, Target};
 
@@ -512,10 +512,17 @@ impl Card {
             (self.now.power, self.now.toughness) = (0, 0);
             return;
         }
-        let count = |kind| self.counters.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n);
-        let counters = count(CounterKind::P1P1) - count(CounterKind::M1M1);
-        (power, toughness) = (power + more.0 + counters, toughness + more.1 + counters);
+        for (kind, n) in &self.counters {
+            let (p, t) = kind.size();
+            more = (more.0 + p * n, more.1 + t * n);
+        }
+        (power, toughness) = (power + more.0, toughness + more.1);
         (self.now.power, self.now.toughness) = if switched { (toughness, power) } else { (power, toughness) };
+    }
+
+    /// Like a change by something that resolved at that time.
+    pub(crate) fn change(&mut self, time: u64, what: What) {
+        self.put(Applied { time, order: 0, cda: false, what });
     }
 
     fn put(&mut self, new: Applied) {
@@ -585,6 +592,7 @@ impl Game {
             }
         }
         self.lasting = lasting;
+        self.apply_counters();
         for c in &mut self.cards {
             if c.zone == Zone::Battlefield {
                 c.apply_control();
@@ -1135,7 +1143,7 @@ fn reads(layer: Layer, f: &Filter) -> bool {
         base || a.props.iter().any(|(_, p)| match p {
             Prop::SelfCard
             | Prop::Other
-            | Prop::StrictlyOther
+            | Prop::Strictly
             | Prop::YouOwn
             | Prop::YouDontOwn
             | Prop::YouControl
